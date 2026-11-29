@@ -4974,23 +4974,21 @@
     "wavesync_not_allowed": "這個工作階段不允許這樣做。",
     "wavesync_entry_gone": "該曲目已不在佇列中。",
     "wavesync_not_shareable": "這些曲目都無法分享（網路共用、DSD 或檔案過大）。",
-    "wavesync_no_answer": "主持人沒有回應。"
+    "wavesync_no_answer": "主持人沒有回應。",
+    "wavesync_listening": "你正在收聽主持人的工作階段：離開後才能播放自己的音樂。",
+    "wavesync_guest_tracks_later": "在工作階段中加入你自己的曲目將在後續版本推出。",
+    "wavesync_host_controls": "在此工作階段中，只有主持人可以控制播放。"
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync：一起聽…",
       "live": "進行中"
     },
-    "addTo": "加入 WaveSync",
-    "notice": {
-      "added": "已加入 WaveSync：{{count}}",
-      "addedSkipped": "已加入 WaveSync：{{count}} · 無法分享：{{skipped}}"
-    },
     "start": {
       "defaultName": "{{name}} 的工作階段"
     },
     "dialog": {
-      "intro": "與這個網路上的其他 WaveFlow 應用程式一起聽。每個人都從自己的音樂庫把曲目加入同一個佇列。",
+      "intro": "與同一網路中的其他 WaveFlow 應用程式一起聽：主持人播放音樂，所有人同時聽到。",
       "choose": "建立或加入",
       "startTab": "建立工作階段",
       "joinTab": "加入工作階段",
@@ -5030,15 +5028,16 @@
       "away": "已離開",
       "removeParticipant": "將 {{name}} 移出工作階段",
       "queue": "佇列",
-      "emptyQueue": "目前還沒有內容。用曲目選單中的「加入 WaveSync」從你的音樂庫加入曲目。",
-      "addedByYou": "由你加入",
-      "addedBy": "由 {{name}} 加入",
-      "ownerAway": "擁有者已離開：暫時略過",
-      "ownerOnly": "目前只有擁有者能播放",
+      "emptyQueue": "暫無內容。主持人播放或加入佇列的曲目會顯示在這裡。",
       "play": "播放 {{title}}",
-      "remove": "從佇列移除 {{title}}",
       "end": "結束工作階段",
-      "leave": "離開工作階段"
+      "leave": "離開工作階段",
+      "listening": "你正在收聽主持人的播放。",
+      "everyoneControls": "所有人都可以控制。",
+      "hostControls": "只有主持人可以控制。",
+      "everyoneControlsSwitch": "所有人都可控制播放",
+      "notStreamed": "暫不向其他人傳輸（網路共用或 DSD）",
+      "nowPlaying": "正在播放"
     },
     "ended": {
       "ended": "你結束了工作階段。",

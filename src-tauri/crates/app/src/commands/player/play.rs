@@ -24,6 +24,7 @@ pub async fn player_jump_to_index(
     engine: tauri::State<'_, Arc<AudioEngine>>,
     position: i64,
 ) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(&app)?;
     // Before the first await (#622): the queue read and the ReplayGain
     // lookup below are exactly where a newer click overtakes this one.
     let intent = engine.next_load_intent();
@@ -88,6 +89,7 @@ pub async fn player_play_tracks(
     start_index: usize,
     album_ordered: Option<bool>,
 ) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(&app)?;
     // Claimed before the queue is even filled (#622): this command does
     // the most preparation of any load path, so it is the one most likely
     // to finish after a Next the user pressed while waiting for it.
@@ -326,6 +328,7 @@ pub async fn player_add_to_queue(
     engine: tauri::State<'_, Arc<AudioEngine>>,
     track_ids: Vec<i64>,
 ) -> AppResult<()> {
+    crate::wavesync::refuse_guest_tracks(&app)?;
     let pool = state.require_profile_pool().await?;
     // An empty queue is built rather than added to, so it decides
     // afresh what it is made of — and picks stacked by hand are not a
@@ -354,6 +357,7 @@ pub async fn player_play_next(
     engine: tauri::State<'_, Arc<AudioEngine>>,
     track_ids: Vec<i64>,
 ) -> AppResult<()> {
+    crate::wavesync::refuse_guest_tracks(&app)?;
     let pool = state.require_profile_pool().await?;
     // Same as "Add to queue": only the empty-queue branch replaces the
     // queue, and only then does what it is made of change (#647).
@@ -379,6 +383,10 @@ pub async fn player_next(
     state: tauri::State<'_, AppState>,
     engine: tauri::State<'_, Arc<AudioEngine>>,
 ) -> AppResult<()> {
+    if let Some(result) = crate::wavesync::guest_control(&app, crate::wavesync::Control::Next).await
+    {
+        return result;
+    }
     // Claimed with the invocation, before either branch (#622) — the
     // remote queue needs it too, and it mints none of its own.
     let intent = engine.next_load_intent();
@@ -481,6 +489,11 @@ pub async fn player_previous(
     state: tauri::State<'_, AppState>,
     engine: tauri::State<'_, Arc<AudioEngine>>,
 ) -> AppResult<()> {
+    if let Some(result) =
+        crate::wavesync::guest_control(&app, crate::wavesync::Control::Previous).await
+    {
+        return result;
+    }
     // As in `player_next`: claimed with the invocation, before every
     // branch (#622). The restart-in-place branch below sends no load, and
     // an intent that is never sent orders nothing.

@@ -5121,23 +5121,21 @@
     "wavesync_not_allowed": "La sesión no lo permite.",
     "wavesync_entry_gone": "Esa pista ya no está en la cola.",
     "wavesync_not_shareable": "Ninguna de estas pistas se puede compartir (recurso de red, DSD o demasiado grande).",
-    "wavesync_no_answer": "El anfitrión no ha respondido."
+    "wavesync_no_answer": "El anfitrión no ha respondido.",
+    "wavesync_listening": "Estás escuchando la sesión del anfitrión: sal de ella para reproducir tu propia música.",
+    "wavesync_guest_tracks_later": "Añadir tus propias pistas a la sesión llegará en una próxima versión.",
+    "wavesync_host_controls": "Solo el anfitrión controla la reproducción en esta sesión."
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync: escuchar juntos…",
       "live": "En curso"
     },
-    "addTo": "Añadir a WaveSync",
-    "notice": {
-      "added": "Añadidas a WaveSync: {{count}}",
-      "addedSkipped": "Añadidas a WaveSync: {{count}} · no se pueden compartir: {{skipped}}"
-    },
     "start": {
       "defaultName": "Sesión de {{name}}"
     },
     "dialog": {
-      "intro": "Escuchad juntos con otras apps de WaveFlow de esta red. Cada uno añade pistas de su propia biblioteca a una misma cola.",
+      "intro": "Escucha en grupo con otras apps WaveFlow de esta red: el anfitrión pone la música y todos la oyen a la vez.",
       "choose": "Crear o unirse",
       "startTab": "Crear una sesión",
       "joinTab": "Unirse a una sesión",
@@ -5177,15 +5175,16 @@
       "away": "ausente",
       "removeParticipant": "Quitar a {{name}} de la sesión",
       "queue": "Cola",
-      "emptyQueue": "Todavía nada. Añade pistas de tu biblioteca con «Añadir a WaveSync» en el menú de una pista.",
-      "addedByYou": "añadida por ti",
-      "addedBy": "añadida por {{name}}",
-      "ownerAway": "Su propietario está ausente: se salta por ahora",
-      "ownerOnly": "Por ahora solo su propietario puede reproducirla",
+      "emptyQueue": "Nada por ahora. Lo que el anfitrión reproduce o añade a su cola aparece aquí.",
       "play": "Reproducir {{title}}",
-      "remove": "Quitar {{title}} de la cola",
       "end": "Terminar la sesión",
-      "leave": "Salir de la sesión"
+      "leave": "Salir de la sesión",
+      "listening": "Estás escuchando la reproducción del anfitrión.",
+      "everyoneControls": "Todos pueden controlarla.",
+      "hostControls": "Solo el anfitrión la controla.",
+      "everyoneControlsSwitch": "Todos controlan la reproducción",
+      "notStreamed": "Aún no se transmite a los demás (recurso de red o DSD)",
+      "nowPlaying": "Reproduciendo ahora"
     },
     "ended": {
       "ended": "Has terminado la sesión.",

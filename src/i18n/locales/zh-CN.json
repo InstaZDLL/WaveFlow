@@ -4974,23 +4974,21 @@
     "wavesync_not_allowed": "该会话不允许这样做。",
     "wavesync_entry_gone": "该曲目已不在队列中。",
     "wavesync_not_shareable": "这些曲目都无法共享（网络共享、DSD 或文件过大）。",
-    "wavesync_no_answer": "主持人没有回应。"
+    "wavesync_no_answer": "主持人没有回应。",
+    "wavesync_listening": "你正在收听主持人的会话：退出会话后才能播放自己的音乐。",
+    "wavesync_guest_tracks_later": "向会话添加你自己的曲目将在后续版本中推出。",
+    "wavesync_host_controls": "在此会话中，只有主持人可以控制播放。"
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync：一起听…",
       "live": "进行中"
     },
-    "addTo": "添加到 WaveSync",
-    "notice": {
-      "added": "已添加到 WaveSync：{{count}}",
-      "addedSkipped": "已添加到 WaveSync：{{count}} · 无法共享：{{skipped}}"
-    },
     "start": {
       "defaultName": "{{name}} 的会话"
     },
     "dialog": {
-      "intro": "与本网络中的其他 WaveFlow 应用一起听。每个人都从自己的音乐库向同一个队列添加曲目。",
+      "intro": "与同一网络中的其他 WaveFlow 应用一起听：主持人播放音乐，所有人同时听到。",
       "choose": "创建或加入",
       "startTab": "创建会话",
       "joinTab": "加入会话",
@@ -5030,15 +5028,16 @@
       "away": "已离开",
       "removeParticipant": "将 {{name}} 移出会话",
       "queue": "队列",
-      "emptyQueue": "还没有内容。用曲目菜单中的“添加到 WaveSync”从你的音乐库添加曲目。",
-      "addedByYou": "由你添加",
-      "addedBy": "由 {{name}} 添加",
-      "ownerAway": "其所有者已离开：暂时跳过",
-      "ownerOnly": "目前只有其所有者能播放",
+      "emptyQueue": "暂无内容。主持人播放或加入队列的曲目会显示在这里。",
       "play": "播放 {{title}}",
-      "remove": "从队列中移除 {{title}}",
       "end": "结束会话",
-      "leave": "离开会话"
+      "leave": "离开会话",
+      "listening": "你正在收听主持人的播放。",
+      "everyoneControls": "所有人都可以控制。",
+      "hostControls": "只有主持人可以控制。",
+      "everyoneControlsSwitch": "所有人都可控制播放",
+      "notStreamed": "暂不向其他人传输（网络共享或 DSD）",
+      "nowPlaying": "正在播放"
     },
     "ended": {
       "ended": "你结束了会话。",

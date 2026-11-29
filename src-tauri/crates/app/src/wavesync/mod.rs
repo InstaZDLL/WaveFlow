@@ -9,11 +9,14 @@
 //! queue, and the [`View`] the interface draws from, emitted as
 //! [`CHANGED_EVENT`] after every change.
 //!
-//! ## Lot 2: no audio crosses yet
+//! ## One playback, the host's
 //!
-//! A participant plays only the entries it owns, as ordinary library tracks
-//! (so they count in its history, decision 9); the others' are listed, not
-//! playable. The ranged reads and the following of the host come in lot 3.
+//! During a session the host's own play queue is the shared queue
+//! ([`mirror`]): its ordinary gestures feed it. The guests hear what the
+//! host plays, streamed from the host by range ([`stream`]) and placed on
+//! the host's position ([`follow`]); their own playback steps aside, and
+//! their controls go through the host ([`control`]). The guests' own tracks
+//! in the queue come in a later step.
 //!
 //! ## Locks
 //!
@@ -29,10 +32,18 @@
 //! title: a line names a participant by its number and an entry by its id
 //! ([invariant](../../../../docs/architecture/invariants.md#no-secret-reaches-the-log)).
 
-mod entries;
+mod control;
+mod follow;
 mod guest;
 mod host;
+mod mirror;
+mod stream;
 mod view;
+
+pub use control::{
+    forward_if_following, guest_control, refuse_guest_tracks, refuse_own_playback, Control,
+};
+pub use stream::{open as open_stream, LOCATOR_SOURCE};
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -46,7 +57,6 @@ use waveflow_core::wavesync::Refusal;
 
 use crate::error::{AppError, AppResult, ShownKind};
 
-pub use entries::AddOutcome;
 pub use guest::Discovered;
 pub use view::View;
 
@@ -140,6 +150,7 @@ impl WaveSync {
                 }
                 Some(Session::Guest(side)) => {
                     side.leave();
+                    follow::stop(app, &side.follow);
                     true
                 }
                 None => false,

@@ -31,9 +31,11 @@ export interface WaveSyncEntry {
   ownerId: number;
   ownerName: string | null;
   mine: boolean;
-  /** The library track, for this machine's own entries only. */
+  /** The library track, on the host only. */
   trackId: number | null;
   state: "played" | "current" | "upcoming" | "ownerAway";
+  /** Whether the guests can hear it (not a track on a share, not DSD). */
+  streamable: boolean;
 }
 
 /** What the backend says about the session (`wavesync:changed`). */
@@ -53,7 +55,18 @@ export interface WaveSyncView {
   wrongCodes: number;
   startedAtMs: number | null;
   everJoined: boolean;
+  /** Whether every guest may play, pause, seek and skip for everyone. */
+  everyoneControlsPlayback: boolean;
 }
+
+/** An error the backend sent about a guest's control (`wavesync:notice`). */
+export interface WaveSyncNoticeError {
+  kind: string;
+  message: string;
+  params: Record<string, string>;
+}
+
+export const WAVESYNC_NOTICE_EVENT = "wavesync:notice";
 
 export interface WaveSyncDiscovered {
   name: string;
@@ -121,14 +134,14 @@ export function wavesyncRemoveParticipant(participant: number): Promise<void> {
   return invoke<void>("wavesync_remove_participant", { participant });
 }
 
-export function wavesyncAdd(
-  trackIds: number[],
-): Promise<{ added: number; skipped: number }> {
-  return invoke<{ added: number; skipped: number }>("wavesync_add", {
-    trackIds,
-  });
+/** The host's switch: every guest may control the playback, or only the host. */
+export function wavesyncSetRights(
+  everyoneControlsPlayback: boolean,
+): Promise<void> {
+  return invoke<void>("wavesync_set_rights", { everyoneControlsPlayback });
 }
 
-export function wavesyncRemove(entry: string): Promise<void> {
-  return invoke<void>("wavesync_remove", { entry });
+/** Play an entry of the shared queue: the host's own queue row, on the host. */
+export function wavesyncPlayEntry(entry: string): Promise<void> {
+  return invoke<void>("wavesync_play_entry", { entry });
 }

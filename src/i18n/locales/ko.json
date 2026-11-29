@@ -4974,23 +4974,21 @@
     "wavesync_not_allowed": "세션에서 허용하지 않아요.",
     "wavesync_entry_gone": "그 트랙은 더 이상 대기열에 없어요.",
     "wavesync_not_shareable": "이 트랙들은 모두 공유할 수 없어요(네트워크 공유, DSD 또는 너무 큼).",
-    "wavesync_no_answer": "호스트가 응답하지 않았어요."
+    "wavesync_no_answer": "호스트가 응답하지 않았어요.",
+    "wavesync_listening": "호스트의 세션을 듣고 있습니다. 내 음악을 재생하려면 세션에서 나가세요.",
+    "wavesync_guest_tracks_later": "세션에 내 트랙을 추가하는 기능은 다음 버전에서 제공됩니다.",
+    "wavesync_host_controls": "이 세션에서는 호스트만 재생을 제어합니다."
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync: 함께 듣기…",
       "live": "진행 중"
     },
-    "addTo": "WaveSync에 추가",
-    "notice": {
-      "added": "WaveSync에 추가됨: {{count}}",
-      "addedSkipped": "WaveSync에 추가됨: {{count}} · 공유 불가: {{skipped}}"
-    },
     "start": {
       "defaultName": "{{name}}의 세션"
     },
     "dialog": {
-      "intro": "이 네트워크의 다른 WaveFlow 앱과 함께 들어요. 모두가 자기 보관함의 트랙을 하나의 대기열에 추가합니다.",
+      "intro": "이 네트워크의 다른 WaveFlow 앱과 함께 들으세요. 호스트가 음악을 재생하고, 모두가 동시에 듣습니다.",
       "choose": "시작 또는 참여",
       "startTab": "세션 시작",
       "joinTab": "세션 참여",
@@ -5030,15 +5028,16 @@
       "away": "자리 비움",
       "removeParticipant": "{{name}} 님을 세션에서 내보내기",
       "queue": "대기열",
-      "emptyQueue": "아직 없어요. 트랙 메뉴의 ‘WaveSync에 추가’로 보관함의 트랙을 추가하세요.",
-      "addedByYou": "내가 추가함",
-      "addedBy": "{{name}} 님이 추가함",
-      "ownerAway": "소유자가 자리 비움: 지금은 건너뜀",
-      "ownerOnly": "지금은 소유자만 재생할 수 있어요",
+      "emptyQueue": "아직 없습니다. 호스트가 재생하거나 대기열에 추가한 곡이 여기에 표시됩니다.",
       "play": "{{title}} 재생",
-      "remove": "{{title}}을(를) 대기열에서 제거",
       "end": "세션 종료",
-      "leave": "세션 나가기"
+      "leave": "세션 나가기",
+      "listening": "호스트의 재생을 듣고 있습니다.",
+      "everyoneControls": "모두가 제어할 수 있습니다.",
+      "hostControls": "호스트만 제어합니다.",
+      "everyoneControlsSwitch": "모두가 재생을 제어",
+      "notStreamed": "아직 다른 사람에게 스트리밍되지 않습니다(네트워크 공유 또는 DSD)",
+      "nowPlaying": "재생 중"
     },
     "ended": {
       "ended": "세션을 종료했어요.",

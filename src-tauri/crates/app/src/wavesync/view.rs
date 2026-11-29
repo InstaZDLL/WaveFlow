@@ -34,6 +34,8 @@ pub struct View {
     /// anybody ever joined, for the firewall hint after a minute alone.
     pub started_at_ms: Option<i64>,
     pub ever_joined: bool,
+    /// Whether every guest may play, pause, seek and skip for everyone.
+    pub everyone_controls_playback: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Default, PartialEq, Eq)]
@@ -71,6 +73,9 @@ pub struct EntryView {
     pub track_id: Option<i64>,
     /// `played`, `current`, `upcoming` or `ownerAway`.
     pub state: &'static str,
+    /// Whether the guests can hear it: a track on a network share or in DSD
+    /// is listed, and not streamed yet.
+    pub streamable: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -129,7 +134,12 @@ pub(super) fn build(inner: &Inner) -> View {
                 None => view.status = Status::Waiting,
                 Some(replica) => {
                     view.status = Status::Active;
-                    fill(&mut view, replica.state(), side.me.map(|p| p.0), &side.own);
+                    fill(
+                        &mut view,
+                        replica.state(),
+                        side.me.map(|p| p.0),
+                        &HashMap::new(),
+                    );
                 }
             }
         }
@@ -140,6 +150,7 @@ pub(super) fn build(inner: &Inner) -> View {
 fn fill(view: &mut View, state: &SessionState, me: Option<u32>, own: &HashMap<EntryId, i64>) {
     view.session_name = Some(state.name().to_string());
     view.me = me;
+    view.everyone_controls_playback = state.rights().everyone_controls_playback;
     view.participants = state
         .participants()
         .iter()
@@ -183,6 +194,7 @@ fn fill(view: &mut View, state: &SessionState, me: Option<u32>, own: &HashMap<En
                 } else {
                     "upcoming"
                 },
+                streamable: entry.size > 0,
             }
         })
         .collect();

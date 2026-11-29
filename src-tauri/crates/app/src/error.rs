@@ -300,6 +300,14 @@ error_kinds! {
     WavesyncNotShareable,
     /// The host did not answer a request in time.
     WavesyncNoAnswer,
+    /// This machine follows a host's session and cannot start its own
+    /// playback.
+    WavesyncListening,
+    /// A guest's play, pause, seek or skip, while only the host controls the
+    /// session's playback.
+    WavesyncHostControls,
+    /// A guest's tracks in the shared queue are not built yet.
+    WavesyncGuestTracksLater,
 }
 
 impl AppError {

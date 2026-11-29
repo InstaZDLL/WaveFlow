@@ -9,6 +9,7 @@ use crate::{error::AppResult, state::AppState};
 /// every file is one ([`crate::external_playback`]).
 #[tauri::command]
 pub async fn player_play_paths(app: AppHandle, paths: Vec<String>) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(&app)?;
     crate::external_playback::play_paths(
         &app,
         paths.into_iter().map(std::path::PathBuf::from).collect(),
@@ -67,5 +68,6 @@ pub fn player_get_external_queue(
 /// Jump to a file of that queue and play it.
 #[tauri::command]
 pub async fn player_external_jump(app: AppHandle, index: usize) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(&app)?;
     crate::external_playback::jump_to(&app, index).await
 }

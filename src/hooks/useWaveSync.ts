@@ -1,18 +1,20 @@
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
-import type { TFunction } from "i18next";
 
+import i18n from "../i18n";
 import {
   WAVESYNC_CHANGED_EVENT,
-  wavesyncAdd,
+  WAVESYNC_NOTICE_EVENT,
   wavesyncGetView,
+  type WaveSyncNoticeError,
   type WaveSyncView,
 } from "../lib/tauri/wavesync";
 
 /**
  * WaveSync's state for every component, from one subscription: the view the
  * backend emits after each change, whether the start / join dialog is open,
- * and the last notice (an add that skipped tracks, a refusal) for the toast.
+ * and the last notice (a guest's control the host turned down, a track a
+ * guest tried to start on its own) for the toast.
  *
  * A module-level store rather than a context: the menu entry, the track
  * context menu, the panel and the toast sit far apart in the tree, and the
@@ -43,6 +45,14 @@ function start() {
     heard = true;
     set({ view: event.payload });
   });
+  // Said by the backend, since a media key or the tray has nowhere to show
+  // why a guest's control was turned down.
+  void listen<WaveSyncNoticeError>(WAVESYNC_NOTICE_EVENT, (event) => {
+    const { kind, message, params } = event.payload;
+    showWaveSyncNotice(
+      i18n.t(`errors.${kind}`, { ...params, defaultValue: message }),
+    );
+  });
   wavesyncGetView()
     .then((view) => {
       if (!heard) set({ view });
@@ -66,6 +76,11 @@ export function useWaveSync(): Store {
   );
 }
 
+/** Whether this machine follows a host: its player is the host's. */
+export function wavesyncFollowing(view: WaveSyncView | null): boolean {
+  return view?.role === "guest" && view.status === "active";
+}
+
 /** Whether a session runs here (hosted, joined, or waiting to be let in). */
 export function wavesyncActive(view: WaveSyncView | null): boolean {
   return view != null && view.status !== "idle";
@@ -86,25 +101,4 @@ export function showWaveSyncNotice(text: string) {
 
 export function clearWaveSyncNotice() {
   set({ notice: null });
-}
-
-/**
- * Put library tracks in the session's queue and say what happened: how many
- * went in, how many could not be shared, or why none did.
- */
-export async function addToWaveSync(
-  trackIds: number[],
-  t: TFunction,
-  errorText: (err: unknown) => string,
-) {
-  try {
-    const { added, skipped } = await wavesyncAdd(trackIds);
-    showWaveSyncNotice(
-      skipped > 0
-        ? t("wavesync.notice.addedSkipped", { count: added, skipped })
-        : t("wavesync.notice.added", { count: added }),
-    );
-  } catch (err) {
-    showWaveSyncNotice(errorText(err));
-  }
 }

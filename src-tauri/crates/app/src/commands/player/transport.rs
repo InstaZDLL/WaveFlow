@@ -12,7 +12,15 @@ use crate::{
 
 /// Pause the current track. No-op if nothing is playing.
 #[tauri::command]
-pub async fn player_pause(engine: tauri::State<'_, Arc<AudioEngine>>) -> AppResult<()> {
+pub async fn player_pause(
+    app: AppHandle,
+    engine: tauri::State<'_, Arc<AudioEngine>>,
+) -> AppResult<()> {
+    if let Some(result) =
+        crate::wavesync::guest_control(&app, crate::wavesync::Control::Pause).await
+    {
+        return result;
+    }
     engine.send(AudioCmd::Pause)
 }
 
@@ -108,7 +116,14 @@ fn current_ab_loop(shared: &crate::audio::state::SharedPlayback) -> AbLoopSnapsh
 
 /// Resume a paused track. No-op if already playing.
 #[tauri::command]
-pub async fn player_resume(engine: tauri::State<'_, Arc<AudioEngine>>) -> AppResult<()> {
+pub async fn player_resume(
+    app: AppHandle,
+    engine: tauri::State<'_, Arc<AudioEngine>>,
+) -> AppResult<()> {
+    if let Some(result) = crate::wavesync::guest_control(&app, crate::wavesync::Control::Play).await
+    {
+        return result;
+    }
     engine.send(AudioCmd::Resume)
 }
 
@@ -136,6 +151,11 @@ pub async fn player_seek(
     engine: tauri::State<'_, Arc<AudioEngine>>,
     ms: u64,
 ) -> AppResult<()> {
+    if let Some(result) =
+        crate::wavesync::guest_control(&app, crate::wavesync::Control::Seek(ms)).await
+    {
+        return result;
+    }
     engine.seek(ms)?;
     // Resync the OS overlay's progress bar. The decoder doesn't
     // transition state on a seek (Playing stays Playing), so the

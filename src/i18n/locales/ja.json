@@ -4974,23 +4974,21 @@
     "wavesync_not_allowed": "このセッションではそれはできません。",
     "wavesync_entry_gone": "その曲はもうキューにありません。",
     "wavesync_not_shareable": "これらの曲はどれも共有できません（ネットワーク共有、DSD、またはサイズ超過）。",
-    "wavesync_no_answer": "ホストが応答しませんでした。"
+    "wavesync_no_answer": "ホストが応答しませんでした。",
+    "wavesync_listening": "ホストのセッションを聴いています。自分の音楽を再生するにはセッションを退出してください。",
+    "wavesync_guest_tracks_later": "セッションに自分の曲を追加する機能は今後のバージョンで提供されます。",
+    "wavesync_host_controls": "このセッションでは、再生を操作できるのはホストだけです。"
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync：みんなで聴く…",
       "live": "開催中"
     },
-    "addTo": "WaveSync に追加",
-    "notice": {
-      "added": "WaveSync に追加：{{count}}",
-      "addedSkipped": "WaveSync に追加：{{count}} · 共有できない：{{skipped}}"
-    },
     "start": {
       "defaultName": "{{name}} のセッション"
     },
     "dialog": {
-      "intro": "このネットワーク上のほかの WaveFlow アプリと一緒に聴きます。各自が自分のライブラリから一つのキューに曲を追加します。",
+      "intro": "このネットワーク上の他の WaveFlow アプリと一緒に聴けます。ホストが音楽を再生し、全員が同時に聴きます。",
       "choose": "開始または参加",
       "startTab": "セッションを開始",
       "joinTab": "セッションに参加",
@@ -5030,15 +5028,16 @@
       "away": "不在",
       "removeParticipant": "{{name}} をセッションから外す",
       "queue": "キュー",
-      "emptyQueue": "まだ何もありません。曲のメニューの「WaveSync に追加」でライブラリから曲を追加してください。",
-      "addedByYou": "あなたが追加",
-      "addedBy": "{{name}} が追加",
-      "ownerAway": "持ち主が不在：いまはスキップ",
-      "ownerOnly": "いまは持ち主だけが再生できます",
+      "emptyQueue": "まだ何もありません。ホストが再生したり、キューに追加したりした曲がここに表示されます。",
       "play": "{{title}} を再生",
-      "remove": "{{title}} をキューから削除",
       "end": "セッションを終了",
-      "leave": "セッションから抜ける"
+      "leave": "セッションから抜ける",
+      "listening": "ホストの再生を聴いています。",
+      "everyoneControls": "全員が操作できます。",
+      "hostControls": "操作できるのはホストだけです。",
+      "everyoneControlsSwitch": "全員が再生を操作できる",
+      "notStreamed": "まだ他の人には配信されません（ネットワーク共有または DSD）",
+      "nowPlaying": "再生中"
     },
     "ended": {
       "ended": "セッションを終了しました。",

@@ -4974,23 +4974,21 @@
     "wavesync_not_allowed": "Sesi tidak mengizinkan itu.",
     "wavesync_entry_gone": "Lagu itu sudah tidak ada di antrean.",
     "wavesync_not_shareable": "Tidak satu pun lagu ini bisa dibagikan (berbagi jaringan, DSD, atau terlalu besar).",
-    "wavesync_no_answer": "Tuan rumah tidak menjawab."
+    "wavesync_no_answer": "Tuan rumah tidak menjawab.",
+    "wavesync_listening": "Anda sedang mendengarkan sesi tuan rumah: keluar dari sesi untuk memutar musik Anda sendiri.",
+    "wavesync_guest_tracks_later": "Menambahkan lagu Anda sendiri ke sesi akan hadir di versi berikutnya.",
+    "wavesync_host_controls": "Dalam sesi ini, hanya tuan rumah yang mengendalikan pemutaran."
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync: dengarkan bersama…",
       "live": "Berlangsung"
     },
-    "addTo": "Tambahkan ke WaveSync",
-    "notice": {
-      "added": "Ditambahkan ke WaveSync: {{count}}",
-      "addedSkipped": "Ditambahkan ke WaveSync: {{count}} · tidak bisa dibagikan: {{skipped}}"
-    },
     "start": {
       "defaultName": "Sesi {{name}}"
     },
     "dialog": {
-      "intro": "Dengarkan bersama aplikasi WaveFlow lain di jaringan ini. Semua orang menambahkan lagu dari pustaka masing-masing ke satu antrean.",
+      "intro": "Dengarkan bersama aplikasi WaveFlow lain di jaringan ini: tuan rumah memutar musik, dan semua orang mendengarnya bersamaan.",
       "choose": "Mulai atau gabung",
       "startTab": "Mulai sesi",
       "joinTab": "Gabung ke sesi",
@@ -5030,15 +5028,16 @@
       "away": "tidak ada",
       "removeParticipant": "Keluarkan {{name}} dari sesi",
       "queue": "Antrean",
-      "emptyQueue": "Belum ada apa-apa. Tambahkan lagu dari pustaka Anda dengan “Tambahkan ke WaveSync” di menu lagu.",
-      "addedByYou": "ditambahkan oleh Anda",
-      "addedBy": "ditambahkan oleh {{name}}",
-      "ownerAway": "Pemiliknya tidak ada: dilewati untuk sementara",
-      "ownerOnly": "Untuk saat ini hanya pemiliknya yang bisa memutarnya",
+      "emptyQueue": "Belum ada. Apa yang diputar atau ditambahkan tuan rumah ke antreannya muncul di sini.",
       "play": "Putar {{title}}",
-      "remove": "Hapus {{title}} dari antrean",
       "end": "Akhiri sesi",
-      "leave": "Keluar dari sesi"
+      "leave": "Keluar dari sesi",
+      "listening": "Anda mendengar pemutaran tuan rumah.",
+      "everyoneControls": "Semua orang dapat mengendalikannya.",
+      "hostControls": "Hanya tuan rumah yang mengendalikannya.",
+      "everyoneControlsSwitch": "Semua orang mengendalikan pemutaran",
+      "notStreamed": "Belum dialirkan ke yang lain (berbagi jaringan atau DSD)",
+      "nowPlaying": "Sedang diputar"
     },
     "ended": {
       "ended": "Anda mengakhiri sesi.",

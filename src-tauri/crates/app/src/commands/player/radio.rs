@@ -63,6 +63,7 @@ pub async fn player_play_url(
     artwork_url: Option<String>,
     ext_hint: Option<String>,
 ) -> AppResult<Option<i64>> {
+    crate::wavesync::refuse_own_playback(&app)?;
     tracing::info!(
         url = %crate::audio::http_source::redact_url(&url),
         title = ?title,

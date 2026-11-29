@@ -211,5 +211,9 @@ pub async fn player_get_queue(state: tauri::State<'_, AppState>) -> AppResult<Pl
 /// [`crate::player_actions::resume_last`].
 #[tauri::command]
 pub async fn player_resume_last(app: AppHandle) -> AppResult<()> {
+    if let Some(result) = crate::wavesync::guest_control(&app, crate::wavesync::Control::Play).await
+    {
+        return result;
+    }
     crate::player_actions::resume_last(&app).await
 }

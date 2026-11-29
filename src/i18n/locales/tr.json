@@ -4980,23 +4980,21 @@
     "wavesync_not_allowed": "Oturum buna izin vermiyor.",
     "wavesync_entry_gone": "Bu parça artık kuyrukta değil.",
     "wavesync_not_shareable": "Bu parçaların hiçbiri paylaşılamıyor (ağ paylaşımı, DSD veya çok büyük).",
-    "wavesync_no_answer": "Sunucu yanıt vermedi."
+    "wavesync_no_answer": "Sunucu yanıt vermedi.",
+    "wavesync_listening": "Ev sahibinin oturumunu dinliyorsunuz: kendi müziğinizi çalmak için oturumdan çıkın.",
+    "wavesync_guest_tracks_later": "Oturuma kendi parçalarınızı eklemek sonraki bir sürümde gelecek.",
+    "wavesync_host_controls": "Bu oturumda çalmayı yalnızca ev sahibi kontrol eder."
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync: birlikte dinle…",
       "live": "Sürüyor"
     },
-    "addTo": "WaveSync'e ekle",
-    "notice": {
-      "added": "WaveSync'e eklendi: {{count}}",
-      "addedSkipped": "WaveSync'e eklendi: {{count}} · paylaşılamıyor: {{skipped}}"
-    },
     "start": {
       "defaultName": "{{name}} oturumu"
     },
     "dialog": {
-      "intro": "Bu ağdaki diğer WaveFlow uygulamalarıyla birlikte dinleyin. Herkes kendi kitaplığından tek bir kuyruğa parça ekler.",
+      "intro": "Bu ağdaki diğer WaveFlow uygulamalarıyla birlikte dinleyin: ev sahibi müziği çalar, herkes aynı anda duyar.",
       "choose": "Başlat veya katıl",
       "startTab": "Oturum başlat",
       "joinTab": "Oturuma katıl",
@@ -5036,15 +5034,16 @@
       "away": "uzakta",
       "removeParticipant": "{{name}} kişisini oturumdan çıkar",
       "queue": "Kuyruk",
-      "emptyQueue": "Henüz bir şey yok. Bir parçanın menüsündeki “WaveSync'e ekle” ile kitaplığınızdan parça ekleyin.",
-      "addedByYou": "sizin eklediğiniz",
-      "addedBy": "{{name}} ekledi",
-      "ownerAway": "Sahibi uzakta: şimdilik atlanıyor",
-      "ownerOnly": "Şimdilik yalnızca sahibi çalabilir",
+      "emptyQueue": "Henüz bir şey yok. Ev sahibinin çaldığı veya sırasına eklediği burada görünür.",
       "play": "{{title}} çal",
-      "remove": "{{title}} kuyruktan kaldır",
       "end": "Oturumu bitir",
-      "leave": "Oturumdan ayrıl"
+      "leave": "Oturumdan ayrıl",
+      "listening": "Ev sahibinin çaldığını dinliyorsunuz.",
+      "everyoneControls": "Herkes kontrol edebilir.",
+      "hostControls": "Yalnızca ev sahibi kontrol eder.",
+      "everyoneControlsSwitch": "Herkes çalmayı kontrol eder",
+      "notStreamed": "Henüz diğerlerine aktarılmıyor (ağ paylaşımı veya DSD)",
+      "nowPlaying": "Şimdi çalıyor"
     },
     "ended": {
       "ended": "Oturumu bitirdiniz.",

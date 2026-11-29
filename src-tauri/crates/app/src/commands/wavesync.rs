@@ -3,8 +3,7 @@
 use tauri::AppHandle;
 
 use crate::error::AppResult;
-use crate::state::AppState;
-use crate::wavesync::{AddOutcome, Discovered, EndReason, View, WaveSync};
+use crate::wavesync::{Discovered, EndReason, View, WaveSync};
 
 #[tauri::command]
 pub fn wavesync_get_view(ws: tauri::State<'_, WaveSync>) -> View {
@@ -86,21 +85,22 @@ pub fn wavesync_remove_participant(
     ws.remove_participant(&app, participant)
 }
 
+/// The host's switch: every guest may control the playback, or only the host.
 #[tauri::command]
-pub async fn wavesync_add(
+pub fn wavesync_set_rights(
     app: AppHandle,
-    state: tauri::State<'_, AppState>,
     ws: tauri::State<'_, WaveSync>,
-    track_ids: Vec<i64>,
-) -> AppResult<AddOutcome> {
-    ws.add(&app, &state, &track_ids).await
+    everyone_controls_playback: bool,
+) -> AppResult<()> {
+    ws.set_rights(&app, everyone_controls_playback)
 }
 
+/// Play `entry` of the shared queue: the host's own queue row, on the host.
 #[tauri::command]
-pub async fn wavesync_remove(
+pub async fn wavesync_play_entry(
     app: AppHandle,
     ws: tauri::State<'_, WaveSync>,
     entry: String,
 ) -> AppResult<()> {
-    ws.remove(&app, &entry).await
+    ws.play_entry(&app, &entry).await
 }

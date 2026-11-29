@@ -5121,23 +5121,21 @@
     "wavesync_not_allowed": "La session ne le permet pas.",
     "wavesync_entry_gone": "Cette piste n'est plus dans la file.",
     "wavesync_not_shareable": "Aucune de ces pistes ne peut être partagée (partage réseau, DSD ou trop volumineuse).",
-    "wavesync_no_answer": "L'hôte n'a pas répondu."
+    "wavesync_no_answer": "L'hôte n'a pas répondu.",
+    "wavesync_listening": "Vous écoutez la session de l'hôte : quittez-la pour lire votre propre musique.",
+    "wavesync_guest_tracks_later": "Ajouter vos propres pistes à la session arrivera dans une prochaine version.",
+    "wavesync_host_controls": "Seul l'hôte contrôle la lecture dans cette session."
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync : écouter à plusieurs…",
       "live": "En cours"
     },
-    "addTo": "Ajouter à WaveSync",
-    "notice": {
-      "added": "Ajoutées à WaveSync : {{count}}",
-      "addedSkipped": "Ajoutées à WaveSync : {{count}} · impossibles à partager : {{skipped}}"
-    },
     "start": {
       "defaultName": "Session de {{name}}"
     },
     "dialog": {
-      "intro": "Écoutez à plusieurs avec d'autres applis WaveFlow de ce réseau. Chacun ajoute des pistes de sa propre bibliothèque à une même file.",
+      "intro": "Écoutez à plusieurs avec d'autres applis WaveFlow de ce réseau : l'hôte lance la musique, et tout le monde l'entend en même temps.",
       "choose": "Créer ou rejoindre",
       "startTab": "Créer une session",
       "joinTab": "Rejoindre une session",
@@ -5177,15 +5175,16 @@
       "away": "absent",
       "removeParticipant": "Retirer {{name}} de la session",
       "queue": "File d'attente",
-      "emptyQueue": "Rien pour l'instant. Ajoutez des pistes de votre bibliothèque avec « Ajouter à WaveSync » dans le menu d'une piste.",
-      "addedByYou": "ajoutée par vous",
-      "addedBy": "ajoutée par {{name}}",
-      "ownerAway": "Son propriétaire est absent : passée pour l'instant",
-      "ownerOnly": "Seul son propriétaire peut la lire pour l'instant",
+      "emptyQueue": "Rien pour l'instant. Ce que l'hôte lance ou ajoute à sa file d'attente apparaît ici.",
       "play": "Lire {{title}}",
-      "remove": "Retirer {{title}} de la file",
       "end": "Terminer la session",
-      "leave": "Quitter la session"
+      "leave": "Quitter la session",
+      "listening": "Vous entendez la lecture de l'hôte.",
+      "everyoneControls": "Tout le monde peut la contrôler.",
+      "hostControls": "Seul l'hôte la contrôle.",
+      "everyoneControlsSwitch": "Tout le monde contrôle la lecture",
+      "notStreamed": "Pas encore diffusée aux autres (partage réseau ou DSD)",
+      "nowPlaying": "En cours de lecture"
     },
     "ended": {
       "ended": "Vous avez terminé la session.",

@@ -15,6 +15,7 @@ import {
 } from "../hooks/usePlayer";
 import { useProfile } from "../hooks/useProfile";
 import { SETTINGS } from "../lib/settingsRegistry";
+import { BackendError } from "../lib/tauri/invoke";
 import { getTrack, type Track } from "../lib/tauri/track";
 import { queuePayloadToTrack } from "../lib/queueTrack";
 import {
@@ -1015,7 +1016,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     } catch (err) {
       console.error("[PlayerContext] toggle playback failed", err);
-      setPlaybackState("idle");
+      // A WaveSync guest's control the host turned down changed nothing
+      // here: the host's track still plays, and the notice says why.
+      if (!(err instanceof BackendError && err.kind.startsWith("wavesync_"))) {
+        setPlaybackState("idle");
+      }
     }
   }, [playbackState, currentTrack]);
 

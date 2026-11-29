@@ -11,8 +11,8 @@ import {
   Loader2,
   Play,
   RefreshCw,
-  Trash2,
   UserMinus,
+  Volume2,
   X,
 } from "lucide-react";
 
@@ -23,15 +23,15 @@ import {
   useWaveSync,
 } from "../../hooks/useWaveSync";
 import { backendErrorText } from "../../lib/backendError";
-import { playerPlayTracks } from "../../lib/tauri/player";
 import { formatDuration } from "../../lib/tauri/track";
 import {
   wavesyncApprove,
   wavesyncDismiss,
   wavesyncLeave,
   wavesyncNewCode,
-  wavesyncRemove,
+  wavesyncPlayEntry,
   wavesyncRemoveParticipant,
+  wavesyncSetRights,
   type WaveSyncEntry,
   type WaveSyncView,
 } from "../../lib/tauri/wavesync";
@@ -42,8 +42,9 @@ const ROW_HEIGHT = 60;
 
 /**
  * The WaveSync panel (RFC-010 decision 7): who is in the session, what the
- * queue holds and who added it, and for the host the code, the invitation
- * and the requests to join. A right panel like the queue, mutually
+ * host plays and what follows (the host's own play queue, which is the
+ * session's), and for the host the code, the invitation, the requests to
+ * join and the switch that lets every guest control the playback. A right panel like the queue, mutually
  * exclusive with the others through `PlayerContext`.
  */
 export function WaveSyncPanel({ embedded = false }: { embedded?: boolean }) {
@@ -151,7 +152,11 @@ function PanelBody({ view }: { view: WaveSyncView | null }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {view.role === "host" && <HostBox view={view} />}
+      {view.role === "host" ? (
+        <HostBox view={view} />
+      ) : (
+        <GuestBox view={view} />
+      )}
       <Participants view={view} />
       <Queue view={view} />
       <LeaveButton view={view} />
@@ -235,6 +240,8 @@ function HostBox({ view }: { view: WaveSyncView }) {
         )}
       </div>
 
+      <RightsSwitch view={view} />
+
       {view.pending.map((request) => (
         <div
           key={request.request}
@@ -275,6 +282,57 @@ function HostBox({ view }: { view: WaveSyncView }) {
         {lonely && <Warning text={t("wavesync.panel.firewall")} />}
       </div>
     </div>
+  );
+}
+
+/** A guest's line: whose playback this is, and who controls it. */
+function GuestBox({ view }: { view: WaveSyncView }) {
+  const { t } = useTranslation();
+  return (
+    <p className="flex shrink-0 items-start gap-2 rounded-xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/40 dark:bg-emerald-900/20 dark:text-emerald-200">
+      <Volume2 size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+      <span>
+        {t("wavesync.panel.listening")}{" "}
+        {t(
+          view.everyoneControlsPlayback
+            ? "wavesync.panel.everyoneControls"
+            : "wavesync.panel.hostControls",
+        )}
+      </span>
+    </p>
+  );
+}
+
+/** The host's switch: every guest may play, pause, seek and skip. */
+function RightsSwitch({ view }: { view: WaveSyncView }) {
+  const { t } = useTranslation();
+  const on = view.everyoneControlsPlayback;
+  const toggle = async () => {
+    try {
+      await wavesyncSetRights(!on);
+    } catch (err) {
+      showWaveSyncNotice(backendErrorText(err, t));
+    }
+  };
+  return (
+    <label className="flex cursor-pointer items-center justify-between gap-3 text-sm text-zinc-700 dark:text-zinc-200">
+      <span>{t("wavesync.panel.everyoneControlsSwitch")}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        onClick={() => void toggle()}
+        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+          on ? "bg-emerald-500" : "bg-zinc-300 dark:bg-zinc-600"
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-[inset-inline-start] ${
+            on ? "start-4" : "start-0.5"
+          }`}
+        />
+      </button>
+    </label>
   );
 }
 
@@ -389,7 +447,9 @@ function Queue({ view }: { view: WaveSyncView }) {
               >
                 <QueueRow
                   entry={rows[item.index]}
-                  hosting={view.role === "host"}
+                  canPlay={
+                    view.role === "host" || view.everyoneControlsPlayback
+                  }
                 />
               </li>
             ))}
@@ -402,34 +462,18 @@ function Queue({ view }: { view: WaveSyncView }) {
 
 function QueueRow({
   entry,
-  hosting,
+  canPlay,
 }: {
   entry: WaveSyncEntry;
-  hosting: boolean;
+  canPlay: boolean;
 }) {
   const { t } = useTranslation();
-  const canRemove = entry.state !== "played" && (entry.mine || hosting);
-  const by = entry.mine
-    ? t("wavesync.panel.addedByYou")
-    : t("wavesync.panel.addedBy", { name: entry.ownerName ?? "?" });
-  const note =
-    entry.state === "ownerAway"
-      ? t("wavesync.panel.ownerAway")
-      : !entry.mine && entry.state !== "played"
-        ? t("wavesync.panel.ownerOnly")
-        : null;
+  const current = entry.state === "current";
+  const note = !entry.streamable ? t("wavesync.panel.notStreamed") : null;
 
   const play = async () => {
-    if (entry.trackId == null) return;
     try {
-      await playerPlayTracks("manual", null, [entry.trackId], 0);
-    } catch (err) {
-      showWaveSyncNotice(backendErrorText(err, t));
-    }
-  };
-  const remove = async () => {
-    try {
-      await wavesyncRemove(entry.id);
+      await wavesyncPlayEntry(entry.id);
     } catch (err) {
       showWaveSyncNotice(backendErrorText(err, t));
     }
@@ -437,10 +481,18 @@ function QueueRow({
 
   return (
     <div
+      aria-current={current ? "true" : undefined}
       className={`flex h-full items-center gap-2 rounded-lg px-2 ${
         entry.state === "played" ? "opacity-50" : ""
-      }`}
+      } ${current ? "bg-emerald-50 dark:bg-emerald-900/20" : ""}`}
     >
+      {current && (
+        <Volume2
+          size={14}
+          className="shrink-0 text-emerald-500"
+          aria-label={t("wavesync.panel.nowPlaying")}
+        />
+      )}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">
           {entry.title}
@@ -450,10 +502,7 @@ function QueueRow({
             {entry.artists.join(", ")}
           </p>
         )}
-        <p className="truncate text-[11px] text-zinc-400">
-          {by}
-          {note && ` · ${note}`}
-        </p>
+        {note && <p className="truncate text-[11px] text-amber-600">{note}</p>}
       </div>
       <span
         dir="ltr"
@@ -461,7 +510,7 @@ function QueueRow({
       >
         {formatDuration(entry.durationMs)}
       </span>
-      {entry.mine && entry.trackId != null && (
+      {canPlay && !current && (
         <button
           type="button"
           onClick={() => void play()}
@@ -470,17 +519,6 @@ function QueueRow({
           className="shrink-0 rounded-full p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-emerald-500 dark:hover:bg-zinc-800"
         >
           <Play size={14} />
-        </button>
-      )}
-      {canRemove && (
-        <button
-          type="button"
-          onClick={() => void remove()}
-          aria-label={t("wavesync.panel.remove", { title: entry.title })}
-          title={t("wavesync.panel.remove", { title: entry.title })}
-          className="shrink-0 rounded-full p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-red-500 dark:hover:bg-zinc-800"
-        >
-          <Trash2 size={14} />
         </button>
       )}
     </div>

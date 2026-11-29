@@ -1,6 +1,6 @@
 //! Joining a session: discovery, the connection, the replica, requests.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -14,11 +14,13 @@ use waveflow_core::lan::client;
 use waveflow_core::lan::code::Code;
 use waveflow_core::lan::mdns::{Browser, Event};
 use waveflow_core::wavesync::wire::{decode_host, GuestMessage, HostMessage, Outcome};
-use waveflow_core::wavesync::{Action, EntryId, ParticipantId, Refusal, Replica, PROTOCOL_VERSION};
+use waveflow_core::wavesync::{Action, ParticipantId, Refusal, Replica, PROTOCOL_VERSION};
+
+use tokio_tungstenite::tungstenite::Message;
 
 use super::{
-    display_name, join_error, next_text, refusal_error, refuse_offline, text, write_loop,
-    EndReason, Session, Tx, WaveSync, ANSWER_TIMEOUT, CONTEXT, SERVICE,
+    display_name, join_error, refusal_error, refuse_offline, text, write_loop, EndReason, Session,
+    Tx, WaveSync, ANSWER_TIMEOUT, CONTEXT, SERVICE,
 };
 use crate::error::{AppError, AppResult, ShownKind};
 
@@ -34,34 +36,24 @@ pub(super) struct GuestSide {
     /// `None` until the host has let this machine in.
     pub replica: Option<Replica>,
     pub me: Option<ParticipantId>,
-    /// This library's tracks in the queue, by the entry that names them.
-    pub own: HashMap<EntryId, i64>,
-    /// Entries this machine asked to add and the host has not confirmed yet:
-    /// kept in `own` while ops for other changes arrive before theirs.
-    pub pending_own: HashSet<EntryId>,
     next_request: u32,
     waiting: HashMap<u32, oneshot::Sender<Outcome>>,
+    /// Following the host's playback: the clock, the track loaded here.
+    pub follow: super::follow::FollowState,
 }
 
 impl GuestSide {
+    /// Queue `message` for the host.
+    pub fn send(&self, message: tokio_tungstenite::tungstenite::Message) {
+        let _ = self.tx.send(message);
+    }
+
     /// Say goodbye to the host; dropping the side closes the connection.
     pub fn leave(&self) {
         let _ = self.tx.send(text(&GuestMessage::Request {
             req: 0,
             action: Action::Leave,
         }));
-    }
-
-    /// Forget the own entries that left the queue, but not those still on
-    /// their way into it.
-    pub fn prune_own(&mut self) {
-        let Some(replica) = self.replica.as_ref() else {
-            return;
-        };
-        let state = replica.state();
-        let pending = &self.pending_own;
-        self.own
-            .retain(|entry, _| pending.contains(entry) || state.index_of(*entry).is_some());
     }
 }
 
@@ -192,6 +184,7 @@ impl WaveSync {
 
         let (sink, stream) = joined.socket.split();
         let (tx, rx) = mpsc::unbounded_channel();
+        let port = super::stream::ReadPort::new(tx.clone());
         let generation = {
             let mut inner = self.lock();
             if inner.session.is_some() {
@@ -210,11 +203,17 @@ impl WaveSync {
                 tx: tx.clone(),
                 replica: None,
                 me: None,
-                own: HashMap::new(),
-                pending_own: HashSet::new(),
                 next_request: 1,
                 waiting: HashMap::new(),
+                follow: {
+                    let mut follow = super::follow::FollowState::new();
+                    follow.port = Some(std::sync::Arc::clone(&port));
+                    follow
+                },
             })));
+            // In the same critical section as the session, so a join that
+            // ended meanwhile cannot put back its port over a newer one.
+            super::stream::install(port);
             inner.generation
         };
         tauri::async_runtime::spawn(write_loop(sink, rx));
@@ -223,6 +222,7 @@ impl WaveSync {
             name,
         }));
         tauri::async_runtime::spawn(read_loop(app.clone(), generation, stream));
+        super::follow::spawn(app, generation);
         tracing::info!("wavesync: joined a host, waiting to be let in");
         self.emit(app);
         Ok(self.view())
@@ -291,7 +291,9 @@ impl WaveSync {
             if inner.generation != generation || !matches!(inner.session, Some(Session::Guest(_))) {
                 false
             } else {
-                inner.session = None;
+                if let Some(Session::Guest(side)) = inner.session.take() {
+                    super::follow::stop(app, &side.follow);
+                }
                 inner.generation += 1;
                 inner.last_end = Some(reason);
                 true
@@ -389,8 +391,23 @@ where
         > + Unpin,
 {
     let ws = app.state::<WaveSync>();
-    while let Some(frame) = next_text(&mut stream).await {
-        let Ok(message) = decode_host(&frame) else {
+    loop {
+        let frame = match stream.next().await {
+            None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+            Some(Ok(Message::Text(t))) => t,
+            Some(Ok(Message::Binary(bytes))) => {
+                // The answer to one of the decoder's reads.
+                let port = ws.with_guest(generation, |side| side.follow.port.clone());
+                match port {
+                    None => return,
+                    Some(Some(port)) => port.answer(&bytes),
+                    Some(None) => {}
+                }
+                continue;
+            }
+            Some(Ok(_)) => continue,
+        };
+        let Ok(message) = decode_host(frame.as_str()) else {
             continue;
         };
         let next = ws.with_guest(generation, |side| on_message(side, message));
@@ -456,13 +473,11 @@ fn on_message(side: &mut GuestSide, message: HostMessage) -> Next {
             if side.me.is_some_and(|me| state.participant(me).is_none()) {
                 return Next::End(EndReason::Removed);
             }
-            side.prune_own();
             Next::Changed
         }
         HostMessage::Snapshot { snapshot } => match Replica::from_snapshot(snapshot) {
             Ok(replica) => {
                 side.replica = Some(replica);
-                side.prune_own();
                 Next::Changed
             }
             Err(_) => Next::End(EndReason::Diverged),
@@ -473,6 +488,10 @@ fn on_message(side: &mut GuestSide, message: HostMessage) -> Next {
             }
             Next::Quiet
         }
-        HostMessage::Pong { .. } | HostMessage::Unsupported { .. } => Next::Quiet,
+        HostMessage::Pong { sent_ms, host_ms } => {
+            side.follow.pong(sent_ms, host_ms);
+            Next::Quiet
+        }
+        HostMessage::Unsupported { .. } => Next::Quiet,
     }
 }

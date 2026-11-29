@@ -20,6 +20,9 @@ use waveflow_core::wavesync::{
     clean_name, Action, EntryId, Host, ParticipantId, Refusal, Secret, Sequenced, PROTOCOL_VERSION,
 };
 
+use tokio_tungstenite::tungstenite::Message;
+use waveflow_core::wavesync::frame::Frame;
+
 use super::{
     display_name, next_text, refusal_error, refuse_offline, text, write_loop, Session, Tx,
     WaveSync, CONTEXT, SERVICE,
@@ -47,11 +50,15 @@ pub(super) struct HostSide {
     pub ever_joined: bool,
     pub port: u16,
     pub address: Option<Ipv4Addr>,
+    /// The host's play queue as the session shows it.
+    pub mirrored: super::mirror::Mirrored,
 }
 
 pub(super) struct Conn {
     tx: Tx,
     pub state: ConnState,
+    /// Ranged reads of this guest's still being served.
+    reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 pub(super) enum ConnState {
@@ -71,7 +78,7 @@ impl HostSide {
     }
 
     /// Send `ops` to every admitted guest but `except`.
-    fn broadcast(&self, ops: &[Sequenced], except: Option<u64>) {
+    pub(super) fn broadcast(&self, ops: &[Sequenced], except: Option<u64>) {
         if ops.is_empty() {
             return;
         }
@@ -239,11 +246,13 @@ impl WaveSync {
                 ever_joined: false,
                 port,
                 address,
+                mirrored: Default::default(),
             })));
             inner.generation
         };
         tracing::info!(port, "wavesync: hosting");
         tauri::async_runtime::spawn(accept_loop(app.clone(), generation, incoming));
+        super::mirror::spawn(app, generation);
         self.emit(app);
         Ok(self.view())
     }
@@ -290,6 +299,18 @@ impl WaveSync {
         Ok(())
     }
 
+    /// Let every guest control the playback, or only the host.
+    pub fn set_rights(&self, app: &AppHandle, everyone_controls_playback: bool) -> AppResult<()> {
+        self.host_act(
+            app,
+            Action::SetRights {
+                rights: waveflow_core::wavesync::Rights {
+                    everyone_controls_playback,
+                },
+            },
+        )
+    }
+
     /// Send a guest away for good.
     pub fn remove_participant(&self, app: &AppHandle, participant: u32) -> AppResult<()> {
         self.host_act(
@@ -315,7 +336,11 @@ impl WaveSync {
 
     /// Whether the session running is still the one `generation` names, and
     /// a hosted one; then `f` on it.
-    fn with_host<R>(&self, generation: u64, f: impl FnOnce(&mut HostSide) -> R) -> Option<R> {
+    pub(super) fn with_host<R>(
+        &self,
+        generation: u64,
+        f: impl FnOnce(&mut HostSide) -> R,
+    ) -> Option<R> {
         let mut inner = self.lock();
         if inner.generation != generation {
             return None;
@@ -401,6 +426,7 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
             Conn {
                 tx: tx.clone(),
                 state: ConnState::Joining,
+                reads: Default::default(),
             },
         );
         if side.approval {
@@ -419,12 +445,52 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
     drop(tx);
     ws.emit(&app);
 
-    while let Some(frame) = next_text(&mut stream).await {
-        let handled = ws.with_host(generation, |side| on_message(side, conn, &frame));
+    loop {
+        let frame = match stream.next().await {
+            None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+            Some(Ok(Message::Text(t))) => t,
+            Some(Ok(Message::Binary(bytes))) => {
+                // A ranged read of what plays or of what follows.
+                let admitted = ws.with_host(generation, |side| {
+                    side.conns.get(&conn).and_then(|c| match c.state {
+                        ConnState::Admitted { .. } => Some((c.tx.clone(), c.reads.clone())),
+                        _ => None,
+                    })
+                });
+                match (admitted, Frame::decode(&bytes)) {
+                    (None, _) => break,
+                    (Some(Some((tx, reads))), Ok(Frame::Read(request))) => {
+                        super::mirror::serve_read(&app, generation, tx, &reads, request);
+                    }
+                    (Some(_), _) => {}
+                }
+                continue;
+            }
+            Some(Ok(_)) => continue,
+        };
+        let handled = ws.with_host(generation, |side| on_message(side, conn, frame.as_str()));
         match handled {
             None | Some(Flow::Close) => break,
             Some(Flow::Changed) => ws.emit(&app),
             Some(Flow::Quiet) => {}
+            Some(Flow::Control { tx, req, action }) => {
+                // Carried out by the host's own player; the mirror publishes
+                // what came of it.
+                let outcome = match super::control::carry_out(&app, action).await {
+                    Ok(()) => Outcome::Applied {
+                        seq: ws
+                            .with_host(generation, |side| side.host.seq())
+                            .unwrap_or_default(),
+                    },
+                    Err(err) => {
+                        tracing::debug!(%err, "wavesync: a guest's control failed");
+                        Outcome::Refused {
+                            reason: Refusal::NothingToPlay,
+                        }
+                    }
+                };
+                let _ = tx.send(text(&HostMessage::Answer { req, outcome }));
+            }
         }
     }
 
@@ -448,6 +514,13 @@ enum Flow {
     Changed,
     Quiet,
     Close,
+    /// A guest's transport request the session allows, for the host's
+    /// player to carry out once the lock is released.
+    Control {
+        tx: super::Tx,
+        req: u32,
+        action: Action,
+    },
 }
 
 /// A text frame from the guest of `conn`.
@@ -478,6 +551,38 @@ fn on_message(side: &mut HostSide, conn: u64, frame: &str) -> Flow {
                 }));
                 return Flow::Quiet;
             };
+            match action {
+                // The host's player is the session's: a guest's transport
+                // goes to it, when the session lets guests control it.
+                Action::Play { .. }
+                | Action::Pause
+                | Action::Seek { .. }
+                | Action::Next
+                | Action::Previous => {
+                    return match side.host.may_control(participant) {
+                        Ok(()) => Flow::Control { tx, req, action },
+                        Err(reason) => {
+                            let _ = tx.send(text(&HostMessage::Answer {
+                                req,
+                                outcome: Outcome::Refused { reason },
+                            }));
+                            Flow::Quiet
+                        }
+                    };
+                }
+                // The queue is the host's play queue: a guest's tracks in it
+                // come in a later step.
+                Action::Add { .. } | Action::Remove { .. } | Action::Move { .. } => {
+                    let _ = tx.send(text(&HostMessage::Answer {
+                        req,
+                        outcome: Outcome::Refused {
+                            reason: Refusal::NotAllowed,
+                        },
+                    }));
+                    return Flow::Quiet;
+                }
+                _ => {}
+            }
             let leaving = matches!(action, Action::Leave);
             let now = side.now_ms();
             let outcome = match side.host.handle(participant, action, now) {

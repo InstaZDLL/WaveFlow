@@ -4980,23 +4980,21 @@
     "wavesync_not_allowed": "The session does not allow that.",
     "wavesync_entry_gone": "That track is no longer in the queue.",
     "wavesync_not_shareable": "None of these tracks can be shared (network share, DSD or too large).",
-    "wavesync_no_answer": "The host did not answer."
+    "wavesync_no_answer": "The host did not answer.",
+    "wavesync_listening": "You are listening to the host's session: leave it to play your own music.",
+    "wavesync_guest_tracks_later": "Adding your own tracks to the session comes in a later version.",
+    "wavesync_host_controls": "Only the host controls the playback in this session."
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync: listen together…",
       "live": "Live"
     },
-    "addTo": "Add to WaveSync",
-    "notice": {
-      "added": "Added to WaveSync: {{count}}",
-      "addedSkipped": "Added to WaveSync: {{count}} · cannot be shared: {{skipped}}"
-    },
     "start": {
       "defaultName": "{{name}}'s session"
     },
     "dialog": {
-      "intro": "Listen together with other WaveFlow apps on this network. Everyone adds tracks from their own library to one queue.",
+      "intro": "Listen together with other WaveFlow apps on this network: the host plays the music, and everyone hears it at the same time.",
       "choose": "Start or join",
       "startTab": "Start a session",
       "joinTab": "Join a session",
@@ -5036,15 +5034,16 @@
       "away": "away",
       "removeParticipant": "Remove {{name}} from the session",
       "queue": "Queue",
-      "emptyQueue": "Nothing yet. Add tracks from your library with “Add to WaveSync” in a track's menu.",
-      "addedByYou": "added by you",
-      "addedBy": "added by {{name}}",
-      "ownerAway": "Its owner is away: skipped for now",
-      "ownerOnly": "Only its owner can play it for now",
+      "emptyQueue": "Nothing yet. What the host plays or adds to its queue shows here.",
       "play": "Play {{title}}",
-      "remove": "Remove {{title}} from the queue",
       "end": "End the session",
-      "leave": "Leave the session"
+      "leave": "Leave the session",
+      "listening": "You are hearing the host's playback.",
+      "everyoneControls": "Everyone can control it.",
+      "hostControls": "Only the host controls it.",
+      "everyoneControlsSwitch": "Everyone controls the playback",
+      "notStreamed": "Not streamed to the others yet (network share or DSD)",
+      "nowPlaying": "Now playing"
     },
     "ended": {
       "ended": "You ended the session.",

@@ -5124,23 +5124,21 @@
     "wavesync_not_allowed": "La sessione non lo consente.",
     "wavesync_entry_gone": "Questo brano non è più nella coda.",
     "wavesync_not_shareable": "Nessuno di questi brani può essere condiviso (condivisione di rete, DSD o troppo grande).",
-    "wavesync_no_answer": "L'host non ha risposto."
+    "wavesync_no_answer": "L'host non ha risposto.",
+    "wavesync_listening": "Stai ascoltando la sessione dell'host: esci per riprodurre la tua musica.",
+    "wavesync_guest_tracks_later": "Aggiungere i tuoi brani alla sessione arriverà in una prossima versione.",
+    "wavesync_host_controls": "In questa sessione solo l'host controlla la riproduzione."
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync: ascoltare insieme…",
       "live": "In corso"
     },
-    "addTo": "Aggiungi a WaveSync",
-    "notice": {
-      "added": "Aggiunti a WaveSync: {{count}}",
-      "addedSkipped": "Aggiunti a WaveSync: {{count}} · non condivisibili: {{skipped}}"
-    },
     "start": {
       "defaultName": "Sessione di {{name}}"
     },
     "dialog": {
-      "intro": "Ascoltate insieme ad altre app WaveFlow di questa rete. Ognuno aggiunge brani della propria libreria a un'unica coda.",
+      "intro": "Ascolta insieme ad altre app WaveFlow di questa rete: l'host fa partire la musica e tutti la sentono nello stesso momento.",
       "choose": "Crea o partecipa",
       "startTab": "Crea una sessione",
       "joinTab": "Partecipa a una sessione",
@@ -5180,15 +5178,16 @@
       "away": "assente",
       "removeParticipant": "Rimuovi {{name}} dalla sessione",
       "queue": "Coda",
-      "emptyQueue": "Ancora niente. Aggiungi brani dalla tua libreria con «Aggiungi a WaveSync» nel menu di un brano.",
-      "addedByYou": "aggiunto da te",
-      "addedBy": "aggiunto da {{name}}",
-      "ownerAway": "Il proprietario è assente: saltato per ora",
-      "ownerOnly": "Per ora solo il proprietario può riprodurlo",
+      "emptyQueue": "Ancora niente. Ciò che l'host riproduce o aggiunge alla sua coda appare qui.",
       "play": "Riproduci {{title}}",
-      "remove": "Rimuovi {{title}} dalla coda",
       "end": "Termina la sessione",
-      "leave": "Esci dalla sessione"
+      "leave": "Esci dalla sessione",
+      "listening": "Stai ascoltando la riproduzione dell'host.",
+      "everyoneControls": "Tutti possono controllarla.",
+      "hostControls": "Solo l'host la controlla.",
+      "everyoneControlsSwitch": "Tutti controllano la riproduzione",
+      "notStreamed": "Non ancora trasmessa agli altri (condivisione di rete o DSD)",
+      "nowPlaying": "In riproduzione"
     },
     "ended": {
       "ended": "Hai terminato la sessione.",

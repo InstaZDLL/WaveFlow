@@ -5134,23 +5134,21 @@
     "wavesync_not_allowed": "A sessão não permite isso.",
     "wavesync_entry_gone": "Essa faixa não está mais na fila.",
     "wavesync_not_shareable": "Nenhuma dessas faixas pode ser compartilhada (compartilhamento de rede, DSD ou grande demais).",
-    "wavesync_no_answer": "O anfitrião não respondeu."
+    "wavesync_no_answer": "O anfitrião não respondeu.",
+    "wavesync_listening": "Você está ouvindo a sessão do anfitrião: saia dela para tocar sua própria música.",
+    "wavesync_guest_tracks_later": "Adicionar suas próprias faixas à sessão virá em uma próxima versão.",
+    "wavesync_host_controls": "Nesta sessão, só o anfitrião controla a reprodução."
   },
   "wavesync": {
     "menu": {
       "open": "WaveSync: ouvir junto…",
       "live": "Ao vivo"
     },
-    "addTo": "Adicionar ao WaveSync",
-    "notice": {
-      "added": "Adicionadas ao WaveSync: {{count}}",
-      "addedSkipped": "Adicionadas ao WaveSync: {{count}} · não podem ser compartilhadas: {{skipped}}"
-    },
     "start": {
       "defaultName": "Sessão de {{name}}"
     },
     "dialog": {
-      "intro": "Ouçam junto com outros apps WaveFlow desta rede. Cada um adiciona faixas da própria biblioteca a uma única fila.",
+      "intro": "Ouça junto com outros apps WaveFlow desta rede: o anfitrião toca a música e todos ouvem ao mesmo tempo.",
       "choose": "Criar ou entrar",
       "startTab": "Criar uma sessão",
       "joinTab": "Entrar em uma sessão",
@@ -5190,15 +5188,16 @@
       "away": "ausente",
       "removeParticipant": "Remover {{name}} da sessão",
       "queue": "Fila",
-      "emptyQueue": "Nada ainda. Adicione faixas da sua biblioteca com “Adicionar ao WaveSync” no menu de uma faixa.",
-      "addedByYou": "adicionada por você",
-      "addedBy": "adicionada por {{name}}",
-      "ownerAway": "O dono está ausente: pulada por enquanto",
-      "ownerOnly": "Por enquanto só o dono pode tocá-la",
+      "emptyQueue": "Nada ainda. O que o anfitrião toca ou adiciona à fila aparece aqui.",
       "play": "Tocar {{title}}",
-      "remove": "Remover {{title}} da fila",
       "end": "Encerrar a sessão",
-      "leave": "Sair da sessão"
+      "leave": "Sair da sessão",
+      "listening": "Você está ouvindo a reprodução do anfitrião.",
+      "everyoneControls": "Todos podem controlá-la.",
+      "hostControls": "Só o anfitrião a controla.",
+      "everyoneControlsSwitch": "Todos controlam a reprodução",
+      "notStreamed": "Ainda não transmitida aos outros (compartilhamento de rede ou DSD)",
+      "nowPlaying": "Tocando agora"
     },
     "ended": {
       "ended": "Você encerrou a sessão.",

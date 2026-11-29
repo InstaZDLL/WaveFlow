@@ -5,7 +5,7 @@
 mod events;
 mod fatal;
 mod preflight;
-mod resume_point;
+pub(crate) mod resume_point;
 mod setup;
 mod tray;
 mod window;

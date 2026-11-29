@@ -77,6 +77,9 @@ pub enum Moved {
 /// Play is the one button it offers: here it plays or pauses the clip,
 /// where [`play_and_wait`]'s Play (MPD's) only ever plays it.
 pub fn play(app: &AppHandle, label: &str) {
+    if crate::wavesync::forward_if_following(app, crate::wavesync::Control::Play) {
+        return;
+    }
     if route_to_clip(app, ClipControl::Toggle) {
         return;
     }
@@ -163,6 +166,11 @@ pub fn stop(app: &AppHandle) {
 /// the sound server drops the stream each time a clip opens, that was the
 /// usual case, not a rare one.
 pub async fn restart_current(app: &AppHandle) -> AppResult<()> {
+    if let Some(result) =
+        crate::wavesync::guest_control(app, crate::wavesync::Control::Seek(0)).await
+    {
+        return result;
+    }
     let engine = app.state::<Arc<AudioEngine>>();
     engine.seek(0)?;
     if CLIP_OPEN.load(Ordering::Acquire) {
@@ -174,6 +182,9 @@ pub async fn restart_current(app: &AppHandle) -> AppResult<()> {
 /// Pause, for a surface with a separate Pause button (the OS media
 /// overlay): the open clip's if there is one, else the track's.
 pub fn pause(app: &AppHandle) {
+    if crate::wavesync::forward_if_following(app, crate::wavesync::Control::Pause) {
+        return;
+    }
     if route_to_clip(app, ClipControl::Pause) {
         return;
     }
@@ -185,6 +196,10 @@ pub fn pause(app: &AppHandle) {
 /// [`play`]'s rule, awaited, so MPD can answer its client once the work
 /// is done rather than once it is queued.
 pub async fn play_and_wait(app: &AppHandle) -> AppResult<()> {
+    if let Some(result) = crate::wavesync::guest_control(app, crate::wavesync::Control::Play).await
+    {
+        return result;
+    }
     // The open music video's Play, for the overlay and MPD alike.
     if route_to_clip(app, ClipControl::Play) {
         return Ok(());
@@ -225,6 +240,9 @@ async fn start_track(app: &AppHandle) -> AppResult<()> {
 /// persisted resume point through [`resume_last`] instead. `Loading` is
 /// left alone: a track is already on its way.
 pub fn toggle_play_pause(app: &AppHandle, label: &str) {
+    if crate::wavesync::forward_if_following(app, crate::wavesync::Control::Toggle) {
+        return;
+    }
     if route_to_clip(app, ClipControl::Toggle) {
         return;
     }
@@ -258,6 +276,10 @@ pub fn toggle_play_pause(app: &AppHandle, label: &str) {
 /// Behind both the in-app Play button from idle
 /// (`commands::player::player_resume_last`) and [`toggle_play_pause`].
 pub async fn resume_last(app: &AppHandle) -> AppResult<()> {
+    if let Some(result) = crate::wavesync::guest_control(app, crate::wavesync::Control::Play).await
+    {
+        return result;
+    }
     let state = app.state::<AppState>();
     let engine = app.state::<Arc<AudioEngine>>();
     // One resume at a time (#609). Two Play events landing together — a
@@ -422,6 +444,13 @@ async fn load_and_play(
 /// `label` only tags the log lines so a failure can be traced back to
 /// the surface that triggered it (`"tray"`, `"mpd"`, …).
 pub async fn step(app: &AppHandle, direction: Direction, label: &str) -> Moved {
+    let control = match direction {
+        Direction::Next => crate::wavesync::Control::Next,
+        Direction::Previous => crate::wavesync::Control::Previous,
+    };
+    if crate::wavesync::guest_control(app, control).await.is_some() {
+        return Moved::Nothing;
+    }
     let state = app.state::<AppState>();
     // Claimed with the key press (#622), before the profile snapshot and
     // the queue advance below — a resume still preparing when this lands
@@ -747,6 +776,9 @@ pub async fn play_at_index_with(
     position: i64,
     label: &str,
 ) -> Moved {
+    if crate::wavesync::refuse_own_playback(app).is_err() {
+        return Moved::Nothing;
+    }
     let intent = app.state::<Arc<AudioEngine>>().next_load_intent();
     // Same as `step`: lock, peek, claim, then move the cursor (#632).
     let engine = app.state::<Arc<AudioEngine>>();
