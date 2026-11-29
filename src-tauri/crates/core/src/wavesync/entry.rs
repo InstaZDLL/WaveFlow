@@ -65,6 +65,28 @@ pub struct Gain {
 }
 
 impl Entry {
+    /// An entry of the host's own play queue, as it is shown: its text cleaned
+    /// the way [`Self::admitted`] cleans it, its owner the host. Nothing is
+    /// refused: the queue is the host's, and what cannot be streamed (DSD, a
+    /// track on a share) is listed all the same and refused when read.
+    pub(super) fn mirrored(mut self, owner: ParticipantId) -> Self {
+        self.owner = owner;
+        self.title = clean(&self.title, MAX_TITLE_CHARS);
+        self.artists = self
+            .artists
+            .iter()
+            .map(|a| clean(a, MAX_ARTIST_CHARS))
+            .filter(|a| !a.is_empty())
+            .take(MAX_ARTISTS)
+            .collect();
+        self.album = self
+            .album
+            .map(|a| clean(&a, MAX_TITLE_CHARS))
+            .filter(|a| !a.is_empty());
+        self.gain = self.gain.map(Gain::finite);
+        self
+    }
+
     /// The entry as the host keeps it: its owner set to whoever sent it, its
     /// text cut to the caps and stripped of control characters, its numbers
     /// checked. A peer's entry is hostile input, and it is about to be shown

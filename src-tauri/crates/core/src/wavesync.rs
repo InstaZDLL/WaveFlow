@@ -30,6 +30,15 @@
 //! Removing it, or playing past it, revokes it. The ranged reads themselves
 //! are [`frame`]s.
 //!
+//! ## The host's queue is the session's
+//!
+//! There is one playback, the host's, and everyone hears it. The host's own
+//! play queue is the shared queue: whatever the host does to it (start a
+//! track, queue an album, play something next) reaches the guests as one
+//! [`Op::Mirror`] or [`Op::Transport`] from [`Host::mirror`]. A guest's
+//! control goes through the host ([`Host::may_control`]), and the host's
+//! player carries it out.
+//!
 //! ## Following the host
 //!
 //! What plays is an [`Anchor`]: an entry, a position, the host's time at
@@ -63,7 +72,7 @@ use serde::{Deserialize, Serialize};
 /// The protocol this build speaks. A peer on another version is refused
 /// with [`Refusal::ProtocolMismatch`] at the first message, never half
 /// understood.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Most participants in one session, the host included (RFC-010 Decision 6).
 pub const MAX_PARTICIPANTS: usize = 8;

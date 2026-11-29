@@ -878,3 +878,206 @@ fn a_paused_entry_whose_owner_left_is_not_resumed() {
         Some(Refusal::NothingToPlay)
     );
 }
+
+fn mirrored(ns: &[u8]) -> Vec<Entry> {
+    ns.iter().map(|&n| entry(n)).collect()
+}
+
+fn playing(n: u8, position_ms: u64, at_ms: u64) -> Anchor {
+    Anchor {
+        entry: Some(id(n)),
+        position_ms,
+        at_ms,
+        playing: true,
+    }
+}
+
+#[test]
+fn the_hosts_queue_is_mirrored_and_a_move_forward_is_a_transport() {
+    let (mut host, me, _) = session();
+    let mut replica = Replica::from_snapshot(host.snapshot()).unwrap();
+
+    let ops = host.mirror(mirrored(&[1, 2, 3]), 0, playing(1, 0, 2_000));
+    assert!(matches!(
+        ops.as_slice(),
+        [Sequenced {
+            op: Op::Mirror { .. },
+            ..
+        }]
+    ));
+    for op in &ops {
+        replica.apply(op).unwrap();
+    }
+    assert_eq!(ids(replica.state().queue()), vec![id(1), id(2), id(3)]);
+    assert!(replica.state().queue().iter().all(|e| e.owner == me));
+    assert_eq!(replica.state().current().map(|e| e.id), Some(id(1)));
+
+    // Nothing changed: nothing sent.
+    assert!(host
+        .mirror(mirrored(&[1, 2, 3]), 0, playing(1, 0, 2_000))
+        .is_empty());
+
+    // The host's player moved on to the next track.
+    let ops = host.mirror(mirrored(&[1, 2, 3]), 1, playing(2, 0, 200_000));
+    assert!(matches!(
+        ops.as_slice(),
+        [Sequenced {
+            op: Op::Transport { cursor: 1, .. },
+            ..
+        }]
+    ));
+    for op in &ops {
+        replica.apply(op).unwrap();
+    }
+    assert_eq!(replica.state().current().map(|e| e.id), Some(id(2)));
+    assert_eq!(replica.state().readable(id(1)), None);
+    assert_eq!(replica.state(), host.state());
+}
+
+#[test]
+fn going_back_and_reordering_are_mirrors() {
+    let (mut host, _, _) = session();
+    let mut replica = Replica::from_snapshot(host.snapshot()).unwrap();
+    let send = |ops: Vec<Sequenced>, replica: &mut Replica| {
+        for op in &ops {
+            replica.apply(op).unwrap();
+        }
+    };
+    send(
+        host.mirror(mirrored(&[1, 2, 3]), 1, playing(2, 0, 1)),
+        &mut replica,
+    );
+
+    // Previous track: the cursor goes back, which a transport never does.
+    let ops = host.mirror(mirrored(&[1, 2, 3]), 0, playing(1, 0, 2));
+    assert!(matches!(
+        ops.as_slice(),
+        [Sequenced {
+            op: Op::Mirror { .. },
+            ..
+        }]
+    ));
+    send(ops, &mut replica);
+    assert_eq!(replica.state().readable(id(1)).map(|e| e.id), Some(id(1)));
+
+    // An album queued next, then a reorder.
+    send(
+        host.mirror(mirrored(&[1, 7, 8, 2, 3]), 0, playing(1, 5, 3)),
+        &mut replica,
+    );
+    send(
+        host.mirror(mirrored(&[1, 8, 7, 2, 3]), 0, playing(1, 5, 3)),
+        &mut replica,
+    );
+    assert_eq!(
+        ids(replica.state().queue()),
+        vec![id(1), id(8), id(7), id(2), id(3)]
+    );
+    assert_eq!(replica.state(), host.state());
+}
+
+#[test]
+fn a_mirror_never_breaks_the_states_rules() {
+    let (mut host, _, _) = session();
+
+    // An anchor on an entry that is not under the cursor plays nothing.
+    host.mirror(mirrored(&[1, 2]), 0, playing(2, 0, 1));
+    assert_eq!(host.state().anchor().entry, None);
+    assert!(!host.state().anchor().playing);
+
+    // A position past the listed duration is held at its end.
+    host.mirror(mirrored(&[1, 2]), 0, playing(1, 999_999_999, 1));
+    assert_eq!(host.state().anchor().position_ms, 180_000);
+
+    // A cursor past the end lands on it; a repeated id is kept once.
+    host.mirror(mirrored(&[1, 1, 2]), 9, playing(1, 0, 1));
+    assert_eq!(ids(host.state().queue()), vec![id(1), id(2)]);
+    assert_eq!(host.state().cursor(), 2);
+    assert_eq!(host.state().anchor().entry, None);
+
+    // The host's own text is cleaned like a guest's.
+    let mut odd = entry(4);
+    odd.title = "  Line\u{7}  ".into();
+    odd.codec = "dsf".into();
+    host.mirror(vec![odd], 0, Anchor::idle(1));
+    assert_eq!(host.state().queue()[0].title, "Line");
+    assert_eq!(host.state().queue()[0].codec, "dsf");
+    host.state().check().unwrap();
+}
+
+#[test]
+fn a_mirror_with_a_repeated_entry_is_refused_by_a_replica() {
+    let (host, _, _) = session();
+    let mut state = host.state().clone();
+    let op = Op::Mirror {
+        entries: mirrored(&[1, 1]),
+        cursor: 0,
+        anchor: Anchor::idle(1),
+    };
+    assert_eq!(state.apply(&op), Err(ApplyError::DuplicateEntry));
+    let op = Op::Mirror {
+        entries: mirrored(&[1]),
+        cursor: 2,
+        anchor: Anchor::idle(1),
+    };
+    assert_eq!(state.apply(&op), Err(ApplyError::BadCursor));
+    assert_eq!(&state, host.state());
+}
+
+#[test]
+fn control_goes_through_the_host_and_its_switch() {
+    let (mut host, me, guest) = session();
+    assert_eq!(host.may_control(me), Ok(()));
+    assert_eq!(host.may_control(guest), Err(Refusal::NotAllowed));
+    assert_eq!(
+        host.may_control(ParticipantId(99)),
+        Err(Refusal::UnknownParticipant)
+    );
+    host.handle(
+        me,
+        Action::SetRights {
+            rights: Rights {
+                everyone_controls_playback: true,
+            },
+        },
+        1,
+    )
+    .unwrap();
+    assert_eq!(host.may_control(guest), Ok(()));
+    host.end();
+    assert_eq!(host.may_control(me), Err(Refusal::SessionEnded));
+    assert!(host.mirror(mirrored(&[1]), 0, Anchor::idle(2)).is_empty());
+}
+
+#[test]
+fn a_queue_too_long_is_cut_around_what_plays() {
+    let (mut host, _, _) = session();
+    let long: Vec<Entry> = (0..700u16)
+        .map(|n| {
+            let mut bytes = [0u8; 16];
+            bytes[..2].copy_from_slice(&n.to_be_bytes());
+            bytes[15] = 1;
+            Entry {
+                id: EntryId::from_bytes(bytes),
+                ..entry(0)
+            }
+        })
+        .collect();
+    let playing_id = long[650].id;
+    host.mirror(
+        long,
+        650,
+        Anchor {
+            entry: Some(playing_id),
+            position_ms: 1_000,
+            at_ms: 5,
+            playing: true,
+        },
+    );
+    let state = host.state();
+    // 100 played kept before it, then the 50 left of the 700.
+    assert_eq!(state.queue().len(), MAX_PLAYED_KEPT + 50);
+    assert_eq!(state.current().map(|e| e.id), Some(playing_id));
+    assert_eq!(state.cursor(), MAX_PLAYED_KEPT);
+    assert!(state.anchor().playing);
+}

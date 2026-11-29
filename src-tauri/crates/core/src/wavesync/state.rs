@@ -136,6 +136,16 @@ pub enum Op {
     RightsChanged {
         rights: Rights,
     },
+    /// The host's own play queue, as it stands: the queue in full (the few
+    /// entries played last, what plays, what follows), the cursor and what
+    /// plays. During a session the host's play queue **is** the session's,
+    /// so every change the host makes to it (a track started, an album
+    /// queued, a reorder) arrives as one of these rather than as an edit.
+    Mirror {
+        entries: Vec<Entry>,
+        cursor: usize,
+        anchor: Anchor,
+    },
     Ended,
 }
 
@@ -412,6 +422,22 @@ impl SessionState {
                 }
             }
             Op::RightsChanged { rights } => self.rights = *rights,
+            Op::Mirror {
+                entries,
+                cursor,
+                anchor,
+            } => {
+                let mut ids = HashSet::new();
+                if !entries.iter().all(|e| ids.insert(e.id)) {
+                    return Err(ApplyError::DuplicateEntry);
+                }
+                let mut next = self.clone();
+                next.queue = entries.clone();
+                next.fits(*cursor, anchor)?;
+                self.queue = next.queue;
+                self.cursor = *cursor;
+                self.anchor = *anchor;
+            }
             Op::Ended => self.ended = true,
         }
         Ok(())

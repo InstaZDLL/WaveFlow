@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Anchor, Entry, EntryId, Op, Participant, ParticipantId, ParticipantState, Position, Refusal,
-    Rights, Role, Sequenced, SessionState, Snapshot, LOG_KEPT, MAX_PARTICIPANTS, MAX_UPCOMING,
+    Rights, Role, Sequenced, SessionState, Snapshot, LOG_KEPT, MAX_PARTICIPANTS, MAX_PLAYED_KEPT,
+    MAX_UPCOMING,
 };
 
 /// A restart counts as going back to the start of the track. Earlier
@@ -385,6 +386,84 @@ impl Host {
             }
         };
         Ok(self.commit(ops))
+    }
+
+    /// Publish the host's own play queue as it stands now: `entries` in play
+    /// order, `cursor` on what plays (or on the next to play when nothing
+    /// does), `anchor` what the host's player is doing. During a session the
+    /// host's play queue is the session's (RFC-010 decision 3), so this is
+    /// how the queue changes: one `Transport` when only the playback moved
+    /// forward, one `Mirror` when the queue changed or went back, nothing
+    /// when neither did. The caller keeps an entry's id for the same queue
+    /// row from one call to the next, so that a guest reading it carries on
+    /// through a reorder.
+    pub fn mirror(&mut self, entries: Vec<Entry>, cursor: usize, anchor: Anchor) -> Vec<Sequenced> {
+        if self.state.has_ended() {
+            return Vec::new();
+        }
+        let me = self.host;
+        // A repeated id is kept once, the cursor following the entry it was on.
+        let mut ids = HashSet::new();
+        let mut kept = Vec::with_capacity(entries.len());
+        let mut cursor_at = None;
+        for (i, entry) in entries.into_iter().enumerate() {
+            if i == cursor {
+                cursor_at = Some(kept.len());
+            }
+            if ids.insert(entry.id) {
+                kept.push(entry);
+            }
+        }
+        let cursor = cursor_at.unwrap_or(kept.len());
+        // Too long a queue is cut around the cursor: the played entries the
+        // state keeps before it, then what plays and what follows.
+        let cap = MAX_UPCOMING + MAX_PLAYED_KEPT;
+        let start = cursor.saturating_sub(MAX_PLAYED_KEPT);
+        let entries: Vec<Entry> = kept
+            .into_iter()
+            .skip(start)
+            .take(cap)
+            .map(|e| e.mirrored(me))
+            .collect();
+        let cursor = (cursor - start).min(entries.len());
+        let anchor = match (anchor.entry, entries.get(cursor)) {
+            (None, _) => Anchor::idle(anchor.at_ms),
+            (Some(id), Some(e)) if e.id == id => Anchor {
+                position_ms: anchor.position_ms.min(e.duration_ms),
+                ..anchor
+            },
+            _ => Anchor::idle(anchor.at_ms),
+        };
+        let same_entries = self.state.queue() == entries.as_slice();
+        let op = if same_entries && cursor >= self.state.cursor() {
+            if self.state.cursor() == cursor && self.state.anchor() == anchor {
+                return Vec::new();
+            }
+            Op::Transport { cursor, anchor }
+        } else {
+            Op::Mirror {
+                entries,
+                cursor,
+                anchor,
+            }
+        };
+        self.commit(vec![op])
+    }
+
+    /// Whether `from` may play, pause, seek or skip: the host, or anyone
+    /// when the host lets everyone control the playback. The host's player
+    /// carries the request out, and [`Self::mirror`] publishes the result.
+    pub fn may_control(&self, from: ParticipantId) -> Result<(), Refusal> {
+        self.live()?;
+        let sender = self
+            .state
+            .participant(from)
+            .ok_or(Refusal::UnknownParticipant)?;
+        if sender.role == Role::Host || self.state.rights().everyone_controls_playback {
+            Ok(())
+        } else {
+            Err(Refusal::NotAllowed)
+        }
     }
 
     /// End the session from the host's side, whatever the reason (the host
