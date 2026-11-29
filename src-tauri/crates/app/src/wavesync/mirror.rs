@@ -140,15 +140,11 @@ async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify
         let stale = !read_at.is_some_and(|t| t.elapsed() < QUEUE_EVERY);
         if dirty.swap(false, Ordering::AcqRel) || stale || track_now != last_track {
             last_track = track_now;
-            match read_queue(app).await {
-                Some((rows, index)) => {
-                    queue = rows;
-                    current = index;
-                }
-                None => {
-                    queue.clear();
-                    current = 0;
-                }
+            // A read that failed (the database busy a moment) keeps the last
+            // one: an empty queue would revoke what the guests are reading.
+            if let Some((rows, index)) = read_queue(app).await {
+                queue = rows;
+                current = index;
             }
             read_at = Some(Instant::now());
             let now = Instant::now();
@@ -524,9 +520,12 @@ fn read_span(path: &PathBuf, size: u64, offset: u64, span: u64) -> Result<Vec<u8
     }
     file.seek(SeekFrom::Start(offset))
         .map_err(|_| ReadFailure::Unavailable)?;
-    let mut bytes = Vec::with_capacity(span as usize);
-    file.take(span)
-        .read_to_end(&mut bytes)
-        .map_err(|_| ReadFailure::Unavailable)?;
+    // Exactly the span: a file cut short since it was looked at is not sent
+    // as if its end had come.
+    let mut bytes = vec![0u8; span as usize];
+    file.read_exact(&mut bytes).map_err(|e| match e.kind() {
+        std::io::ErrorKind::UnexpectedEof => ReadFailure::Changed,
+        _ => ReadFailure::Unavailable,
+    })?;
     Ok(bytes)
 }

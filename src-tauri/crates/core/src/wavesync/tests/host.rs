@@ -995,6 +995,11 @@ fn a_mirror_never_breaks_the_states_rules() {
     assert_eq!(host.state().cursor(), 2);
     assert_eq!(host.state().anchor().entry, None);
 
+    // A cursor on a repeated id stays on the entry it names.
+    host.mirror(mirrored(&[1, 1, 2]), 1, playing(1, 0, 1));
+    assert_eq!(host.state().cursor(), 0);
+    assert_eq!(host.state().anchor().entry, Some(id(1)));
+
     // The host's own text is cleaned like a guest's.
     let mut odd = entry(4);
     odd.title = "  Line\u{7}  ".into();

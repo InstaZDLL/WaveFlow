@@ -230,8 +230,12 @@ impl Read for Ranged {
         if !in_block {
             let want = u32::try_from((self.len - self.pos).min(u64::from(BLOCK))).unwrap_or(BLOCK);
             let bytes = self.port.read(self.entry, self.pos, want)?;
+            // Short of the length announced, nothing is not the end.
             if bytes.is_empty() {
-                return Ok(0);
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "the host sent nothing before the end of the file",
+                ));
             }
             // More than was asked would run past the length announced.
             if bytes.len() > want as usize {

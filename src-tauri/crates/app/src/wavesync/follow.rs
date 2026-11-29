@@ -197,10 +197,21 @@ async fn run(app: &AppHandle, generation: u64) {
         };
         // The host's track ran out here first (it started a little ahead):
         // the host's next anchor moves on, and nothing is replayed meanwhile.
-        let ran_out =
+        // If the host went back in it instead (a restart), it is loaded again.
+        let ended_here =
             state == PlayerState::Ended && ours.is_some_and(|l| Some(l.entry) == look.anchor.entry);
-        let decision = if ran_out {
+        let host_at = look.anchor.position_at(look.host_now);
+        let decision = if ended_here && host_at + clock::DRIFT_MS >= local.position_ms {
             Follow::InSync
+        } else if ended_here {
+            clock::follow(
+                &look.anchor,
+                look.host_now,
+                &Local {
+                    entry: None,
+                    ..local
+                },
+            )
         } else {
             clock::follow(&look.anchor, look.host_now, &local)
         };

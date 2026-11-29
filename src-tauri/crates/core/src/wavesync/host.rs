@@ -1,6 +1,6 @@
 //! The host's half: turning requests into ops, and keeping the log.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -403,15 +403,16 @@ impl Host {
         }
         let me = self.host;
         // A repeated id is kept once, the cursor following the entry it was on.
-        let mut ids = HashSet::new();
+        let mut first: HashMap<EntryId, usize> = HashMap::new();
         let mut kept = Vec::with_capacity(entries.len());
         let mut cursor_at = None;
         for (i, entry) in entries.into_iter().enumerate() {
-            if i == cursor {
-                cursor_at = Some(kept.len());
-            }
-            if ids.insert(entry.id) {
+            let at = *first.entry(entry.id).or_insert_with(|| {
                 kept.push(entry);
+                kept.len() - 1
+            });
+            if i == cursor {
+                cursor_at = Some(at);
             }
         }
         let cursor = cursor_at.unwrap_or(kept.len());
