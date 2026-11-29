@@ -190,6 +190,9 @@ of step with the host.
   entry** (lot 5): at each track change a guest opens the next track when
   the host's anchor moves to it, which is a short gap.
 - **Covers** on the guest's player bar.
+- **The guest's own views of the queue** (the queue panel, Home's _Up next_)
+  still show its own queue during a session; the WaveSync panel shows the
+  host's.
 - **Reconnection** with the token, hand-over of hosting and the private-VPN
   switch (lot 6). A guest whose connection drops is _away_ and has to join
   again.
