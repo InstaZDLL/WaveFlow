@@ -155,7 +155,7 @@ opusic-sys = { version = "0.7", features = ["bundled"], optional = true }
 # say what was measured and what they refuse. Not behind a feature like Opus:
 # they need no C toolchain, so a build has nothing to gain by going without.
 # Pinned exactly: a new release is a new decoder, to measure again.
-wavicle = "=0.1.0"
+wavicle = "=0.2.0"
 ape-decoder = "=0.3.2"
 
 # AAC that symphonia refuses at the open: more than two channels, PCE
