@@ -306,6 +306,8 @@ error_kinds! {
     /// A guest's play, pause, seek or skip, while only the host controls the
     /// session's playback.
     WavesyncHostControls,
+    /// A guest's track would not start: its owner does not answer.
+    WavesyncOwnerUnreachable,
 }
 
 impl AppError {

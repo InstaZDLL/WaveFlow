@@ -4976,7 +4976,8 @@
     "wavesync_not_shareable": "이 트랙들은 모두 공유할 수 없어요(네트워크 공유, DSD 또는 너무 큼).",
     "wavesync_no_answer": "호스트가 응답하지 않았어요.",
     "wavesync_listening": "호스트의 세션을 듣고 있습니다. 내 음악을 재생하려면 세션에서 나가세요.",
-    "wavesync_host_controls": "이 세션에서는 호스트만 재생을 제어합니다."
+    "wavesync_host_controls": "이 세션에서는 호스트만 재생을 제어합니다.",
+    "wavesync_owner_unreachable": "이 트랙의 소유자가 응답하지 않습니다."
   },
   "wavesync": {
     "menu": {

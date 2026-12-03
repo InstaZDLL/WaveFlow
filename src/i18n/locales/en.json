@@ -4982,7 +4982,8 @@
     "wavesync_not_shareable": "None of these tracks can be shared (network share, DSD or too large).",
     "wavesync_no_answer": "The host did not answer.",
     "wavesync_listening": "You are listening to the host's session: leave it to play your own music.",
-    "wavesync_host_controls": "Only the host controls the playback in this session."
+    "wavesync_host_controls": "Only the host controls the playback in this session.",
+    "wavesync_owner_unreachable": "That track's owner does not answer."
   },
   "wavesync": {
     "menu": {

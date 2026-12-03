@@ -4976,7 +4976,8 @@
     "wavesync_not_shareable": "这些曲目都无法共享（网络共享、DSD 或文件过大）。",
     "wavesync_no_answer": "主持人没有回应。",
     "wavesync_listening": "你正在收听主持人的会话：退出会话后才能播放自己的音乐。",
-    "wavesync_host_controls": "在此会话中，只有主持人可以控制播放。"
+    "wavesync_host_controls": "在此会话中，只有主持人可以控制播放。",
+    "wavesync_owner_unreachable": "这首曲目的所有者没有响应。"
   },
   "wavesync": {
     "menu": {

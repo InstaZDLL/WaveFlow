@@ -4982,7 +4982,8 @@
     "wavesync_not_shareable": "Bu parçaların hiçbiri paylaşılamıyor (ağ paylaşımı, DSD veya çok büyük).",
     "wavesync_no_answer": "Sunucu yanıt vermedi.",
     "wavesync_listening": "Ev sahibinin oturumunu dinliyorsunuz: kendi müziğinizi çalmak için oturumdan çıkın.",
-    "wavesync_host_controls": "Bu oturumda çalmayı yalnızca ev sahibi kontrol eder."
+    "wavesync_host_controls": "Bu oturumda çalmayı yalnızca ev sahibi kontrol eder.",
+    "wavesync_owner_unreachable": "Bu parçanın sahibi yanıt vermiyor."
   },
   "wavesync": {
     "menu": {

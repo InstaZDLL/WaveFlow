@@ -5123,7 +5123,8 @@
     "wavesync_not_shareable": "Aucune de ces pistes ne peut être partagée (partage réseau, DSD ou trop volumineuse).",
     "wavesync_no_answer": "L'hôte n'a pas répondu.",
     "wavesync_listening": "Vous écoutez la session de l'hôte : quittez-la pour lire votre propre musique.",
-    "wavesync_host_controls": "Seul l'hôte contrôle la lecture dans cette session."
+    "wavesync_host_controls": "Seul l'hôte contrôle la lecture dans cette session.",
+    "wavesync_owner_unreachable": "Le propriétaire de cette piste ne répond pas."
   },
   "wavesync": {
     "menu": {

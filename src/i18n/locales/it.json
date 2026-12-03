@@ -5126,7 +5126,8 @@
     "wavesync_not_shareable": "Nessuno di questi brani può essere condiviso (condivisione di rete, DSD o troppo grande).",
     "wavesync_no_answer": "L'host non ha risposto.",
     "wavesync_listening": "Stai ascoltando la sessione dell'host: esci per riprodurre la tua musica.",
-    "wavesync_host_controls": "In questa sessione solo l'host controlla la riproduzione."
+    "wavesync_host_controls": "In questa sessione solo l'host controlla la riproduzione.",
+    "wavesync_owner_unreachable": "Il proprietario di questo brano non risponde."
   },
   "wavesync": {
     "menu": {

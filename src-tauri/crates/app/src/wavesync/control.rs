@@ -162,8 +162,15 @@ pub(super) async fn carry_out(app: &AppHandle, action: Action) -> AppResult<()> 
 /// Play the queue row `entry` names, from the host's own queue.
 pub(super) async fn play_entry(app: &AppHandle, entry: EntryId) -> AppResult<()> {
     // A guest's track in the host's queue.
-    if super::guests::play_now(app, entry).await {
-        return Ok(());
+    match super::guests::play_now(app, entry).await {
+        Some(true) => return Ok(()),
+        Some(false) => {
+            return Err(AppError::shown(
+                ShownKind::WavesyncOwnerUnreachable,
+                "That track's owner does not answer.",
+            ))
+        }
+        None => {}
     }
     let index = {
         let ws = app.state::<WaveSync>();

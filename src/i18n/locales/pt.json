@@ -5124,7 +5124,8 @@
     "wavesync_not_shareable": "Nenhuma destas faixas pode ser partilhada (partilha de rede, DSD ou demasiado grande).",
     "wavesync_no_answer": "O anfitrião não respondeu.",
     "wavesync_listening": "Está a ouvir a sessão do anfitrião: saia dela para reproduzir a sua própria música.",
-    "wavesync_host_controls": "Nesta sessão, só o anfitrião controla a reprodução."
+    "wavesync_host_controls": "Nesta sessão, só o anfitrião controla a reprodução.",
+    "wavesync_owner_unreachable": "O dono desta faixa não responde."
   },
   "wavesync": {
     "menu": {

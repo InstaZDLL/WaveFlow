@@ -4982,7 +4982,8 @@
     "wavesync_not_shareable": "Geen van deze nummers kan worden gedeeld (netwerkshare, DSD of te groot).",
     "wavesync_no_answer": "De host heeft niet geantwoord.",
     "wavesync_listening": "Je luistert naar de sessie van de host: verlaat die om je eigen muziek af te spelen.",
-    "wavesync_host_controls": "Alleen de host bedient het afspelen in deze sessie."
+    "wavesync_host_controls": "Alleen de host bedient het afspelen in deze sessie.",
+    "wavesync_owner_unreachable": "De eigenaar van dit nummer reageert niet."
   },
   "wavesync": {
     "menu": {

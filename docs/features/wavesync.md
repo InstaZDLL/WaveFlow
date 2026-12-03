@@ -229,8 +229,9 @@ of step with the host.
 ## Not in this build
 
 - **The owner's history** of its own track played in a session.
-- **A guest's track added while the host's queue is empty** waits for the
-  host's first row, and plays after it.
+- **The host's Play with an empty queue** does not start a guest's track:
+  the guests' tracks then wait at the start of the queue, and the host's
+  Next plays them.
 - **Gapless and crossfade on the guests, and the read-ahead of the next
   entry** (lot 5): at each track change a guest opens the next track when
   the host's anchor moves to it, which is a short gap.

@@ -5499,7 +5499,8 @@
     "wavesync_not_shareable": "لا يمكن مشاركة أي من هذه المقاطع (مشاركة شبكة أو DSD أو حجم كبير جدًا).",
     "wavesync_no_answer": "لم يُجب المضيف.",
     "wavesync_listening": "أنت تستمع إلى جلسة المضيف: غادرها لتشغيل موسيقاك الخاصة.",
-    "wavesync_host_controls": "في هذه الجلسة، المضيف وحده يتحكم في التشغيل."
+    "wavesync_host_controls": "في هذه الجلسة، المضيف وحده يتحكم في التشغيل.",
+    "wavesync_owner_unreachable": "مالك هذا المقطع لا يستجيب."
   },
   "wavesync": {
     "menu": {

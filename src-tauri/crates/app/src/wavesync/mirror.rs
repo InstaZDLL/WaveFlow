@@ -282,6 +282,13 @@ fn publish(
     let mut paths = HashMap::new();
     let mut own = HashMap::new();
     let mut cursor = None;
+    // Waiting for the host's first row (its queue is empty).
+    for item in guests.items.iter().filter(|g| g.after_row == 0) {
+        if Some(item.entry.id) == on_guest {
+            cursor = Some(entries.len());
+        }
+        entries.push(item.entry.clone());
+    }
     for (i, row) in rows.iter().enumerate() {
         let is_current = start + i == current;
         if let Some(track) = tracks.get(&row.track) {

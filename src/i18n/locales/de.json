@@ -4982,7 +4982,8 @@
     "wavesync_not_shareable": "Keiner dieser Titel kann geteilt werden (Netzwerkfreigabe, DSD oder zu groß).",
     "wavesync_no_answer": "Der Host hat nicht geantwortet.",
     "wavesync_listening": "Du hörst die Sitzung des Gastgebers: Verlasse sie, um deine eigene Musik abzuspielen.",
-    "wavesync_host_controls": "In dieser Sitzung steuert nur der Gastgeber die Wiedergabe."
+    "wavesync_host_controls": "In dieser Sitzung steuert nur der Gastgeber die Wiedergabe.",
+    "wavesync_owner_unreachable": "Der Besitzer dieses Titels antwortet nicht."
   },
   "wavesync": {
     "menu": {

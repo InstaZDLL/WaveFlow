@@ -288,10 +288,10 @@ async fn host_turn_on(
                 }
             }
             (Turn::Ended | Turn::Next, None) => {
-                match guests
-                    .current_row
-                    .and_then(|row| guests.first_after_row(row, present).map(|i| (i, row)))
-                {
+                // With nothing in the host's queue, its guests' tracks wait at
+                // its start (row 0).
+                let row = guests.current_row.unwrap_or(0);
+                match guests.first_after_row(row, present).map(|i| (i, row)) {
                     Some((item, row)) => Plan::Play {
                         entry: item.entry.clone(),
                         row,
@@ -455,6 +455,10 @@ pub(super) async fn play(
         }
     }
     let recorded = app.state::<WaveSync>().with_host(generation, |side| {
+        // Taken out while the cursor was written: nothing to play.
+        if !side.guests.items.iter().any(|i| i.entry.id == entry.id) {
+            return false;
+        }
         if let Some(leaving) = leaving {
             leaving.apply(&mut side.guests);
         }
@@ -465,8 +469,9 @@ pub(super) async fn play(
             started: std::time::Instant::now(),
         });
         side.wake_mirror();
+        true
     });
-    if recorded.is_none() {
+    if recorded != Some(true) {
         return Sent::Failed;
     }
     state.remote_playback.clear();
@@ -520,8 +525,9 @@ async fn jump_to_row(app: &AppHandle, row: i64) {
 }
 
 /// Play the guest's track `entry` now, on the host's own gesture or a
-/// guest's request; `false` when it is not one, or could not start.
-pub(super) async fn play_now(app: &AppHandle, entry: EntryId) -> bool {
+/// guest's request: `None` when it is not a guest's track, else whether it
+/// started.
+pub(super) async fn play_now(app: &AppHandle, entry: EntryId) -> Option<bool> {
     let player_track = app
         .state::<Arc<AudioEngine>>()
         .shared()
@@ -551,11 +557,9 @@ pub(super) async fn play_now(app: &AppHandle, entry: EntryId) -> bool {
             _ => None,
         }
     };
-    let Some((generation, entry, row, leaving)) = found else {
-        return false;
-    };
+    let (generation, entry, row, leaving) = found?;
     let intent = app.state::<Arc<AudioEngine>>().next_load_intent();
-    play(app, generation, entry, row, intent, leaving).await != Sent::Failed
+    Some(play(app, generation, entry, row, intent, leaving).await != Sent::Failed)
 }
 
 #[cfg(test)]

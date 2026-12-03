@@ -4976,7 +4976,8 @@
     "wavesync_not_shareable": "Tidak satu pun lagu ini bisa dibagikan (berbagi jaringan, DSD, atau terlalu besar).",
     "wavesync_no_answer": "Tuan rumah tidak menjawab.",
     "wavesync_listening": "Anda sedang mendengarkan sesi tuan rumah: keluar dari sesi untuk memutar musik Anda sendiri.",
-    "wavesync_host_controls": "Dalam sesi ini, hanya tuan rumah yang mengendalikan pemutaran."
+    "wavesync_host_controls": "Dalam sesi ini, hanya tuan rumah yang mengendalikan pemutaran.",
+    "wavesync_owner_unreachable": "Pemilik lagu ini tidak menjawab."
   },
   "wavesync": {
     "menu": {

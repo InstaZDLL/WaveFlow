@@ -4976,7 +4976,8 @@
     "wavesync_not_shareable": "これらの曲はどれも共有できません（ネットワーク共有、DSD、またはサイズ超過）。",
     "wavesync_no_answer": "ホストが応答しませんでした。",
     "wavesync_listening": "ホストのセッションを聴いています。自分の音楽を再生するにはセッションを退出してください。",
-    "wavesync_host_controls": "このセッションでは、再生を操作できるのはホストだけです。"
+    "wavesync_host_controls": "このセッションでは、再生を操作できるのはホストだけです。",
+    "wavesync_owner_unreachable": "この曲の持ち主が応答しません。"
   },
   "wavesync": {
     "menu": {
