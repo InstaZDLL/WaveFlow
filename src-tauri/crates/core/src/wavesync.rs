@@ -52,6 +52,7 @@
 //! sync v2 ([`crate::sync`] and the app's `remote`).
 
 pub mod clock;
+pub mod cover;
 mod entry;
 pub mod frame;
 mod host;
@@ -74,7 +75,7 @@ use serde::{Deserialize, Serialize};
 /// The protocol this build speaks. A peer on another version is refused
 /// with [`Refusal::ProtocolMismatch`] at the first message, never half
 /// understood.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Most participants in one session, the host included (RFC-010 Decision 6).
 pub const MAX_PARTICIPANTS: usize = 8;

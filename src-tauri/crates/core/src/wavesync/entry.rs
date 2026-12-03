@@ -53,6 +53,12 @@ pub struct Entry {
     /// The track's ReplayGain, so that every participant normalises it the
     /// same way.
     pub gain: Option<Gain>,
+    /// The owner's name for the entry's cover, when it has one: the
+    /// listeners ask the owner for its bytes ([`super::frame::Frame::Cover`]),
+    /// and the entries of one owner that share a key share a picture
+    /// ([`super::cover::valid_key`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
 }
 
 /// ReplayGain values, as the owner read them from the file.
@@ -84,6 +90,7 @@ impl Entry {
             .map(|a| clean(&a, MAX_TITLE_CHARS))
             .filter(|a| !a.is_empty());
         self.gain = self.gain.map(Gain::finite);
+        self.cover = self.cover.filter(|k| super::cover::valid_key(k));
         self
     }
 
@@ -142,6 +149,9 @@ impl Entry {
             }
         }
         self.gain = self.gain.map(Gain::finite);
+        // A key that is not one is dropped, not the entry: it goes without
+        // a picture.
+        self.cover = self.cover.filter(|k| super::cover::valid_key(k));
         Ok(self)
     }
 }

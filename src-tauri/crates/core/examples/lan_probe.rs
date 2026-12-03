@@ -220,6 +220,7 @@ async fn wavesync_guest(code: &str, addr: &str, vpn: bool) -> Result<()> {
                     channels: 2,
                     size: 1_000_000,
                     full_hash: None,
+                    cover: None,
                     gain: None,
                 };
                 joined
@@ -322,6 +323,7 @@ async fn wavesync_host(vpn: bool) -> Result<()> {
                 channels: 2,
                 size: 2_000_000,
                 full_hash: None,
+                cover: None,
                 gain: None,
             }],
             position: Position::End,

@@ -8,7 +8,11 @@
 //! read  01 | req u32 | entry 16 bytes | offset u64 | len u32     (33 bytes)
 //! data  02 | req u32 | the bytes, at most MAX_READ_LEN
 //! fail  03 | req u32 | code u8                                   (6 bytes)
+//! cover 04 | req u32 | entry 16 bytes                            (21 bytes)
 //! ```
+//!
+//! A cover is asked of the entry's owner the same way, and answered by one
+//! data frame (at most [`super::cover::MAX_COVER_BYTES`]) or a failure.
 //!
 //! A frame of any other shape is refused whole ([`FrameError`]); nothing is
 //! read past what its header promises.
@@ -21,7 +25,9 @@ pub const MAX_READ_LEN: u32 = 1024 * 1024;
 const READ: u8 = 1;
 const DATA: u8 = 2;
 const FAIL: u8 = 3;
+const COVER: u8 = 4;
 const READ_LEN: usize = 1 + 4 + 16 + 8 + 4;
+const COVER_LEN: usize = 1 + 4 + 16;
 const HEADER_LEN: usize = 1 + 4;
 const FAIL_LEN: usize = HEADER_LEN + 1;
 
@@ -50,6 +56,9 @@ pub enum ReadFailure {
     /// The offset is past the end of the file.
     #[error("the offset is past the end")]
     OutOfRange,
+    /// The entry has no cover to send.
+    #[error("the entry has no cover")]
+    NoCover,
 }
 
 impl ReadFailure {
@@ -59,6 +68,7 @@ impl ReadFailure {
             Self::Changed => 2,
             Self::Unavailable => 3,
             Self::OutOfRange => 4,
+            Self::NoCover => 5,
         }
     }
 
@@ -68,6 +78,7 @@ impl ReadFailure {
             2 => Self::Changed,
             3 => Self::Unavailable,
             4 => Self::OutOfRange,
+            5 => Self::NoCover,
             _ => return None,
         })
     }
@@ -76,8 +87,19 @@ impl ReadFailure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Frame {
     Read(ReadRequest),
-    Data { req: u32, bytes: Vec<u8> },
-    Fail { req: u32, failure: ReadFailure },
+    Data {
+        req: u32,
+        bytes: Vec<u8>,
+    },
+    Fail {
+        req: u32,
+        failure: ReadFailure,
+    },
+    /// A request for an entry's cover.
+    Cover {
+        req: u32,
+        entry: EntryId,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -118,6 +140,13 @@ impl Frame {
                 out.push(FAIL);
                 out.extend_from_slice(&req.to_be_bytes());
                 out.push(failure.code());
+                out
+            }
+            Frame::Cover { req, entry } => {
+                let mut out = Vec::with_capacity(COVER_LEN);
+                out.push(COVER);
+                out.extend_from_slice(&req.to_be_bytes());
+                out.extend_from_slice(entry.as_bytes());
                 out
             }
         }
@@ -170,6 +199,18 @@ impl Frame {
                 Ok(Frame::Fail {
                     req: req(rest)?,
                     failure: ReadFailure::from_code(rest[4]).ok_or(FrameError::UnknownFailure)?,
+                })
+            }
+            COVER => {
+                if frame.len() != COVER_LEN {
+                    return Err(FrameError::BadLength);
+                }
+                let req = req(rest)?;
+                let mut entry = [0u8; 16];
+                entry.copy_from_slice(&rest[4..20]);
+                Ok(Frame::Cover {
+                    req,
+                    entry: EntryId::from_bytes(entry),
                 })
             }
             _ => Err(FrameError::UnknownKind),

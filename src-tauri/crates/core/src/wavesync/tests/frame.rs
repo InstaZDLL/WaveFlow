@@ -42,6 +42,14 @@ fn every_frame_reads_back_as_itself() {
             req: 2,
             failure: ReadFailure::OutOfRange,
         },
+        Frame::Fail {
+            req: 2,
+            failure: ReadFailure::NoCover,
+        },
+        Frame::Cover {
+            req: u32::MAX,
+            entry: id(9),
+        },
     ];
     for frame in frames {
         assert_eq!(Frame::decode(&frame.encode()), Ok(frame));
@@ -69,6 +77,16 @@ fn the_byte_layout_is_pinned() {
         }
         .encode(),
         vec![3, 0, 0, 0, 1, 2]
+    );
+    let mut cover = vec![4, 0, 0, 0, 5];
+    cover.extend([0xee; 16]);
+    assert_eq!(
+        Frame::Cover {
+            req: 5,
+            entry: EntryId::from_bytes([0xee; 16]),
+        }
+        .encode(),
+        cover
     );
 }
 
@@ -108,6 +126,18 @@ fn a_frame_of_the_wrong_shape_is_refused_whole() {
         Frame::decode(&[3, 0, 0, 0, 0, 9]),
         Err(FrameError::UnknownFailure)
     );
+    let cover = Frame::Cover {
+        req: 1,
+        entry: id(2),
+    }
+    .encode();
+    assert_eq!(
+        Frame::decode(&cover[..cover.len() - 1]),
+        Err(FrameError::BadLength)
+    );
+    let mut longer = cover.clone();
+    longer.push(0);
+    assert_eq!(Frame::decode(&longer), Err(FrameError::BadLength));
 }
 
 #[test]

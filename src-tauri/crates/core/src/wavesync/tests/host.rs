@@ -145,6 +145,7 @@ fn a_peers_entry_is_cleaned_or_refused() {
         },
         Entry {
             full_hash: Some("ABC".into()),
+            cover: None,
             ..entry(4)
         },
     ] {

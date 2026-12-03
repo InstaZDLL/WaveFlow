@@ -21,6 +21,7 @@ fn entry(n: u8) -> Entry {
         channels: 2,
         size: 30_000_000,
         full_hash: None,
+        cover: None,
         gain: None,
     }
 }
