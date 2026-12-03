@@ -5,7 +5,7 @@
 - **Authors**: @InstaZDLL
 - **Depends on**: [RFC-008](RFC-008-phone-link.md) (the LAN listener, its TLS, its private-address filter and its advertiser, none of them built yet), [RFC-006](RFC-006-deduplicating-the-two-catalogues.md) (content proof is the only proof).
 - **Builds on**: `DetachedSession` ([`remote_playback`](../../src-tauri/crates/app/src/remote_playback.rs)), the share reader ([`netlib::reader`](../../src-tauri/crates/app/src/netlib/reader.rs), [`netlib::cache`](../../src-tauri/crates/app/src/netlib/cache.rs)), [`player_actions`](../../src-tauri/crates/app/src/player_actions.rs), the load ordering of [#622](../architecture/invariants.md#every-load-command-carries-its-intent).
-- **Implementation**: in progress, in the order of [the lots](#lots): lots 0, 1, 2 and 3 are built ([`wavesync.md`](../features/wavesync.md) says what a build does). The product decisions were taken by the maintainer on 2026-11-27 and are listed in [Decisions taken](#decisions-taken).
+- **Implementation**: in progress, in the order of [the lots](#lots): lots 0, 1, 2, 3 and 4 are built ([`wavesync.md`](../features/wavesync.md) says what a build does). The product decisions were taken by the maintainer on 2026-11-27 and are listed in [Decisions taken](#decisions-taken).
 - **Name**: **WaveSync**, a brand name kept as it is in all 17 locales, like WaveFlow. In the code the module is `wavesync` (`waveflow_core::wavesync`, the app's `wavesync/`), never `sync`, which names the server's sync v2 (`remote::`, `sync_v2`) and the removed v1 stub.
 
 ---
@@ -73,9 +73,8 @@ session is for. From this revision:
 - **Guests still add their own tracks to the shared queue** (decision 6
   unchanged): those go into the host's play queue and the host streams them
   from their owner when their turn comes. That needs the host to play an
-  entry it relays rather than a file of its own, and is [lot 4](#lots); until
-  then a guest's _Add to queue_ and _Play next_ say it comes in a later
-  version.
+  entry it relays rather than a file of its own, and is [lot 4](#lots)
+  ([the path it takes](#lot-4--a-guests-track-in-the-hosts-queue)).
 
 Decisions 1, 2, 5, 7, 8, 9, 10 and 11 stand. Decision 3 stands with the host
 as the owner of everything that plays until lot 4. The lots are renumbered
@@ -560,6 +559,60 @@ a session therefore wins over a `transport` op that arrives while it is being
 prepared, by the same rule that orders any two local gestures. An output
 rebuild puts back the WaveSync entry from `last_load`, as for every detached origin.
 
+## Lot 4 — a guest's track in the host's queue
+
+A guest adds to the shared queue with its ordinary gestures: _Add to queue_
+and _Play next_, on a track, a selection, an album or a playlist. There is no
+menu entry of its own. What follows is how the track gets played.
+
+**Where it lives: beside the host's queue, not in it.** The host's play queue
+is its `queue_item` table, whose rows name tracks of the host's library. A
+guest's track is not one, and making room for it there would take a
+migration and a placeholder row that every other reader of the queue would
+then have to recognise. So the host keeps the guests' tracks in memory, each
+placed after a row of its queue (`after_row`), and the mirror publishes the
+queue with them in their place. _Add to queue_ places a track after the last
+row; _Play next_, right after what plays (after the guest's track that plays,
+if one does). A track whose row disappears (the host removed it, replaced the
+queue with an album, or jumped past it) plays next: a guest's contribution is
+never lost to a gesture of the host's.
+
+**The turns.** The end of a track, _Next_ and _Previous_ (from any surface:
+the player bar, the media keys, MPD, a guest's control the session allows) ask
+first whether a guest's track comes now. While one plays, the library cursor
+stays on the row it follows, so the library moves on from there afterwards.
+The decoder is never offered the row after it for a gapless start: a guest's
+track starts after the track before it ends.
+
+**The bytes go from their owner to the host, and from the host to the
+others**, over the connections the session already has (the ranged-read
+frames of [Decision 3](#decision-3--the-audio-crosses-as-the-original-file-through-the-host)
+run both ways: the host asks the owner, the owner answers). The host's player
+reads the track like any other WaveSync entry, through the same locator,
+which the host routes to the owner's connection. The other guests read it
+from the host as they read the host's own tracks, and the host relays each
+range to the owner, within the same budget of reads in flight. The owner
+plays its own file and reads nothing over the network. Nothing is copied to
+disk on the host or the other guests: there is no session cache to delete.
+
+**Rights**: decision 6 unchanged. A guest takes out its own tracks, the host
+any guest's; the host's own rows are removed from its queue as ever.
+
+**When the owner goes.** A guest whose connection drops is _away_: its tracks
+stay, marked, and are skipped when their turn comes. A guest who leaves, or
+whom the host removes, takes along the tracks it had still to play, since
+nobody can read them any more; one already playing finishes from what the
+host holds, and the queue moves on if its bytes stop coming. This is
+**provisional, pending the maintainer's choice** (see the open question in
+[Decisions taken](#decisions-taken)).
+
+**History** stays the owner's ([decision 9](#decisions-taken)):
+a guest's track plays on the host and on the other guests as a file played
+without importing it, which writes no history and scrobbles nothing. The
+owner's own history of it is not written in lot 4 either.
+
+The protocol is version 3: a guest of lot 3 does not answer the host's reads.
+
 ## Lots
 
 Each lot ships on its own branch, is tested before the next starts, and does not
@@ -575,7 +628,7 @@ ports, which the address filter allows on loopback.
 | 1   | **The protocol, pure**: `waveflow_core::wavesync` — the ops, the log and its replay, the snapshot, the rights, the request/answer pairs, the ranged-read frames. No network, no UI.                                                                                                                                                                                                                                                                                                   | Rust tests only: replay from any `seq`, snapshot after trimming, refusals by right, entry revocation.                                                                                                                                                                                                                                |
 | 2   | **Sessions** (built): start / join / approve / leave, the panel, offline mode, caps, refusals by source. Its separate queue, fed by _Add to WaveSync_, was replaced by lot 3 ([revision of 2026-11-29](#revision-of-2026-11-29--one-playback-the-hosts)).                                                                                                                                                                                                                             | Two sandboxes on the PC, then PC ↔ Fedora: wrong codes from one address are slowed down and announced on the host; removal, refusal, offline mode, a new code.                                                                                                                                                                       |
 | 3   | **The host's playback, heard by everyone** (built): the host's play queue mirrored as the session's (`mirror` / `transport`), the host serving its files by range over the session's connection, the guest streaming them with a read-ahead and following the host's anchor (level 1), the guest's own playback stepping aside and coming back when it leaves, the guests' controls through the host behind _Everyone controls the playback_.                                         | Two sandboxes on the PC, by CDP: the host starts a track and the guest plays the same entry with its position advancing within the drift line; the host adds to its queue and the guest's panel shows it; the guest's own Play on a track is refused; a pause and a seek on the host move the guest. Then PC ↔ Fedora by hand.       |
-| 4   | **Guests' tracks in the shared queue**: a guest's _Add to queue_ and _Play next_ go into the host's play queue as entries the host relays from their owner, the relay on the host, _owner away_, the history for the owner only (decision 9), the session cache and its deletion.                                                                                                                                                                                                     | PC ↔ Fedora: a track only the Fedora owns, added by the Fedora, plays on both, seek included; pull the Fedora's cable and the entry turns _owner away_; end the session and the cache directory is empty.                                                                                                                            |
+| 4   | **Guests' tracks in the shared queue** (built): a guest's _Add to queue_ and _Play next_ go into the host's play queue as entries the host reads from their owner and relays ([the path](#lot-4--a-guests-track-in-the-hosts-queue)), _owner away_, removal by the owner or the host. No session cache: nothing is written to disk.                                                                                                                                                   | PC ↔ Fedora: a track only the Fedora owns, added by the Fedora, plays on both, seek included; pull the Fedora's cable and the entry turns _owner away_; end the session and the cache directory is empty.                                                                                                                            |
 | 5   | **Gapless and crossfade for detached sessions** (remote queue, external files and WaveSync alike), the read-ahead of the next entry, the host's crossfade length on guests, and playing a listener's own identical file by `(size, full_hash)`, for which the whole-file hash cache leaves `remote::` (RFC-008 stage 1).                                                                                                                                                              | PC ↔ Fedora: a gapless album plays without a gap on the guest; a track both own plays from the guest's file (no read reaches the host).                                                                                                                                                                                              |
 | 6   | **Resilience**: reconnection by `seq` after a dropped Wi-Fi, an explicit _Hand over hosting_ before leaving, the overlay option of Decision 1 with invitation links.                                                                                                                                                                                                                                                                                                                  | PC ↔ Fedora: the Fedora's Wi-Fi off and on, it resumes without rejoining; the PC hands hosting to the Fedora and playback continues. Over a private overlay if the maintainer has one.                                                                                                                                               |
 | 7   | _(only if wanted)_ **Level 2**: scheduled starts, per-device latency offset, drift corrected by speed.                                                                                                                                                                                                                                                                                                                                                                                | PC and Fedora in one room, by ear and by a microphone recording of both.                                                                                                                                                                                                                                                             |
@@ -599,6 +652,11 @@ guests hear the host.
 - **Voting** on what plays next.
 
 ## Decisions taken
+
+**Open (lot 4): a guest who leaves.** Its tracks still to play are, for now,
+taken out with it (they cannot be read any more). The other options are to
+keep them listed as _owner gone_ and skipped, or to have the host fetch them
+whole before the guest's connection closes when it leaves on purpose.
 
 Taken by the maintainer on 2026-11-27. Each follows this draft's
 recommendation except the name.

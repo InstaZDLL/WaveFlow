@@ -5,22 +5,23 @@ hosts, the others join, and everybody hears what the host plays. The design
 and its decisions are [RFC-010](../rfcs/RFC-010-wavesync.md); this page says
 what is built.
 
-**Lot 3 (this build): one playback, the host's.** The host's own play queue
-is the session's queue, and its ordinary gestures feed it. The guests hear
-the host's tracks, streamed by the host and placed on its position; their own
-playback steps aside for the length of the session. The guests' own tracks in
-the shared queue are lot 4 ([the revision](../rfcs/RFC-010-wavesync.md#revision-of-2026-11-29--one-playback-the-hosts)
+**Lots 3 and 4 (this build): one playback, the host's, fed by everyone.**
+The host's own play queue is the session's queue, and everyone's ordinary
+gestures feed it: the host's as ever, a guest's _Add to queue_ and _Play
+next_ too. Everyone hears what the host plays, streamed and placed on the
+host's position; a guest's own playback steps aside for the length of the
+session ([the revision](../rfcs/RFC-010-wavesync.md#revision-of-2026-11-29--one-playback-the-hosts)
 says why the model changed after lot 2).
 
 ## Where it lives
 
-| Part                                         | What it does                                                                                                                                                                                                                                            |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `waveflow_core::wavesync`                    | The protocol, pure: the host as the only writer (`Host`, `Host::mirror`), the replica each guest holds (`Replica`), the ops and their log, the snapshot, the rights, the control messages and the ranged-read frames, the clock.                        |
-| `waveflow_core::lan` (feature `lan`)         | The LAN listener shared with RFC-008's phone link: the address filter, TLS with a certificate made on the machine, the code exchange, the tokens, mDNS.                                                                                                 |
-| `crates/app/src/wavesync/`                   | The app's half: hosting (`host.rs`), the host's queue mirrored (`mirror.rs`), joining (`guest.rs`), following the host (`follow.rs`), the host's file read by range (`stream.rs`), the transport during a session (`control.rs`), the view (`view.rs`). |
-| `commands/wavesync.rs`                       | Thin commands; the view is also pushed as `wavesync:changed` after every change, and a guest's refused control as `wavesync:notice`.                                                                                                                    |
-| `src/components/wavesync/`, `useWaveSync.ts` | The dialog, the panel, the notice; one subscription shared by every component.                                                                                                                                                                          |
+| Part                                         | What it does                                                                                                                                                                                                                                                                                                                |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `waveflow_core::wavesync`                    | The protocol, pure: the host as the only writer (`Host`, `Host::mirror`), the replica each guest holds (`Replica`), the ops and their log, the snapshot, the rights, the control messages and the ranged-read frames, the clock.                                                                                            |
+| `waveflow_core::lan` (feature `lan`)         | The LAN listener shared with RFC-008's phone link: the address filter, TLS with a certificate made on the machine, the code exchange, the tokens, mDNS.                                                                                                                                                                     |
+| `crates/app/src/wavesync/`                   | The app's half: hosting (`host.rs`), the host's queue mirrored (`mirror.rs`), joining (`guest.rs`), following the host (`follow.rs`), the host's file read by range (`stream.rs`), the guests' tracks in the host's queue (`guests.rs`, `entries.rs`), the transport during a session (`control.rs`), the view (`view.rs`). |
+| `commands/wavesync.rs`                       | Thin commands; the view is also pushed as `wavesync:changed` after every change, and a guest's refused control as `wavesync:notice`.                                                                                                                                                                                        |
+| `src/components/wavesync/`, `useWaveSync.ts` | The dialog, the panel, the notice; one subscription shared by every component.                                                                                                                                                                                                                                              |
 
 ## Starting and joining
 
@@ -126,13 +127,54 @@ leaves:
   and the guest's notice says so.
 - **Starting its own playback is refused** with a sentence: a track, an
   album or a playlist, a jump in its queue, a station, a file.
-- **Adding to its own queue is refused** (_Add to queue_, _Play next_):
-  a guest's tracks in the shared queue are lot 4, and the notice says it
-  comes in a later version.
+- **Adding feeds the shared queue** (_Add to queue_, _Play next_, on a
+  track, a selection, an album or a playlist): see below. Its own queue is
+  not touched.
 
 When it leaves (or the session ends), the host's track stops and the player
 bar shows the guest's own current track again; Play resumes it where it
 stopped.
+
+### A guest's tracks in the shared queue
+
+The path and its reasons are in [RFC-010](../rfcs/RFC-010-wavesync.md#lot-4--a-guests-track-in-the-hosts-queue).
+
+- **Adding.** On a guest, _Add to queue_ and _Play next_ build entries from
+  the library rows (as lot 2 did: a track on a network share, DSD, over
+  2 GiB or whose file is gone is skipped, and the notice counts it) and ask
+  the host for them. The host admits them (`Host::admit_entries`: cleaned,
+  refused by source, their ids never taken before) and places them after a
+  row of its queue (`guests.rs`): the last row for _Add to queue_, the row
+  that plays for _Play next_ (after the guest's track that plays, if one
+  does). The notice says how many went in.
+- **Placed, not stored.** The guests' tracks live in the host's memory, not
+  in its `queue_item` table (whose rows are library tracks). The mirror
+  publishes the queue with them in their place, each with its owner. A
+  track whose row goes away (the host removed it, started an album, jumped
+  past it) plays next.
+- **Their turn.** The end of a track, Next and Previous, from any surface,
+  ask `wavesync::host_turn` first. While a guest's track plays, the library
+  cursor stays on the row it follows; when it ends, the library moves on
+  from there. The decoder is not offered the following row for a gapless
+  start while a guest's track comes next (`next_is_a_guests`, read by
+  `audio::next_track`). A guest's track whose bytes stop coming (its owner
+  gone) is left after 4 s and the queue moves on.
+- **The bytes.** The host's player reads a guest's track through the same
+  locator as any entry, routed to its owner's connection: the host sends
+  the owner ranged-read frames, the owner answers from its file (at most 8
+  reads at once, the file it announced or `changed`). The other guests read
+  it from the host, which relays each range to the owner within the same
+  budget of reads in flight. The owner plays its own file. Nothing is
+  written to disk anywhere.
+- **Played as.** On the host and the other guests, a guest's track plays as
+  a file played without importing it: no history, no statistics, no
+  scrobble. The owner's own history of it is not written yet either.
+- **Taking out.** The trash button: a guest's on its own tracks, the host's
+  on any guest's (its own rows go through its queue, as ever). Taking out
+  the one that plays moves everyone on.
+- **When its owner goes.** Dropped connection: its tracks stay, marked
+  _owner away_, and are skipped. Left, or removed by the host: its tracks
+  still to play go with it (provisional, an open choice in the RFC).
 
 ## The panel
 
@@ -147,8 +189,9 @@ stopped.
 - **Participants:** names, the host marked, _away_ for a guest whose
   connection dropped; the host can remove a guest.
 - **Queue:** the host's play queue as the session shows it, what plays
-  marked, a play button on each entry for the host (its own queue row) and,
-  with the switch on, for the guests. Virtualized, in the panel's own
+  marked, who added a guest's track, _owner away_, a play button on each
+  entry for the host and, with the switch on, for the guests, and a trash
+  button on a guest's tracks for their owner and the host. Virtualized, in the panel's own
   scroll, like the queue panel.
 - **Leave** / **End the session**.
 
@@ -171,8 +214,9 @@ of step with the host.
   path.
 - **No CSP change**: everything crosses in the backend; the webview invokes
   commands and listens to `wavesync:changed` and `wavesync:notice`.
-- **The protocol is version 2**: lot 3 added the `mirror` op, so a build of
-  lot 2 is refused as _another version of WaveSync_.
+- **The protocol is version 3**: lot 3 added the `mirror` op and lot 4 the
+  host's reads of a guest's tracks, so a build of an earlier lot is refused
+  as _another version of WaveSync_.
 - **Windows** asks, the first time a session is started, whether WaveFlow may
   accept connections. Closing that prompt without allowing leaves an inbound
   _Block_ rule for the executable (measured in lot 2: a guest on another
@@ -184,8 +228,9 @@ of step with the host.
 
 ## Not in this build
 
-- **The guests' own tracks in the shared queue**, relayed by the host from
-  their owner, with _owner away_ and the history for the owner (lot 4).
+- **The owner's history** of its own track played in a session.
+- **A guest's track added while the host's queue is empty** waits for the
+  host's first row, and plays after it.
 - **Gapless and crossfade on the guests, and the read-ahead of the next
   entry** (lot 5): at each track change a guest opens the next track when
   the host's anchor moves to it, which is a short gap.
