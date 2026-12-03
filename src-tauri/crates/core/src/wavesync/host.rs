@@ -445,6 +445,9 @@ impl Host {
             },
             _ => Anchor::idle(anchor.at_ms),
         };
+        // Every id published is taken: a guest's entry may never come to
+        // stand for one of the host's rows.
+        self.seen.extend(entries.iter().map(|e| e.id));
         let same_entries = self.state.queue() == entries.as_slice();
         let op = if same_entries && cursor >= self.state.cursor() {
             if self.state.cursor() == cursor && self.state.anchor() == anchor {
@@ -503,7 +506,12 @@ impl Host {
         let mut ids = HashSet::new();
         let mut admitted = Vec::with_capacity(entries.len());
         for entry in entries {
-            if self.seen.contains(&entry.id) || !ids.insert(entry.id) {
+            // Nor an id the queue shows now: the host's own rows are not in
+            // `seen` until `mirror` publishes them.
+            if self.seen.contains(&entry.id)
+                || self.state.index_of(entry.id).is_some()
+                || !ids.insert(entry.id)
+            {
                 return Err(Refusal::DuplicateEntry);
             }
             admitted.push(entry.admitted(from)?);

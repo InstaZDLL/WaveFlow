@@ -1107,6 +1107,11 @@ fn a_guests_tracks_are_admitted_then_mirrored_with_their_owner() {
     let mut queue = mirrored(&[1]);
     queue.extend(admitted);
     host.mirror(queue, 0, playing(1, 0, 1));
+    // An id the host's queue already shows is not a guest's to take.
+    assert_eq!(
+        host.admit_entries(guest, mirrored(&[1])),
+        Err(Refusal::DuplicateEntry)
+    );
     let owners: Vec<ParticipantId> = host.state().queue().iter().map(|e| e.owner).collect();
     assert_eq!(owners, vec![me, guest, guest]);
 

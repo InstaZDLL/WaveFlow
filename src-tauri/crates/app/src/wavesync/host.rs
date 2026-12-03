@@ -152,6 +152,11 @@ impl HostSide {
             .get(&from)
             .cloned()
             .ok_or(Refusal::UnknownParticipant)?;
+        // The guests' tracks are kept here, beyond the window the session
+        // shows: the cap is on them.
+        if self.guests.items.len() + entries.len() > waveflow_core::wavesync::MAX_UPCOMING {
+            return Err(Refusal::QueueFull);
+        }
         let admitted = self.host.admit_entries(from, entries)?;
         for entry in &admitted {
             super::stream::route(entry.id, Arc::clone(&port));
