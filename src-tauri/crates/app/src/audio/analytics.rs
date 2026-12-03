@@ -184,6 +184,10 @@ async fn handle_message(
             tracing::info!("sleep-timer end-of-track armed: skipping the auto-advance");
             return Ok(());
         }
+        // A guest's track the WaveSync host played: the shared queue moves on.
+        if crate::wavesync::host_turn(app, crate::wavesync::Turn::Ended, *intent).await {
+            return Ok(());
+        }
         // An episode: the next one of its channel that has not been heard.
         if state.podcast_playback.is_active() {
             if let Err(err) = crate::podcast::playback::advance(
@@ -270,6 +274,11 @@ async fn handle_message(
                     tracing::debug!("auto-advance with no engine in state; skipping it");
                     return Ok(());
                 };
+                // Hosting WaveSync: a guest's track may come before the next
+                // row of the queue.
+                if crate::wavesync::host_turn(app, crate::wavesync::Turn::Ended, *intent).await {
+                    return Ok(());
+                }
                 // Peeked, and under the publish lock from here: the cursor
                 // moves only once this auto-advance has claimed the
                 // dispatch (#632), and the index it commits has to belong

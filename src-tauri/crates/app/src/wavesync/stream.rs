@@ -68,7 +68,7 @@ impl ReadPort {
     }
 
     /// `len` bytes of `entry` from `offset`, or why not. Blocks.
-    fn read(&self, entry: EntryId, offset: u64, len: u32) -> io::Result<Vec<u8>> {
+    pub(super) fn read(&self, entry: EntryId, offset: u64, len: u32) -> io::Result<Vec<u8>> {
         let req = self.next.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = mpsc::sync_channel(1);
         {
@@ -128,29 +128,80 @@ fn ended() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "the WaveSync session is over")
 }
 
-fn port_slot() -> &'static Mutex<Option<Arc<ReadPort>>> {
-    static PORT: OnceLock<Mutex<Option<Arc<ReadPort>>>> = OnceLock::new();
-    PORT.get_or_init(|| Mutex::new(None))
+/// Where the decoder's reads of an entry go: on a guest, to the host
+/// (`default`); on the host, to the guest who owns the entry (`by_entry`).
+#[derive(Default)]
+struct Routes {
+    default: Option<Arc<ReadPort>>,
+    by_entry: HashMap<EntryId, Arc<ReadPort>>,
 }
 
-/// Make `port` the one the decoder reads through.
-pub(super) fn install(port: Arc<ReadPort>) {
-    let previous = port_slot()
+fn routes() -> std::sync::MutexGuard<'static, Routes> {
+    static ROUTES: OnceLock<Mutex<Routes>> = OnceLock::new();
+    ROUTES
+        .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .replace(port);
+}
+
+/// Make `port` the one the decoder reads through (a guest's, to its host).
+pub(super) fn install(port: Arc<ReadPort>) {
+    let previous = routes().default.replace(port);
     if let Some(previous) = previous {
         previous.shut();
     }
 }
 
-/// Stop every read of `port`, and forget it if it is still the one installed.
+/// On the host: read `entry` from its owner, through `port`.
+pub(super) fn route(entry: EntryId, port: Arc<ReadPort>) {
+    routes().by_entry.insert(entry, port);
+}
+
+/// On the host: `entry` left the queue; nothing reads it any more.
+pub(super) fn unroute(entry: EntryId) {
+    routes().by_entry.remove(&entry);
+}
+
+/// Stop every read of `port`, and forget every route through it.
 pub(super) fn close(port: &Arc<ReadPort>) {
     port.shut();
-    let mut slot = port_slot().lock().unwrap_or_else(PoisonError::into_inner);
-    if slot.as_ref().is_some_and(|p| Arc::ptr_eq(p, port)) {
-        *slot = None;
+    let mut routes = routes();
+    if routes
+        .default
+        .as_ref()
+        .is_some_and(|p| Arc::ptr_eq(p, port))
+    {
+        routes.default = None;
     }
+    routes.by_entry.retain(|_, p| !Arc::ptr_eq(p, port));
+}
+
+/// The bytes of `path` from `offset`, exactly `span` of them, from a file
+/// announced at `size` bytes: what one participant serves another.
+pub(super) fn read_file_span(
+    path: &std::path::Path,
+    size: u64,
+    offset: u64,
+    span: u64,
+) -> Result<Vec<u8>, ReadFailure> {
+    let mut file = std::fs::File::open(path).map_err(|_| ReadFailure::Unavailable)?;
+    // The file announced is the file served: one rewritten since to another
+    // size is not.
+    match file.metadata() {
+        Ok(m) if m.len() == size => {}
+        Ok(_) => return Err(ReadFailure::Changed),
+        Err(_) => return Err(ReadFailure::Unavailable),
+    }
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|_| ReadFailure::Unavailable)?;
+    // Exactly the span: a file cut short since it was looked at is not sent
+    // as if its end had come.
+    let mut bytes = vec![0u8; span as usize];
+    file.read_exact(&mut bytes).map_err(|e| match e.kind() {
+        io::ErrorKind::UnexpectedEof => ReadFailure::Changed,
+        _ => ReadFailure::Unavailable,
+    })?;
+    Ok(bytes)
 }
 
 /// The locator the decoder opens `entry` under.
@@ -180,11 +231,15 @@ pub fn open(path: &str) -> Result<Box<dyn MediaSource>, String> {
     let len: u64 = size
         .parse()
         .map_err(|_| "bad WaveSync locator".to_string())?;
-    let port = port_slot()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
-        .ok_or_else(|| "no WaveSync session".to_string())?;
+    let port = {
+        let routes = routes();
+        routes
+            .by_entry
+            .get(&entry)
+            .or(routes.default.as_ref())
+            .cloned()
+    }
+    .ok_or_else(|| "no WaveSync session".to_string())?;
     let reader = Ranged {
         port: Arc::clone(&port),
         entry,

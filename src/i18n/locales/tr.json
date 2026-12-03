@@ -4982,7 +4982,6 @@
     "wavesync_not_shareable": "Bu parçaların hiçbiri paylaşılamıyor (ağ paylaşımı, DSD veya çok büyük).",
     "wavesync_no_answer": "Sunucu yanıt vermedi.",
     "wavesync_listening": "Ev sahibinin oturumunu dinliyorsunuz: kendi müziğinizi çalmak için oturumdan çıkın.",
-    "wavesync_guest_tracks_later": "Oturuma kendi parçalarınızı eklemek sonraki bir sürümde gelecek.",
     "wavesync_host_controls": "Bu oturumda çalmayı yalnızca ev sahibi kontrol eder."
   },
   "wavesync": {
@@ -5043,7 +5042,11 @@
       "hostControls": "Yalnızca ev sahibi kontrol eder.",
       "everyoneControlsSwitch": "Herkes çalmayı kontrol eder",
       "notStreamed": "Henüz diğerlerine aktarılmıyor (ağ paylaşımı veya DSD)",
-      "nowPlaying": "Şimdi çalıyor"
+      "nowPlaying": "Şimdi çalıyor",
+      "addedByYou": "sizin eklediğiniz",
+      "addedBy": "{{name}} ekledi",
+      "ownerAway": "Sahibi uzakta: şimdilik atlanıyor",
+      "remove": "{{title}} kuyruktan kaldır"
     },
     "ended": {
       "ended": "Oturumu bitirdiniz.",
@@ -5057,6 +5060,9 @@
       "diverged": "Oturum sunucuyla uyumunu yitirdi ve sona erdi.",
       "incompatible": "Sunucu başka bir WaveSync sürümü kullanıyor.",
       "full": "Oturum dolu."
+    },
+    "notice": {
+      "addedSkipped": "WaveSync'e eklendi: {{count}} · paylaşılamıyor: {{skipped}}"
     }
   }
 }

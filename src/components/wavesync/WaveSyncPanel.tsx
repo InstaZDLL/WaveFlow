@@ -11,6 +11,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  Trash2,
   UserMinus,
   Volume2,
   X,
@@ -30,6 +31,7 @@ import {
   wavesyncLeave,
   wavesyncNewCode,
   wavesyncPlayEntry,
+  wavesyncRemove,
   wavesyncRemoveParticipant,
   wavesyncSetRights,
   type WaveSyncEntry,
@@ -407,6 +409,7 @@ function Queue({ view }: { view: WaveSyncView }) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const rows = view.queue;
+  const hostId = view.participants.find((p) => p.host)?.id ?? null;
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
     count: rows.length,
@@ -447,6 +450,8 @@ function Queue({ view }: { view: WaveSyncView }) {
               >
                 <QueueRow
                   entry={rows[item.index]}
+                  hosting={view.role === "host"}
+                  hostId={hostId}
                   canPlay={
                     view.role === "host" || view.everyoneControlsPlayback
                   }
@@ -462,14 +467,42 @@ function Queue({ view }: { view: WaveSyncView }) {
 
 function QueueRow({
   entry,
+  hosting,
+  hostId,
   canPlay,
 }: {
   entry: WaveSyncEntry;
+  hosting: boolean;
+  hostId: number | null;
   canPlay: boolean;
 }) {
   const { t } = useTranslation();
   const current = entry.state === "current";
-  const note = !entry.streamable ? t("wavesync.panel.notStreamed") : null;
+  // A guest's track says who added it; the host's own rows do not.
+  const byGuest = entry.ownerId !== hostId;
+  const by = !byGuest
+    ? null
+    : entry.mine
+      ? t("wavesync.panel.addedByYou")
+      : t("wavesync.panel.addedBy", { name: entry.ownerName ?? "?" });
+  const note =
+    entry.state === "ownerAway"
+      ? t("wavesync.panel.ownerAway")
+      : !entry.streamable
+        ? t("wavesync.panel.notStreamed")
+        : null;
+  // A guest takes out its own tracks, the host any guest's (its own rows
+  // go through its queue, as ever).
+  const canRemove =
+    byGuest && entry.state !== "played" && (entry.mine || hosting);
+
+  const remove = async () => {
+    try {
+      await wavesyncRemove(entry.id);
+    } catch (err) {
+      showWaveSyncNotice(backendErrorText(err, t));
+    }
+  };
 
   const play = async () => {
     try {
@@ -502,7 +535,14 @@ function QueueRow({
             {entry.artists.join(", ")}
           </p>
         )}
-        {note && <p className="truncate text-[11px] text-amber-600">{note}</p>}
+        {/* One line for both, so that a row keeps its height. */}
+        {(by || note) && (
+          <p className="truncate text-[11px] text-zinc-400">
+            {by}
+            {by && note && " · "}
+            {note && <span className="text-amber-600">{note}</span>}
+          </p>
+        )}
       </div>
       <span
         dir="ltr"
@@ -519,6 +559,17 @@ function QueueRow({
           className="shrink-0 rounded-full p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-emerald-500 dark:hover:bg-zinc-800"
         >
           <Play size={14} />
+        </button>
+      )}
+      {canRemove && (
+        <button
+          type="button"
+          onClick={() => void remove()}
+          aria-label={t("wavesync.panel.remove", { title: entry.title })}
+          title={t("wavesync.panel.remove", { title: entry.title })}
+          className="shrink-0 rounded-full p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-red-500 dark:hover:bg-zinc-800"
+        >
+          <Trash2 size={14} />
         </button>
       )}
     </div>

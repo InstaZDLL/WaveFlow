@@ -4976,7 +4976,6 @@
     "wavesync_not_shareable": "これらの曲はどれも共有できません（ネットワーク共有、DSD、またはサイズ超過）。",
     "wavesync_no_answer": "ホストが応答しませんでした。",
     "wavesync_listening": "ホストのセッションを聴いています。自分の音楽を再生するにはセッションを退出してください。",
-    "wavesync_guest_tracks_later": "セッションに自分の曲を追加する機能は今後のバージョンで提供されます。",
     "wavesync_host_controls": "このセッションでは、再生を操作できるのはホストだけです。"
   },
   "wavesync": {
@@ -5037,7 +5036,11 @@
       "hostControls": "操作できるのはホストだけです。",
       "everyoneControlsSwitch": "全員が再生を操作できる",
       "notStreamed": "まだ他の人には配信されません（ネットワーク共有または DSD）",
-      "nowPlaying": "再生中"
+      "nowPlaying": "再生中",
+      "addedByYou": "あなたが追加",
+      "addedBy": "{{name}} が追加",
+      "ownerAway": "持ち主が不在：いまはスキップ",
+      "remove": "{{title}} をキューから削除"
     },
     "ended": {
       "ended": "セッションを終了しました。",
@@ -5051,6 +5054,9 @@
       "diverged": "セッションがホストと食い違ったため終了しました。",
       "incompatible": "ホストは別のバージョンの WaveSync を使っています。",
       "full": "セッションは満員です。"
+    },
+    "notice": {
+      "addedSkipped": "WaveSync に追加：{{count}} · 共有できない：{{skipped}}"
     }
   }
 }

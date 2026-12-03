@@ -4976,7 +4976,6 @@
     "wavesync_not_shareable": "这些曲目都无法共享（网络共享、DSD 或文件过大）。",
     "wavesync_no_answer": "主持人没有回应。",
     "wavesync_listening": "你正在收听主持人的会话：退出会话后才能播放自己的音乐。",
-    "wavesync_guest_tracks_later": "向会话添加你自己的曲目将在后续版本中推出。",
     "wavesync_host_controls": "在此会话中，只有主持人可以控制播放。"
   },
   "wavesync": {
@@ -5037,7 +5036,11 @@
       "hostControls": "只有主持人可以控制。",
       "everyoneControlsSwitch": "所有人都可控制播放",
       "notStreamed": "暂不向其他人传输（网络共享或 DSD）",
-      "nowPlaying": "正在播放"
+      "nowPlaying": "正在播放",
+      "addedByYou": "由你添加",
+      "addedBy": "由 {{name}} 添加",
+      "ownerAway": "其所有者已离开：暂时跳过",
+      "remove": "从队列中移除 {{title}}"
     },
     "ended": {
       "ended": "你结束了会话。",
@@ -5051,6 +5054,9 @@
       "diverged": "会话与主持人不同步，已结束。",
       "incompatible": "主持人使用的是另一个版本的 WaveSync。",
       "full": "会话已满。"
+    },
+    "notice": {
+      "addedSkipped": "已添加到 WaveSync：{{count}} · 无法共享：{{skipped}}"
     }
   }
 }

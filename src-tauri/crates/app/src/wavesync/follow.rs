@@ -105,8 +105,9 @@ impl FollowState {
 struct Look {
     anchor: Anchor,
     host_now: u64,
-    /// The entry under the anchor, when it may be read.
-    entry: Option<Entry>,
+    /// The entry under the anchor, when it may be read, and this machine's
+    /// own file of it when it is one of its tracks.
+    entry: Option<(Entry, Option<PathBuf>)>,
     loaded: Option<Loaded>,
     take_over: bool,
     settling: bool,
@@ -143,7 +144,12 @@ async fn run(app: &AppHandle, generation: u64) {
                 .entry
                 .and_then(|e| state.readable(e))
                 .filter(|e| e.size > 0)
-                .cloned();
+                .cloned()
+                // One of this machine's own tracks plays from its own file.
+                .map(|e| {
+                    let local = side.own.get(&e.id).map(|o| o.path.clone());
+                    (e, local)
+                });
             let now = Instant::now();
             let follow = &side.follow;
             Some(Look {
@@ -228,8 +234,8 @@ async fn run(app: &AppHandle, generation: u64) {
                     if ours.is_some() && local.playing {
                         let _ = engine.send(AudioCmd::Pause);
                     }
-                } else if let Some(entry) = look.entry.filter(|_| !look.retry_wait) {
-                    load(app, generation, entry, position_ms).await;
+                } else if let Some((entry, local)) = look.entry.filter(|_| !look.retry_wait) {
+                    load(app, generation, entry, local, position_ms).await;
                 } else if ours.is_some() && local.playing {
                     // The host plays something this machine cannot read (a
                     // track on a share, DSD): the previous one stops.
@@ -288,8 +294,14 @@ fn take_over(app: &AppHandle) {
 }
 
 /// Open the host's `entry` at `start_ms`, as the newest load.
-async fn load(app: &AppHandle, generation: u64, entry: Entry, start_ms: u64) {
-    let Some(locator) = stream::locator(&entry) else {
+async fn load(
+    app: &AppHandle,
+    generation: u64,
+    entry: Entry,
+    local: Option<PathBuf>,
+    start_ms: u64,
+) {
+    let Some(path) = local.or_else(|| stream::locator(&entry).map(PathBuf::from)) else {
         return;
     };
     let engine = app.state::<Arc<AudioEngine>>();
@@ -326,7 +338,7 @@ async fn load(app: &AppHandle, generation: u64, entry: Entry, start_ms: u64) {
         intent,
         // Played as a file without a library row: no history, no server.
         origin: DetachedOrigin::File,
-        path: PathBuf::from(locator),
+        path,
         start_ms: start_ms.min(entry.duration_ms),
         track_id,
         duration_ms: entry.duration_ms,

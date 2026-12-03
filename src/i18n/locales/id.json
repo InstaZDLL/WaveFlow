@@ -4976,7 +4976,6 @@
     "wavesync_not_shareable": "Tidak satu pun lagu ini bisa dibagikan (berbagi jaringan, DSD, atau terlalu besar).",
     "wavesync_no_answer": "Tuan rumah tidak menjawab.",
     "wavesync_listening": "Anda sedang mendengarkan sesi tuan rumah: keluar dari sesi untuk memutar musik Anda sendiri.",
-    "wavesync_guest_tracks_later": "Menambahkan lagu Anda sendiri ke sesi akan hadir di versi berikutnya.",
     "wavesync_host_controls": "Dalam sesi ini, hanya tuan rumah yang mengendalikan pemutaran."
   },
   "wavesync": {
@@ -5037,7 +5036,11 @@
       "hostControls": "Hanya tuan rumah yang mengendalikannya.",
       "everyoneControlsSwitch": "Semua orang mengendalikan pemutaran",
       "notStreamed": "Belum dialirkan ke yang lain (berbagi jaringan atau DSD)",
-      "nowPlaying": "Sedang diputar"
+      "nowPlaying": "Sedang diputar",
+      "addedByYou": "ditambahkan oleh Anda",
+      "addedBy": "ditambahkan oleh {{name}}",
+      "ownerAway": "Pemiliknya tidak ada: dilewati untuk sementara",
+      "remove": "Hapus {{title}} dari antrean"
     },
     "ended": {
       "ended": "Anda mengakhiri sesi.",
@@ -5051,6 +5054,9 @@
       "diverged": "Sesi tidak lagi selaras dengan tuan rumah dan berakhir.",
       "incompatible": "Tuan rumah memakai versi WaveSync yang lain.",
       "full": "Sesi sudah penuh."
+    },
+    "notice": {
+      "addedSkipped": "Ditambahkan ke WaveSync: {{count}} · tidak bisa dibagikan: {{skipped}}"
     }
   }
 }

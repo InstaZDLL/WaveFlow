@@ -1,7 +1,9 @@
 //! Joining a session: discovery, the connection, the replica, requests.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -13,8 +15,9 @@ use waveflow_core::lan::cert::Fingerprint;
 use waveflow_core::lan::client;
 use waveflow_core::lan::code::Code;
 use waveflow_core::lan::mdns::{Browser, Event};
+use waveflow_core::wavesync::frame::{Frame, ReadFailure, ReadRequest};
 use waveflow_core::wavesync::wire::{decode_host, GuestMessage, HostMessage, Outcome};
-use waveflow_core::wavesync::{Action, ParticipantId, Refusal, Replica, PROTOCOL_VERSION};
+use waveflow_core::wavesync::{Action, EntryId, ParticipantId, Refusal, Replica, PROTOCOL_VERSION};
 
 use tokio_tungstenite::tungstenite::Message;
 
@@ -23,6 +26,9 @@ use super::{
     Tx, WaveSync, ANSWER_TIMEOUT, CONTEXT, SERVICE,
 };
 use crate::error::{AppError, AppResult, ShownKind};
+
+/// Reads of this machine's tracks the host may have in flight here.
+const MAX_SERVING: usize = 8;
 
 /// How long discovery listens before answering.
 const DISCOVERY: Duration = Duration::from_millis(2_500);
@@ -40,12 +46,81 @@ pub(super) struct GuestSide {
     waiting: HashMap<u32, oneshot::Sender<Outcome>>,
     /// Following the host's playback: the clock, the track loaded here.
     pub follow: super::follow::FollowState,
+    /// This library's tracks in the shared queue, which the host reads from
+    /// here (lot 4).
+    pub own: HashMap<EntryId, super::entries::OwnTrack>,
+    /// Those this machine asked to add and the host has not confirmed yet:
+    /// kept while ops for other changes arrive before theirs.
+    pub pending_own: HashSet<EntryId>,
+    /// The host's reads of them still being served.
+    serving: Arc<AtomicUsize>,
 }
 
 impl GuestSide {
     /// Queue `message` for the host.
     pub fn send(&self, message: tokio_tungstenite::tungstenite::Message) {
         let _ = self.tx.send(message);
+    }
+
+    /// Forget the own tracks that left the queue, but not those still on
+    /// their way into it.
+    fn prune_own(&mut self) {
+        let Some(replica) = self.replica.as_ref() else {
+            return;
+        };
+        let state = replica.state();
+        // Pending until the host's queue shows it: its answer comes before
+        // the op that adds it, and the host may read it in between.
+        self.pending_own
+            .retain(|entry| state.index_of(*entry).is_none());
+        let pending = &self.pending_own;
+        self.own
+            .retain(|entry, _| pending.contains(entry) || state.index_of(*entry).is_some());
+    }
+
+    /// The host asks for bytes of one of this machine's tracks: read them off
+    /// the session's lock and send them back.
+    fn serve(&self, request: ReadRequest) {
+        let tx = self.tx.clone();
+        let fail = |failure| {
+            let _ = tx.send(Message::binary(
+                Frame::Fail {
+                    req: request.req,
+                    failure,
+                }
+                .encode(),
+            ));
+        };
+        let Some(own) = self.own.get(&request.entry).cloned() else {
+            fail(ReadFailure::Gone);
+            return;
+        };
+        if request.offset > own.size {
+            fail(ReadFailure::OutOfRange);
+            return;
+        }
+        let span = u64::from(request.len).min(own.size - request.offset);
+        if self.serving.fetch_add(1, Ordering::AcqRel) >= MAX_SERVING {
+            self.serving.fetch_sub(1, Ordering::AcqRel);
+            fail(ReadFailure::Unavailable);
+            return;
+        }
+        let serving = Arc::clone(&self.serving);
+        tauri::async_runtime::spawn_blocking(move || {
+            let frame =
+                match super::stream::read_file_span(&own.path, own.size, request.offset, span) {
+                    Ok(bytes) => Frame::Data {
+                        req: request.req,
+                        bytes,
+                    },
+                    Err(failure) => Frame::Fail {
+                        req: request.req,
+                        failure,
+                    },
+                };
+            let _ = tx.send(Message::binary(frame.encode()));
+            serving.fetch_sub(1, Ordering::AcqRel);
+        });
     }
 
     /// Say goodbye to the host; dropping the side closes the connection.
@@ -210,6 +285,9 @@ impl WaveSync {
                     follow.port = Some(std::sync::Arc::clone(&port));
                     follow
                 },
+                own: HashMap::new(),
+                pending_own: HashSet::new(),
+                serving: Arc::default(),
             })));
             // In the same critical section as the session, so a join that
             // ended meanwhile cannot put back its port over a newer one.
@@ -396,9 +474,16 @@ where
             None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
             Some(Ok(Message::Text(t))) => t,
             Some(Ok(Message::Binary(bytes))) => {
-                // The answer to one of the decoder's reads.
-                let port = ws.with_guest(generation, |side| side.follow.port.clone());
-                match port {
+                // The host asking for one of this machine's tracks, or
+                // answering one of the decoder's reads.
+                let handled = ws.with_guest(generation, |side| match Frame::decode(&bytes) {
+                    Ok(Frame::Read(request)) => {
+                        side.serve(request);
+                        None
+                    }
+                    _ => side.follow.port.clone(),
+                });
+                match handled {
                     None => return,
                     Some(Some(port)) => port.answer(&bytes),
                     Some(None) => {}
@@ -473,11 +558,13 @@ fn on_message(side: &mut GuestSide, message: HostMessage) -> Next {
             if side.me.is_some_and(|me| state.participant(me).is_none()) {
                 return Next::End(EndReason::Removed);
             }
+            side.prune_own();
             Next::Changed
         }
         HostMessage::Snapshot { snapshot } => match Replica::from_snapshot(snapshot) {
             Ok(replica) => {
                 side.replica = Some(replica);
+                side.prune_own();
                 Next::Changed
             }
             Err(_) => Next::End(EndReason::Diverged),

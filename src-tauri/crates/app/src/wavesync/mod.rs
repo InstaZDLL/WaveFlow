@@ -33,16 +33,17 @@
 //! ([invariant](../../../../docs/architecture/invariants.md#no-secret-reaches-the-log)).
 
 mod control;
+mod entries;
 mod follow;
 mod guest;
+mod guests;
 mod host;
 mod mirror;
 mod stream;
 mod view;
 
-pub use control::{
-    forward_if_following, guest_control, refuse_guest_tracks, refuse_own_playback, Control,
-};
+pub use control::{forward_if_following, guest_control, refuse_own_playback, Control};
+pub use guests::{host_turn, next_is_a_guests, Turn};
 pub use stream::{open as open_stream, LOCATOR_SOURCE};
 
 use std::sync::{Mutex, MutexGuard, PoisonError};

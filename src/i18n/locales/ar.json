@@ -5499,7 +5499,6 @@
     "wavesync_not_shareable": "لا يمكن مشاركة أي من هذه المقاطع (مشاركة شبكة أو DSD أو حجم كبير جدًا).",
     "wavesync_no_answer": "لم يُجب المضيف.",
     "wavesync_listening": "أنت تستمع إلى جلسة المضيف: غادرها لتشغيل موسيقاك الخاصة.",
-    "wavesync_guest_tracks_later": "ستتوفر إضافة مقاطعك الخاصة إلى الجلسة في إصدار لاحق.",
     "wavesync_host_controls": "في هذه الجلسة، المضيف وحده يتحكم في التشغيل."
   },
   "wavesync": {
@@ -5560,7 +5559,11 @@
       "hostControls": "المضيف وحده يتحكم فيه.",
       "everyoneControlsSwitch": "الجميع يتحكم في التشغيل",
       "notStreamed": "لا يُبث إلى الآخرين بعد (مشاركة شبكة أو DSD)",
-      "nowPlaying": "قيد التشغيل الآن"
+      "nowPlaying": "قيد التشغيل الآن",
+      "addedByYou": "أضفته أنت",
+      "addedBy": "أضافه {{name}}",
+      "ownerAway": "مالكه غائب: يُتخطّى حاليًا",
+      "remove": "إزالة {{title}} من قائمة الانتظار"
     },
     "ended": {
       "ended": "أنهيت الجلسة.",
@@ -5574,6 +5577,9 @@
       "diverged": "خرجت الجلسة عن التوافق مع المضيف وانتهت.",
       "incompatible": "يستخدم المضيف إصدارًا آخر من WaveSync.",
       "full": "الجلسة ممتلئة."
+    },
+    "notice": {
+      "addedSkipped": "أُضيف إلى WaveSync: {{count}} · لا يمكن مشاركته: {{skipped}}"
     }
   }
 }

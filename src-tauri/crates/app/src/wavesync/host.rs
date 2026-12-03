@@ -20,8 +20,13 @@ use waveflow_core::wavesync::{
     clean_name, Action, EntryId, Host, ParticipantId, Refusal, Secret, Sequenced, PROTOCOL_VERSION,
 };
 
+use std::sync::Arc;
 use tokio_tungstenite::tungstenite::Message;
+
 use waveflow_core::wavesync::frame::Frame;
+use waveflow_core::wavesync::{Entry, Position};
+
+use super::stream::ReadPort;
 
 use super::{
     display_name, next_text, refusal_error, refuse_offline, text, write_loop, Session, Tx,
@@ -52,6 +57,13 @@ pub(super) struct HostSide {
     pub address: Option<Ipv4Addr>,
     /// The host's play queue as the session shows it.
     pub mirrored: super::mirror::Mirrored,
+    /// The guests' tracks placed in it (lot 4).
+    pub guests: super::guests::GuestTracks,
+    /// Where the bytes of a guest's tracks are asked for: its connection.
+    pub guest_ports: HashMap<ParticipantId, Arc<ReadPort>>,
+    /// Wakes the mirror when the queue changed here rather than in the
+    /// library (a guest's add or removal).
+    pub mirror_wake: Option<Arc<tokio::sync::Notify>>,
 }
 
 pub(super) struct Conn {
@@ -59,6 +71,8 @@ pub(super) struct Conn {
     pub state: ConnState,
     /// Ranged reads of this guest's still being served.
     reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The host's reads of this guest's own tracks, once it is let in.
+    port: Option<Arc<ReadPort>>,
 }
 
 pub(super) enum ConnState {
@@ -109,6 +123,82 @@ impl HostSide {
             _ => true,
         });
         self.own.retain(|entry, _| state.index_of(*entry).is_some());
+        // A guest gone for good takes along the tracks it had still to play:
+        // nobody can read them any more.
+        let gone: Vec<ParticipantId> = self
+            .guest_ports
+            .keys()
+            .copied()
+            .filter(|p| state.participant(*p).is_none())
+            .collect();
+        for participant in gone {
+            self.guests.drop_owner(participant);
+            if let Some(port) = self.guest_ports.remove(&participant) {
+                super::stream::close(&port);
+            }
+        }
+        self.wake_mirror();
+    }
+
+    /// A guest's own tracks, admitted and placed in the host's play queue.
+    pub fn add_guest_tracks(
+        &mut self,
+        from: ParticipantId,
+        entries: Vec<Entry>,
+        position: Position,
+    ) -> Result<(), Refusal> {
+        let port = self
+            .guest_ports
+            .get(&from)
+            .cloned()
+            .ok_or(Refusal::UnknownParticipant)?;
+        let admitted = self.host.admit_entries(from, entries)?;
+        for entry in &admitted {
+            super::stream::route(entry.id, Arc::clone(&port));
+        }
+        let count = admitted.len();
+        self.guests.insert(admitted, position);
+        self.wake_mirror();
+        tracing::info!(participant = %from, count, "wavesync: a guest added tracks");
+        Ok(())
+    }
+
+    /// Take a guest's track out, for its owner or the host: whether it was
+    /// the one playing (the caller moves the queue on).
+    pub fn remove_guest_track(
+        &mut self,
+        from: ParticipantId,
+        entry: EntryId,
+    ) -> Result<bool, Refusal> {
+        let Some(owner) = self
+            .guests
+            .items
+            .iter()
+            .find(|i| i.entry.id == entry)
+            .map(|i| i.entry.owner)
+        else {
+            // One of the host's own rows: its queue's, not the session's to
+            // take out.
+            return Err(if self.host.state().index_of(entry).is_some() {
+                Refusal::NotAllowed
+            } else {
+                Refusal::EntryGone
+            });
+        };
+        self.host.may_remove(from, owner)?;
+        let playing = self.guests.playing.is_some_and(|p| p.entry == entry);
+        if !playing {
+            self.guests.remove(entry);
+        }
+        self.wake_mirror();
+        Ok(playing)
+    }
+
+    /// Have the mirror publish the queue now.
+    pub fn wake_mirror(&self) {
+        if let Some(wake) = &self.mirror_wake {
+            wake.notify_one();
+        }
     }
 
     /// Tell every guest the session is over and let them go.
@@ -116,6 +206,11 @@ impl HostSide {
         let ops = self.host.end();
         self.broadcast(&ops, None);
         self.conns.clear();
+        self.guests.clear();
+        for (_, port) in self.guest_ports.drain() {
+            super::stream::close(&port);
+        }
+        super::guests::set_next_is_a_guests(false);
     }
 
     /// Let the guest of `conn` in: its number, its token, the state.
@@ -131,6 +226,9 @@ impl HostSide {
                     participant,
                     _token: TokenHash::of(&token),
                 };
+                let port = ReadPort::new(entry.tx.clone());
+                entry.port = Some(Arc::clone(&port));
+                self.guest_ports.insert(participant, port);
                 let _ = entry.tx.send(text(&HostMessage::Welcome {
                     protocol: PROTOCOL_VERSION,
                     you: participant,
@@ -247,6 +345,9 @@ impl WaveSync {
                 port,
                 address,
                 mirrored: Default::default(),
+                guests: Default::default(),
+                guest_ports: HashMap::new(),
+                mirror_wake: None,
             })));
             inner.generation
         };
@@ -427,6 +528,7 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
                 tx: tx.clone(),
                 state: ConnState::Joining,
                 reads: Default::default(),
+                port: None,
             },
         );
         if side.approval {
@@ -453,15 +555,20 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
                 // A ranged read of what plays or of what follows.
                 let admitted = ws.with_host(generation, |side| {
                     side.conns.get(&conn).and_then(|c| match c.state {
-                        ConnState::Admitted { .. } => Some((c.tx.clone(), c.reads.clone())),
+                        ConnState::Admitted { .. } => {
+                            Some((c.tx.clone(), c.reads.clone(), c.port.clone()))
+                        }
                         _ => None,
                     })
                 });
                 match (admitted, Frame::decode(&bytes)) {
                     (None, _) => break,
-                    (Some(Some((tx, reads))), Ok(Frame::Read(request))) => {
+                    (Some(Some((tx, reads, _))), Ok(Frame::Read(request))) => {
                         super::mirror::serve_read(&app, generation, tx, &reads, request);
                     }
+                    // The bytes of one of this guest's own tracks, which the
+                    // host asked for.
+                    (Some(Some((_, _, Some(port)))), Ok(_)) => port.answer(&bytes),
                     (Some(_), _) => {}
                 }
                 continue;
@@ -570,9 +677,48 @@ fn on_message(side: &mut HostSide, conn: u64, frame: &str) -> Flow {
                         }
                     };
                 }
-                // The queue is the host's play queue: a guest's tracks in it
-                // come in a later step.
-                Action::Add { .. } | Action::Remove { .. } | Action::Move { .. } => {
+                // A guest's own tracks go into the host's play queue, in
+                // their place among the host's rows (lot 4).
+                Action::Add { entries, position } => {
+                    let outcome = match side.add_guest_tracks(participant, entries, position) {
+                        Ok(()) => Outcome::Applied {
+                            seq: side.host.seq(),
+                        },
+                        Err(reason) => Outcome::Refused { reason },
+                    };
+                    let _ = tx.send(text(&HostMessage::Answer { req, outcome }));
+                    return Flow::Changed;
+                }
+                Action::Remove { entry } => {
+                    return match side.remove_guest_track(participant, entry) {
+                        Ok(playing) => {
+                            if playing {
+                                // What plays left the queue: everyone moves on.
+                                Flow::Control {
+                                    tx,
+                                    req,
+                                    action: Action::Next,
+                                }
+                            } else {
+                                let _ = tx.send(text(&HostMessage::Answer {
+                                    req,
+                                    outcome: Outcome::Applied {
+                                        seq: side.host.seq(),
+                                    },
+                                }));
+                                Flow::Changed
+                            }
+                        }
+                        Err(reason) => {
+                            let _ = tx.send(text(&HostMessage::Answer {
+                                req,
+                                outcome: Outcome::Refused { reason },
+                            }));
+                            Flow::Quiet
+                        }
+                    };
+                }
+                Action::Move { .. } => {
                     let _ = tx.send(text(&HostMessage::Answer {
                         req,
                         outcome: Outcome::Refused {

@@ -4976,7 +4976,6 @@
     "wavesync_not_shareable": "這些曲目都無法分享（網路共用、DSD 或檔案過大）。",
     "wavesync_no_answer": "主持人沒有回應。",
     "wavesync_listening": "你正在收聽主持人的工作階段：離開後才能播放自己的音樂。",
-    "wavesync_guest_tracks_later": "在工作階段中加入你自己的曲目將在後續版本推出。",
     "wavesync_host_controls": "在此工作階段中，只有主持人可以控制播放。"
   },
   "wavesync": {
@@ -5037,7 +5036,11 @@
       "hostControls": "只有主持人可以控制。",
       "everyoneControlsSwitch": "所有人都可控制播放",
       "notStreamed": "暫不向其他人傳輸（網路共用或 DSD）",
-      "nowPlaying": "正在播放"
+      "nowPlaying": "正在播放",
+      "addedByYou": "由你加入",
+      "addedBy": "由 {{name}} 加入",
+      "ownerAway": "擁有者已離開：暫時略過",
+      "remove": "從佇列移除 {{title}}"
     },
     "ended": {
       "ended": "你結束了工作階段。",
@@ -5051,6 +5054,9 @@
       "diverged": "工作階段與主持人不同步，已結束。",
       "incompatible": "主持人使用的是另一個版本的 WaveSync。",
       "full": "工作階段已滿。"
+    },
+    "notice": {
+      "addedSkipped": "已加入 WaveSync：{{count}} · 無法分享：{{skipped}}"
     }
   }
 }

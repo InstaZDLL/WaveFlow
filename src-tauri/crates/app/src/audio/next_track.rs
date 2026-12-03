@@ -58,6 +58,12 @@ pub async fn send_next(
     if current_id <= 0 {
         return Ok(());
     }
+    // Hosting WaveSync with a guest's track next: that one starts when this
+    // one ends, not the queue's next row.
+    if crate::wavesync::next_is_a_guests() {
+        send(AudioCmd::ClearNextTrack { after: current_id });
+        return Ok(());
+    }
     let cursor = queue::current_track(pool).await?.map(|t| t.id);
     // An emptied queue (cleared from an MPD client) names no next track.
     if cursor.is_none() && queue::queue_length(pool).await? == 0 {

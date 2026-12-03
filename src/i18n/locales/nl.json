@@ -4982,7 +4982,6 @@
     "wavesync_not_shareable": "Geen van deze nummers kan worden gedeeld (netwerkshare, DSD of te groot).",
     "wavesync_no_answer": "De host heeft niet geantwoord.",
     "wavesync_listening": "Je luistert naar de sessie van de host: verlaat die om je eigen muziek af te spelen.",
-    "wavesync_guest_tracks_later": "Je eigen nummers aan de sessie toevoegen komt in een latere versie.",
     "wavesync_host_controls": "Alleen de host bedient het afspelen in deze sessie."
   },
   "wavesync": {
@@ -5043,7 +5042,11 @@
       "hostControls": "Alleen de host bedient het.",
       "everyoneControlsSwitch": "Iedereen bedient het afspelen",
       "notStreamed": "Nog niet naar de anderen gestreamd (netwerkshare of DSD)",
-      "nowPlaying": "Nu aan het afspelen"
+      "nowPlaying": "Nu aan het afspelen",
+      "addedByYou": "toegevoegd door jou",
+      "addedBy": "toegevoegd door {{name}}",
+      "ownerAway": "De eigenaar is afwezig: voorlopig overgeslagen",
+      "remove": "{{title}} uit de wachtrij verwijderen"
     },
     "ended": {
       "ended": "Je hebt de sessie beëindigd.",
@@ -5057,6 +5060,9 @@
       "diverged": "De sessie raakte uit de pas met de host en is beëindigd.",
       "incompatible": "De host gebruikt een andere versie van WaveSync.",
       "full": "De sessie is vol."
+    },
+    "notice": {
+      "addedSkipped": "Toegevoegd aan WaveSync: {{count}} · niet te delen: {{skipped}}"
     }
   }
 }

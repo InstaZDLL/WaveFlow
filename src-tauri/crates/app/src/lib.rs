@@ -663,6 +663,7 @@ pub fn run() {
             commands::wavesync::wavesync_new_code,
             commands::wavesync::wavesync_remove_participant,
             commands::wavesync::wavesync_set_rights,
+            commands::wavesync::wavesync_remove,
             commands::wavesync::wavesync_play_entry,
             commands::preferences::get_minimize_to_tray,
             commands::preferences::set_minimize_to_tray,

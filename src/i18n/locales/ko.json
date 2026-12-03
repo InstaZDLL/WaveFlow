@@ -4976,7 +4976,6 @@
     "wavesync_not_shareable": "이 트랙들은 모두 공유할 수 없어요(네트워크 공유, DSD 또는 너무 큼).",
     "wavesync_no_answer": "호스트가 응답하지 않았어요.",
     "wavesync_listening": "호스트의 세션을 듣고 있습니다. 내 음악을 재생하려면 세션에서 나가세요.",
-    "wavesync_guest_tracks_later": "세션에 내 트랙을 추가하는 기능은 다음 버전에서 제공됩니다.",
     "wavesync_host_controls": "이 세션에서는 호스트만 재생을 제어합니다."
   },
   "wavesync": {
@@ -5037,7 +5036,11 @@
       "hostControls": "호스트만 제어합니다.",
       "everyoneControlsSwitch": "모두가 재생을 제어",
       "notStreamed": "아직 다른 사람에게 스트리밍되지 않습니다(네트워크 공유 또는 DSD)",
-      "nowPlaying": "재생 중"
+      "nowPlaying": "재생 중",
+      "addedByYou": "내가 추가함",
+      "addedBy": "{{name}} 님이 추가함",
+      "ownerAway": "소유자가 자리 비움: 지금은 건너뜀",
+      "remove": "{{title}}을(를) 대기열에서 제거"
     },
     "ended": {
       "ended": "세션을 종료했어요.",
@@ -5051,6 +5054,9 @@
       "diverged": "세션이 호스트와 어긋나 종료되었어요.",
       "incompatible": "호스트가 다른 버전의 WaveSync를 사용해요.",
       "full": "세션이 가득 찼어요."
+    },
+    "notice": {
+      "addedSkipped": "WaveSync에 추가됨: {{count}} · 공유 불가: {{skipped}}"
     }
   }
 }

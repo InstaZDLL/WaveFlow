@@ -100,7 +100,7 @@ async fn send_control(
 
 /// Say why a control was not carried out, whichever surface it came from:
 /// a media key or the tray has nowhere to show an error of its own.
-fn notify(app: &AppHandle, err: &AppError) {
+pub(super) fn notify(app: &AppHandle, err: &AppError) {
     let _ = app.emit(NOTICE_EVENT, err);
 }
 
@@ -136,21 +136,6 @@ pub fn refuse_own_playback(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 
-/// Refuse to add this machine's tracks to its own queue while it follows a
-/// host: the queue heard is the host's, and a guest's tracks in it come in a
-/// later step.
-pub fn refuse_guest_tracks(app: &AppHandle) -> AppResult<()> {
-    if is_following(app) {
-        let err = AppError::shown(
-            ShownKind::WavesyncGuestTracksLater,
-            "Adding your own tracks to the session comes in a later version.",
-        );
-        notify(app, &err);
-        return Err(err);
-    }
-    Ok(())
-}
-
 /// On the host: carry out a guest's request the session allows.
 pub(super) async fn carry_out(app: &AppHandle, action: Action) -> AppResult<()> {
     const LABEL: &str = "wavesync";
@@ -176,6 +161,10 @@ pub(super) async fn carry_out(app: &AppHandle, action: Action) -> AppResult<()> 
 
 /// Play the queue row `entry` names, from the host's own queue.
 pub(super) async fn play_entry(app: &AppHandle, entry: EntryId) -> AppResult<()> {
+    // A guest's track in the host's queue.
+    if super::guests::play_now(app, entry).await {
+        return Ok(());
+    }
     let index = {
         let ws = app.state::<WaveSync>();
         let inner = ws.lock();

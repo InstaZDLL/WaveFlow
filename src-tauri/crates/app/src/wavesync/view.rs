@@ -134,12 +134,12 @@ pub(super) fn build(inner: &Inner) -> View {
                 None => view.status = Status::Waiting,
                 Some(replica) => {
                     view.status = Status::Active;
-                    fill(
-                        &mut view,
-                        replica.state(),
-                        side.me.map(|p| p.0),
-                        &HashMap::new(),
-                    );
+                    let own: HashMap<EntryId, i64> = side
+                        .own
+                        .iter()
+                        .map(|(entry, own)| (*entry, own.track_id))
+                        .collect();
+                    fill(&mut view, replica.state(), side.me.map(|p| p.0), &own);
                 }
             }
         }

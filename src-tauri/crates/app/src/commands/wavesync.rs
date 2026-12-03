@@ -95,6 +95,17 @@ pub fn wavesync_set_rights(
     ws.set_rights(&app, everyone_controls_playback)
 }
 
+/// Take a guest's track out of the shared queue: one's own on a guest, any
+/// guest's on the host.
+#[tauri::command]
+pub async fn wavesync_remove(
+    app: AppHandle,
+    ws: tauri::State<'_, WaveSync>,
+    entry: String,
+) -> AppResult<()> {
+    ws.remove(&app, &entry).await
+}
+
 /// Play `entry` of the shared queue: the host's own queue row, on the host.
 #[tauri::command]
 pub async fn wavesync_play_entry(

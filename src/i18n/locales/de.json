@@ -4982,7 +4982,6 @@
     "wavesync_not_shareable": "Keiner dieser Titel kann geteilt werden (Netzwerkfreigabe, DSD oder zu groß).",
     "wavesync_no_answer": "Der Host hat nicht geantwortet.",
     "wavesync_listening": "Du hörst die Sitzung des Gastgebers: Verlasse sie, um deine eigene Musik abzuspielen.",
-    "wavesync_guest_tracks_later": "Eigene Titel zur Sitzung hinzuzufügen kommt in einer späteren Version.",
     "wavesync_host_controls": "In dieser Sitzung steuert nur der Gastgeber die Wiedergabe."
   },
   "wavesync": {
@@ -5043,7 +5042,11 @@
       "hostControls": "Nur der Gastgeber steuert sie.",
       "everyoneControlsSwitch": "Alle steuern die Wiedergabe",
       "notStreamed": "Wird noch nicht an die anderen gestreamt (Netzwerkfreigabe oder DSD)",
-      "nowPlaying": "Wird gerade abgespielt"
+      "nowPlaying": "Wird gerade abgespielt",
+      "addedByYou": "von dir hinzugefügt",
+      "addedBy": "von {{name}} hinzugefügt",
+      "ownerAway": "Besitzer abwesend: vorerst übersprungen",
+      "remove": "{{title}} aus der Warteschlange entfernen"
     },
     "ended": {
       "ended": "Du hast die Session beendet.",
@@ -5057,6 +5060,9 @@
       "diverged": "Die Session ist mit dem Host aus dem Tritt geraten und wurde beendet.",
       "incompatible": "Der Host nutzt eine andere Version von WaveSync.",
       "full": "Die Session ist voll."
+    },
+    "notice": {
+      "addedSkipped": "Zu WaveSync hinzugefügt: {{count}} · nicht teilbar: {{skipped}}"
     }
   }
 }

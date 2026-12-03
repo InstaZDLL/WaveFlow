@@ -5124,7 +5124,6 @@
     "wavesync_not_shareable": "Nenhuma destas faixas pode ser partilhada (partilha de rede, DSD ou demasiado grande).",
     "wavesync_no_answer": "O anfitrião não respondeu.",
     "wavesync_listening": "Está a ouvir a sessão do anfitrião: saia dela para reproduzir a sua própria música.",
-    "wavesync_guest_tracks_later": "Adicionar as suas próprias faixas à sessão chegará numa próxima versão.",
     "wavesync_host_controls": "Nesta sessão, só o anfitrião controla a reprodução."
   },
   "wavesync": {
@@ -5185,7 +5184,11 @@
       "hostControls": "Só o anfitrião a controla.",
       "everyoneControlsSwitch": "Todos controlam a reprodução",
       "notStreamed": "Ainda não transmitida aos outros (partilha de rede ou DSD)",
-      "nowPlaying": "A reproduzir agora"
+      "nowPlaying": "A reproduzir agora",
+      "addedByYou": "adicionada por si",
+      "addedBy": "adicionada por {{name}}",
+      "ownerAway": "O dono está ausente: ignorada por agora",
+      "remove": "Remover {{title}} da fila"
     },
     "ended": {
       "ended": "Terminou a sessão.",
@@ -5199,6 +5202,9 @@
       "diverged": "A sessão dessincronizou-se do anfitrião e terminou.",
       "incompatible": "O anfitrião usa outra versão do WaveSync.",
       "full": "A sessão está cheia."
+    },
+    "notice": {
+      "addedSkipped": "Adicionadas ao WaveSync: {{count}} · impossíveis de partilhar: {{skipped}}"
     }
   }
 }

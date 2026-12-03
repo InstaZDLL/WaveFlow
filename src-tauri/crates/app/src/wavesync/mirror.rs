@@ -118,6 +118,10 @@ pub(super) fn spawn(app: &AppHandle, generation: u64) {
             wake.notify_one();
         }));
     }
+    // A guest's add or removal wakes the mirror at once.
+    app.state::<WaveSync>().with_host(generation, |side| {
+        side.mirror_wake = Some(Arc::clone(&wake));
+    });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         run(&app, generation, &dirty, &wake).await;
@@ -135,6 +139,8 @@ async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify
     let mut current: usize = 0;
     let mut read_at: Option<Instant> = None;
     let mut last_track: i64 = 0;
+    // Counts the queue's reads, so the rows are indexed once per read.
+    let mut read_count: u64 = 0;
     loop {
         let track_now = engine.shared().current_track_id.load(Ordering::Acquire);
         let stale = !read_at.is_some_and(|t| t.elapsed() < QUEUE_EVERY);
@@ -145,6 +151,7 @@ async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify
             if let Some((rows, index)) = read_queue(app).await {
                 queue = rows;
                 current = index;
+                read_count += 1;
             }
             read_at = Some(Instant::now());
             let now = Instant::now();
@@ -168,24 +175,29 @@ async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify
         let player_track = shared.current_track_id.load(Ordering::Acquire);
         let state = shared.state();
         let position = shared.current_position_ms();
-        let start = current.saturating_sub(PLAYED_SHOWN);
-        let rows = window(&queue, current);
-        let changed = ws.with_host(generation, |side| {
+        let published = ws.with_host(generation, |side| {
             publish(
                 side,
-                rows,
-                current - start,
+                &queue,
+                read_count,
+                current,
                 &tracks,
                 player_track,
                 state,
                 position,
-                start,
             )
         });
-        match changed {
-            None => return,
-            Some(true) => ws.emit(app),
-            Some(false) => {}
+        let Some((changed, stalled)) = published else {
+            return;
+        };
+        if changed {
+            ws.emit(app);
+        }
+        if let Some(track_id) = stalled {
+            // A guest's track that would not play (its owner gone before
+            // the bytes came): the queue moves on rather than stopping, if
+            // that very load is still the one stuck.
+            super::guests::host_turn_if_stalled(app, track_id).await;
         }
         tokio::select! {
             () = tokio::time::sleep(TICK) => {}
@@ -201,64 +213,122 @@ fn window(queue: &[QueueRow], current: usize) -> &[QueueRow] {
     queue.get(start..end).unwrap_or(&[])
 }
 
-/// Hand the queue and the player to the session; whether anything changed.
+/// How long a guest's track may sit unplayable before the queue moves on.
+const STALLED_AFTER: Duration = Duration::from_secs(4);
+
+/// Hand the queue (the host's rows, the guests' tracks in their place) and
+/// the player to the session: whether anything changed, and whether a
+/// guest's track is stuck.
 #[allow(clippy::too_many_arguments)]
 fn publish(
     side: &mut HostSide,
-    rows: &[QueueRow],
-    cursor: usize,
+    queue: &[QueueRow],
+    read_count: u64,
+    current: usize,
     tracks: &HashMap<i64, Track>,
     player_track: i64,
     state: PlayerState,
     position: u64,
-    start: usize,
-) -> bool {
+) -> (bool, Option<i64>) {
+    // What the guests' tracks are placed against.
+    let guests = &mut side.guests;
+    if guests.indexed_read != read_count {
+        guests.row_index = queue.iter().enumerate().map(|(i, r)| (r.row, i)).collect();
+        guests.indexed_read = read_count;
+    }
+    guests.current_row = queue.get(current).map(|r| r.row);
+    guests.last_row = queue.last().map(|r| r.row);
+    guests.reanchor();
+    // The host moved off a guest's track by a gesture of its own (a track
+    // picked, an album started): that track is over.
+    let mut stalled = None;
+    if let Some(p) = guests.playing {
+        let settled = p.started.elapsed() > Duration::from_secs(2);
+        if p.track_id != player_track && settled {
+            guests.remove(p.entry);
+            guests.playing = None;
+        } else if p.track_id == player_track
+            && state == PlayerState::Idle
+            && p.started.elapsed() > STALLED_AFTER
+        {
+            stalled = Some(p.track_id);
+        }
+    }
+    let on_guest = guests
+        .playing
+        .filter(|p| p.track_id == player_track)
+        .map(|p| p.entry);
+
+    let host_state = side.host.state();
+    let present = |p: waveflow_core::wavesync::ParticipantId| {
+        host_state
+            .participant(p)
+            .is_some_and(|p| p.state != waveflow_core::wavesync::ParticipantState::Away)
+    };
+    super::guests::set_next_is_a_guests(
+        guests.playing.is_some()
+            || guests
+                .current_row
+                .is_some_and(|row| guests.first_after_row(row, present).is_some()),
+    );
+
+    let start = current.saturating_sub(PLAYED_SHOWN);
+    let end = (current + UPCOMING_SHOWN).min(queue.len());
+    let rows = queue.get(start..end).unwrap_or(&[]);
     let mirrored = &mut side.mirrored;
-    let mut entries = Vec::with_capacity(rows.len());
+    let mut entries = Vec::with_capacity(rows.len() + guests.items.len());
     let mut rows_now = HashMap::with_capacity(rows.len());
     let mut index = HashMap::with_capacity(rows.len());
     let mut paths = HashMap::new();
     let mut own = HashMap::new();
+    let mut cursor = None;
     for (i, row) in rows.iter().enumerate() {
-        let Some(track) = tracks.get(&row.track) else {
-            continue;
-        };
-        let id = match mirrored.rows.get(&row.row) {
-            Some(id) => *id,
-            None => EntryId::from_bytes(lan::random()),
-        };
-        rows_now.insert(row.row, id);
-        index.insert(id, (start + i) as i64);
-        if let Some(path) = &track.path {
-            paths.insert(id, path.clone());
+        let is_current = start + i == current;
+        if let Some(track) = tracks.get(&row.track) {
+            let id = match mirrored.rows.get(&row.row) {
+                Some(id) => *id,
+                None => EntryId::from_bytes(lan::random()),
+            };
+            rows_now.insert(row.row, id);
+            index.insert(id, (start + i) as i64);
+            if let Some(path) = &track.path {
+                paths.insert(id, path.clone());
+            }
+            own.insert(id, row.track);
+            if is_current && on_guest.is_none() {
+                cursor = Some(entries.len());
+            }
+            let mut entry = track.entry.clone();
+            entry.id = id;
+            entries.push(entry);
         }
-        own.insert(id, row.track);
-        let mut entry = track.entry.clone();
-        entry.id = id;
-        entries.push(entry);
+        // The guests' tracks that follow this row.
+        for item in guests.items.iter().filter(|g| g.after_row == row.row) {
+            if Some(item.entry.id) == on_guest {
+                cursor = Some(entries.len());
+            }
+            entries.push(item.entry.clone());
+        }
     }
-    // A row the window skipped (its track not described yet) moves the
-    // cursor back by one for each before it.
-    let skipped_before = rows
-        .iter()
-        .take(cursor)
-        .filter(|r| !tracks.contains_key(&r.track))
-        .count();
-    let cursor = cursor - skipped_before;
+    let cursor = cursor.unwrap_or(entries.len());
     mirrored.rows = rows_now;
     mirrored.index = index;
     mirrored.paths = paths;
     side.own = own;
 
     let now = side.now_ms();
-    let under_cursor = rows
-        .get(cursor + skipped_before)
-        .filter(|r| r.track == player_track && player_track > 0 && tracks.contains_key(&r.track));
+    // What plays is the entry under the cursor: the host's row while the
+    // player is on its track, or the guest's track the host plays.
+    let playing_here = match (on_guest, queue.get(current)) {
+        (Some(_), _) => true,
+        (None, Some(row)) => row.track == player_track && player_track > 0,
+        (None, None) => false,
+    };
     // Loading counts as playing: the guests start opening the track while
     // the host does, and the first anchor after it corrects the position.
     let playing = matches!(state, PlayerState::Playing | PlayerState::Loading);
-    let anchor = match (under_cursor, entries.get(cursor)) {
-        (Some(_), Some(entry)) if state != PlayerState::Idle => {
+    let anchor = match entries.get(cursor) {
+        Some(entry) if playing_here && state != PlayerState::Idle => {
             let held = side.host.state().anchor();
             let same = held.entry == Some(entry.id)
                 && held.playing == playing
@@ -285,7 +355,7 @@ fn publish(
     };
     let ops = side.host.mirror(entries, cursor, anchor);
     side.broadcast(&ops, None);
-    !ops.is_empty()
+    (!ops.is_empty(), stalled)
 }
 
 /// The host's queue rows in order, and the index of what plays.
@@ -465,8 +535,12 @@ pub(super) fn serve_read(
     let ws = app.state::<WaveSync>();
     let found = ws.with_host(generation, |side| {
         let entry = side.host.state().readable(request.entry)?.clone();
-        let path = side.mirrored.paths.get(&request.entry)?.clone();
-        Some((entry, path))
+        let source = match side.mirrored.paths.get(&request.entry) {
+            Some(path) => Source::File(path.clone()),
+            // A guest's track: its owner serves it, the host relays it.
+            None => Source::Relay(Arc::clone(side.guest_ports.get(&entry.owner)?)),
+        };
+        Some((entry, source))
     });
     let fail = |failure| {
         let _ = tx.send(Message::binary(
@@ -477,7 +551,7 @@ pub(super) fn serve_read(
             .encode(),
         ));
     };
-    let Some(Some((entry, path))) = found else {
+    let Some(Some((entry, source))) = found else {
         fail(ReadFailure::Gone);
         return;
     };
@@ -494,7 +568,13 @@ pub(super) fn serve_read(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let _slot = slot;
-        let frame = match read_span(&path, entry.size, request.offset, span) {
+        let read = match &source {
+            Source::File(path) => {
+                super::stream::read_file_span(path, entry.size, request.offset, span)
+            }
+            Source::Relay(port) => relay(port, &entry, request.offset, span),
+        };
+        let frame = match read {
             Ok(bytes) => Frame::Data {
                 req: request.req,
                 bytes,
@@ -508,24 +588,26 @@ pub(super) fn serve_read(
     });
 }
 
-fn read_span(path: &PathBuf, size: u64, offset: u64, span: u64) -> Result<Vec<u8>, ReadFailure> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).map_err(|_| ReadFailure::Unavailable)?;
-    // The file announced is the file served: one rewritten since to another
-    // size is not.
-    match file.metadata() {
-        Ok(m) if m.len() == size => {}
-        Ok(_) => return Err(ReadFailure::Changed),
-        Err(_) => return Err(ReadFailure::Unavailable),
+/// Where the bytes of a readable entry come from.
+enum Source {
+    File(PathBuf),
+    Relay(Arc<super::stream::ReadPort>),
+}
+
+/// `span` bytes of a guest's `entry` from `offset`, asked of its owner.
+fn relay(
+    port: &super::stream::ReadPort,
+    entry: &Entry,
+    offset: u64,
+    span: u64,
+) -> Result<Vec<u8>, ReadFailure> {
+    let len = u32::try_from(span).map_err(|_| ReadFailure::OutOfRange)?;
+    if len == 0 {
+        return Ok(Vec::new());
     }
-    file.seek(SeekFrom::Start(offset))
-        .map_err(|_| ReadFailure::Unavailable)?;
-    // Exactly the span: a file cut short since it was looked at is not sent
-    // as if its end had come.
-    let mut bytes = vec![0u8; span as usize];
-    file.read_exact(&mut bytes).map_err(|e| match e.kind() {
-        std::io::ErrorKind::UnexpectedEof => ReadFailure::Changed,
-        _ => ReadFailure::Unavailable,
-    })?;
-    Ok(bytes)
+    match port.read(entry.id, offset, len) {
+        Ok(bytes) if bytes.len() as u64 == span => Ok(bytes),
+        Ok(_) => Err(ReadFailure::Changed),
+        Err(_) => Err(ReadFailure::Unavailable),
+    }
 }

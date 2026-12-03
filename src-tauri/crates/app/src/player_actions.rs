@@ -456,6 +456,15 @@ pub async fn step(app: &AppHandle, direction: Direction, label: &str) -> Moved {
     // the queue advance below — a resume still preparing when this lands
     // is older than this step, however much faster it finishes.
     let intent = app.state::<Arc<AudioEngine>>().next_load_intent();
+    // Hosting WaveSync: a guest's track may come next, or this may be the
+    // way back from one.
+    let turn = match direction {
+        Direction::Next => crate::wavesync::Turn::Next,
+        Direction::Previous => crate::wavesync::Turn::Previous,
+    };
+    if crate::wavesync::host_turn(app, turn, intent).await {
+        return Moved::Track;
+    }
     // One atomic snapshot: the pool and the profile id come from the same
     // read guard, so a profile switch can't slip a mismatched pair between
     // two separate `require_*` calls.

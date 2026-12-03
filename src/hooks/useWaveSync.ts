@@ -3,9 +3,11 @@ import { listen } from "@tauri-apps/api/event";
 
 import i18n from "../i18n";
 import {
+  WAVESYNC_ADDED_EVENT,
   WAVESYNC_CHANGED_EVENT,
   WAVESYNC_NOTICE_EVENT,
   wavesyncGetView,
+  type WaveSyncAdded,
   type WaveSyncNoticeError,
   type WaveSyncView,
 } from "../lib/tauri/wavesync";
@@ -13,8 +15,9 @@ import {
 /**
  * WaveSync's state for every component, from one subscription: the view the
  * backend emits after each change, whether the start / join dialog is open,
- * and the last notice (a guest's control the host turned down, a track a
- * guest tried to start on its own) for the toast.
+ * and the last notice (a guest's tracks added to the shared queue, a control
+ * the host turned down, a track a guest tried to start on its own) for the
+ * toast.
  *
  * A module-level store rather than a context: the menu entry, the track
  * context menu, the panel and the toast sit far apart in the tree, and the
@@ -47,6 +50,15 @@ function start() {
   });
   // Said by the backend, since a media key or the tray has nowhere to show
   // why a guest's control was turned down.
+  // A guest's Add to queue / Play next: the gesture's own toast says what
+  // went in; this says what could not be shared.
+  void listen<WaveSyncAdded>(WAVESYNC_ADDED_EVENT, (event) => {
+    const { added, skipped } = event.payload;
+    if (skipped === 0) return;
+    showWaveSyncNotice(
+      i18n.t("wavesync.notice.addedSkipped", { count: added, skipped }),
+    );
+  });
   void listen<WaveSyncNoticeError>(WAVESYNC_NOTICE_EVENT, (event) => {
     const { kind, message, params } = event.payload;
     showWaveSyncNotice(

@@ -31,7 +31,7 @@ export interface WaveSyncEntry {
   ownerId: number;
   ownerName: string | null;
   mine: boolean;
-  /** The library track, on the host only. */
+  /** The library track, for this machine's own entries. */
   trackId: number | null;
   state: "played" | "current" | "upcoming" | "ownerAway";
   /** Whether the guests can hear it (not a track on a share, not DSD). */
@@ -67,6 +67,15 @@ export interface WaveSyncNoticeError {
 }
 
 export const WAVESYNC_NOTICE_EVENT = "wavesync:notice";
+
+/** A guest's tracks reached the shared queue (`wavesync:added`). */
+export interface WaveSyncAdded {
+  added: number;
+  /** Tracks that cannot be shared: on a network share, DSD, too large. */
+  skipped: number;
+}
+
+export const WAVESYNC_ADDED_EVENT = "wavesync:added";
 
 export interface WaveSyncDiscovered {
   name: string;
@@ -139,6 +148,11 @@ export function wavesyncSetRights(
   everyoneControlsPlayback: boolean,
 ): Promise<void> {
   return invoke<void>("wavesync_set_rights", { everyoneControlsPlayback });
+}
+
+/** Take a guest's track out: one's own on a guest, any guest's on the host. */
+export function wavesyncRemove(entry: string): Promise<void> {
+  return invoke<void>("wavesync_remove", { entry });
 }
 
 /** Play an entry of the shared queue: the host's own queue row, on the host. */
