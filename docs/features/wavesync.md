@@ -208,7 +208,7 @@ The approach and the measures are in [RFC-010](../rfcs/RFC-010-wavesync.md#lot-5
   the tempos, the same-album flag and AutoMix's fade. A guest's player takes
   them for the length of the session (its own come back when it leaves), and
   hands them to its decoder with the next entry; AutoMix plays on a guest
-  from the host's plan. Provisional: an open choice in the RFC.
+  from the host's plan ([decision 14](../rfcs/RFC-010-wavesync.md#decisions-taken)).
 
 ## The panel
 

@@ -665,9 +665,8 @@ the time was waiting for the host's anchor to move before even starting.
   same-album flag, AutoMix's fade on the outgoing track's beats). The host
   publishes them (`transition_changed`, protocol version 4), and a guest's
   own settings come back when it leaves. AutoMix plays on a guest from the
-  host's plan, since a guest's copy has no analysis row. **This is
-  provisional, pending the maintainer's choice** (see [Decisions
-  taken](#decisions-taken)).
+  host's plan, since a guest's copy has no analysis row
+  ([decision 14](#decisions-taken)).
 
 **Covers** are not in lot 5: they would cross on the same connection (the
 entry naming its cover, the guest reading its bytes like an entry's and
@@ -714,14 +713,6 @@ guests hear the host.
 
 ## Decisions taken
 
-**Open (lot 5): what a guest hears during the host's crossfade or AutoMix.**
-For now a guest makes the host's change: the same fade, the same length, on
-the same beats. The other options are to let each guest keep its own
-crossfade settings (then its tracks change at another moment, and it is put
-back on the host's position by a seek after each change), or to have the
-guests always change without a fade, whatever the host does (then they skip
-what the host fades through).
-
 Taken by the maintainer on 2026-11-27. Each follows this draft's
 recommendation except the name.
 
@@ -759,3 +750,11 @@ recommendation except the name.
     added and that have not played yet leave the queue with it; one already
     playing finishes. A guest whose connection drops keeps its tracks in the
     queue, marked _away_ and skipped until it is back.
+14. **A guest changes tracks as the host does** (2026-12-03, after lot 5):
+    during the host's crossfade or AutoMix, a guest makes the same change at
+    the same moment: the same fade, the same length, on the same beats. Its
+    own crossfade settings are set aside for the length of the session and
+    come back when it leaves. Not taken: each guest keeping its own settings
+    (its tracks would change at another moment, then be put back on the
+    host's position by a seek), or guests always changing without a fade
+    (they would skip what the host fades through).
