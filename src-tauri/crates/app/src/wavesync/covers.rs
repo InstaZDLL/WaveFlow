@@ -124,8 +124,11 @@ pub(super) enum Source {
 }
 
 /// Answer the `cover` frame `req` on `tx`, off the session's lock: the
-/// rendition, the relayed cover, or why not.
-pub(super) fn serve(tx: Tx, req: u32, source: Option<Source>) {
+/// rendition, the relayed cover, or why not. `slot` is one of the peer's
+/// reads in flight, held until the answer is sent: a cover counts against
+/// the same cap as a ranged read, and with none free the answer is that the
+/// owner cannot answer now.
+pub(super) fn serve<S: Send + 'static>(tx: Tx, req: u32, source: Option<Source>, slot: Option<S>) {
     let send = move |answer: Result<Vec<u8>, ReadFailure>| {
         let frame = match answer {
             Ok(bytes) => Frame::Data { req, bytes },
@@ -137,7 +140,12 @@ pub(super) fn serve(tx: Tx, req: u32, source: Option<Source>) {
         send(Err(ReadFailure::NoCover));
         return;
     };
+    let Some(slot) = slot else {
+        send(Err(ReadFailure::Unavailable));
+        return;
+    };
     tauri::async_runtime::spawn_blocking(move || {
+        let _slot = slot;
         send(match source {
             Source::Own(path) => rendition(&path).map(|bytes| bytes.to_vec()),
             // Relayed as they came: each listener checks what it takes.

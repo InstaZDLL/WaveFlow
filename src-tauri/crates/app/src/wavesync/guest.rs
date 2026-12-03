@@ -30,6 +30,26 @@ use crate::error::{AppError, AppResult, ShownKind};
 /// Reads of this machine's tracks the host may have in flight here.
 const MAX_SERVING: usize = 8;
 
+/// One of the host's reads of this machine's tracks or covers being served,
+/// within [`MAX_SERVING`]; given back when dropped.
+struct Serving(Arc<AtomicUsize>);
+
+impl Serving {
+    fn take(serving: &Arc<AtomicUsize>) -> Option<Self> {
+        if serving.fetch_add(1, Ordering::AcqRel) >= MAX_SERVING {
+            serving.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self(Arc::clone(serving)))
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// How long discovery listens before answering.
 const DISCOVERY: Duration = Duration::from_millis(2_500);
 
@@ -102,13 +122,12 @@ impl GuestSide {
             return;
         }
         let span = u64::from(request.len).min(own.size - request.offset);
-        if self.serving.fetch_add(1, Ordering::AcqRel) >= MAX_SERVING {
-            self.serving.fetch_sub(1, Ordering::AcqRel);
+        let Some(slot) = Serving::take(&self.serving) else {
             fail(ReadFailure::Unavailable);
             return;
-        }
-        let serving = Arc::clone(&self.serving);
+        };
         tauri::async_runtime::spawn_blocking(move || {
+            let _slot = slot;
             let frame =
                 match super::stream::read_file_span(&own.path, own.size, request.offset, span) {
                     Ok(bytes) => Frame::Data {
@@ -121,7 +140,6 @@ impl GuestSide {
                     },
                 };
             let _ = tx.send(Message::binary(frame.encode()));
-            serving.fetch_sub(1, Ordering::AcqRel);
         });
     }
 
@@ -494,7 +512,8 @@ where
                             .get(&entry)
                             .and_then(|own| own.cover.as_ref())
                             .map(|cover| super::covers::Source::Own(cover.path.clone()));
-                        super::covers::serve(side.tx.clone(), req, source);
+                        let slot = Serving::take(&side.serving);
+                        super::covers::serve(side.tx.clone(), req, source, slot);
                         None
                     }
                     _ => side.follow.port.clone(),

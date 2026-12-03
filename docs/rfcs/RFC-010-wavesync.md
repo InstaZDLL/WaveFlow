@@ -685,7 +685,9 @@ does the host for a guest's track it plays.
   answered by one data frame or a failure (`no cover` is new). The owner
   decodes its own artwork file (at most 32 MiB, 12 000 pixels a side) and
   sends a JPEG at most 600 pixels a side and 512 KiB; renditions are made one
-  at a time and the last 24 kept in memory.
+  at a time and the last 24 kept in memory. A cover asked for counts against
+  the same cap as a ranged read (per connection and in all); with none free
+  the answer is that the owner cannot answer now.
 - **The host relays a guest's cover** as it relays its reads: through the
   owner's connection, the bytes passed on as they came.
 - **A listener takes nothing it did not make.** What arrives is hostile

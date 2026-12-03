@@ -641,10 +641,10 @@ static READS_ALL: AtomicUsize = AtomicUsize::new(0);
 
 /// A read in flight, counted against its guest and against all of them until
 /// it is dropped.
-struct InFlight(Arc<AtomicUsize>);
+pub(super) struct InFlight(Arc<AtomicUsize>);
 
 impl InFlight {
-    fn take(guest: &Arc<AtomicUsize>) -> Option<Self> {
+    pub(super) fn take(guest: &Arc<AtomicUsize>) -> Option<Self> {
         if guest.fetch_add(1, Ordering::AcqRel) >= READS_PER_GUEST {
             guest.fetch_sub(1, Ordering::AcqRel);
             return None;

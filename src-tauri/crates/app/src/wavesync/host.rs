@@ -607,11 +607,12 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
                     (Some(Some((tx, reads, _))), Ok(Frame::Read(request))) => {
                         super::mirror::serve_read(&app, generation, tx, &reads, request);
                     }
-                    (Some(Some((tx, _, _))), Ok(Frame::Cover { req, entry })) => {
+                    (Some(Some((tx, reads, _))), Ok(Frame::Cover { req, entry })) => {
                         let source = ws
                             .with_host(generation, |side| side.cover_source(entry))
                             .flatten();
-                        super::covers::serve(tx, req, source);
+                        let slot = super::mirror::InFlight::take(&reads);
+                        super::covers::serve(tx, req, source, slot);
                     }
                     // The bytes of one of this guest's own tracks, which the
                     // host asked for.
