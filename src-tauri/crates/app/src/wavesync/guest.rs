@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 use waveflow_core::lan::address::PeerFilter;
 use waveflow_core::lan::cert::Fingerprint;
 use waveflow_core::lan::client;
@@ -278,7 +278,7 @@ impl WaveSync {
             .map_err(join_error)?;
 
         let (sink, stream) = joined.socket.split();
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = super::outbox::channel();
         let port = super::stream::ReadPort::new(tx.clone());
         let generation = {
             let mut inner = self.lock();
@@ -324,7 +324,7 @@ impl WaveSync {
             protocol: PROTOCOL_VERSION,
             name,
         }));
-        tauri::async_runtime::spawn(read_loop(app.clone(), generation, stream));
+        tauri::async_runtime::spawn(read_loop(app.clone(), generation, stream, tx.cut_watch()));
         super::follow::spawn(app, generation);
         tracing::info!("wavesync: joined a host, waiting to be let in");
         self.emit(app);
@@ -484,7 +484,7 @@ pub(super) fn invitation(addr: SocketAddr, fingerprint: &Fingerprint, code: &Cod
     format!("wavesync://{addr}/?fp={fingerprint}&code={}", code.as_str())
 }
 
-async fn read_loop<S>(app: AppHandle, generation: u64, mut stream: S)
+async fn read_loop<S>(app: AppHandle, generation: u64, mut stream: S, cut: super::outbox::CutWatch)
 where
     S: futures::Stream<
             Item = Result<
@@ -495,7 +495,13 @@ where
 {
     let ws = app.state::<WaveSync>();
     loop {
-        let frame = match stream.next().await {
+        // A host that stops reading what this machine serves it is cut off
+        // by the writer; then the session is lost as if the host had gone.
+        let next = tokio::select! {
+            next = stream.next() => next,
+            () = cut.until_cut() => None,
+        };
+        let frame = match next {
             None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
             Some(Ok(Message::Text(t))) => t,
             Some(Ok(Message::Binary(bytes))) => {

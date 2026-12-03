@@ -529,7 +529,7 @@ async fn accept_loop(app: AppHandle, generation: u64, mut incoming: mpsc::Receiv
 /// One guest's connection, from its first message to its last.
 async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
     let (sink, mut stream) = accepted.socket.split();
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, rx) = super::outbox::channel();
     tauri::async_runtime::spawn(write_loop(sink, rx));
     let ws = app.state::<WaveSync>();
 
@@ -585,11 +585,18 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
     }) else {
         return;
     };
+    let cut = tx.cut_watch();
     drop(tx);
     ws.emit(&app);
 
     loop {
-        let frame = match stream.next().await {
+        // A guest that stops reading what it is sent is cut off by its
+        // writer; then it is gone as if its connection had dropped.
+        let next = tokio::select! {
+            next = stream.next() => next,
+            () = cut.until_cut() => None,
+        };
+        let frame = match next {
             None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
             Some(Ok(Message::Text(t))) => t,
             Some(Ok(Message::Binary(bytes))) => {

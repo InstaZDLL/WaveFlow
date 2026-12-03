@@ -384,7 +384,7 @@ mod tests {
 
     #[test]
     fn a_read_after_the_session_ended_fails_at_once() {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, _rx) = super::super::outbox::channel();
         let port = ReadPort::new(tx);
         install(Arc::clone(&port));
         close(&port);
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn an_answer_reaches_the_read_that_asked() {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = super::super::outbox::channel();
         let port = ReadPort::new(tx);
         let host = Arc::clone(&port);
         let answering = std::thread::spawn(move || {

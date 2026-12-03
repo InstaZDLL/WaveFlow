@@ -21,8 +21,9 @@
 //! ## Locks
 //!
 //! One `std::sync::Mutex` over the whole state, never held across an await:
-//! a connection's messages go out through an unbounded channel its writer
-//! task drains, so sending is a call, not a wait. Every task names the
+//! a connection's messages go out through a channel its writer task drains,
+//! so sending is a call, not a wait; the channel counts what waits and cuts
+//! a peer that stops reading ([`outbox`]). Every task names the
 //! session it belongs to ([`Inner::generation`]); a task of a session that
 //! has since ended changes nothing.
 //!
@@ -42,6 +43,7 @@ mod guests;
 mod host;
 mod mirror;
 mod next;
+mod outbox;
 mod stream;
 mod view;
 
@@ -55,10 +57,9 @@ pub use stream::{open as open_stream, LOCATOR_SOURCE};
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use futures::{SinkExt, StreamExt};
+use futures::StreamExt;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use waveflow_core::lan::handshake::HandshakeRefusal;
 use waveflow_core::wavesync::Refusal;
@@ -128,9 +129,7 @@ enum Session {
     Guest(Box<guest::GuestSide>),
 }
 
-/// The sending half of a connection: what goes out is queued here and
-/// written by the connection's own task.
-type Tx = mpsc::UnboundedSender<Message>;
+use outbox::{write_loop, Tx};
 
 impl WaveSync {
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -291,19 +290,6 @@ fn join_error(error: waveflow_core::lan::client::JoinError) -> AppError {
             ),
         },
     }
-}
-
-/// Write `rx` to `sink` until every sender is gone, then close it.
-async fn write_loop<S>(mut sink: S, mut rx: mpsc::UnboundedReceiver<Message>)
-where
-    S: futures::Sink<Message> + Unpin,
-{
-    while let Some(message) = rx.recv().await {
-        if sink.send(message).await.is_err() {
-            return;
-        }
-    }
-    let _ = sink.close().await;
 }
 
 /// A JSON message as a text frame.
