@@ -420,11 +420,21 @@ impl Host {
         // state keeps before it, then what plays and what follows.
         let cap = MAX_UPCOMING + MAX_PLAYED_KEPT;
         let start = cursor.saturating_sub(MAX_PLAYED_KEPT);
+        // A guest's entry keeps its owner while the owner is in the session
+        // (it was admitted by `admit_entries`); every other entry is the
+        // host's.
         let entries: Vec<Entry> = kept
             .into_iter()
             .skip(start)
             .take(cap)
-            .map(|e| e.mirrored(me))
+            .map(|e| {
+                let owner = if self.state.participant(e.owner).is_some() {
+                    e.owner
+                } else {
+                    me
+                };
+                e.mirrored(owner)
+            })
             .collect();
         let cursor = (cursor - start).min(entries.len());
         let anchor = match (anchor.entry, entries.get(cursor)) {
@@ -461,6 +471,56 @@ impl Host {
             .participant(from)
             .ok_or(Refusal::UnknownParticipant)?;
         if sender.role == Role::Host || self.state.rights().everyone_controls_playback {
+            Ok(())
+        } else {
+            Err(Refusal::NotAllowed)
+        }
+    }
+
+    /// A guest's tracks for the shared queue (lot 4): cleaned and checked as
+    /// any entry from a peer, owned by `from`, their ids never taken before.
+    /// The host's app places them in its play queue; [`Self::mirror`]
+    /// publishes them with their owner. Nothing is applied here.
+    pub fn admit_entries(
+        &mut self,
+        from: ParticipantId,
+        entries: Vec<Entry>,
+    ) -> Result<Vec<Entry>, Refusal> {
+        self.live()?;
+        let sender = self
+            .state
+            .participant(from)
+            .ok_or(Refusal::UnknownParticipant)?;
+        if sender.state == ParticipantState::Away {
+            return Err(Refusal::NotAllowed);
+        }
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        if self.state.upcoming().len() + entries.len() > MAX_UPCOMING {
+            return Err(Refusal::QueueFull);
+        }
+        let mut ids = HashSet::new();
+        let mut admitted = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if self.seen.contains(&entry.id) || !ids.insert(entry.id) {
+                return Err(Refusal::DuplicateEntry);
+            }
+            admitted.push(entry.admitted(from)?);
+        }
+        self.seen.extend(ids);
+        Ok(admitted)
+    }
+
+    /// Whether `from` may take out an entry `owner` added: its owner, or the
+    /// host (decision 6).
+    pub fn may_remove(&self, from: ParticipantId, owner: ParticipantId) -> Result<(), Refusal> {
+        self.live()?;
+        let sender = self
+            .state
+            .participant(from)
+            .ok_or(Refusal::UnknownParticipant)?;
+        if sender.role == Role::Host || owner == from {
             Ok(())
         } else {
             Err(Refusal::NotAllowed)

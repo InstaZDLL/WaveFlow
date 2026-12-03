@@ -1086,3 +1086,42 @@ fn a_queue_too_long_is_cut_around_what_plays() {
     assert_eq!(state.cursor(), MAX_PLAYED_KEPT);
     assert!(state.anchor().playing);
 }
+
+#[test]
+fn a_guests_tracks_are_admitted_then_mirrored_with_their_owner() {
+    let (mut host, me, guest) = session();
+    let mut odd = entry(9);
+    odd.codec = "dsf".into();
+    assert_eq!(
+        host.admit_entries(guest, vec![odd]),
+        Err(Refusal::NotShareable)
+    );
+    let admitted = host.admit_entries(guest, mirrored(&[5, 6])).unwrap();
+    assert!(admitted.iter().all(|e| e.owner == guest));
+    // An id is never taken twice, even before it reaches the queue.
+    assert_eq!(
+        host.admit_entries(guest, mirrored(&[5])),
+        Err(Refusal::DuplicateEntry)
+    );
+
+    let mut queue = mirrored(&[1]);
+    queue.extend(admitted);
+    host.mirror(queue, 0, playing(1, 0, 1));
+    let owners: Vec<ParticipantId> = host.state().queue().iter().map(|e| e.owner).collect();
+    assert_eq!(owners, vec![me, guest, guest]);
+
+    // Their owner or the host take them out; another guest does not.
+    assert_eq!(host.may_remove(guest, guest), Ok(()));
+    assert_eq!(host.may_remove(me, guest), Ok(()));
+    let (other, _) = host.admit("Kim").unwrap();
+    assert_eq!(host.may_remove(other, guest), Err(Refusal::NotAllowed));
+
+    // Once the owner has left, a stale entry of theirs is the host's.
+    host.handle(guest, Action::Leave, 2).unwrap();
+    host.mirror(mirrored(&[1, 6]), 0, playing(1, 0, 3));
+    assert!(host.state().queue().iter().all(|e| e.owner == me));
+    assert_eq!(
+        host.admit_entries(guest, mirrored(&[7])),
+        Err(Refusal::UnknownParticipant)
+    );
+}

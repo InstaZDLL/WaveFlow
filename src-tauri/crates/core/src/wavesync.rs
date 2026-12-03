@@ -37,7 +37,9 @@
 //! track, queue an album, play something next) reaches the guests as one
 //! [`Op::Mirror`] or [`Op::Transport`] from [`Host::mirror`]. A guest's
 //! control goes through the host ([`Host::may_control`]), and the host's
-//! player carries it out.
+//! player carries it out. A guest's own tracks are admitted by the host
+//! ([`Host::admit_entries`]), placed in the host's queue by the app, and
+//! published with their owner, whose machine serves their bytes.
 //!
 //! ## Following the host
 //!
@@ -72,7 +74,7 @@ use serde::{Deserialize, Serialize};
 /// The protocol this build speaks. A peer on another version is refused
 /// with [`Refusal::ProtocolMismatch`] at the first message, never half
 /// understood.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Most participants in one session, the host included (RFC-010 Decision 6).
 pub const MAX_PARTICIPANTS: usize = 8;
