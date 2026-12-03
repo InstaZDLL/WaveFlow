@@ -39,11 +39,16 @@ mod guest;
 mod guests;
 mod host;
 mod mirror;
+mod next;
 mod stream;
 mod view;
 
 pub use control::{forward_if_following, guest_control, refuse_own_playback, Control};
-pub use guests::{host_turn, next_is_a_guests, Turn};
+pub use guests::{
+    host_handed_off, host_prepare_next, host_turn, next_is_a_guests, note_next_offered, HandOff,
+    Turn,
+};
+pub use next::guest_prepare_next;
 pub use stream::{open as open_stream, LOCATOR_SOURCE};
 
 use std::sync::{Mutex, MutexGuard, PoisonError};

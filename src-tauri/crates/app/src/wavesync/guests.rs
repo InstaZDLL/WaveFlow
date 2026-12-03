@@ -67,12 +67,60 @@ pub(super) struct GuestTracks {
     pub row_index: HashMap<i64, usize>,
     /// Which read of the queue `row_index` was built from.
     pub indexed_read: u64,
+    /// What the host's decoder was handed to play after the track playing,
+    /// when the session decided it (lot 5).
+    pub pending_next: Option<PendingNext>,
+    /// The track a guest's track was handed after, when that track was
+    /// taken out of the queue before it played: the mirror's next pass
+    /// hands the decoder another next track (and takes this), and a
+    /// hand-off to it before then is the session's.
+    pub withdrawn_after: Option<i64>,
+}
+
+/// A next track the session prepared for the host's decoder: a guest's
+/// track (`entry`), or the library row after a guest's track (`None`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PendingNext {
+    pub after_track: i64,
+    pub entry: Option<EntryId>,
+    pub track_id: i64,
+    pub row: i64,
+}
+
+/// What became of a crossfade or gapless hand-off on the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandOff {
+    /// Not the session's: the library queue moves on as usual.
+    NotMine,
+    /// A guest's track took over: the library cursor stays where it is.
+    Handled,
+    /// The library row after a guest's track took over: the library queue
+    /// moves on from the row that track followed, as usual.
+    Library,
 }
 
 /// What the decoder must not be offered: the library row after the one
 /// playing, while a guest's track comes first. Read by
 /// `audio::next_track::send_next`, which has no handle on the session.
 static NEXT_IS_A_GUESTS: AtomicBool = AtomicBool::new(false);
+
+/// The track the library queue last handed the host's decoder to follow
+/// another (`(after, next)`, `next` 0 for none): which of the session's
+/// entries comes next, with shuffle and repeat as the queue has them.
+static NEXT_OFFERED: std::sync::Mutex<(i64, i64)> = std::sync::Mutex::new((0, 0));
+
+/// Note what the library queue handed the decoder after `after`.
+pub fn note_next_offered(after: i64, next: i64) {
+    *NEXT_OFFERED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = (after, next);
+}
+
+pub(super) fn next_offered() -> (i64, i64) {
+    *NEXT_OFFERED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Whether the track after the one playing is a guest's, or a guest's plays.
 pub fn next_is_a_guests() -> bool {
@@ -182,19 +230,31 @@ impl GuestTracks {
     pub fn remove(&mut self, entry: EntryId) -> Option<GuestItem> {
         let at = self.items.iter().position(|i| i.entry.id == entry)?;
         stream::unroute(entry);
+        self.withdraw(|e| e == entry);
         Some(self.items.remove(at))
+    }
+
+    /// Forget the next track handed to the decoder if it is one of these.
+    fn withdraw(&mut self, gone: impl Fn(EntryId) -> bool) {
+        if let Some(p) = self.pending_next.filter(|p| p.entry.is_some_and(&gone)) {
+            self.pending_next = None;
+            self.withdrawn_after = Some(p.after_track);
+        }
     }
 
     /// Take out what `owner` had still to play, the playing one excepted.
     pub fn drop_owner(&mut self, owner: ParticipantId) {
         let playing = self.playing.map(|p| p.entry);
+        let mut gone = Vec::new();
         self.items.retain(|i| {
             let keep = i.entry.owner != owner || Some(i.entry.id) == playing;
             if !keep {
                 stream::unroute(i.entry.id);
+                gone.push(i.entry.id);
             }
             keep
         });
+        self.withdraw(|e| gone.contains(&e));
     }
 
     pub fn clear(&mut self) {
@@ -317,6 +377,18 @@ async fn host_turn_on(
         if let (Some(l), Plan::StepLibrary | Plan::JumpTo { .. }) = (leaving, &plan) {
             l.apply(&mut side.guests);
         }
+        tracing::debug!(
+            ?turn,
+            player_track,
+            playing = ?side.guests.playing.map(|p| p.track_id),
+            plan = match &plan {
+                Plan::Library => "library",
+                Plan::Play { .. } => "guest",
+                Plan::StepLibrary => "step",
+                Plan::JumpTo { .. } => "jump",
+            },
+            "wavesync: host turn"
+        );
         (generation, plan, leaving)
     };
     match plan {
@@ -351,6 +423,241 @@ async fn host_turn_on(
             true
         }
     }
+}
+
+/// On the host, hand the decoder what comes after the track playing when it
+/// is the session's to say: a guest's track, or the row after one. `false`
+/// when the library queue answers as usual.
+pub async fn host_prepare_next(app: &AppHandle) -> bool {
+    let Some(ws) = app.try_state::<WaveSync>() else {
+        return false;
+    };
+    let engine = app.state::<Arc<AudioEngine>>();
+    let player_track = engine.shared().current_track_id.load(Ordering::Acquire);
+    if player_track == 0 {
+        return false;
+    }
+    {
+        // The decoder already went on to what the session handed it, and
+        // the hand-off is not settled yet: nothing to hand now.
+        let inner = ws.lock();
+        if let Some(Session::Host(side)) = inner.session.as_ref() {
+            if side
+                .guests
+                .pending_next
+                .is_some_and(|p| p.track_id == player_track)
+            {
+                return true;
+            }
+        }
+    }
+    enum Next {
+        Guest { entry: Entry, row: i64 },
+        RowAfter { row: i64 },
+    }
+    let (generation, next) = {
+        let inner = ws.lock();
+        let Some(Session::Host(side)) = inner.session.as_ref() else {
+            return false;
+        };
+        let generation = inner.generation;
+        let state = side.host.state();
+        let present = |p: ParticipantId| {
+            state
+                .participant(p)
+                .is_some_and(|p| p.state != ParticipantState::Away)
+        };
+        let guests = &side.guests;
+        let next = match guests.playing.filter(|p| p.track_id == player_track) {
+            Some(p) => match guests.after_entry(p.entry, p.after_row, present) {
+                Some(next) => Next::Guest {
+                    entry: next.entry.clone(),
+                    row: p.after_row,
+                },
+                None => Next::RowAfter { row: p.after_row },
+            },
+            None => {
+                let row = guests.current_row.unwrap_or(0);
+                match guests.first_after_row(row, present) {
+                    Some(item) => Next::Guest {
+                        entry: item.entry.clone(),
+                        row,
+                    },
+                    None => return false,
+                }
+            }
+        };
+        (generation, next)
+    };
+    let state = app.state::<AppState>();
+    let Ok(pool) = state.require_profile_pool().await else {
+        return true;
+    };
+    let _publish = engine.lock_publish().await;
+    match next {
+        Next::Guest { entry, row } => {
+            let Some(locator) = stream::locator(&entry) else {
+                return true;
+            };
+            // Already handed: nothing to send again. A session that ended
+            // meanwhile hands nothing.
+            let fresh = ws.with_host(generation, |side| {
+                let same = side
+                    .guests
+                    .pending_next
+                    .is_some_and(|p| p.after_track == player_track && p.entry == Some(entry.id));
+                if same {
+                    return None;
+                }
+                let track_id = crate::commands::player::next_radio_track_id();
+                side.guests.pending_next = Some(PendingNext {
+                    after_track: player_track,
+                    entry: Some(entry.id),
+                    track_id,
+                    row,
+                });
+                Some(track_id)
+            });
+            let Some(Some(track_id)) = fresh else {
+                return true;
+            };
+            tracing::debug!(
+                after = player_track,
+                next = track_id,
+                "wavesync: a guest's track handed to the decoder"
+            );
+            let gain = entry.gain.unwrap_or_default();
+            let _ = engine.send(AudioCmd::SetNextTrack {
+                after: player_track,
+                path: PathBuf::from(locator),
+                track_id,
+                duration_ms: entry.duration_ms,
+                source_type: crate::audio::decoder::FILE_SOURCE_TYPE.to_string(),
+                source_id: None,
+                replay_gain: TrackGain {
+                    gain_db: gain.track_gain_db.map(f64::from),
+                    peak: gain.track_peak.map(f64::from),
+                    peak_unverified: false,
+                    album_gain_db: gain.album_gain_db.map(f64::from),
+                    album_peak: gain.album_peak.map(f64::from),
+                },
+                same_album: false,
+                crossfade_ms: 0,
+                automix_fade: None,
+            });
+        }
+        Next::RowAfter { row } => {
+            let repeat = crate::queue::read_repeat_mode(&pool).await;
+            let Ok(Some((_, track))) =
+                crate::queue::peek_step(&pool, Direction::Next, repeat).await
+            else {
+                tracing::debug!(
+                    after = player_track,
+                    "wavesync: no row after the guest's track"
+                );
+                // Only an offer made after this very track is withdrawn.
+                let ours = ws.with_host(generation, |side| {
+                    if side
+                        .guests
+                        .pending_next
+                        .is_some_and(|p| p.after_track == player_track)
+                    {
+                        side.guests.pending_next = None;
+                    }
+                });
+                if ours.is_some() {
+                    let _ = engine.send(AudioCmd::ClearNextTrack {
+                        after: player_track,
+                    });
+                }
+                return true;
+            };
+            tracing::debug!(
+                after = player_track,
+                next = track.id,
+                "wavesync: the row after a guest's track"
+            );
+            let fresh = ws.with_host(generation, |side| {
+                let same = side.guests.pending_next.is_some_and(|p| {
+                    p.after_track == player_track && p.track_id == track.id && p.entry.is_none()
+                });
+                side.guests.pending_next = Some(PendingNext {
+                    after_track: player_track,
+                    entry: None,
+                    track_id: track.id,
+                    row,
+                });
+                !same
+            });
+            if fresh != Some(true) {
+                return true;
+            }
+            let replay_gain = crate::commands::player::fetch_replay_gain(&pool, track.id).await;
+            let _ = engine.send(AudioCmd::SetNextTrack {
+                after: player_track,
+                path: track.as_path(),
+                track_id: track.id,
+                duration_ms: track.duration_ms.max(0) as u64,
+                source_type: "manual".into(),
+                source_id: None,
+                replay_gain,
+                same_album: false,
+                crossfade_ms: 0,
+                automix_fade: None,
+            });
+        }
+    }
+    true
+}
+
+/// On the host, after the decoder handed off from `finished` to the track
+/// it was prepared with: settle the session's side of it.
+pub fn host_handed_off(app: &AppHandle, finished: i64) -> HandOff {
+    let Some(ws) = app.try_state::<WaveSync>() else {
+        return HandOff::NotMine;
+    };
+    // The decoder sends this before it publishes the new track's id, so
+    // the track that ended is what identifies the hand-off: the decoder
+    // swaps only to the next track handed after it, the session's last.
+    let outcome = ws.with_host_now(|side| {
+        let guests = &mut side.guests;
+        let Some(pending) = guests.pending_next.filter(|p| p.after_track == finished) else {
+            // The decoder went on to a guest's track taken out meanwhile:
+            // the session's, and it ends like any guest's track.
+            if guests.withdrawn_after == Some(finished) {
+                guests.withdrawn_after = None;
+                return HandOff::Handled;
+            }
+            return HandOff::NotMine;
+        };
+        guests.pending_next = None;
+        // The guest's track that ended is over.
+        if let Some(p) = guests.playing.filter(|p| p.track_id == finished) {
+            guests.remove(p.entry);
+            guests.playing = None;
+        }
+        tracing::debug!(
+            finished,
+            now = pending.track_id,
+            guest = pending.entry.is_some(),
+            "wavesync: hand-off"
+        );
+        let outcome = match pending.entry {
+            Some(entry) => {
+                guests.playing = Some(Playing {
+                    entry,
+                    track_id: pending.track_id,
+                    after_row: pending.row,
+                    started: std::time::Instant::now(),
+                });
+                HandOff::Handled
+            }
+            None => HandOff::Library,
+        };
+        side.wake_mirror();
+        outcome
+    });
+    outcome.unwrap_or(HandOff::NotMine)
 }
 
 /// The guest's track a turn leaves, and whether it counts as played.

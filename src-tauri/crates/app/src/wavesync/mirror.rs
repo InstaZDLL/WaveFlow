@@ -37,7 +37,9 @@ use tokio_tungstenite::tungstenite::Message;
 use waveflow_core::lan;
 use waveflow_core::network_locator;
 use waveflow_core::wavesync::frame::{Frame, ReadFailure, ReadRequest};
-use waveflow_core::wavesync::{Anchor, Entry, EntryId, Gain, ParticipantId, MAX_FILE_BYTES};
+use waveflow_core::wavesync::{
+    Anchor, Entry, EntryId, Gain, NextTransition, ParticipantId, Transition, MAX_FILE_BYTES,
+};
 
 use super::host::HostSide;
 use super::{Tx, WaveSync};
@@ -175,6 +177,7 @@ async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify
         let player_track = shared.current_track_id.load(Ordering::Acquire);
         let state = shared.state();
         let position = shared.current_position_ms();
+        let settings = Settings::read(shared, player_track);
         let published = ws.with_host(generation, |side| {
             publish(
                 side,
@@ -185,6 +188,7 @@ async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify
                 player_track,
                 state,
                 position,
+                &settings,
             )
         });
         let Some((changed, stalled)) = published else {
@@ -192,6 +196,22 @@ async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify
         };
         if changed {
             ws.emit(app);
+        }
+        // The host's decoder asked for its next track: if a guest's track
+        // comes next, or a row after one, the session hands it over, and
+        // again when the guests change the queue meanwhile.
+        if settings.next_wanted {
+            let session_says = super::guests::host_prepare_next(app).await;
+            // A guest's track handed as the next one was taken out: when
+            // the session has nothing else to hand, the library queue does.
+            let withdrawn = ws
+                .with_host(generation, |side| {
+                    side.guests.withdrawn_after.take().is_some()
+                })
+                .unwrap_or(false);
+            if withdrawn && !session_says {
+                crate::audio::next_track::revise_soon(app);
+            }
         }
         if let Some(track_id) = stalled {
             // A guest's track that would not play (its owner gone before
@@ -213,6 +233,33 @@ fn window(queue: &[QueueRow], current: usize) -> &[QueueRow] {
     queue.get(start..end).unwrap_or(&[])
 }
 
+/// The host's transition, read from its engine.
+pub(super) struct Settings {
+    gapless: bool,
+    crossfade_ms: u32,
+    smart: bool,
+    automix: bool,
+    next_wanted: bool,
+    next_crossfade_ms: u32,
+    next_same_album: bool,
+    automix_fade: Option<(u64, u64)>,
+}
+
+impl Settings {
+    fn read(shared: &crate::audio::state::SharedPlayback, player_track: i64) -> Self {
+        Self {
+            gapless: shared.gapless_enabled.load(Ordering::Acquire),
+            crossfade_ms: shared.crossfade_ms.load(Ordering::Acquire),
+            smart: shared.smart_crossfade_enabled.load(Ordering::Acquire),
+            automix: shared.automix.is_enabled(),
+            next_wanted: shared.next_wanted.load(Ordering::Acquire),
+            next_crossfade_ms: shared.pending_next_crossfade_ms.load(Ordering::Acquire),
+            next_same_album: shared.pending_next_same_album.load(Ordering::Acquire),
+            automix_fade: shared.automix.plan_after(player_track),
+        }
+    }
+}
+
 /// How long a guest's track may sit unplayable before the queue moves on.
 const STALLED_AFTER: Duration = Duration::from_secs(4);
 
@@ -229,6 +276,7 @@ fn publish(
     player_track: i64,
     state: PlayerState,
     position: u64,
+    settings: &Settings,
 ) -> (bool, Option<i64>) {
     // What the guests' tracks are placed against.
     let guests = &mut side.guests;
@@ -254,10 +302,31 @@ fn publish(
             stalled = Some(p.track_id);
         }
     }
+    // A guest's track plays: the one the session started, or the one the
+    // decoder just handed off to before the session heard of it.
     let on_guest = guests
         .playing
         .filter(|p| p.track_id == player_track)
-        .map(|p| p.entry);
+        .map(|p| p.entry)
+        .or_else(|| {
+            guests
+                .pending_next
+                .filter(|p| p.track_id == player_track)
+                .and_then(|p| p.entry)
+        });
+    // The decoder handed off to the next row before the queue's cursor
+    // moved (a gapless or faded change): that row plays.
+    let current = match (queue.get(current), queue.get(current + 1)) {
+        (Some(row), Some(next))
+            if on_guest.is_none()
+                && player_track > 0
+                && row.track != player_track
+                && next.track == player_track =>
+        {
+            current + 1
+        }
+        _ => current,
+    };
 
     let host_state = side.host.state();
     let present = |p: waveflow_core::wavesync::ParticipantId| {
@@ -360,7 +429,53 @@ fn publish(
             }
         }
     };
-    let ops = side.host.mirror(entries, cursor, anchor);
+    let after = entries.get(cursor).map(|e| e.id);
+    // Which entry the host's decoder goes to next: a guest's track the
+    // session handed it, or a row the library queue (or the session, after a
+    // guest's track) did, found by its track among the entries that follow.
+    let pending = side
+        .guests
+        .pending_next
+        .filter(|p| p.after_track == player_track);
+    let next_track = match pending {
+        Some(p) => p.track_id,
+        None => match super::guests::next_offered() {
+            (after_track, next) if after_track == player_track => next,
+            _ => 0,
+        },
+    };
+    let next_entry = match pending.and_then(|p| p.entry) {
+        Some(entry) => Some(entry),
+        None if next_track > 0 => {
+            let row_of = |e: &Entry| side.own.get(&e.id) == Some(&next_track);
+            entries
+                .iter()
+                .skip(cursor + 1)
+                .find(|e| row_of(e))
+                .or_else(|| entries.iter().take(cursor).find(|e| row_of(e)))
+                .map(|e| e.id)
+        }
+        None => None,
+    };
+    let mut ops = side.host.mirror(entries, cursor, anchor);
+    // How the host's player goes to the next track, for the guests' to do
+    // the same (lot 5): its settings, and what it prepared after this entry.
+    let transition = Transition {
+        gapless: settings.gapless,
+        crossfade_ms: settings.crossfade_ms,
+        smart: settings.smart,
+        automix: settings.automix,
+        next: after
+            .filter(|_| settings.next_wanted && playing_here)
+            .map(|after| NextTransition {
+                after,
+                entry: next_entry,
+                crossfade_ms: settings.next_crossfade_ms,
+                same_album: settings.next_same_album,
+                automix_fade: settings.automix_fade,
+            }),
+    };
+    ops.extend(side.host.set_transition(transition));
     side.broadcast(&ops, None);
     (!ops.is_empty(), stalled)
 }

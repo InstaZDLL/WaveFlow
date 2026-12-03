@@ -442,6 +442,15 @@ impl WaveSync {
 
     /// Whether the session running is still the one `generation` names, and
     /// a hosted one; then `f` on it.
+    /// `f` on the hosted session running now, if one is.
+    pub(super) fn with_host_now<R>(&self, f: impl FnOnce(&mut HostSide) -> R) -> Option<R> {
+        let mut inner = self.lock();
+        match inner.session.as_mut() {
+            Some(Session::Host(side)) => Some(f(side)),
+            _ => None,
+        }
+    }
+
     pub(super) fn with_host<R>(
         &self,
         generation: u64,

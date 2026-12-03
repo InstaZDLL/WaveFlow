@@ -330,13 +330,16 @@ pub(super) fn play_track(
             let cf_ms = if override_ms > 0 {
                 override_ms
             } else {
-                shared.crossfade_ms.load(Ordering::Relaxed) as u64
+                u64::from(shared.transition_crossfade_ms())
             };
             if cf_ms > 0 {
                 // AutoMix plans within the crossfade length, so it only
                 // acts while one is set. A library track only: the plan
                 // is made from its analysis row.
-                let automix_on = shared.automix.is_enabled() && stream.track_id > 0;
+                // A WaveSync guest's track has no row, and plays the
+                // host's plan.
+                let automix_on = shared.transition_automix()
+                    && (stream.track_id > 0 || shared.followed.on.load(Ordering::Relaxed));
                 if automix_on && !automix_cue_sent {
                     let _ = analytics_tx.send(AnalyticsMsg::AutoMixCue {
                         track_id: stream.track_id,
@@ -381,7 +384,7 @@ pub(super) fn play_track(
                 // pending_next is populated. AutoMix keeps the same
                 // rule: an album plays through without a fade.
                 let smart_skip = pending_next.is_some()
-                    && (shared.smart_crossfade_enabled.load(Ordering::Relaxed) || automix_on)
+                    && (shared.transition_smart() || automix_on)
                     && shared.pending_next_same_album.load(Ordering::Relaxed);
 
                 // AutoMix: a plan for this pair places the fade on the
@@ -451,7 +454,7 @@ pub(super) fn play_track(
                     // next prefetch starts from a clean slate.
                     shared.pending_next_crossfade_ms.store(0, Ordering::Release);
                 }
-            } else if shared.gapless_enabled.load(Ordering::Relaxed) {
+            } else if shared.transition_gapless() {
                 // Gapless mode: prefetch the next track ~500 ms before
                 // EOF so its decoder is warm and ready. The actual swap
                 // happens in the EOF branch below — no fade, no overlap,

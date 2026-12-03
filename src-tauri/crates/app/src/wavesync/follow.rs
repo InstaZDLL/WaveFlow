@@ -46,14 +46,25 @@ const SAMPLES_KEPT: usize = 12;
 /// is not moving yet.
 const SETTLE: Duration = Duration::from_millis(1_500);
 
+/// How close to its end a track may be while the other side has already
+/// changed, on top of the crossfade, before the guest is moved by hand.
+const CHANGE_WINDOW_MS: u64 = 2_500;
+
+/// After a change of track this machine's decoder made on its own: no seek
+/// meanwhile (lot 5).
+const SETTLE_AFTER_CHANGE: Duration = Duration::from_secs(4);
+
 /// A load of the same entry that did not start is tried again after this.
 const RETRY: Duration = Duration::from_secs(3);
 
 /// The host's track as this machine plays it.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Loaded {
-    entry: EntryId,
-    track_id: i64,
+    pub entry: EntryId,
+    pub track_id: i64,
+    /// Its length, kept here: a guest's track leaves the queue the moment
+    /// the host goes past it, while this machine may still be ending it.
+    pub duration_ms: u64,
 }
 
 /// What a joined session's follower keeps.
@@ -65,6 +76,12 @@ pub(super) struct FollowState {
     settle_until: Option<Instant>,
     last_load: Option<(EntryId, Instant)>,
     pub port: Option<Arc<stream::ReadPort>>,
+    /// The next entry, as the decoder was handed it (lot 5).
+    pub prepared: Option<super::next::Prepared>,
+    /// Every track id handed to the decoder for the coming change, with its
+    /// entry: the decoder may go on with an earlier one than the last sent
+    /// (a replacement it did not take), and that one is ours too.
+    pub handed: Vec<(i64, EntryId, u64)>,
 }
 
 impl FollowState {
@@ -77,6 +94,8 @@ impl FollowState {
             settle_until: None,
             last_load: None,
             port: None,
+            prepared: None,
+            handed: Vec::new(),
         }
     }
 
@@ -112,6 +131,27 @@ struct Look {
     take_over: bool,
     settling: bool,
     retry_wait: bool,
+    transition: waveflow_core::wavesync::Transition,
+    /// Where the entry this machine plays stands against the anchor's: one
+    /// before it (the host changed track first), one after it (this
+    /// machine did), with the length of the anchor's entry.
+    neighbour: Neighbour,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Neighbour {
+    Same,
+    /// This machine is still on the entry before the anchor's, which is
+    /// this long.
+    Behind {
+        local_duration_ms: u64,
+    },
+    /// This machine already plays the entry after the anchor's, which is
+    /// this long.
+    Ahead {
+        anchor_duration_ms: u64,
+    },
+    Other,
 }
 
 /// Follow the host for the joined session `generation`, until it ends.
@@ -152,7 +192,34 @@ async fn run(app: &AppHandle, generation: u64) {
                 });
             let now = Instant::now();
             let follow = &side.follow;
+            let neighbour = match (follow.loaded, anchor.entry) {
+                (Some(mine), Some(theirs)) if mine.entry == theirs => Neighbour::Same,
+                // The anchor moved to the entry this machine has ready next:
+                // the entry it plays may already have left the queue (a
+                // guest's track does when the host goes past it).
+                (Some(mine), Some(theirs))
+                    if follow.prepared.is_some_and(|p| p.entry == theirs) =>
+                {
+                    Neighbour::Behind {
+                        local_duration_ms: mine.duration_ms,
+                    }
+                }
+                (Some(mine), Some(theirs)) => {
+                    match (state.index_of(mine.entry), state.index_of(theirs)) {
+                        (Some(m), Some(t)) if m + 1 == t => Neighbour::Behind {
+                            local_duration_ms: state.queue()[m].duration_ms,
+                        },
+                        (Some(m), Some(t)) if m == t + 1 => Neighbour::Ahead {
+                            anchor_duration_ms: state.queue()[t].duration_ms,
+                        },
+                        _ => Neighbour::Other,
+                    }
+                }
+                _ => Neighbour::Other,
+            };
             Some(Look {
+                transition: state.transition(),
+                neighbour,
                 anchor,
                 host_now: clock::host_now(follow.local_ms(), offset),
                 entry,
@@ -188,9 +255,53 @@ async fn run(app: &AppHandle, generation: u64) {
         }
 
         let shared = engine.shared();
+        // The host's way of changing tracks, and the next entry ready.
+        super::next::apply(shared, &look.transition);
+        super::next::guest_prepare_next(app);
         let player_track = shared.current_track_id.load(Ordering::Acquire);
         let state = shared.state();
-        let ours = look.loaded.filter(|l| l.track_id == player_track);
+        // The decoder went on to the entry it was handed: that one plays now.
+        let promoted = ws.with_guest(generation, |side| {
+            let follow = &mut side.follow;
+            let known = follow.loaded.is_some_and(|l| l.track_id == player_track);
+            if let Some(&(track_id, entry, duration_ms)) = follow
+                .handed
+                .iter()
+                .find(|(id, _, _)| *id == player_track)
+                .filter(|_| !known)
+            {
+                tracing::debug!(
+                    track_id,
+                    position_ms = app
+                        .state::<Arc<AudioEngine>>()
+                        .shared()
+                        .current_position_ms(),
+                    "wavesync: the decoder went on to the next entry"
+                );
+                follow.prepared = None;
+                follow.handed.clear();
+                follow.loaded = Some(Loaded {
+                    entry,
+                    track_id,
+                    duration_ms,
+                });
+                follow.last_load = Some((entry, Instant::now()));
+                // Both players changed at their own end of the track: left
+                // alone while the host's clock restarts and its anchor
+                // settles, rather than seeking on an anchor taken mid-change.
+                follow.settle_until = Some(Instant::now() + SETTLE_AFTER_CHANGE);
+            }
+            follow.loaded
+        });
+        let loaded = promoted.flatten().or(look.loaded);
+        if loaded.map(|l| l.entry) != look.loaded.map(|l| l.entry) {
+            // The decoder changed track just now, before the anchor may
+            // have: placed against it at the next look, never reloaded.
+            tokio::time::sleep(TICK).await;
+            continue;
+        }
+        let neighbour = look.neighbour;
+        let ours = loaded.filter(|l| l.track_id == player_track);
         // A load that failed leaves the player idle on our id: it is not
         // playing the entry, and the next look loads it again.
         let local = Local {
@@ -207,7 +318,29 @@ async fn run(app: &AppHandle, generation: u64) {
         let ended_here =
             state == PlayerState::Ended && ours.is_some_and(|l| Some(l.entry) == look.anchor.entry);
         let host_at = look.anchor.position_at(look.host_now);
-        let decision = if ended_here && host_at + clock::DRIFT_MS >= local.position_ms {
+        // A change of track under way on one side and not yet on the other:
+        // the decoder makes it here at its own end, gapless or faded as the
+        // host does, and the anchor catches up.
+        // Only while the host plays: a host paused near the end stops this
+        // machine as anywhere else.
+        let window_ms = u64::from(look.transition.crossfade_ms) + CHANGE_WINDOW_MS;
+        let changing = look.anchor.playing
+            && match neighbour {
+                Neighbour::Behind { local_duration_ms } => {
+                    ours.is_some()
+                        && local.playing
+                        && local_duration_ms.saturating_sub(local.position_ms) < window_ms
+                }
+                // This machine already went on: the host's end is near, or this
+                // machine is still at the start of the next one.
+                Neighbour::Ahead { anchor_duration_ms } => {
+                    anchor_duration_ms.saturating_sub(host_at) < window_ms
+                        || local.position_ms < window_ms
+                }
+                _ => false,
+            };
+        let decision = if changing || (ended_here && host_at + clock::DRIFT_MS >= local.position_ms)
+        {
             Follow::InSync
         } else if ended_here {
             clock::follow(
@@ -235,6 +368,12 @@ async fn run(app: &AppHandle, generation: u64) {
                         let _ = engine.send(AudioCmd::Pause);
                     }
                 } else if let Some((entry, local)) = look.entry.filter(|_| !look.retry_wait) {
+                    tracing::debug!(
+                        entry = %entry.id,
+                        ?neighbour,
+                        local_entry = ?local.as_ref().map(|_| ()),
+                        "wavesync: loading the host's entry"
+                    );
                     load(app, generation, entry, local, position_ms).await;
                 } else if ours.is_some() && local.playing {
                     // The host plays something this machine cannot read (a
@@ -249,13 +388,13 @@ async fn run(app: &AppHandle, generation: u64) {
                 }
             }
             Follow::Resume { position_ms } => {
-                if !look.settling {
-                    if local.position_ms.abs_diff(position_ms) > clock::DRIFT_MS {
-                        let _ = engine.seek(position_ms);
-                    }
-                    let _ = engine.send(AudioCmd::Resume);
+                // While the clock settles the position is not trusted, but
+                // the host playing again is.
+                if !look.settling && local.position_ms.abs_diff(position_ms) > clock::DRIFT_MS {
+                    let _ = engine.seek(position_ms);
                     settle(&ws, generation);
                 }
+                let _ = engine.send(AudioCmd::Resume);
             }
             Follow::Pause { .. } => {
                 let _ = engine.send(AudioCmd::Pause);
@@ -315,6 +454,7 @@ async fn load(
         side.follow.loaded = Some(Loaded {
             entry: entry.id,
             track_id,
+            duration_ms: entry.duration_ms,
         });
         side.follow.last_load = Some((entry.id, Instant::now()));
         side.follow.settle_until = Some(Instant::now() + SETTLE);
@@ -359,6 +499,10 @@ async fn load(
 pub(super) fn stop(app: &AppHandle, follow: &FollowState) {
     if let Some(port) = &follow.port {
         stream::close(port);
+    }
+    // This machine's own way of changing tracks comes back.
+    if let Some(engine) = app.try_state::<Arc<AudioEngine>>() {
+        super::next::release(engine.shared());
     }
     let Some(loaded) = follow.loaded else {
         return;

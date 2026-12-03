@@ -104,6 +104,17 @@ impl AutoMixShared {
         ))
     }
 
+    /// The plan prepared after `out_id`, whatever comes in.
+    pub fn plan_after(&self, out_id: i64) -> Option<(u64, u64)> {
+        if out_id == 0 || self.plan_out.load(Ordering::Acquire) != out_id {
+            return None;
+        }
+        Some((
+            self.fade_start_us.load(Ordering::Relaxed),
+            self.fade_end_us.load(Ordering::Relaxed),
+        ))
+    }
+
     /// Drop the plan: the transition it was for is no longer coming.
     pub fn clear_plan(&self) {
         self.set_plan(0, 0, None);
