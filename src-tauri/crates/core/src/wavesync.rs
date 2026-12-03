@@ -65,8 +65,8 @@ pub use host::{Action, CatchUp, Host};
 pub use ids::{BadEntryId, EntryId, ParticipantId, Secret};
 pub use replica::{Applied, Replica, ReplicaError};
 pub use state::{
-    Anchor, ApplyError, Op, Participant, ParticipantState, Position, Rights, Role, Sequenced,
-    SessionState, Snapshot,
+    Anchor, ApplyError, NextTransition, Op, Participant, ParticipantState, Position, Rights, Role,
+    Sequenced, SessionState, Snapshot, Transition,
 };
 
 use serde::{Deserialize, Serialize};
@@ -74,7 +74,7 @@ use serde::{Deserialize, Serialize};
 /// The protocol this build speaks. A peer on another version is refused
 /// with [`Refusal::ProtocolMismatch`] at the first message, never half
 /// understood.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Most participants in one session, the host included (RFC-010 Decision 6).
 pub const MAX_PARTICIPANTS: usize = 8;

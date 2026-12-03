@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Anchor, Entry, EntryId, Op, Participant, ParticipantId, ParticipantState, Position, Refusal,
-    Rights, Role, Sequenced, SessionState, Snapshot, LOG_KEPT, MAX_PARTICIPANTS, MAX_PLAYED_KEPT,
-    MAX_UPCOMING,
+    Rights, Role, Sequenced, SessionState, Snapshot, Transition, LOG_KEPT, MAX_PARTICIPANTS,
+    MAX_PLAYED_KEPT, MAX_UPCOMING,
 };
 
 /// A restart counts as going back to the start of the track. Earlier
@@ -462,6 +462,31 @@ impl Host {
             }
         };
         self.commit(vec![op])
+    }
+
+    /// Publish how the host's player now goes from one track to the next;
+    /// nothing when it did not change. A transition prepared after an entry
+    /// the queue no longer has is dropped.
+    pub fn set_transition(&mut self, mut transition: Transition) -> Vec<Sequenced> {
+        if self.state.has_ended() {
+            return Vec::new();
+        }
+        if transition
+            .next
+            .is_some_and(|n| self.state.index_of(n.after).is_none())
+        {
+            transition.next = None;
+        }
+        // Nor a next entry the queue does not hold.
+        if let Some(next) = transition.next.as_mut() {
+            if next.entry.is_some_and(|e| self.state.index_of(e).is_none()) {
+                next.entry = None;
+            }
+        }
+        if transition == self.state.transition() {
+            return Vec::new();
+        }
+        self.commit(vec![Op::TransitionChanged { transition }])
     }
 
     /// Whether `from` may play, pause, seek or skip: the host, or anyone

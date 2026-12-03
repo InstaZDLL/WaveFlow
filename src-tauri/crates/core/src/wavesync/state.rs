@@ -85,6 +85,41 @@ pub struct Rights {
     pub everyone_controls_playback: bool,
 }
 
+/// How the host's player goes from one track to the next (RFC-010 lot 5):
+/// its settings, and what it prepared for the transition after the entry
+/// that plays. A guest's player takes the same, so that the change of track
+/// sounds alike everywhere and its clock stays on the host's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Transition {
+    /// The next track starts the moment this one ends.
+    pub gapless: bool,
+    /// The crossfade length, 0 for none.
+    pub crossfade_ms: u32,
+    /// No fade between two tracks of the same album.
+    pub smart: bool,
+    /// The fade is placed on the beats ([`NextTransition::automix_fade`]).
+    pub automix: bool,
+    /// What the host's player prepared for the end of the entry playing.
+    pub next: Option<NextTransition>,
+}
+
+/// The transition the host's player prepared after one entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NextTransition {
+    /// The entry it follows.
+    pub after: EntryId,
+    /// The entry the host's player goes to, when the session shows it: with
+    /// shuffle or repeat it is not always the one after `after`.
+    pub entry: Option<EntryId>,
+    /// A crossfade length worked out for this pair (tempo), 0 for the
+    /// setting's.
+    pub crossfade_ms: u32,
+    /// The next track is of the same album: smart crossfade does not fade.
+    pub same_album: bool,
+    /// AutoMix's fade, in the outgoing track's microseconds.
+    pub automix_fade: Option<(u64, u64)>,
+}
+
 /// Where entries go in the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "at", content = "entry", rename_all = "snake_case")]
@@ -135,6 +170,10 @@ pub enum Op {
     },
     RightsChanged {
         rights: Rights,
+    },
+    /// How the host's player now goes from one track to the next.
+    TransitionChanged {
+        transition: Transition,
     },
     /// The host's own play queue, as it stands: the queue in full (the few
     /// entries played last, what plays, what follows), the cursor and what
@@ -209,6 +248,8 @@ pub struct SessionState {
     cursor: usize,
     anchor: Anchor,
     rights: Rights,
+    #[serde(default)]
+    transition: Transition,
     ended: bool,
 }
 
@@ -221,6 +262,8 @@ struct UncheckedState {
     cursor: usize,
     anchor: Anchor,
     rights: Rights,
+    #[serde(default)]
+    transition: Transition,
     ended: bool,
 }
 
@@ -235,6 +278,7 @@ impl TryFrom<UncheckedState> for SessionState {
             cursor: raw.cursor,
             anchor: raw.anchor,
             rights: raw.rights,
+            transition: raw.transition,
             ended: raw.ended,
         };
         state.check()?;
@@ -251,6 +295,7 @@ impl SessionState {
             cursor: 0,
             anchor: Anchor::idle(now_ms),
             rights: Rights::default(),
+            transition: Transition::default(),
             ended: false,
         }
     }
@@ -292,6 +337,10 @@ impl SessionState {
 
     pub fn anchor(&self) -> Anchor {
         self.anchor
+    }
+
+    pub fn transition(&self) -> Transition {
+        self.transition
     }
 
     pub fn rights(&self) -> Rights {
@@ -422,6 +471,7 @@ impl SessionState {
                 }
             }
             Op::RightsChanged { rights } => self.rights = *rights,
+            Op::TransitionChanged { transition } => self.transition = *transition,
             Op::Mirror {
                 entries,
                 cursor,

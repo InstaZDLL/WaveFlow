@@ -1130,3 +1130,45 @@ fn a_guests_tracks_are_admitted_then_mirrored_with_their_owner() {
         Err(Refusal::UnknownParticipant)
     );
 }
+
+#[test]
+fn the_hosts_transition_reaches_the_guests_once() {
+    let (mut host, _, _) = session();
+    let mut replica = Replica::from_snapshot(host.snapshot()).unwrap();
+    host.mirror(mirrored(&[1, 2]), 0, playing(1, 0, 1));
+    let transition = Transition {
+        gapless: true,
+        crossfade_ms: 5_000,
+        smart: true,
+        automix: false,
+        next: Some(NextTransition {
+            after: id(1),
+            entry: Some(id(2)),
+            crossfade_ms: 3_000,
+            same_album: false,
+            automix_fade: Some((170_000_000, 175_000_000)),
+        }),
+    };
+    let ops = host.set_transition(transition);
+    assert_eq!(ops.len(), 1);
+    assert!(host.set_transition(transition).is_empty());
+    let CatchUp::Ops(missed) = host.catch_up(replica.seq()) else {
+        panic!("the replica is a few ops behind");
+    };
+    for op in &missed {
+        replica.apply(op).unwrap();
+    }
+    assert_eq!(replica.state().transition(), transition);
+
+    // Prepared after an entry the queue no longer has: only the settings.
+    host.mirror(mirrored(&[2]), 0, playing(2, 0, 2));
+    host.set_transition(transition);
+    assert_eq!(host.state().transition().next, None);
+    assert_eq!(host.state().transition().crossfade_ms, 5_000);
+
+    // A next entry taken out of the queue is not named.
+    host.mirror(mirrored(&[1, 3]), 0, playing(1, 0, 1));
+    host.set_transition(transition);
+    let next = host.state().transition().next.expect("prepared after 1");
+    assert_eq!(next.entry, None);
+}
