@@ -99,7 +99,9 @@ pub struct Transition {
     pub smart: bool,
     /// The fade is placed on the beats ([`NextTransition::automix_fade`]).
     pub automix: bool,
-    /// What the host's player prepared for the end of the entry playing.
+    /// What the host's player prepared for the end of the entry playing;
+    /// `None` while it has not settled it, and a guest goes on to the entry
+    /// after its own in the meantime.
     pub next: Option<NextTransition>,
 }
 
@@ -108,8 +110,11 @@ pub struct Transition {
 pub struct NextTransition {
     /// The entry it follows.
     pub after: EntryId,
-    /// The entry the host's player goes to, when the session shows it: with
-    /// shuffle or repeat it is not always the one after `after`.
+    /// The entry the host's player goes to: with shuffle or repeat it is not
+    /// always the one after `after`, and with repeat-one it is `after`
+    /// itself. `None` when it goes to nothing the session shows (the end of
+    /// the queue, or a row outside the part of it shown): a guest then
+    /// prepares nothing and follows the host's change when it comes.
     pub entry: Option<EntryId>,
     /// A crossfade length worked out for this pair (tempo), 0 for the
     /// setting's.

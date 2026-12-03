@@ -706,6 +706,15 @@ pub async fn advance(
 /// committing to a queue advance — the cursor is bumped only when
 /// the crossfade actually starts.
 pub async fn peek_next(pool: &SqlitePool, repeat: RepeatMode) -> AppResult<Option<QueueTrack>> {
+    Ok(peek_next_at(pool, repeat).await?.map(|(_, track)| track))
+}
+
+/// [`peek_next`] with the queue position it comes from: with repeat-one, or
+/// the same track twice in the queue, the track alone does not say which row.
+pub async fn peek_next_at(
+    pool: &SqlitePool,
+    repeat: RepeatMode,
+) -> AppResult<Option<(i64, QueueTrack)>> {
     let length = queue_length(pool).await?;
     let current = read_setting_i64(pool, "queue.current_index")
         .await?
@@ -715,11 +724,7 @@ pub async fn peek_next(pool: &SqlitePool, repeat: RepeatMode) -> AppResult<Optio
     let Some(next_index) = stepped_index(length, current, Direction::Next, repeat) else {
         return Ok(None);
     };
-    Ok(
-        first_playable(pool, next_index, length, Direction::Next, repeat)
-            .await?
-            .map(|(_, track)| track),
-    )
+    first_playable(pool, next_index, length, Direction::Next, repeat).await
 }
 
 /// How close to the end a stored position has to be to count as "the

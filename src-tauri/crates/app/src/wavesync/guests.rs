@@ -78,13 +78,15 @@ pub(super) struct GuestTracks {
 }
 
 /// A next track the session prepared for the host's decoder: a guest's
-/// track (`entry`), or the library row after a guest's track (`None`).
+/// track (`entry`), or the library row after a guest's track (`None`, at the
+/// queue `position`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PendingNext {
     pub after_track: i64,
     pub entry: Option<EntryId>,
     pub track_id: i64,
     pub row: i64,
+    pub position: Option<i64>,
 }
 
 /// What became of a crossfade or gapless hand-off on the host.
@@ -107,16 +109,28 @@ static NEXT_IS_A_GUESTS: AtomicBool = AtomicBool::new(false);
 /// The track the library queue last handed the host's decoder to follow
 /// another (`(after, next)`, `next` 0 for none): which of the session's
 /// entries comes next, with shuffle and repeat as the queue has them.
-static NEXT_OFFERED: std::sync::Mutex<(i64, i64)> = std::sync::Mutex::new((0, 0));
+static NEXT_OFFERED: std::sync::Mutex<NextOffered> = std::sync::Mutex::new(NextOffered {
+    after: 0,
+    next: None,
+});
 
-/// Note what the library queue handed the decoder after `after`.
-pub fn note_next_offered(after: i64, next: i64) {
-    *NEXT_OFFERED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = (after, next);
+/// What the library queue handed the decoder after the track `after`: the
+/// next track and its queue position, or nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct NextOffered {
+    pub after: i64,
+    pub next: Option<(i64, i64)>,
 }
 
-pub(super) fn next_offered() -> (i64, i64) {
+/// Note what the library queue handed the decoder after `after`: the next
+/// track and the queue position it comes from, or `None` for nothing.
+pub fn note_next_offered(after: i64, next: Option<(i64, i64)>) {
+    *NEXT_OFFERED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = NextOffered { after, next };
+}
+
+pub(super) fn next_offered() -> NextOffered {
     *NEXT_OFFERED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -516,6 +530,7 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
                     entry: Some(entry.id),
                     track_id,
                     row,
+                    position: None,
                 });
                 Some(track_id)
             });
@@ -549,7 +564,7 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
         }
         Next::RowAfter { row } => {
             let repeat = crate::queue::read_repeat_mode(&pool).await;
-            let Ok(Some((_, track))) =
+            let Ok(Some((position, track))) =
                 crate::queue::peek_step(&pool, Direction::Next, repeat).await
             else {
                 tracing::debug!(
@@ -587,6 +602,7 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
                     entry: None,
                     track_id: track.id,
                     row,
+                    position: Some(position),
                 });
                 !same
             });

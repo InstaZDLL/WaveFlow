@@ -109,15 +109,17 @@ pub fn guest_prepare_next(app: &AppHandle) -> bool {
             return true;
         };
         let hint = state.transition().next.filter(|n| n.after == current.entry);
-        // The host's next entry, when it named one (shuffle and repeat
-        // decide it), else the one after in the queue.
-        let next = hint
-            .and_then(|h| h.entry)
-            .and_then(|e| state.index_of(e))
-            .or(Some(index + 1))
-            .and_then(|i| state.queue().get(i))
-            .filter(|e| state.readable(e.id).is_some() && e.size > 0)
-            .cloned();
+        // The host's next entry when it settled it (shuffle and repeat
+        // decide it; with repeat-one it is the entry playing), nothing when
+        // it said it goes to nothing the session shows; until it says, the
+        // one after in the queue.
+        let next = match hint {
+            Some(h) => h.entry.and_then(|e| state.index_of(e)),
+            None => Some(index + 1),
+        }
+        .and_then(|i| state.queue().get(i))
+        .filter(|e| state.readable(e.id).is_some() && e.size > 0)
+        .cloned();
         let early = hint.is_some_and(|h| h.automix_fade.is_some());
         match next {
             None => match follow.prepared.take() {

@@ -442,31 +442,32 @@ fn publish(
     };
     let after = entries.get(cursor).map(|e| e.id);
     // Which entry the host's decoder goes to next: a guest's track the
-    // session handed it, or a row the library queue (or the session, after a
-    // guest's track) did, found by its track among the entries that follow.
-    let pending = side
+    // session handed it, or the row at the queue position the library queue
+    // (or the session, after a guest's track) handed it. By its position, not
+    // its track: with repeat-one it is the entry playing, and a track that is
+    // twice in the queue is two rows. `None` while the host has not settled
+    // it for what plays (the guests then take the entry after theirs);
+    // `Some(None)` when it goes to nothing the session shows: the end of the
+    // queue, or a row outside the window shown.
+    let row_at = |position: i64| {
+        side.mirrored
+            .index
+            .iter()
+            .find(|(_, at)| **at == position)
+            .map(|(id, _)| *id)
+    };
+    let next_entry = match side
         .guests
         .pending_next
-        .filter(|p| p.after_track == player_track);
-    let next_track = match pending {
-        Some(p) => p.track_id,
+        .filter(|p| p.after_track == player_track)
+    {
+        Some(p) => Some(p.entry.or_else(|| p.position.and_then(row_at))),
         None => match super::guests::next_offered() {
-            (after_track, next) if after_track == player_track => next,
-            _ => 0,
+            offered if offered.after == player_track => {
+                Some(offered.next.and_then(|(_, position)| row_at(position)))
+            }
+            _ => None,
         },
-    };
-    let next_entry = match pending.and_then(|p| p.entry) {
-        Some(entry) => Some(entry),
-        None if next_track > 0 => {
-            let row_of = |e: &Entry| side.own.get(&e.id) == Some(&next_track);
-            entries
-                .iter()
-                .skip(cursor + 1)
-                .find(|e| row_of(e))
-                .or_else(|| entries.iter().take(cursor).find(|e| row_of(e)))
-                .map(|e| e.id)
-        }
-        None => None,
     };
     let mut ops = side.host.mirror(entries, cursor, anchor);
     // How the host's player goes to the next track, for the guests' to do
@@ -478,9 +479,10 @@ fn publish(
         automix: settings.automix,
         next: after
             .filter(|_| settings.next_wanted && playing_here)
-            .map(|after| NextTransition {
+            .zip(next_entry)
+            .map(|(after, entry)| NextTransition {
                 after,
-                entry: next_entry,
+                entry,
                 crossfade_ms: settings.next_crossfade_ms,
                 same_album: settings.next_same_album,
                 automix_fade: settings.automix_fade,

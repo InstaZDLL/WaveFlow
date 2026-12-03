@@ -66,7 +66,7 @@ pub async fn send_next(
     let cursor = queue::current_track(pool).await?.map(|t| t.id);
     // An emptied queue (cleared from an MPD client) names no next track.
     if cursor.is_none() && queue::queue_length(pool).await? == 0 {
-        crate::wavesync::note_next_offered(current_id, 0);
+        crate::wavesync::note_next_offered(current_id, None);
         send(AudioCmd::ClearNextTrack { after: current_id });
         return Ok(());
     }
@@ -77,8 +77,8 @@ pub async fn send_next(
         );
         return Ok(());
     }
-    let Some(track) = queue::peek_next(pool, repeat).await? else {
-        crate::wavesync::note_next_offered(current_id, 0);
+    let Some((position, track)) = queue::peek_next_at(pool, repeat).await? else {
+        crate::wavesync::note_next_offered(current_id, None);
         send(AudioCmd::ClearNextTrack { after: current_id });
         return Ok(());
     };
@@ -87,7 +87,7 @@ pub async fn send_next(
     // transition is left to the end of the track, a short gap instead of a
     // cut. The download that makes it ready revises this answer.
     if !crate::netlib::ready_for_transition(&track.file_path) {
-        crate::wavesync::note_next_offered(current_id, 0);
+        crate::wavesync::note_next_offered(current_id, None);
         send(AudioCmd::ClearNextTrack { after: current_id });
         return Ok(());
     }
@@ -145,7 +145,7 @@ pub async fn send_next(
         automix_fade = automix_plan(pool, current_id, &track, u64::from(base_ms)).await;
     }
 
-    crate::wavesync::note_next_offered(current_id, track.id);
+    crate::wavesync::note_next_offered(current_id, Some((track.id, position)));
     send(AudioCmd::SetNextTrack {
         after: current_id,
         path: track.as_path(),
