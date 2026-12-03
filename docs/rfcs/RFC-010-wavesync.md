@@ -5,7 +5,7 @@
 - **Authors**: @InstaZDLL
 - **Depends on**: [RFC-008](RFC-008-phone-link.md) (the LAN listener, its TLS, its private-address filter and its advertiser, none of them built yet), [RFC-006](RFC-006-deduplicating-the-two-catalogues.md) (content proof is the only proof).
 - **Builds on**: `DetachedSession` ([`remote_playback`](../../src-tauri/crates/app/src/remote_playback.rs)), the share reader ([`netlib::reader`](../../src-tauri/crates/app/src/netlib/reader.rs), [`netlib::cache`](../../src-tauri/crates/app/src/netlib/cache.rs)), [`player_actions`](../../src-tauri/crates/app/src/player_actions.rs), the load ordering of [#622](../architecture/invariants.md#every-load-command-carries-its-intent).
-- **Implementation**: in progress, in the order of [the lots](#lots): lots 0, 1, 2, 3, 4 and 5 are built ([`wavesync.md`](../features/wavesync.md) says what a build does). The product decisions were taken by the maintainer on 2026-11-27 and are listed in [Decisions taken](#decisions-taken).
+- **Implementation**: in progress, in the order of [the lots](#lots): lots 0, 1, 2, 3, 4, 5 and 6 are built ([`wavesync.md`](../features/wavesync.md) says what a build does). The product decisions were taken by the maintainer on 2026-11-27 and are listed in [Decisions taken](#decisions-taken).
 - **Name**: **WaveSync**, a brand name kept as it is in all 17 locales, like WaveFlow. In the code the module is `wavesync` (`waveflow_core::wavesync`, the app's `wavesync/`), never `sync`, which names the server's sync v2 (`remote::`, `sync_v2`) and the removed v1 stub.
 
 ---
@@ -103,7 +103,7 @@ Three options were weighed.
 
 | Option                           | What it needs                                                                                                                                                                                                                                                                                                                                                                                          | Cost (relative)                                     | What does not work                                                                                                    |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| **A. LAN only**                  | One TCP listener on the host, mDNS to find it, a code to join. Everything else in this RFC.                                                                                                                                                                                                                                                                                                            | 1 (the baseline: lots 0–5)                          | Two houses. A network with client isolation (some guest Wi-Fi, some hotels): nobody can reach anybody, and we say so. |
+| **A. LAN only**                  | One TCP listener on the host, mDNS to find it, a code to join. Everything else in this RFC.                                                                                                                                                                                                                                                                                                            | 1 (the baseline: lots 0–6)                          | Two houses. A network with client isolation (some guest Wi-Fi, some hotels): nobody can reach anybody, and we say so. |
 | **B. LAN + private overlay**     | A. plus: the address filter also accepts the shared-address range a mesh VPN hands out (`100.64.0.0/10`) and IPv6 ULA, and a join can be made from an invitation link holding an address instead of from discovery (multicast does not cross most overlays).                                                                                                                                           | ≈ 1.1 (a filter entry, a link format, a text field) | Users without such a VPN. We do not ship or operate one.                                                              |
 | **C. Internet, by session code** | A rendezvous that maps a code to addresses (a server, which the brief rules out, or the user's WaveFlow Server if they have one); NAT traversal (STUN-style address discovery and UDP hole punching, so a datagram transport such as QUIC instead of TCP); a relay for the cases punching fails — symmetric NAT, carrier-grade NAT on mobile connections — and a relay is a server that carries audio. | ≈ 3–4, plus an operated service                     | Without a relay, a share of pairs that cannot connect at all, and nothing we can do from the app. With one, a server. |
 
@@ -200,7 +200,7 @@ owned the track, rather than at an arbitrary point when the cached part runs
 out. Handing the session to someone else is
 possible — every guest holds the whole state, so the new host can resume from
 its replica — but it changes who serves which bytes and who the others connect
-to, and it is a lot of its own ([lot 6](#lots), [decision 5](#decisions-taken)).
+to, and it is a lot of its own ([lot 7](#lots), [decision 5](#decisions-taken)).
 A guest whose connection drops takes its entries' bytes with it: they stay in
 the queue, marked _owner away_, are skipped when reached, and come back if the
 owner reconnects within the session. A guest who leaves on purpose, or whom the
@@ -668,10 +668,49 @@ the time was waiting for the host's anchor to move before even starting.
   host's plan, since a guest's copy has no analysis row
   ([decision 14](#decisions-taken)).
 
-**Covers** are not in lot 5: they would cross on the same connection (the
-entry naming its cover, the guest reading its bytes like an entry's and
-keeping them for the session) but need a place for the player bar to show
-an image that is not a library artwork. Proposed for a later lot.
+**Covers** are not in lot 5: they are [lot 6](#lot-6--covers).
+
+## Lot 6 — covers
+
+A guest shows the cover of the entry playing wherever its player shows one
+for a library track: the player bar, the immersive view, the mini-player,
+the system's media card, and the WaveSync panel's queue for every entry. So
+does the host for a guest's track it plays.
+
+- **The owner names a cover and sends a rendition of it, never its file.**
+  An entry carries `cover`, a key of 1 to 64 lowercase hex digits (the
+  library's artwork hash, cut to 32), when its track has artwork; entries of
+  one owner that share a key share a picture (an album's tracks). A listener
+  asks for it with a `cover` frame (`04 | req | entry`, protocol version 5),
+  answered by one data frame or a failure (`no cover` is new). The owner
+  decodes its own artwork file (at most 32 MiB, 12 000 pixels a side) and
+  sends a JPEG at most 600 pixels a side and 512 KiB; renditions are made one
+  at a time and the last 24 kept in memory.
+- **The host relays a guest's cover** as it relays its reads: through the
+  owner's connection, the bytes passed on as they came.
+- **A listener takes nothing it did not make.** What arrives is hostile
+  input: refused past 512 KiB or when it is not a JPEG, decoded under limits
+  (2 048 pixels a side, 64 MiB of memory: a header announcing 60 000 × 60 000
+  is refused before any pixel is read), then encoded again at most 600
+  pixels a side. Only that second JPEG is written, under its own hash.
+- **Where it is kept.** In a folder of the session's own under the cache root
+  (`wavesync_covers/<session>`): never a music folder, never the library's
+  artwork, no row anywhere. The folder is emptied when a session starts and
+  removed when it ends; a cover is written under the session's lock, so one
+  that comes after the end writes nothing. The webview reads each file through the asset
+  protocol, which is given that one file (`allow_file`); the content security
+  policy does not change. The system's media card gets the same file
+  (through the local artwork server on Windows).
+- **Which covers are asked for**: those of the entries around the one
+  playing (3 before, 40 after) that this machine does not own, three at a
+  time, at most 400 a session. One the owner could not send now is asked for
+  again after 3 s; one it has none of, after 5 minutes. A track without a
+  cover shows the usual placeholder.
+- **When it shows.** A loaded entry carries its cover if it is already here;
+  one that comes later is shown at once (`player:artwork-changed`, which
+  changes the cover and nothing else). An entry the decoder went on to by
+  itself (lot 5) is announced with its title, artists and cover, which it
+  was not before this lot: the player bar kept the previous title.
 
 ## Lots
 
@@ -690,8 +729,9 @@ ports, which the address filter allows on loopback.
 | 3   | **The host's playback, heard by everyone** (built): the host's play queue mirrored as the session's (`mirror` / `transport`), the host serving its files by range over the session's connection, the guest streaming them with a read-ahead and following the host's anchor (level 1), the guest's own playback stepping aside and coming back when it leaves, the guests' controls through the host behind _Everyone controls the playback_.                                                      | Two sandboxes on the PC, by CDP: the host starts a track and the guest plays the same entry with its position advancing within the drift line; the host adds to its queue and the guest's panel shows it; the guest's own Play on a track is refused; a pause and a seek on the host move the guest. Then PC ↔ Fedora by hand.       |
 | 4   | **Guests' tracks in the shared queue** (built): a guest's _Add to queue_ and _Play next_ go into the host's play queue as entries the host reads from their owner and relays ([the path](#lot-4--a-guests-track-in-the-hosts-queue)), _owner away_, removal by the owner or the host. No session cache: nothing is written to disk.                                                                                                                                                                | PC ↔ Fedora: a track only the Fedora owns, added by the Fedora, plays on both, seek included; pull the Fedora's cable and the entry turns _owner away_; end the session and the cache directory is empty.                                                                                                                            |
 | 5   | **A guest's change of track** (built): the next entry prepared on each guest before the one playing ends, the host going into and out of a guest's track the same way, the host's transition (gapless, crossfade, smart crossfade, AutoMix) published and taken by the guests ([the approach](#lot-5--a-guests-change-of-track)). Moved to a later lot: gapless for the other detached sessions (remote queue, external files) and playing a listener's own identical file by `(size, full_hash)`. | Two sandboxes on the PC, by CDP, the guest's silence measured before and after at each kind of change ([the measures](#lot-5--a-guests-change-of-track)); then PC ↔ Fedora by ear: a gapless album, the host's crossfade, a guest's tracks in and out.                                                                               |
-| 6   | **Resilience**: reconnection by `seq` after a dropped Wi-Fi, an explicit _Hand over hosting_ before leaving, the overlay option of Decision 1 with invitation links.                                                                                                                                                                                                                                                                                                                               | PC ↔ Fedora: the Fedora's Wi-Fi off and on, it resumes without rejoining; the PC hands hosting to the Fedora and playback continues. Over a private overlay if the maintainer has one.                                                                                                                                               |
-| 7   | _(only if wanted)_ **Level 2**: scheduled starts, per-device latency offset, drift corrected by speed.                                                                                                                                                                                                                                                                                                                                                                                             | PC and Fedora in one room, by ear and by a microphone recording of both.                                                                                                                                                                                                                                                             |
+| 6   | **Covers** (built): an entry names its cover, its owner sends a small rendition on the session's connection, the host relays a guest's, each listener checks and re-encodes it and keeps it for the session in a folder of its own; the player bar, the immersive view, the mini-player, the media card and the panel show it ([the path](#lot-6--covers)).                                                                                                                                        | Three sandboxes on the PC, by CDP with screenshots, in Fluid and in Studio: the host's cover and another guest's on a guest's player bar and panel; a track without a cover shows the placeholder.                                                                                                                                   |
+| 7   | **Resilience**: reconnection by `seq` after a dropped Wi-Fi, an explicit _Hand over hosting_ before leaving, the overlay option of Decision 1 with invitation links.                                                                                                                                                                                                                                                                                                                               | PC ↔ Fedora: the Fedora's Wi-Fi off and on, it resumes without rejoining; the PC hands hosting to the Fedora and playback continues. Over a private overlay if the maintainer has one.                                                                                                                                               |
+| 8   | _(only if wanted)_ **Level 2**: scheduled starts, per-device latency offset, drift corrected by speed.                                                                                                                                                                                                                                                                                                                                                                                             | PC and Fedora in one room, by ear and by a microphone recording of both.                                                                                                                                                                                                                                                             |
 
 Lots 0 and 1 have no user-visible effect and can run in parallel. Lot 2 was
 the first one the maintainer tested by hand; lot 3 is the first where the
@@ -725,7 +765,7 @@ recommendation except the name.
 4. **Admission**: the code and the host's approval; approval is on by default
    and can be turned off per session.
 5. **When the host leaves**: the session ends; an explicit _Hand over hosting_
-   comes in lot 6. No automatic hand-over.
+   comes in lot 7. No automatic hand-over.
 6. **Guests' rights**: add, and remove what they added; a per-session switch
    _Everyone controls playback_, off by default, for skip, pause and seek;
    reordering and removing others' entries stay the host's.
