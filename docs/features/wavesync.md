@@ -174,7 +174,8 @@ The path and its reasons are in [RFC-010](../rfcs/RFC-010-wavesync.md#lot-4--a-g
   the one that plays moves everyone on.
 - **When its owner goes.** Dropped connection: its tracks stay, marked
   _owner away_, and are skipped. Left, or removed by the host: its tracks
-  still to play go with it (provisional, an open choice in the RFC).
+  still to play go with it, and one already playing finishes (RFC-010
+  decision 13).
 
 ## The panel
 

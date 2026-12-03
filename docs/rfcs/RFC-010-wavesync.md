@@ -602,9 +602,10 @@ any guest's; the host's own rows are removed from its queue as ever.
 stay, marked, and are skipped when their turn comes. A guest who leaves, or
 whom the host removes, takes along the tracks it had still to play, since
 nobody can read them any more; one already playing finishes from what the
-host holds, and the queue moves on if its bytes stop coming. This is
-**provisional, pending the maintainer's choice** (see the open question in
-[Decisions taken](#decisions-taken)).
+host holds, and the queue moves on if its bytes stop coming
+([decision 13](#decisions-taken)). Keeping them listed and skipped would show
+tracks nobody can play; fetching them whole from a guest about to leave would
+fail whenever the connection drops first.
 
 **History** stays the owner's ([decision 9](#decisions-taken)):
 a guest's track plays on the host and on the other guests as a file played
@@ -653,11 +654,6 @@ guests hear the host.
 
 ## Decisions taken
 
-**Open (lot 4): a guest who leaves.** Its tracks still to play are, for now,
-taken out with it (they cannot be read any more). The other options are to
-keep them listed as _owner gone_ and skipped, or to have the host fetch them
-whole before the guest's connection closes when it leaves on purpose.
-
 Taken by the maintainer on 2026-11-27. Each follows this draft's
 recommendation except the name.
 
@@ -690,3 +686,8 @@ recommendation except the name.
     back its own queue and track when it leaves. Guests' own tracks in the
     queue come in lot 4. [The revision](#revision-of-2026-11-29--one-playback-the-hosts)
     says what changed.
+13. **A guest who leaves takes its tracks along** (2026-12-03, after lot 4):
+    when a guest leaves the session, or the host removes it, the tracks it
+    added and that have not played yet leave the queue with it; one already
+    playing finishes. A guest whose connection drops keeps its tracks in the
+    queue, marked _away_ and skipped until it is back.
