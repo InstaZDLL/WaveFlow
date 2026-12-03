@@ -348,6 +348,7 @@ pub(crate) async fn play_episode(
     channel_id: &str,
     episode_id: &str,
 ) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(app)?;
     let engine = app.state::<Arc<AudioEngine>>();
     // Claimed before anything is read (#622): a track picked while this prepares is
     // the newer choice.

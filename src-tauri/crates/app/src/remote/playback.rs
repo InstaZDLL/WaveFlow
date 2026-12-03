@@ -58,6 +58,7 @@ pub async fn play_entries(
     start_index: usize,
     intent: LoadIntent,
 ) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(app)?;
     if entries.is_empty() {
         return Err(crate::error::AppError::Other("no tracks to play".into()));
     }
@@ -241,6 +242,7 @@ pub async fn play_track_ids(
 /// panel's click-to-jump on a remote session. A jump that cannot play changes
 /// nothing: what was playing goes on, and the cursor goes back to it.
 pub async fn jump_to(app: &AppHandle, index: usize) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(app)?;
     let state = app.state::<AppState>();
     let engine = app.state::<Arc<AudioEngine>>();
     let intent = engine.next_load_intent();
