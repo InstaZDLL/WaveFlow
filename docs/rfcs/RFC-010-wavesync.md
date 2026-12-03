@@ -318,7 +318,9 @@ Rules that follow from level 1:
   control: _You stopped following the group — Rejoin_
   ([decision 6](#decisions-taken)).
 - **Speed is pinned to 1× while following**, as DoP pins it: a position that
-  moves at another rate would be corrected every few seconds.
+  moves at another rate would be corrected every few seconds. The host is
+  held the same way, since its anchor is the source's time, and the
+  transposition is held at none ([the review of 2026-12-03](#review-of-2026-12-03)).
 - **The transition is the host's.** A crossfade or AutoMix the host uses moves
   the boundary between tracks; a guest following the anchors gets that boundary
   from the next anchor and resynchronises after it. With lot 5, guests apply the
@@ -713,6 +715,48 @@ does the host for a guest's track it plays.
   changes the cover and nothing else). An entry the decoder went on to by
   itself (lot 5) is announced with its title, artists and cover, which it
   was not before this lot: the player bar kept the previous title.
+
+## Review of 2026-12-03
+
+A review of the branch found five defects, all real, fixed together.
+
+- **Every way into a guest's own playback is refused.** The refusal sat in
+  the commands of the player; an episode (local or the server's), a
+  server's playlist or tracks, a jump in those queues and the files the
+  system opens WaveFlow with reached the engine and replaced the host's
+  track until the follower loaded it again. The refusal is now in the
+  functions those surfaces share, so a new command over them inherits it.
+- **What waits for a peer is bounded.** A read or a cover gives its slot of
+  the read caps back once it is read, before the socket has written it, so
+  the caps did not bound what waited for a peer that asks and never reads:
+  each answer of up to a megabyte went into an unbounded channel. A
+  connection's channel now counts the bytes waiting; past 16 MiB, or a
+  message not written within 30 s, the peer is cut off, a guest becoming
+  _away_ as with a dropped connection. Both sides use it, since a guest also
+  serves its tracks and covers.
+- **The next entry is named by its row.** The host found the entry its
+  decoder goes to next by its track among the entries after the one playing:
+  with repeat-one that found nothing, or the same track further on, and a
+  guest then went on to the entry after. The library queue now hands over
+  the queue position with the track (`queue::peek_next_at`), and the host
+  names the entry at that position. A transition that names no entry now
+  means the host goes to nothing the session shows (a guest prepares
+  nothing); one not published yet means the host has not settled it (a
+  guest takes the entry after its own).
+- **A session plays at 1× and untransposed, everywhere.** A guest's own
+  speed went on playing in the session, so its position left the host's
+  every few seconds and the follower put it back, again and again. The
+  engine now holds the speed at 1× and the transposition at none from the
+  moment a guest follows or a host starts, and gives the user's back when
+  the session ends; the "⋯" menu disables both, and a change from elsewhere
+  is refused with a sentence. The host is held too: its anchor is the
+  source's own time, and a host at another speed would drift its guests the
+  same way. Not taken: publishing the host's speed with its anchor, which
+  would need every guest's stretcher to follow it and a protocol change.
+- **A refused Play leaves no spinner.** From a stopped player, Play showed
+  the loading state before asking; a refusal (a guest's control the host
+  turned down) left it there, since no engine event came to clear it. The
+  bar now goes back to the state the engine last reported.
 
 ## Lots
 
