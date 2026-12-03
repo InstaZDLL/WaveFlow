@@ -258,10 +258,13 @@ async fn run(app: &AppHandle, generation: u64) {
         // The host's way of changing tracks, and the next entry ready.
         super::next::apply(shared, &look.transition);
         super::next::guest_prepare_next(app);
+        // The covers around the entry playing, asked of the host.
+        super::covers::want(app, generation);
         let player_track = shared.current_track_id.load(Ordering::Acquire);
         let state = shared.state();
         // The decoder went on to the entry it was handed: that one plays now.
         let promoted = ws.with_guest(generation, |side| {
+            let mut went_on = None;
             let follow = &mut side.follow;
             let known = follow.loaded.is_some_and(|l| l.track_id == player_track);
             if let Some(&(track_id, entry, duration_ms)) = follow
@@ -290,9 +293,28 @@ async fn run(app: &AppHandle, generation: u64) {
                 // alone while the host's clock restarts and its anchor
                 // settles, rather than seeking on an anchor taken mid-change.
                 follow.settle_until = Some(Instant::now() + SETTLE_AFTER_CHANGE);
+                went_on = Some((track_id, entry));
             }
-            follow.loaded
+            let loaded = follow.loaded;
+            // What it went on to, for the player bar and the media card: the
+            // decoder announces only what it loads.
+            let went_on = went_on.and_then(|(track_id, entry)| {
+                let replica = side.replica.as_ref()?;
+                let state = replica.state();
+                let entry = state.queue().get(state.index_of(entry)?)?.clone();
+                let path = match side.own.get(&entry.id) {
+                    Some(own) => Some(own.path.display().to_string()),
+                    None => super::stream::locator(&entry),
+                };
+                let cover = super::announce::guest_cover(side, &entry);
+                Some((track_id, entry, path, cover))
+            });
+            (loaded, went_on)
         });
+        let (promoted, went_on) = promoted.unzip();
+        if let Some((track_id, entry, path, cover)) = went_on.flatten() {
+            super::announce::went_on(app, track_id, &entry, path, cover);
+        }
         let loaded = promoted.flatten().or(look.loaded);
         if loaded.map(|l| l.entry) != look.loaded.map(|l| l.entry) {
             // The decoder changed track just now, before the anchor may
@@ -458,10 +480,11 @@ async fn load(
         });
         side.follow.last_load = Some((entry.id, Instant::now()));
         side.follow.settle_until = Some(Instant::now() + SETTLE);
+        super::announce::guest_cover(side, &entry)
     });
-    if recorded.is_none() {
+    let Some(cover) = recorded else {
         return;
-    }
+    };
     let state = app.state::<AppState>();
     state.remote_playback.clear();
     state.external_playback.clear();
@@ -483,14 +506,17 @@ async fn load(
         track_id,
         duration_ms: entry.duration_ms,
         title: Some(entry.title.clone()),
-        artist: (!entry.artists.is_empty()).then(|| entry.artists.join(", ")),
-        artwork_url: None,
+        artist: super::announce::artists(&entry),
+        artwork_url: cover.as_ref().map(|p| p.display().to_string()),
         fallback_url: None,
         discard_on_failure: false,
         replay_gain,
     });
-    if let Err(err) = sent {
-        tracing::warn!(%err, "wavesync: the host's track was not sent to the decoder");
+    match sent {
+        Ok(()) => super::announce::media_card(app, &entry, cover.as_deref()),
+        Err(err) => {
+            tracing::warn!(%err, "wavesync: the host's track was not sent to the decoder");
+        }
     }
 }
 

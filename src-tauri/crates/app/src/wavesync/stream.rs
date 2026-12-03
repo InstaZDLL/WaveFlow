@@ -69,6 +69,25 @@ impl ReadPort {
 
     /// `len` bytes of `entry` from `offset`, or why not. Blocks.
     pub(super) fn read(&self, entry: EntryId, offset: u64, len: u32) -> io::Result<Vec<u8>> {
+        self.ask(|req| {
+            Frame::Read(ReadRequest {
+                req,
+                entry,
+                offset,
+                len: len.clamp(1, MAX_READ_LEN),
+            })
+        })
+    }
+
+    /// The cover of `entry`, as its owner sends it (not checked yet), or why
+    /// not. Blocks.
+    pub(super) fn cover(&self, entry: EntryId) -> io::Result<Vec<u8>> {
+        self.ask(|req| Frame::Cover { req, entry })
+    }
+
+    /// Send the request `frame` makes with a fresh number, and wait for its
+    /// answer.
+    fn ask(&self, frame: impl FnOnce(u32) -> Frame) -> io::Result<Vec<u8>> {
         let req = self.next.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = mpsc::sync_channel(1);
         {
@@ -80,13 +99,7 @@ impl ReadPort {
             }
             waiting.insert(req, send);
         }
-        let frame = Frame::Read(ReadRequest {
-            req,
-            entry,
-            offset,
-            len: len.clamp(1, MAX_READ_LEN),
-        });
-        if self.tx.send(Message::binary(frame.encode())).is_err() {
+        if self.tx.send(Message::binary(frame(req).encode())).is_err() {
             self.waiting().remove(&req);
             return Err(ended());
         }
@@ -352,6 +365,7 @@ mod tests {
             channels: 2,
             size: 1_234,
             full_hash: None,
+            cover: None,
             gain: None,
         }
     }

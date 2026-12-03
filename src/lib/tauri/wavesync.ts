@@ -36,6 +36,12 @@ export interface WaveSyncEntry {
   state: "played" | "current" | "upcoming" | "ownerAway";
   /** Whether the guests can hear it (not a track on a share, not DSD). */
   streamable: boolean;
+  /**
+   * The cover this machine shows for it: its own library's, or the one the
+   * entry's owner sent, checked and written by the backend. `null` until it
+   * comes, and for a track without one.
+   */
+  cover: string | null;
 }
 
 /** What the backend says about the session (`wavesync:changed`). */

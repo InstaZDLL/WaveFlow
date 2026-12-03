@@ -17,6 +17,17 @@ use tauri::{AppHandle, Emitter};
 /// Tauri event name for live-stream "now playing" updates.
 pub const EVENT_RADIO_METADATA: &str = "player:radio-metadata";
 
+/// The cover of the track without a library row that plays came after it
+/// started (a WaveSync entry's, asked of its owner): the same track, a new
+/// `artwork_url`, and nothing else changes (the position is not reset).
+pub const EVENT_ARTWORK_CHANGED: &str = "player:artwork-changed";
+
+#[derive(Serialize, Clone)]
+pub struct ArtworkChangedPayload {
+    pub track_id: i64,
+    pub artwork_url: Option<String>,
+}
+
 /// Wire shape of [`EVENT_RADIO_METADATA`]. `track_id` is the negative
 /// sentinel `player_play_url` mints for URL streams. snake_case (no
 /// `rename_all`) to match the frontend type verbatim.
@@ -116,4 +127,25 @@ pub fn emit_radio_metadata(app: &AppHandle, payload: RadioMetadataPayload) {
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some(payload.clone());
     let _ = app.emit(EVENT_RADIO_METADATA, payload);
+}
+
+/// Emit [`EVENT_ARTWORK_CHANGED`] for `track_id`, and keep the cover in the
+/// stored metadata when it is that track's, for a webview mounting later.
+pub fn emit_artwork_changed(app: &AppHandle, track_id: i64, artwork_url: Option<String>) {
+    if let Some(stored) = LAST_RADIO_METADATA
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .filter(|m| m.track_id == track_id)
+    {
+        stored.artwork_url = artwork_url.clone();
+        stored.station_artwork = artwork_url.clone();
+    }
+    let _ = app.emit(
+        EVENT_ARTWORK_CHANGED,
+        ArtworkChangedPayload {
+            track_id,
+            artwork_url,
+        },
+    );
 }

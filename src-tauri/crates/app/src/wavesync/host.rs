@@ -64,6 +64,8 @@ pub(super) struct HostSide {
     /// Wakes the mirror when the queue changed here rather than in the
     /// library (a guest's add or removal).
     pub mirror_wake: Option<Arc<tokio::sync::Notify>>,
+    /// The guests' covers, for their tracks the host plays (lot 6).
+    pub covers: super::covers::CoverStore,
 }
 
 pub(super) struct Conn {
@@ -87,6 +89,26 @@ pub(super) enum ConnState {
 }
 
 impl HostSide {
+    /// Where the cover of `entry` a guest asks for comes from: this
+    /// library's artwork, or the guest who owns the track.
+    pub(super) fn cover_source(&self, entry: EntryId) -> Option<super::covers::Source> {
+        // A played entry's cover too: the panel still lists it.
+        let state = self.host.state();
+        if state.has_ended() {
+            return None;
+        }
+        let shown = state.queue().get(state.index_of(entry)?)?;
+        shown.cover.as_ref()?;
+        match self.mirrored.covers.get(&entry) {
+            Some(path) => Some(super::covers::Source::Own(path.clone())),
+            None if self.mirrored.paths.contains_key(&entry) => None,
+            None => self
+                .guest_ports
+                .get(&shown.owner)
+                .map(|port| super::covers::Source::Relay(Arc::clone(port), entry)),
+        }
+    }
+
     pub fn now_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
     }
@@ -332,6 +354,10 @@ impl WaveSync {
             }
             inner.generation += 1;
             inner.last_end = None;
+            let covers = super::covers::CoverStore::new(
+                &app.state::<crate::state::AppState>().paths.cache_root,
+                inner.generation,
+            );
             inner.session = Some(Session::Host(Box::new(HostSide {
                 host,
                 listener,
@@ -353,6 +379,7 @@ impl WaveSync {
                 guests: Default::default(),
                 guest_ports: HashMap::new(),
                 mirror_wake: None,
+                covers,
             })));
             inner.generation
         };
@@ -579,6 +606,12 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
                     (None, _) => break,
                     (Some(Some((tx, reads, _))), Ok(Frame::Read(request))) => {
                         super::mirror::serve_read(&app, generation, tx, &reads, request);
+                    }
+                    (Some(Some((tx, _, _))), Ok(Frame::Cover { req, entry })) => {
+                        let source = ws
+                            .with_host(generation, |side| side.cover_source(entry))
+                            .flatten();
+                        super::covers::serve(tx, req, source);
                     }
                     // The bytes of one of this guest's own tracks, which the
                     // host asked for.

@@ -279,7 +279,7 @@ enum Plan {
     /// Not the session's to decide: the library queue moves as usual.
     Library,
     /// Play this guest's track, after the library cursor moves to `row`.
-    Play { entry: Entry, row: i64 },
+    Play { entry: Box<Entry>, row: i64 },
     /// The guest's tracks here are over: the library moves on from the row
     /// they followed.
     StepLibrary,
@@ -341,7 +341,7 @@ async fn host_turn_on(
             (Turn::Ended | Turn::Next, Some(p)) => {
                 match guests.after_entry(p.entry, p.after_row, present) {
                     Some(next) => Plan::Play {
-                        entry: next.entry.clone(),
+                        entry: Box::new(next.entry.clone()),
                         row: p.after_row,
                     },
                     None => Plan::StepLibrary,
@@ -353,7 +353,7 @@ async fn host_turn_on(
                 let row = guests.current_row.unwrap_or(0);
                 match guests.first_after_row(row, present).map(|i| (i, row)) {
                     Some((item, row)) => Plan::Play {
-                        entry: item.entry.clone(),
+                        entry: Box::new(item.entry.clone()),
                         row,
                     },
                     None => Plan::Library,
@@ -361,7 +361,7 @@ async fn host_turn_on(
             }
             (Turn::Previous, Some(p)) => match guests.before_entry(p.entry, p.after_row) {
                 Some(prev) => Plan::Play {
-                    entry: prev.entry.clone(),
+                    entry: Box::new(prev.entry.clone()),
                     row: p.after_row,
                 },
                 None => Plan::JumpTo { row: p.after_row },
@@ -393,13 +393,14 @@ async fn host_turn_on(
     };
     match plan {
         Plan::Library => false,
-        Plan::Play { entry, row } => match play(app, generation, entry, row, intent, leaving).await
-        {
-            // A newer choice won the dispatch: this turn is taken all the same,
-            // and nothing else loads in its place.
-            Sent::Yes | Sent::Superseded => true,
-            Sent::Failed => false,
-        },
+        Plan::Play { entry, row } => {
+            match play(app, generation, *entry, row, intent, leaving).await {
+                // A newer choice won the dispatch: this turn is taken all the same,
+                // and nothing else loads in its place.
+                Sent::Yes | Sent::Superseded => true,
+                Sent::Failed => false,
+            }
+        }
         Plan::StepLibrary => {
             if turn == Turn::Ended {
                 // Nothing else will move the queue at the end of a detached
@@ -452,7 +453,7 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
         }
     }
     enum Next {
-        Guest { entry: Entry, row: i64 },
+        Guest { entry: Box<Entry>, row: i64 },
         RowAfter { row: i64 },
     }
     let (generation, next) = {
@@ -471,7 +472,7 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
         let next = match guests.playing.filter(|p| p.track_id == player_track) {
             Some(p) => match guests.after_entry(p.entry, p.after_row, present) {
                 Some(next) => Next::Guest {
-                    entry: next.entry.clone(),
+                    entry: Box::new(next.entry.clone()),
                     row: p.after_row,
                 },
                 None => Next::RowAfter { row: p.after_row },
@@ -480,7 +481,7 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
                 let row = guests.current_row.unwrap_or(0);
                 match guests.first_after_row(row, present) {
                     Some(item) => Next::Guest {
-                        entry: item.entry.clone(),
+                        entry: Box::new(item.entry.clone()),
                         row,
                     },
                     None => return false,
@@ -626,9 +627,9 @@ pub fn host_handed_off(app: &AppHandle, finished: i64) -> HandOff {
             // the session's, and it ends like any guest's track.
             if guests.withdrawn_after == Some(finished) {
                 guests.withdrawn_after = None;
-                return HandOff::Handled;
+                return (HandOff::Handled, None);
             }
-            return HandOff::NotMine;
+            return (HandOff::NotMine, None);
         };
         guests.pending_next = None;
         // The guest's track that ended is over.
@@ -650,14 +651,30 @@ pub fn host_handed_off(app: &AppHandle, finished: i64) -> HandOff {
                     after_row: pending.row,
                     started: std::time::Instant::now(),
                 });
-                HandOff::Handled
+                // What it went on to, for the player bar and the media card:
+                // the decoder announces only what it loads.
+                let shown = guests
+                    .items
+                    .iter()
+                    .find(|i| i.entry.id == entry)
+                    .map(|i| i.entry.clone());
+                let went_on = shown.map(|entry| {
+                    let cover = super::announce::host_cover(side, &entry);
+                    let path = stream::locator(&entry);
+                    (pending.track_id, entry, path, cover)
+                });
+                (HandOff::Handled, went_on)
             }
-            None => HandOff::Library,
+            None => (HandOff::Library, None),
         };
         side.wake_mirror();
         outcome
     });
-    outcome.unwrap_or(HandOff::NotMine)
+    let (outcome, went_on) = outcome.unwrap_or((HandOff::NotMine, None));
+    if let Some((track_id, entry, path, cover)) = went_on {
+        super::announce::went_on(app, track_id, &entry, path, cover);
+    }
+    outcome
 }
 
 /// The guest's track a turn leaves, and whether it counts as played.
@@ -764,7 +781,7 @@ pub(super) async fn play(
     let recorded = app.state::<WaveSync>().with_host(generation, |side| {
         // Taken out while the cursor was written: nothing to play.
         if !side.guests.items.iter().any(|i| i.entry.id == entry.id) {
-            return false;
+            return None;
         }
         if let Some(leaving) = leaving {
             leaving.apply(&mut side.guests);
@@ -776,11 +793,11 @@ pub(super) async fn play(
             started: std::time::Instant::now(),
         });
         side.wake_mirror();
-        true
+        Some(super::announce::host_cover(side, &entry))
     });
-    if recorded != Some(true) {
+    let Some(Some(cover)) = recorded else {
         return Sent::Failed;
-    }
+    };
     state.remote_playback.clear();
     state.external_playback.clear();
     state.podcast_playback.clear();
@@ -794,8 +811,8 @@ pub(super) async fn play(
         track_id,
         duration_ms: entry.duration_ms,
         title: Some(entry.title.clone()),
-        artist: (!entry.artists.is_empty()).then(|| entry.artists.join(", ")),
-        artwork_url: None,
+        artist: super::announce::artists(&entry),
+        artwork_url: cover.as_ref().map(|p| p.display().to_string()),
         fallback_url: None,
         discard_on_failure: false,
         replay_gain: TrackGain {
@@ -808,7 +825,10 @@ pub(super) async fn play(
     });
     crate::commands::player::emit_queue_changed(app);
     match sent {
-        Ok(()) => Sent::Yes,
+        Ok(()) => {
+            super::announce::media_card(app, &entry, cover.as_deref());
+            Sent::Yes
+        }
         Err(err) => {
             tracing::warn!(%err, "wavesync: a guest's track was not sent to the decoder");
             Sent::Failed
@@ -887,6 +907,7 @@ mod tests {
             channels: 2,
             size: 10,
             full_hash: None,
+            cover: None,
             gain: Some(Gain::default()),
         }
     }

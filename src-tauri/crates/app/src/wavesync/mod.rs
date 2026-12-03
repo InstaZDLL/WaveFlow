@@ -32,7 +32,9 @@
 //! title: a line names a participant by its number and an entry by its id
 //! ([invariant](../../../../docs/architecture/invariants.md#no-secret-reaches-the-log)).
 
+mod announce;
 mod control;
+mod covers;
 mod entries;
 mod follow;
 mod guest;

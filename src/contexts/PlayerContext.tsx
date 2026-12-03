@@ -722,6 +722,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           }),
         );
         unlisten.push(
+          // The cover of a track without a library row came after it started
+          // (a WaveSync entry's, sent by its owner): the same track, its
+          // position untouched.
+          await listen<{ track_id: number; artwork_url: string | null }>(
+            "player:artwork-changed",
+            (e) => {
+              setCurrentTrack((prev) =>
+                prev && prev.id === e.payload.track_id
+                  ? {
+                      ...prev,
+                      artwork_path: e.payload.artwork_url,
+                      artwork_path_1x: null,
+                      artwork_path_2x: null,
+                    }
+                  : prev,
+              );
+            },
+          ),
+        );
+        unlisten.push(
           // An episode took its channel's speed, or gave the user's back. A
           // slider moved by hand gets no such echo.
           await listen<{ speed: number }>("player:speed-changed", (e) => {

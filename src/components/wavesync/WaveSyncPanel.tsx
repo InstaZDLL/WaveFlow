@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { usePlayer } from "../../hooks/usePlayer";
+import { Artwork } from "../common/Artwork";
 import {
   openWaveSyncDialog,
   showWaveSyncNotice,
@@ -526,6 +527,14 @@ function QueueRow({
           aria-label={t("wavesync.panel.nowPlaying")}
         />
       )}
+      <Artwork
+        path={entry.cover}
+        size="full"
+        className="h-10 w-10 shrink-0"
+        iconSize={18}
+        alt={entry.album ?? entry.title}
+        rounded="md"
+      />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">
           {entry.title}

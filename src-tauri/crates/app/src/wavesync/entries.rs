@@ -39,12 +39,15 @@ pub(super) struct OwnTrack {
     pub track_id: i64,
     pub path: PathBuf,
     pub size: u64,
+    /// Its cover, which the host and the other guests ask for (lot 6).
+    pub cover: Option<super::covers::OwnCover>,
 }
 
 /// The entries for `track_ids`, in order, with the track each names, and how
 /// many tracks could not be shared.
 async fn build(state: &AppState, track_ids: &[i64]) -> AppResult<(Vec<(Entry, OwnTrack)>, usize)> {
-    let pool = state.require_profile_pool().await?;
+    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    let artwork_dir = state.paths.profile_artwork_dir(profile_id);
     let mut entries = Vec::new();
     let mut skipped = 0;
     for &id in track_ids {
@@ -60,6 +63,7 @@ async fn build(state: &AppState, track_ids: &[i64]) -> AppResult<(Vec<(Entry, Ow
                    t.codec, t.container,
                    t.rg_track_gain_db, t.rg_track_peak, t.rg_album_gain_db, t.rg_album_peak,
                    al.title AS album_title,
+                   aw.hash AS artwork_hash, aw.format AS artwork_format,
                    (SELECT GROUP_CONCAT(name, char(31)) FROM (
                       SELECT ar2.name FROM track_artist ta2
                       JOIN artist ar2 ON ar2.id = ta2.artist_id
@@ -68,6 +72,7 @@ async fn build(state: &AppState, track_ids: &[i64]) -> AppResult<(Vec<(Entry, Ow
                    )) AS artists
             FROM track t
             LEFT JOIN album al ON al.id = t.album_id
+            LEFT JOIN artwork aw ON aw.id = COALESCE(al.artwork_id, t.artwork_id)
             WHERE t.id = ? AND t.is_available = 1
             "#,
         )
@@ -140,6 +145,11 @@ async fn build(state: &AppState, track_ids: &[i64]) -> AppResult<(Vec<(Entry, Ow
             track_id: id,
             path: PathBuf::from(&path),
             size,
+            cover: super::covers::OwnCover::of(
+                &artwork_dir,
+                row.get("artwork_hash"),
+                row.get("artwork_format"),
+            ),
         };
         entries.push((
             Entry {
@@ -163,6 +173,7 @@ async fn build(state: &AppState, track_ids: &[i64]) -> AppResult<(Vec<(Entry, Ow
                     .map_or(2, |c| c as u16),
                 size,
                 full_hash: None,
+                cover: own.cover.as_ref().map(|c| c.key.clone()),
                 gain: Some(gain),
             },
             own,

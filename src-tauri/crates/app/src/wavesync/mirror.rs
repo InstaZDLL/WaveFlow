@@ -85,6 +85,8 @@ struct Track {
     entry: Entry,
     /// The file to serve, or `None` when it cannot be read by range.
     path: Option<PathBuf>,
+    /// Its cover, which the guests ask for by the entry (lot 6).
+    cover: Option<super::covers::OwnCover>,
     /// When to look at the file again: set when it could not be looked at,
     /// never for a format that is not served.
     retry_at: Option<Instant>,
@@ -105,6 +107,8 @@ pub(super) struct Mirrored {
     pub index: HashMap<EntryId, i64>,
     /// Entry → the file it serves.
     pub paths: HashMap<EntryId, PathBuf>,
+    /// Entry → its cover's artwork file.
+    pub covers: HashMap<EntryId, PathBuf>,
 }
 
 /// Start mirroring the host's queue for the session `generation`.
@@ -213,6 +217,8 @@ async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify
                 crate::audio::next_track::revise_soon(app);
             }
         }
+        // The guests' covers around the entry playing, asked of their owners.
+        super::covers::want(app, generation);
         if let Some(track_id) = stalled {
             // A guest's track that would not play (its owner gone before
             // the bytes came): the queue moves on rather than stopping, if
@@ -349,6 +355,7 @@ fn publish(
     let mut rows_now = HashMap::with_capacity(rows.len());
     let mut index = HashMap::with_capacity(rows.len());
     let mut paths = HashMap::new();
+    let mut covers = HashMap::new();
     let mut own = HashMap::new();
     let mut cursor = None;
     // Waiting for the host's first row (its queue is empty).
@@ -370,6 +377,9 @@ fn publish(
             if let Some(path) = &track.path {
                 paths.insert(id, path.clone());
             }
+            if let Some(cover) = &track.cover {
+                covers.insert(id, cover.path.clone());
+            }
             own.insert(id, row.track);
             if is_current && on_guest.is_none() {
                 cursor = Some(entries.len());
@@ -390,6 +400,7 @@ fn publish(
     mirrored.rows = rows_now;
     mirrored.index = index;
     mirrored.paths = paths;
+    mirrored.covers = covers;
     side.own = own;
 
     let now = side.now_ms();
@@ -506,9 +517,10 @@ async fn read_queue(app: &AppHandle) -> Option<(Vec<QueueRow>, usize)> {
 /// Read what the session shows of `ids`, and whether each can be served.
 async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) {
     let state = app.state::<AppState>();
-    let Ok(pool) = state.require_profile_pool().await else {
+    let Ok((pool, profile_id)) = state.require_profile_snapshot().await else {
         return;
     };
+    let artwork_dir = state.paths.profile_artwork_dir(profile_id);
     for &id in ids {
         let row = sqlx::query(
             r#"
@@ -516,6 +528,7 @@ async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) 
                    t.codec, t.container, t.file_size,
                    t.rg_track_gain_db, t.rg_track_peak, t.rg_album_gain_db, t.rg_album_peak,
                    al.title AS album_title,
+                   aw.hash AS artwork_hash, aw.format AS artwork_format,
                    (SELECT GROUP_CONCAT(name, char(31)) FROM (
                       SELECT ar2.name FROM track_artist ta2
                       JOIN artist ar2 ON ar2.id = ta2.artist_id
@@ -524,6 +537,7 @@ async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) 
                    )) AS artists
             FROM track t
             LEFT JOIN album al ON al.id = t.album_id
+            LEFT JOIN artwork aw ON aw.id = COALESCE(al.artwork_id, t.artwork_id)
             WHERE t.id = ?
             "#,
         )
@@ -573,6 +587,11 @@ async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) 
         let retry_at = (!excluded && served.is_none()).then(|| Instant::now() + RETRY_UNREADABLE);
         let artists: Option<String> = row.get("artists");
         let duration_ms: i64 = row.get("duration_ms");
+        let cover = super::covers::OwnCover::of(
+            &artwork_dir,
+            row.get("artwork_hash"),
+            row.get("artwork_format"),
+        );
         let entry = Entry {
             id: EntryId::from_bytes([0; 16]),
             owner: ParticipantId(0),
@@ -593,6 +612,7 @@ async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) 
                 .map_or(2, |c| c as u16),
             size: served.as_ref().map_or(0, |(_, size)| *size),
             full_hash: None,
+            cover: cover.as_ref().map(|c| c.key.clone()),
             gain: Some(Gain {
                 track_gain_db: row
                     .get::<Option<f64>, _>("rg_track_gain_db")
@@ -609,6 +629,7 @@ async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) 
             Track {
                 entry,
                 path: served.map(|(path, _)| path),
+                cover,
                 retry_at,
             },
         );

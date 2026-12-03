@@ -54,6 +54,8 @@ pub(super) struct GuestSide {
     pub pending_own: HashSet<EntryId>,
     /// The host's reads of them still being served.
     serving: Arc<AtomicUsize>,
+    /// The covers of the entries this machine does not own (lot 6).
+    pub covers: super::covers::CoverStore,
 }
 
 impl GuestSide {
@@ -274,6 +276,10 @@ impl WaveSync {
             }
             inner.generation += 1;
             inner.last_end = None;
+            let covers = super::covers::CoverStore::new(
+                &app.state::<crate::state::AppState>().paths.cache_root,
+                inner.generation,
+            );
             inner.session = Some(Session::Guest(Box::new(GuestSide {
                 tx: tx.clone(),
                 replica: None,
@@ -288,6 +294,7 @@ impl WaveSync {
                 own: HashMap::new(),
                 pending_own: HashSet::new(),
                 serving: Arc::default(),
+                covers,
             })));
             // In the same critical section as the session, so a join that
             // ended meanwhile cannot put back its port over a newer one.
@@ -479,6 +486,15 @@ where
                 let handled = ws.with_guest(generation, |side| match Frame::decode(&bytes) {
                     Ok(Frame::Read(request)) => {
                         side.serve(request);
+                        None
+                    }
+                    Ok(Frame::Cover { req, entry }) => {
+                        let source = side
+                            .own
+                            .get(&entry)
+                            .and_then(|own| own.cover.as_ref())
+                            .map(|cover| super::covers::Source::Own(cover.path.clone()));
+                        super::covers::serve(side.tx.clone(), req, source);
                         None
                     }
                     _ => side.follow.port.clone(),

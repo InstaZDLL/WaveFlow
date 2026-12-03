@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 use serde::Serialize;
-use waveflow_core::wavesync::{EntryId, ParticipantState, Role, SessionState};
+use waveflow_core::wavesync::{Entry, EntryId, ParticipantState, Role, SessionState};
 
 use super::host::ConnState;
 use super::{EndReason, Inner, Session};
@@ -76,6 +77,9 @@ pub struct EntryView {
     /// Whether the guests can hear it: a track on a network share or in DSD
     /// is listed, and not streamed yet.
     pub streamable: bool,
+    /// The cover this machine shows for it, a file the webview may read:
+    /// its own library's, or the one its owner sent (lot 6).
+    pub cover: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -95,11 +99,16 @@ pub(super) fn build(inner: &Inner) -> View {
         Some(Session::Host(side)) => {
             view.status = Status::Active;
             view.role = Some("host");
+            let cover_of = |entry: &Entry| match side.mirrored.covers.get(&entry.id) {
+                Some(path) => Some(path.clone()),
+                None => side.covers.path(entry).map(std::path::Path::to_path_buf),
+            };
             fill(
                 &mut view,
                 side.host.state(),
                 Some(side.host.host_id().0),
                 &side.own,
+                &cover_of,
             );
             view.code = Some(side.code.grouped());
             view.fingerprint = Some(side.fingerprint.short());
@@ -139,7 +148,14 @@ pub(super) fn build(inner: &Inner) -> View {
                         .iter()
                         .map(|(entry, own)| (*entry, own.track_id))
                         .collect();
-                    fill(&mut view, replica.state(), side.me.map(|p| p.0), &own);
+                    let cover_of = |entry: &Entry| super::announce::guest_cover(side, entry);
+                    fill(
+                        &mut view,
+                        replica.state(),
+                        side.me.map(|p| p.0),
+                        &own,
+                        &cover_of,
+                    );
                 }
             }
         }
@@ -147,7 +163,13 @@ pub(super) fn build(inner: &Inner) -> View {
     view
 }
 
-fn fill(view: &mut View, state: &SessionState, me: Option<u32>, own: &HashMap<EntryId, i64>) {
+fn fill(
+    view: &mut View,
+    state: &SessionState,
+    me: Option<u32>,
+    own: &HashMap<EntryId, i64>,
+    cover_of: &dyn Fn(&Entry) -> Option<PathBuf>,
+) {
     view.session_name = Some(state.name().to_string());
     view.me = me;
     view.everyone_controls_playback = state.rights().everyone_controls_playback;
@@ -195,6 +217,7 @@ fn fill(view: &mut View, state: &SessionState, me: Option<u32>, own: &HashMap<En
                     "upcoming"
                 },
                 streamable: entry.size > 0,
+                cover: cover_of(entry).map(|p| p.display().to_string()),
             }
         })
         .collect();
