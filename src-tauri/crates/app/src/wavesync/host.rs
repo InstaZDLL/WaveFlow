@@ -381,6 +381,9 @@ impl WaveSync {
                 mirror_wake: None,
                 covers,
             })));
+            // Under the session's lock, as its end gives it back: an end
+            // that came in between cannot leave it held.
+            super::hold_time(app);
             inner.generation
         };
         tracing::info!(port, "wavesync: hosting");

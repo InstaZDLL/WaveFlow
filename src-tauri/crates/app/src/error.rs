@@ -308,6 +308,9 @@ error_kinds! {
     WavesyncHostControls,
     /// A guest's track would not start: its owner does not answer.
     WavesyncOwnerUnreachable,
+    /// A change of speed or transposition while a session holds them at 1×
+    /// and untransposed.
+    WavesyncTimeHeld,
 }
 
 impl AppError {

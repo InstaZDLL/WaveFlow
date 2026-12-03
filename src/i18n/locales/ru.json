@@ -1191,7 +1191,8 @@
       "transposeDown": "На полутон ниже",
       "transposeUp": "На полутон выше",
       "transposeReset": "Вернуть исходную высоту",
-      "transposeNotForEpisodes": "Не применяется к выпускам"
+      "transposeNotForEpisodes": "Не применяется к выпускам",
+      "heldBySession": "Обычная скорость во время сеанса WaveSync"
     },
     "seek": "Позиция",
     "alert": {
@@ -5265,7 +5266,8 @@
     "wavesync_no_answer": "Ведущий не ответил.",
     "wavesync_listening": "Вы слушаете сессию хоста: выйдите из неё, чтобы включить свою музыку.",
     "wavesync_host_controls": "В этой сессии воспроизведением управляет только хост.",
-    "wavesync_owner_unreachable": "Владелец этого трека не отвечает."
+    "wavesync_owner_unreachable": "Владелец этого трека не отвечает.",
+    "wavesync_time_held": "Сеанс WaveSync воспроизводится с обычной скоростью и высотой тона: выйдите из него, чтобы их изменить."
   },
   "wavesync": {
     "menu": {

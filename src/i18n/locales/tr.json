@@ -1105,7 +1105,8 @@
       "transposeDown": "Yarım ton aşağı",
       "transposeUp": "Yarım ton yukarı",
       "transposeReset": "Özgün perdeye dön",
-      "transposeNotForEpisodes": "Bölümlere uygulanmaz"
+      "transposeNotForEpisodes": "Bölümlere uygulanmaz",
+      "heldBySession": "WaveSync oturumu sırasında normal hız"
     },
     "seek": "Oynatma konumu",
     "alert": {
@@ -4983,7 +4984,8 @@
     "wavesync_no_answer": "Sunucu yanıt vermedi.",
     "wavesync_listening": "Ev sahibinin oturumunu dinliyorsunuz: kendi müziğinizi çalmak için oturumdan çıkın.",
     "wavesync_host_controls": "Bu oturumda çalmayı yalnızca ev sahibi kontrol eder.",
-    "wavesync_owner_unreachable": "Bu parçanın sahibi yanıt vermiyor."
+    "wavesync_owner_unreachable": "Bu parçanın sahibi yanıt vermiyor.",
+    "wavesync_time_held": "WaveSync oturumu normal hız ve perdede çalar: değiştirmek için oturumdan çıkın."
   },
   "wavesync": {
     "menu": {

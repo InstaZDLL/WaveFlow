@@ -1246,7 +1246,8 @@
       "transposeDown": "خفض نصف نغمة",
       "transposeUp": "رفع نصف نغمة",
       "transposeReset": "العودة إلى الطبقة الأصلية",
-      "transposeNotForEpisodes": "لا ينطبق على الحلقات"
+      "transposeNotForEpisodes": "لا ينطبق على الحلقات",
+      "heldBySession": "سرعة عادية أثناء جلسة WaveSync"
     },
     "seek": "الموضع",
     "alert": {
@@ -5500,7 +5501,8 @@
     "wavesync_no_answer": "لم يُجب المضيف.",
     "wavesync_listening": "أنت تستمع إلى جلسة المضيف: غادرها لتشغيل موسيقاك الخاصة.",
     "wavesync_host_controls": "في هذه الجلسة، المضيف وحده يتحكم في التشغيل.",
-    "wavesync_owner_unreachable": "مالك هذا المقطع لا يستجيب."
+    "wavesync_owner_unreachable": "مالك هذا المقطع لا يستجيب.",
+    "wavesync_time_held": "تُشغَّل جلسة WaveSync بالسرعة وطبقة الصوت العاديتين: غادرها لتغييرهما."
   },
   "wavesync": {
     "menu": {

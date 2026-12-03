@@ -246,6 +246,9 @@ async fn run(app: &AppHandle, generation: u64) {
             if ws
                 .with_guest(generation, |side| {
                     take_over(app);
+                    // The session's time, in place of this machine's speed
+                    // and transposition, until `stop` gives them back.
+                    super::hold_time(app);
                     side.follow.took_over = true;
                 })
                 .is_none()
@@ -526,10 +529,12 @@ pub(super) fn stop(app: &AppHandle, follow: &FollowState) {
     if let Some(port) = &follow.port {
         stream::close(port);
     }
-    // This machine's own way of changing tracks comes back.
+    // This machine's own way of changing tracks, speed and transposition
+    // come back.
     if let Some(engine) = app.try_state::<Arc<AudioEngine>>() {
         super::next::release(engine.shared());
     }
+    super::release_time(app);
     let Some(loaded) = follow.loaded else {
         return;
     };

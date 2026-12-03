@@ -1103,7 +1103,8 @@
       "transposeDown": "降低半音",
       "transposeUp": "升高半音",
       "transposeReset": "恢复原始音高",
-      "transposeNotForEpisodes": "不适用于单集"
+      "transposeNotForEpisodes": "不适用于单集",
+      "heldBySession": "WaveSync 会话期间为正常速度"
     },
     "seek": "跳转",
     "alert": {
@@ -4977,7 +4978,8 @@
     "wavesync_no_answer": "主持人没有回应。",
     "wavesync_listening": "你正在收听主持人的会话：退出会话后才能播放自己的音乐。",
     "wavesync_host_controls": "在此会话中，只有主持人可以控制播放。",
-    "wavesync_owner_unreachable": "这首曲目的所有者没有响应。"
+    "wavesync_owner_unreachable": "这首曲目的所有者没有响应。",
+    "wavesync_time_held": "WaveSync 会话以正常速度和音高播放：退出会话后才能更改。"
   },
   "wavesync": {
     "menu": {

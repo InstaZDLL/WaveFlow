@@ -22,8 +22,9 @@ use super::{
 use crate::podcast::playback::{EpisodeHome, EpisodeLoad, EpisodeSource, SOURCE_TYPE};
 use crate::podcast::stream;
 
-/// Tauri event: the engine changed the speed by itself, because an episode took
-/// or gave back its own. A slider moved by hand needs no echo.
+/// Tauri event: the engine changed the speed by itself, because an episode or a
+/// WaveSync session took or gave back its own. A slider moved by hand needs no
+/// echo.
 const EVENT_SPEED_CHANGED: &str = "player:speed-changed";
 
 #[derive(Serialize, Clone)]
@@ -59,7 +60,7 @@ impl Drop for HeldSpeed<'_> {
     }
 }
 
-fn announce_speed(app: &AppHandle, before: f32, now: f32) {
+pub(crate) fn announce_speed(app: &AppHandle, before: f32, now: f32) {
     if (before - now).abs() > f32::EPSILON {
         let _ = app.emit(EVENT_SPEED_CHANGED, SpeedChangedPayload { speed: now });
     }

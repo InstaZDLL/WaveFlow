@@ -1103,7 +1103,8 @@
       "transposeDown": "降低半音",
       "transposeUp": "升高半音",
       "transposeReset": "恢復原始音高",
-      "transposeNotForEpisodes": "不適用於單集"
+      "transposeNotForEpisodes": "不適用於單集",
+      "heldBySession": "WaveSync 工作階段期間為正常速度"
     },
     "seek": "跳轉",
     "alert": {
@@ -4977,7 +4978,8 @@
     "wavesync_no_answer": "主持人沒有回應。",
     "wavesync_listening": "你正在收聽主持人的工作階段：離開後才能播放自己的音樂。",
     "wavesync_host_controls": "在此工作階段中，只有主持人可以控制播放。",
-    "wavesync_owner_unreachable": "這首曲目的擁有者沒有回應。"
+    "wavesync_owner_unreachable": "這首曲目的擁有者沒有回應。",
+    "wavesync_time_held": "WaveSync 工作階段以正常速度與音高播放：離開工作階段後才能變更。"
   },
   "wavesync": {
     "menu": {

@@ -31,6 +31,8 @@ use waveflow_core::playback::stream::ActiveStream;
 mod control;
 mod dop;
 mod episode;
+
+pub(crate) use episode::announce_speed;
 mod tone;
 mod track;
 

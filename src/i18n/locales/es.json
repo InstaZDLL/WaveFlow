@@ -1148,7 +1148,8 @@
       "transposeDown": "Bajar un semitono",
       "transposeUp": "Subir un semitono",
       "transposeReset": "Volver al tono original",
-      "transposeNotForEpisodes": "No se aplica a los episodios"
+      "transposeNotForEpisodes": "No se aplica a los episodios",
+      "heldBySession": "Velocidad normal durante una sesión de WaveSync"
     },
     "seek": "Posición",
     "alert": {
@@ -5124,7 +5125,8 @@
     "wavesync_no_answer": "El anfitrión no ha respondido.",
     "wavesync_listening": "Estás escuchando la sesión del anfitrión: sal de ella para reproducir tu propia música.",
     "wavesync_host_controls": "Solo el anfitrión controla la reproducción en esta sesión.",
-    "wavesync_owner_unreachable": "El propietario de esta pista no responde."
+    "wavesync_owner_unreachable": "El propietario de esta pista no responde.",
+    "wavesync_time_held": "Una sesión de WaveSync se reproduce a velocidad y tono normales: sal de ella para cambiarlos."
   },
   "wavesync": {
     "menu": {

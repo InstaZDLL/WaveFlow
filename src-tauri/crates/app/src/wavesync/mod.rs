@@ -47,7 +47,9 @@ mod outbox;
 mod stream;
 mod view;
 
-pub use control::{forward_if_following, guest_control, refuse_own_playback, Control};
+pub use control::{
+    forward_if_following, guest_control, refuse_own_playback, refuse_time_change, Control,
+};
 pub use guests::{
     host_handed_off, host_prepare_next, host_turn, next_is_a_guests, note_next_offered, HandOff,
     Turn,
@@ -153,6 +155,7 @@ impl WaveSync {
             let had = match inner.session.take() {
                 Some(Session::Host(mut side)) => {
                     side.end();
+                    release_time(app);
                     true
                 }
                 Some(Session::Guest(side)) => {
@@ -181,6 +184,31 @@ impl WaveSync {
     pub fn dismiss(&self, app: &AppHandle) {
         self.lock().last_end = None;
         self.emit(app);
+    }
+}
+
+/// A session plays at 1× and untransposed, on the host as on the guests: its
+/// anchor's clock is the source's own time, and a guest at another speed
+/// would drift from it and be put back again and again. The user's settings
+/// are left as they are and come back with [`release_time`].
+fn hold_time(app: &AppHandle) {
+    if let Some(engine) = app.try_state::<std::sync::Arc<crate::audio::AudioEngine>>() {
+        let shared = engine.shared();
+        let before = shared.playback_speed();
+        if shared.hold_session_time() {
+            crate::audio::decoder::announce_speed(app, before, shared.playback_speed());
+        }
+    }
+}
+
+/// The session is over: this machine's own speed and transposition again.
+fn release_time(app: &AppHandle) {
+    if let Some(engine) = app.try_state::<std::sync::Arc<crate::audio::AudioEngine>>() {
+        let shared = engine.shared();
+        let before = shared.playback_speed();
+        if shared.release_session_time() {
+            crate::audio::decoder::announce_speed(app, before, shared.playback_speed());
+        }
     }
 }
 

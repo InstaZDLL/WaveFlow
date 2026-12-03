@@ -1105,7 +1105,8 @@
       "transposeDown": "Einen Halbton tiefer",
       "transposeUp": "Einen Halbton höher",
       "transposeReset": "Zurück zur Originaltonhöhe",
-      "transposeNotForEpisodes": "Gilt nicht für Episoden"
+      "transposeNotForEpisodes": "Gilt nicht für Episoden",
+      "heldBySession": "Normale Geschwindigkeit während einer WaveSync-Sitzung"
     },
     "seek": "Wiedergabeposition",
     "alert": {
@@ -4983,7 +4984,8 @@
     "wavesync_no_answer": "Der Host hat nicht geantwortet.",
     "wavesync_listening": "Du hörst die Sitzung des Gastgebers: Verlasse sie, um deine eigene Musik abzuspielen.",
     "wavesync_host_controls": "In dieser Sitzung steuert nur der Gastgeber die Wiedergabe.",
-    "wavesync_owner_unreachable": "Der Besitzer dieses Titels antwortet nicht."
+    "wavesync_owner_unreachable": "Der Besitzer dieses Titels antwortet nicht.",
+    "wavesync_time_held": "Eine WaveSync-Sitzung spielt mit normaler Geschwindigkeit und Tonhöhe: Verlasse sie, um sie zu ändern."
   },
   "wavesync": {
     "menu": {

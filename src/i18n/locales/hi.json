@@ -1105,7 +1105,8 @@
       "transposeDown": "आधा स्वर नीचे",
       "transposeUp": "आधा स्वर ऊपर",
       "transposeReset": "मूल पिच पर लौटें",
-      "transposeNotForEpisodes": "एपिसोड पर लागू नहीं होता"
+      "transposeNotForEpisodes": "एपिसोड पर लागू नहीं होता",
+      "heldBySession": "WaveSync सत्र के दौरान सामान्य गति"
     },
     "seek": "सीक",
     "alert": {
@@ -4983,7 +4984,8 @@
     "wavesync_no_answer": "होस्ट ने जवाब नहीं दिया।",
     "wavesync_listening": "आप होस्ट का सत्र सुन रहे हैं: अपना संगीत चलाने के लिए सत्र छोड़ें।",
     "wavesync_host_controls": "इस सत्र में केवल होस्ट प्लेबैक नियंत्रित करता है।",
-    "wavesync_owner_unreachable": "इस ट्रैक का मालिक जवाब नहीं दे रहा है।"
+    "wavesync_owner_unreachable": "इस ट्रैक का मालिक जवाब नहीं दे रहा है।",
+    "wavesync_time_held": "WaveSync सत्र सामान्य गति और पिच पर चलता है: इन्हें बदलने के लिए सत्र छोड़ें।"
   },
   "wavesync": {
     "menu": {

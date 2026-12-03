@@ -1103,7 +1103,8 @@
       "transposeDown": "半音下げる",
       "transposeUp": "半音上げる",
       "transposeReset": "元の音程に戻す",
-      "transposeNotForEpisodes": "エピソードには適用されません"
+      "transposeNotForEpisodes": "エピソードには適用されません",
+      "heldBySession": "WaveSync セッション中は通常の速度"
     },
     "seek": "再生位置",
     "alert": {
@@ -4977,7 +4978,8 @@
     "wavesync_no_answer": "ホストが応答しませんでした。",
     "wavesync_listening": "ホストのセッションを聴いています。自分の音楽を再生するにはセッションを退出してください。",
     "wavesync_host_controls": "このセッションでは、再生を操作できるのはホストだけです。",
-    "wavesync_owner_unreachable": "この曲の持ち主が応答しません。"
+    "wavesync_owner_unreachable": "この曲の持ち主が応答しません。",
+    "wavesync_time_held": "WaveSync セッションは通常の速度とピッチで再生されます。変更するにはセッションを退出してください。"
   },
   "wavesync": {
     "menu": {

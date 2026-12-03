@@ -94,10 +94,13 @@ export function MoreActionsMenu({
     isPodcast && (playbackState === "playing" || playbackState === "paused");
   // An episode plays untransposed, whatever the setting says for the music, and
   // nothing here may suggest otherwise. The setting comes back with the next track.
-  const heardSemitones = isPodcast ? 0 : pitchSemitones;
+  const { view: wavesync } = useWaveSync();
+  // A WaveSync session, hosted or joined, plays at 1× and untransposed for
+  // everyone; the user's own settings come back when it ends (RFC-010).
+  const sessionHoldsTime = wavesync?.status === "active";
+  const heardSemitones = isPodcast || sessionHoldsTime ? 0 : pitchSemitones;
   const desktopLyrics = useDesktopLyricsStatus();
   const timeshift = useRadioTimeshift();
-  const { view: wavesync } = useWaveSync();
   const { openRightPanel } = usePlayer();
   const [isOpen, setIsOpen] = useState(false);
   const [customMinutes, setCustomMinutes] = useState("");
@@ -301,6 +304,11 @@ export function MoreActionsMenu({
                   {formatSpeed(playbackSpeed)}
                 </span>
               </div>
+              {sessionHoldsTime && (
+                <div className="text-xs text-zinc-400">
+                  {t("player.speed.heldBySession")}
+                </div>
+              )}
 
               <input
                 type="range"
@@ -312,8 +320,9 @@ export function MoreActionsMenu({
                 step={0.05}
                 value={playbackSpeed}
                 onChange={(e) => setPlaybackSpeed(parseFloat(e.target.value))}
+                disabled={sessionHoldsTime}
                 aria-label={t("player.speed.slider")}
-                className="w-full accent-emerald-500"
+                className="w-full accent-emerald-500 disabled:opacity-40"
               />
 
               <div className="grid grid-cols-5 gap-1">
@@ -324,7 +333,8 @@ export function MoreActionsMenu({
                       key={preset}
                       type="button"
                       onClick={() => setPlaybackSpeed(preset)}
-                      className={`py-1 text-[11px] font-semibold tabular-nums rounded-md transition-colors ${
+                      disabled={sessionHoldsTime}
+                      className={`py-1 disabled:opacity-40 disabled:pointer-events-none text-[11px] font-semibold tabular-nums rounded-md transition-colors ${
                         active
                           ? "bg-emerald-500 text-white"
                           : "bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700"
@@ -363,7 +373,9 @@ export function MoreActionsMenu({
                     type="button"
                     onClick={() => setPitchSemitones(pitchSemitones - 1)}
                     disabled={
-                      isPodcast || pitchSemitones <= -MAX_PITCH_SEMITONES
+                      isPodcast ||
+                      sessionHoldsTime ||
+                      pitchSemitones <= -MAX_PITCH_SEMITONES
                     }
                     aria-label={t("player.speed.transposeDown")}
                     title={t("player.speed.transposeDown")}
@@ -389,7 +401,9 @@ export function MoreActionsMenu({
                     type="button"
                     onClick={() => setPitchSemitones(pitchSemitones + 1)}
                     disabled={
-                      isPodcast || pitchSemitones >= MAX_PITCH_SEMITONES
+                      isPodcast ||
+                      sessionHoldsTime ||
+                      pitchSemitones >= MAX_PITCH_SEMITONES
                     }
                     aria-label={t("player.speed.transposeUp")}
                     title={t("player.speed.transposeUp")}

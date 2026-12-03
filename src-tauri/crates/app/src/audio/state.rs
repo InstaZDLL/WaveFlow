@@ -412,10 +412,19 @@ pub struct SharedPlayback {
     pub listened_carry_ms: AtomicU64,
     /// The speed the user chose (`audio.playback_speed`). The one above is what
     /// plays, and equals this except while an episode decodes, which holds a
-    /// speed of its channel's for that long ([`Self::hold_episode_speed`]).
+    /// speed of its channel's for that long ([`Self::hold_episode_speed`]), or
+    /// a WaveSync session runs ([`Self::session_time_held`]).
     pub user_speed_bits: AtomicU32,
     /// An episode is holding the speed. Written by the decoder alone.
     pub episode_speed_held: AtomicBool,
+    /// The speed of the episode holding it, which a WaveSync session can
+    /// cover for a while ([`Self::session_time_held`]).
+    episode_speed_bits: AtomicU32,
+    /// A WaveSync session is holding the speed at 1× and the pitch where it
+    /// is, on the host as on the guests: the session's clock runs at the
+    /// source's own time (RFC-010). The user's settings are left as they are
+    /// and come back when it ends ([`Self::hold_session_time`]).
+    pub session_time_held: AtomicBool,
     /// Orders the writers of the three speed fields above against each other: a
     /// settings restore from a webview can land while an episode starts, and
     /// between its look at the flag and its store it would overwrite the
@@ -567,6 +576,8 @@ impl SharedPlayback {
             listened_carry_ms: AtomicU64::new(0),
             user_speed_bits: AtomicU32::new(1.0_f32.to_bits()),
             episode_speed_held: AtomicBool::new(false),
+            session_time_held: AtomicBool::new(false),
+            episode_speed_bits: AtomicU32::new(1.0_f32.to_bits()),
             speed_writers: Mutex::new(()),
             stop_asked: AtomicBool::new(false),
             speed_dirty: AtomicBool::new(false),
@@ -585,10 +596,14 @@ impl SharedPlayback {
     /// How playback departs from the source's own time and pitch.
     ///
     /// An episode plays untransposed: a transposition is for playing along to
-    /// music, and a voice has no use for one. Read here rather than written away, so
-    /// `audio.pitch_semitones` stays what it was and the next track finds it.
+    /// music, and a voice has no use for one. Neither does a WaveSync session,
+    /// which everyone hears as the source is. Read here rather than written
+    /// away, so `audio.pitch_semitones` stays what it was and the next track
+    /// finds it.
     pub fn time_shift(&self) -> TimeShift {
-        let semitones = if self.episode_speed_held.load(Ordering::Acquire) {
+        let semitones = if self.episode_speed_held.load(Ordering::Acquire)
+            || self.session_time_held.load(Ordering::Acquire)
+        {
             0
         } else {
             self.pitch_semitones.load(Ordering::Relaxed)
@@ -646,9 +661,55 @@ impl SharedPlayback {
         let clamped = speed.clamp(0.5, 2.0);
         self.user_speed_bits
             .store(clamped.to_bits(), Ordering::Release);
-        if !self.episode_speed_held.load(Ordering::Acquire) {
+        if !self.speed_held() {
             self.set_playback_speed(clamped);
         }
+    }
+
+    /// Whether something holds the speed in place of the user's: an episode,
+    /// or a WaveSync session.
+    fn speed_held(&self) -> bool {
+        self.episode_speed_held.load(Ordering::Acquire)
+            || self.session_time_held.load(Ordering::Acquire)
+    }
+
+    /// A WaveSync session starts: everything plays at 1× and untransposed
+    /// until it ends, whatever the user chose, which stays as it is. Heard at
+    /// once when it changes what plays. `true` when the speed changed.
+    pub fn hold_session_time(&self) -> bool {
+        let _writing = self.lock_speed_writers();
+        if self.session_time_held.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let speed_changed = self.playback_speed() != 1.0;
+        if speed_changed || self.pitch_semitones.load(Ordering::Relaxed) != 0 {
+            // The speed's flag is what makes the decoder rebuild, and it reads
+            // the transposition from `time_shift` then.
+            self.set_playback_speed(1.0);
+        }
+        speed_changed
+    }
+
+    /// The session is over: the user's speed and transposition again. `true`
+    /// when the speed changed.
+    pub fn release_session_time(&self) -> bool {
+        let _writing = self.lock_speed_writers();
+        if !self.session_time_held.swap(false, Ordering::AcqRel) {
+            return false;
+        }
+        // An episode that plays on takes its channel's speed back, and is not
+        // transposed: nothing more to rebuild for it than the speed.
+        let episode = self.episode_speed_held.load(Ordering::Acquire);
+        let speed = f32::from_bits(if episode {
+            self.episode_speed_bits.load(Ordering::Acquire)
+        } else {
+            self.user_speed_bits.load(Ordering::Acquire)
+        });
+        let speed_changed = speed != self.playback_speed();
+        if speed_changed || (!episode && self.pitch_semitones.load(Ordering::Relaxed) != 0) {
+            self.set_playback_speed(speed);
+        }
+        speed_changed
     }
 
     /// The user's speed, with no stream decoding: no clock to rebase and no
@@ -660,7 +721,7 @@ impl SharedPlayback {
         let clamped = speed.clamp(0.5, 2.0);
         self.user_speed_bits
             .store(clamped.to_bits(), Ordering::Release);
-        if !self.episode_speed_held.load(Ordering::Acquire) {
+        if !self.speed_held() {
             self.playback_speed_bits
                 .store(clamped.to_bits(), Ordering::Release);
         }
@@ -671,9 +732,18 @@ impl SharedPlayback {
     /// exists and the clock has just restarted.
     pub fn hold_episode_speed(&self, speed: f32) {
         let _writing = self.lock_speed_writers();
+        let speed = speed.clamp(0.5, 2.0);
         self.episode_speed_held.store(true, Ordering::Release);
+        self.episode_speed_bits
+            .store(speed.to_bits(), Ordering::Release);
+        // A WaveSync session keeps everything at 1× until it ends.
+        let heard = if self.session_time_held.load(Ordering::Acquire) {
+            1.0
+        } else {
+            speed
+        };
         self.playback_speed_bits
-            .store(speed.clamp(0.5, 2.0).to_bits(), Ordering::Release);
+            .store(heard.to_bits(), Ordering::Release);
     }
 
     /// The episode's channel changed its speed. Heard at once while one decodes, and
@@ -683,7 +753,11 @@ impl SharedPlayback {
     pub fn set_episode_speed(&self, speed: f32) {
         let _writing = self.lock_speed_writers();
         if self.episode_speed_held.load(Ordering::Acquire) {
-            self.set_playback_speed(speed);
+            self.episode_speed_bits
+                .store(speed.clamp(0.5, 2.0).to_bits(), Ordering::Release);
+            if !self.session_time_held.load(Ordering::Acquire) {
+                self.set_playback_speed(speed);
+            }
         }
         if let Ok(mut last_load) = self.last_load.lock() {
             if let Some(LastLoad {
@@ -705,10 +779,12 @@ impl SharedPlayback {
         let position_ms = self.current_position_ms();
         self.restart_clock(position_ms, 0, false);
         self.episode_speed_held.store(false, Ordering::Release);
-        self.playback_speed_bits.store(
-            self.user_speed_bits.load(Ordering::Acquire),
-            Ordering::Release,
-        );
+        let speed = if self.session_time_held.load(Ordering::Acquire) {
+            1.0_f32.to_bits()
+        } else {
+            self.user_speed_bits.load(Ordering::Acquire)
+        };
+        self.playback_speed_bits.store(speed, Ordering::Release);
     }
 
     /// True when an A-B loop is currently armed (A < B and both set).

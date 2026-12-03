@@ -136,6 +136,27 @@ pub fn refuse_own_playback(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+/// Refuse a change of speed or transposition while a session holds them, on
+/// the host as on a guest: everyone hears the session as the source is, and
+/// the user's own settings come back when it ends.
+pub fn refuse_time_change(app: &AppHandle) -> AppResult<()> {
+    let held = app.try_state::<Arc<AudioEngine>>().is_some_and(|engine| {
+        engine
+            .shared()
+            .session_time_held
+            .load(std::sync::atomic::Ordering::Acquire)
+    });
+    if held {
+        let err = AppError::shown(
+            ShownKind::WavesyncTimeHeld,
+            "A WaveSync session plays at normal speed and pitch: leave it to change them.",
+        );
+        notify(app, &err);
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// On the host: carry out a guest's request the session allows.
 pub(super) async fn carry_out(app: &AppHandle, action: Action) -> AppResult<()> {
     const LABEL: &str = "wavesync";
