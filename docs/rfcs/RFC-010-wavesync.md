@@ -5,7 +5,7 @@
 - **Authors**: @InstaZDLL
 - **Depends on**: [RFC-008](RFC-008-phone-link.md) (the LAN listener, its TLS, its private-address filter and its advertiser, none of them built yet), [RFC-006](RFC-006-deduplicating-the-two-catalogues.md) (content proof is the only proof).
 - **Builds on**: `DetachedSession` ([`remote_playback`](../../src-tauri/crates/app/src/remote_playback.rs)), the share reader ([`netlib::reader`](../../src-tauri/crates/app/src/netlib/reader.rs), [`netlib::cache`](../../src-tauri/crates/app/src/netlib/cache.rs)), [`player_actions`](../../src-tauri/crates/app/src/player_actions.rs), the load ordering of [#622](../architecture/invariants.md#every-load-command-carries-its-intent).
-- **Implementation**: in progress, in the order of [the lots](#lots): lots 0, 1, 2, 3, 4, 5 and 6 are built, and of lot 7 the reconnection and the overlay option ([what it does](#lot-7--resilience)); hand-over of hosting waits for a decision ([`wavesync.md`](../features/wavesync.md) says what a build does). The product decisions were taken by the maintainer on 2026-11-27 and are listed in [Decisions taken](#decisions-taken).
+- **Implementation**: in progress, in the order of [the lots](#lots): lots 0 to 7 are built ([lot 7](#lot-7--resilience): the reconnection, the overlay option and the hand-over of hosting) ([`wavesync.md`](../features/wavesync.md) says what a build does). The product decisions were taken by the maintainer on 2026-11-27 and are listed in [Decisions taken](#decisions-taken).
 - **Name**: **WaveSync**, a brand name kept as it is in all 17 locales, like WaveFlow. In the code the module is `wavesync` (`waveflow_core::wavesync`, the app's `wavesync/`), never `sync`, which names the server's sync v2 (`remote::`, `sync_v2`) and the removed v1 stub.
 
 ---
@@ -723,8 +723,8 @@ does the host for a guest's track it plays.
 
 ## Lot 7 — resilience
 
-Built: reconnection and the overlay option. Not built: _Hand over hosting_,
-which waits for the maintainer's decision on who serves which bytes after it.
+Built: reconnection, the overlay option, and _Hand over hosting_ as the
+maintainer decided it on 2026-12-04 (option A: the old host leaves).
 
 - **The drop is noticed by silence too.** A socket closed is a drop at once;
   a Wi-Fi gone closes nothing, so a guest that hears nothing from the host
@@ -773,6 +773,55 @@ which waits for the maintainer's decision on who serves which bytes after it.
 - **Nothing of it is stored or logged**: the tokens are kept as hashes in
   the host's memory and dropped with the session;
   the link, the token and the addresses never reach the log.
+
+### Hand over hosting
+
+The question was who serves which bytes once the host is gone. The answer
+taken: **the old host leaves, as it would on purpose.** The new host serves
+its own tracks and relays the others' as any host does; the old host's
+tracks still to come are removed with it, and the one playing ends on what
+each listener already received.
+
+- **Two steps, so a refusal changes nothing.** The host offers
+  (`hand_over_offer`, one at a time, to a guest present, numbered: the
+  answers and the withdrawal name the offer, and one naming an offer that
+  ended is ignored); the guest has 30 s to answer. Accepting, it opens its
+  own listener first (a certificate of its own, a new code; advertised only
+  once it hosts, so discovery never shows it before) and answers where
+  (`hand_over_ready`: fingerprint, port, up to four addresses). Declining
+  (`hand_over_declined`), no answer, or the guest away or gone: the offer
+  lapses (`hand_over_withdrawn` to the guest), the host stays, and its panel
+  says the guest could not take over.
+- **The hand-over is ops, like the rest.** `Host::hand_over` writes
+  `host_changed` (the guest becomes the host, the host a guest), then the
+  old host's departure as `Host::depart` writes it (its entries still to
+  come removed except the one playing, then `participant_left`), and from
+  then the old `Host` refuses everything: `end()` writes nothing, since the
+  session goes on elsewhere. A replica applies `host_changed` like any op;
+  naming the host or a stranger is refused.
+- **The new host starts from its replica** (`Host::take_over`): same `seq`,
+  an empty log (a guest whose `seq` it does not hold gets a snapshot), and a
+  next participant number at least the old host's, so a number is never
+  given twice. The old host hands it that number, the approval switch, the
+  SHA-256 of every token it kept and the entry ids it saw that are no longer
+  in the queue (`Host::revoked`; a session with more than 16 384 is not handed over, rather than lose one), so a revoked id stays
+  revoked (`hand_over_to`), and tells the other
+  guests where the new host listens (`handed_over`); those not let in yet
+  are refused as _session ended_.
+- **The others come back by the reconnection path**, re-pinned to the new
+  fingerprint: `resume` with their token and `seq`. They are away on the
+  new host until then. Their follower drops the old host's clock samples:
+  an anchor's `at_ms` is in its host's clock.
+- **The new host's queue is the session's**: its own entries still to come
+  become its library queue (replacing its own), the others' are placed
+  among them, and the entry its player holds plays on as the first of them
+  (from the bytes it has: the read-ahead holds a whole file under 512 MiB).
+- **Protocol version 7**: the six messages above and the `host_changed` op.
+
+What it does not do: a guest away at the hand-over does not find the new
+host (the advertisement carries no session identity it could recognise
+without exposing one); the history of entries already played is not
+carried over.
 
 ## Review of 2026-12-03
 
@@ -909,7 +958,8 @@ recommendation except the name.
 4. **Admission**: the code and the host's approval; approval is on by default
    and can be turned off per session.
 5. **When the host leaves**: the session ends; an explicit _Hand over hosting_
-   comes in lot 7. No automatic hand-over.
+   comes in lot 7 (built: the old host leaves, decided 2026-12-04). No
+   automatic hand-over.
 6. **Guests' rights**: add, and remove what they added; a per-session switch
    _Everyone controls playback_, off by default, for skip, pause and seek;
    reordering and removing others' entries stay the host's.
