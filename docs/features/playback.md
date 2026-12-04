@@ -218,6 +218,14 @@ writes what the decoder outputs. Both crates are pinned exactly for that
 reason, and neither is behind a feature: they are pure Rust, so a build that
 leaves out libopus has no reason to leave them out as well.
 
+`wavicle` 0.2.0 was measured that way before it replaced 0.1.0, on a new
+corpus from `wavpack` 5.9.0: 13 sample formats (8, 16, 24 and 32-bit integer,
+32-bit float, mono to 7.1) at six settings from `-f` to `-hh -x6`, plus one
+hybrid format at the same six. Both versions, as used here, decoded the 78
+lossless files byte for byte like `wvunpack`, and both refused the 6 hybrid
+ones. At 44 seeks a file, every seek landed on the same samples as a full
+decode.
+
 **What each refuses.** A local file in these families stays out of the library,
 through [`is_scannable_audio`](../../src-tauri/crates/core/src/scanner/extract/mod.rs),
 which only ever judges a path on this disk, and fails cleanly when opened directly:
