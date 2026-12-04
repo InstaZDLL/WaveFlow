@@ -107,7 +107,9 @@ A guest follows the host (`follow.rs`, level 1 of RFC-010 decision 4):
   the seeks; a file past 512 MiB is read by range only. A read waits at most
   15 s; when a command replaces what plays, one that has waited a second
   is let go at once and one still in time as soon as it has (`release_stalled_reads`,
-  beside a share's), the session's port staying open; and every read fails
+  beside a share's), the session's port staying open. The read-ahead's
+  transfer let go, it falls back to the second reader, whose read is let go
+  in turn once it stalls, until the owner answers again; and every read fails
   at once when the session ends. The host serves only an entry the cursor
   has not passed, from the file it announced (same size and same
   modification time, or `changed`: a tag edit that keeps the size is
@@ -122,7 +124,10 @@ A guest follows the host (`follow.rs`, level 1 of RFC-010 decision 4):
   `DetachedOrigin::File`): no history, no statistics and no scrobble on the
   guest (decision 9), and its end advances nothing; the host's next anchor
   does. The player bar shows the title and the credits the host sent, and
-  the entry's cover once it has come ([Covers](#covers)).
+  the entry's cover once it has come ([Covers](#covers)). An entry's text
+  is cut to fit one text frame with the whole queue: the credits are kept
+  in order while they fit, and a first credit longer than all their room is
+  cut to it rather than dropped.
 
 A track on a network share, or in DSD, is listed in the panel with _Not
 streamed to the others yet_, and the guests hear nothing while it plays
@@ -266,8 +271,11 @@ The design is in [RFC-010](../rfcs/RFC-010-wavesync.md#lot-6--covers).
   that comes after its entry started is shown at once
   (`player:artwork-changed`, kept for the announcement if it arrives
   first), and on the media card only while the card still shows that very
-  announcement (each one is numbered), never on the track after it. A track
-  without a cover shows the usual placeholder.
+  announcement (each one is numbered), never on the track after it. It is
+  shown for the entry the session last loaded, before the decoder has
+  opened it too; one that came while the load was sent, before the card
+  named the track, is shown once the card does. A track without a cover
+  shows the usual placeholder.
 - **A change without a gap now says what plays**: the title, the artists
   and the cover of the entry the decoder went on to by itself are announced
   to the player bar and the media card.
@@ -302,7 +310,8 @@ of step with the host.
   `wavesync::offline_changed`.
 - **A profile switch ends it** before the pool changes
   (`switch_profile`, `deactivate_profile`), and a start or a join waits out a
-  switch under way before it reads the session's generation.
+  switch under way before it reads the session's generation; one that finds
+  no profile active then (the profile was closed meanwhile) is refused.
 - **Loads are ordered like any other** (decision 8 of the RFC): a guest's
   load claims its intent, then the dispatch under `lock_publish`, and clears
   the other detached queues there. Joining and leaving each claim a fresh
