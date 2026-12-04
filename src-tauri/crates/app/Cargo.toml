@@ -121,7 +121,7 @@ sqlx = { version = "0.9", features = [
 # links: a profile pool's connections get their own busy handler, which
 # reports a wait for the write lock (`db::lock_waiters`). No feature of its
 # own; sqlx's choose the build.
-libsqlite3-sys = { version = "0.37", default-features = false }
+libsqlite3-sys = { version = "0.40", default-features = false }
 
 # Errors and logging
 thiserror = "2"
@@ -207,7 +207,7 @@ regex = "1"
 
 # Filesystem watcher for auto-detecting new audio files in watched
 # library folders without a manual rescan.
-notify = "8"
+notify = "9"
 
 # Thumbnail pipeline (Piste E): decode source covers via `image`, then
 # resize with SIMD acceleration via `fast_image_resize`. Output is

@@ -10,7 +10,9 @@
 //! with the low 8 bits of most samples wrong.
 //! `wavicle` matched all 60 files in its stated scope and refused the other
 //! 24 by name, and it checks every block's CRC and turns a mismatch into an
-//! error where the reference mutes the block.
+//! error where the reference mutes the block. 0.2.0 was measured again before
+//! it replaced 0.1.0: the same output as 0.1.0 and `wvunpack` on 78 lossless
+//! files, mono to 7.1, and the same refusal of hybrid ones.
 //!
 //! ## What it does not play
 //!
