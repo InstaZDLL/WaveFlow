@@ -93,23 +93,13 @@ const POSITION_REFRESH: Duration = Duration::from_secs(1);
 /// Cached metadata held inside the controls thread so we can re-emit on
 /// every state transition (souvlaki forgets metadata between some
 /// playback updates on Windows otherwise).
-#[derive(Default, Clone)]
+#[derive(Default)]
 struct CachedMetadata {
     title: String,
     artist: Option<String>,
     album: Option<String>,
     cover_url: Option<String>,
     duration_ms: i64,
-}
-
-impl CachedMetadata {
-    /// Whether `other` describes the same track, whatever its cover.
-    fn same_track(&self, other: &Self) -> bool {
-        self.title == other.title
-            && self.artist == other.artist
-            && self.album == other.album
-            && self.duration_ms == other.duration_ms
-    }
 }
 
 /// `*mut c_void` (the Win32 HWND we hand to souvlaki) is `!Send`. The
@@ -128,10 +118,15 @@ impl HwndCarrier {
 
 /// Update message sent to the controls thread.
 enum Msg {
-    Metadata(CachedMetadata),
-    /// A cover that came late: applied only while the card still shows the
-    /// track it is the cover of.
-    Cover(CachedMetadata),
+    /// The card's new track, numbered in the order it was sent.
+    Metadata(u64, CachedMetadata),
+    /// A cover that came late for the track sent as `after`: applied only
+    /// while the card still shows that one, never another with the same
+    /// title.
+    Cover {
+        after: u64,
+        meta: CachedMetadata,
+    },
     Playback {
         state: PlayerState,
         position_ms: u64,
@@ -150,6 +145,9 @@ type ArtworkRegistry = Arc<std::sync::RwLock<HashMap<String, PathBuf>>>;
 /// Handle exposed via `tauri::State`. Cheap to clone.
 pub struct MediaControlsHandle {
     tx: Sender<Msg>,
+    /// The number of the last metadata sent, taken and sent under this
+    /// lock so that the numbers reach the thread in order.
+    sent: Arc<std::sync::Mutex<u64>>,
     /// Port + registry of the local artwork server. `None` when the
     /// server failed to bind (then covers fall back to `file://` on
     /// non-Windows or to no cover on Windows).
@@ -175,21 +173,32 @@ impl MediaControlsHandle {
         album: Option<String>,
         cover_path: Option<String>,
         duration_ms: i64,
-    ) {
+    ) -> u64 {
         let cover_url = build_cover_url(cover_path.as_deref(), self.artwork.as_ref());
-        let _ = self.tx.send(Msg::Metadata(CachedMetadata {
-            title,
-            artist,
-            album,
-            cover_url,
-            duration_ms,
-        }));
+        let mut sent = self
+            .sent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *sent += 1;
+        let _ = self.tx.send(Msg::Metadata(
+            *sent,
+            CachedMetadata {
+                title,
+                artist,
+                album,
+                cover_url,
+                duration_ms,
+            },
+        ));
+        *sent
     }
 
-    /// The cover of a track already announced, which came after it: shown
-    /// only if the card still shows that track, never over the next one.
+    /// The cover of the track whose metadata was sent as `after` (what
+    /// [`Self::update_metadata`] returned), which came after it: shown only
+    /// if the card still shows that very one, never over the next.
     pub fn update_cover(
         &self,
+        after: u64,
         title: String,
         artist: Option<String>,
         album: Option<String>,
@@ -197,13 +206,16 @@ impl MediaControlsHandle {
         duration_ms: i64,
     ) {
         let cover_url = build_cover_url(cover_path.as_deref(), self.artwork.as_ref());
-        let _ = self.tx.send(Msg::Cover(CachedMetadata {
-            title,
-            artist,
-            album,
-            cover_url,
-            duration_ms,
-        }));
+        let _ = self.tx.send(Msg::Cover {
+            after,
+            meta: CachedMetadata {
+                title,
+                artist,
+                album,
+                cover_url,
+                duration_ms,
+            },
+        });
     }
 
     pub fn update_playback(&self, state: PlayerState, position_ms: u64) {
@@ -637,8 +649,9 @@ pub fn init(app: AppHandle) -> Option<MediaControlsHandle> {
             // Whether the last state handed over was Playing: a paused or
             // stopped position does not move, so it needs no refresh.
             let mut playing = false;
-            // What the card shows, for a cover that comes late.
-            let mut shown: Option<CachedMetadata> = None;
+            // The number of the metadata the card shows, for a cover that
+            // comes late.
+            let mut shown: u64 = 0;
             loop {
                 let msg = match rx.recv_timeout(POSITION_REFRESH) {
                     Ok(msg) => msg,
@@ -651,14 +664,13 @@ pub fn init(app: AppHandle) -> Option<MediaControlsHandle> {
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
                 match msg {
-                    Msg::Metadata(meta) => {
+                    Msg::Metadata(number, meta) => {
                         controls.set_metadata(&meta);
-                        shown = Some(meta);
+                        shown = number;
                     }
-                    Msg::Cover(meta) => {
-                        if shown.as_ref().is_some_and(|s| s.same_track(&meta)) {
+                    Msg::Cover { after, meta } => {
+                        if after == shown {
                             controls.set_metadata(&meta);
-                            shown = Some(meta);
                         }
                     }
                     Msg::Playback { state, position_ms } => {
@@ -673,7 +685,11 @@ pub fn init(app: AppHandle) -> Option<MediaControlsHandle> {
         });
 
     match spawn {
-        Ok(_join) => Some(MediaControlsHandle { tx, artwork }),
+        Ok(_join) => Some(MediaControlsHandle {
+            tx,
+            sent: Arc::default(),
+            artwork,
+        }),
         Err(err) => {
             tracing::warn!(%err, "media_controls: failed to spawn thread");
             None

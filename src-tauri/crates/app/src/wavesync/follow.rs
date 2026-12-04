@@ -420,39 +420,46 @@ async fn run(app: &AppHandle, generation: u64) {
                     let _ = engine.send(AudioCmd::Stop);
                 }
             }
+            // Each sent under the session's lock and only for this session:
+            // a tick that ends after the session must not move the player
+            // this machine took back meanwhile.
             Follow::Seek { position_ms } => {
                 if !look.settling {
-                    let _ = engine.seek(position_ms);
-                    settle(&ws, generation);
+                    ws.with_guest(generation, |side| {
+                        let _ = engine.seek(position_ms);
+                        side.follow.settle_until = Some(Instant::now() + SETTLE);
+                    });
                 }
             }
             Follow::Resume { position_ms } => {
                 // While the clock settles the position is not trusted, but
                 // the host playing again is.
-                if !look.settling && local.position_ms.abs_diff(position_ms) > clock::DRIFT_MS {
-                    let _ = engine.seek(position_ms);
-                    settle(&ws, generation);
-                }
-                let _ = engine.send(AudioCmd::Resume);
+                let seek =
+                    !look.settling && local.position_ms.abs_diff(position_ms) > clock::DRIFT_MS;
+                ws.with_guest(generation, |side| {
+                    if seek {
+                        let _ = engine.seek(position_ms);
+                        side.follow.settle_until = Some(Instant::now() + SETTLE);
+                    }
+                    let _ = engine.send(AudioCmd::Resume);
+                });
             }
             Follow::Pause { .. } => {
-                let _ = engine.send(AudioCmd::Pause);
+                ws.with_guest(generation, |_| {
+                    let _ = engine.send(AudioCmd::Pause);
+                });
             }
             Follow::Stop => {
-                if ours.is_some() {
-                    let _ = engine.send(AudioCmd::Stop);
-                }
-                ws.with_guest(generation, |side| side.follow.loaded = None);
+                ws.with_guest(generation, |side| {
+                    if ours.is_some() {
+                        let _ = engine.send(AudioCmd::Stop);
+                    }
+                    side.follow.loaded = None;
+                });
             }
         }
         tokio::time::sleep(TICK).await;
     }
-}
-
-fn settle(ws: &WaveSync, generation: u64) {
-    ws.with_guest(generation, |side| {
-        side.follow.settle_until = Some(Instant::now() + SETTLE);
-    });
 }
 
 /// This machine's own playback steps aside for the host's; its resume point
@@ -535,7 +542,7 @@ async fn load(
         replay_gain,
     });
     match sent {
-        Ok(()) => super::announce::media_card(app, &entry, cover.as_deref()),
+        Ok(()) => super::announce::media_card(app, &entry, cover.as_deref(), track_id),
         Err(err) => {
             tracing::warn!(%err, "wavesync: the host's track was not sent to the decoder");
         }

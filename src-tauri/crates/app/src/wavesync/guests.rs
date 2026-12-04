@@ -866,7 +866,7 @@ pub(super) async fn play(
     crate::commands::player::emit_queue_changed(app);
     match sent {
         Ok(()) => {
-            super::announce::media_card(app, &entry, cover.as_deref());
+            super::announce::media_card(app, &entry, cover.as_deref(), track_id);
             Sent::Yes
         }
         Err(err) => {

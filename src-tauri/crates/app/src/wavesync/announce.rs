@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tauri::{AppHandle, Manager};
 use waveflow_core::wavesync::Entry;
@@ -40,24 +40,37 @@ pub(super) fn host_cover(side: &HostSide, entry: &Entry) -> Option<PathBuf> {
     side.covers.path(entry).map(Path::to_path_buf)
 }
 
-/// Tell the system's media card what plays.
-pub(super) fn media_card(app: &AppHandle, entry: &Entry, cover: Option<&Path>) {
+/// The session's track the media card was last given, and the number its
+/// metadata was sent under: what a cover that comes later is shown against.
+static CARD: Mutex<Option<(i64, u64)>> = Mutex::new(None);
+
+/// Tell the system's media card that `entry` plays, as `track_id`.
+pub(super) fn media_card(app: &AppHandle, entry: &Entry, cover: Option<&Path>, track_id: i64) {
     if let Some(controls) = app.try_state::<crate::media_controls::MediaControlsHandle>() {
-        controls.update_metadata(
+        let mut card = CARD.lock().unwrap_or_else(PoisonError::into_inner);
+        let sent = controls.update_metadata(
             entry.title.clone(),
             artists(entry),
             entry.album.clone(),
             cover.map(|p| p.display().to_string()),
             i64::try_from(entry.duration_ms).unwrap_or(i64::MAX),
         );
+        *card = Some((track_id, sent));
     }
 }
 
-/// `entry`'s cover, come after the card was given the entry: shown only
-/// while the card still shows it.
-fn card_cover(app: &AppHandle, entry: &Entry, cover: &Path) {
+/// `entry`'s cover, come after the card was given it as `track_id`: shown
+/// only while the card still shows that very announcement.
+fn card_cover(app: &AppHandle, entry: &Entry, cover: &Path, track_id: i64) {
+    let Some(after) = *CARD.lock().unwrap_or_else(PoisonError::into_inner) else {
+        return;
+    };
+    if after.0 != track_id {
+        return;
+    }
     if let Some(controls) = app.try_state::<crate::media_controls::MediaControlsHandle>() {
         controls.update_cover(
+            after.1,
             entry.title.clone(),
             artists(entry),
             entry.album.clone(),
@@ -100,7 +113,7 @@ pub(super) fn went_on(
             podcast_server_episode_id: None,
         },
     );
-    media_card(app, entry, cover.as_deref());
+    media_card(app, entry, cover.as_deref(), track_id);
 }
 
 /// The cover of `came` came: shown at once if the entry playing here has
@@ -155,5 +168,5 @@ pub(super) fn cover_came(app: &AppHandle, generation: u64, came: &Entry) {
         return;
     };
     emit_artwork_changed(app, playing, Some(cover.display().to_string()));
-    card_cover(app, &entry, &cover);
+    card_cover(app, &entry, &cover, playing);
 }
