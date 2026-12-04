@@ -40,6 +40,8 @@ For contrast: a player whose audio lives in the webview (an `<audio>` element) h
 
 `play` / `playid` with no argument, `pause 0` and a bare `pause` go through it too. They used to send `AudioCmd::Resume` to the engine, which the decoder drops when no track is open, so `mpc play` did nothing after a launch or at the end of the queue (#609).
 
+A song that was not played, or a seek that was not made, answers with an `ACK` (`ACK_ERROR_SYSTEM`, 52) rather than `OK`: `play <pos>` / `playid <id>` when the jump moved nothing (a WaveSync guest's own playback is refused, or a newer selection took its place), and `seek` / `seekid` / `seekcur` when the host of a WaveSync session refused the seek or the engine did not take it. `seek` and `seekid` on another song do not seek at all if that song was not played, since the seek would move the track already playing.
+
 ## Configuration
 
 Persisted in the global `app_setting` table — the listener is process-wide, not per-profile.

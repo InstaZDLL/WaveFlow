@@ -127,6 +127,22 @@ fn ack_arg(command: &str, message: &str) -> Ack {
     Ack::new(ACK_ERROR_ARG, command, message)
 }
 
+/// A command understood that could not be carried out: a WaveSync host that
+/// refused it, an engine that is gone.
+fn ack_failed(command: &str, err: &crate::error::AppError) -> Ack {
+    Ack::new(super::protocol::ACK_ERROR_SYSTEM, command, err.to_string())
+}
+
+/// A song that was not played: a WaveSync guest's own playback is refused,
+/// or a newer selection took its place.
+fn ack_not_played(command: &str) -> Ack {
+    Ack::new(
+        super::protocol::ACK_ERROR_SYSTEM,
+        command,
+        "Cannot play that song",
+    )
+}
+
 /// MPD sends seek targets as fractional seconds; the engine wants
 /// milliseconds.
 ///
@@ -467,10 +483,14 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
                     if p >= len {
                         return Err(ack_arg("play", "Bad song index"));
                     }
-                    player_actions::play_at_index_with(
+                    if player_actions::play_at_index_with(
                         &ctx.app, &pool, profile_id, p as i64, SURFACE,
                     )
-                    .await;
+                    .await
+                        == player_actions::Moved::Nothing
+                    {
+                        return Err(ack_not_played("play"));
+                    }
                 }
             }
             ctx.idle.notify(Subsystem::Player);
@@ -501,10 +521,14 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
                         .map_err(|_| Ack::new(ACK_ERROR_NO_EXIST, "playid", "no active profile"))?;
                     match queue::position_of_queue_id(&pool, id as i64).await {
                         Ok(Some(position)) => {
-                            player_actions::play_at_index_with(
+                            if player_actions::play_at_index_with(
                                 &ctx.app, &pool, profile_id, position, SURFACE,
                             )
-                            .await;
+                            .await
+                                == player_actions::Moved::Nothing
+                            {
+                                return Err(ack_not_played("playid"));
+                            }
                         }
                         _ => return Err(Ack::new(ACK_ERROR_NO_EXIST, "playid", "No such song")),
                     }
@@ -583,13 +607,11 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
                 .await
                     == player_actions::Moved::Nothing
             {
-                return Err(Ack::new(
-                    super::protocol::ACK_ERROR_SYSTEM,
-                    "seek",
-                    "Cannot play that song",
-                ));
+                return Err(ack_not_played("seek"));
             }
-            let _ = player_actions::seek(&ctx.app, seconds_to_ms(seconds)).await;
+            player_actions::seek(&ctx.app, seconds_to_ms(seconds))
+                .await
+                .map_err(|e| ack_failed("seek", &e))?;
             ctx.idle.notify(Subsystem::Player);
             Ok(Response::new())
         }
@@ -609,13 +631,11 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
                         .await
                             == player_actions::Moved::Nothing
                     {
-                        return Err(Ack::new(
-                            super::protocol::ACK_ERROR_SYSTEM,
-                            "seekid",
-                            "Cannot play that song",
-                        ));
+                        return Err(ack_not_played("seekid"));
                     }
-                    let _ = player_actions::seek(&ctx.app, seconds_to_ms(seconds)).await;
+                    player_actions::seek(&ctx.app, seconds_to_ms(seconds))
+                        .await
+                        .map_err(|e| ack_failed("seekid", &e))?;
                     ctx.idle.notify(Subsystem::Player);
                     Ok(Response::new())
                 }
@@ -633,7 +653,9 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
             } else {
                 seconds_to_ms(seconds)
             };
-            let _ = player_actions::seek(&ctx.app, target_ms).await;
+            player_actions::seek(&ctx.app, target_ms)
+                .await
+                .map_err(|e| ack_failed("seekcur", &e))?;
             ctx.idle.notify(Subsystem::Player);
             Ok(Response::new())
         }
