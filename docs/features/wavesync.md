@@ -54,7 +54,12 @@ Joining runs [the exchange](../architecture/crates.md): the code is never
 sent, the host proves it first, a wrong code makes that address wait a
 doubling delay, and the host's panel counts wrong codes. Then the host
 approves (or turns away) the request, unless approval is off; the guest's
-panel says it is waiting until then.
+panel says it is waiting until then. A connection that proved the code has
+10 s to say who it is, and a session holds at most 4 connections not let in
+yet (those still to say it and those awaiting approval): a fifth is told the
+session is full. The listener's own cap ends with the code, so this one is
+what bounds the sockets and the approval panel someone who knows the code
+can take.
 
 ## One playback, the host's
 
@@ -102,7 +107,11 @@ A guest follows the host (`follow.rs`, level 1 of RFC-010 decision 4):
   the seeks; a file past 512 MiB is read by range only. A read waits at most
   15 s, and every read fails at once when the session ends. The host serves
   only an entry the cursor has not passed, from the file it announced (same
-  size, or `changed`), off the session's lock.
+  size and same modification time, or `changed`: a tag edit that keeps the
+  size is another file), off the session's lock. An owner allows 4 reads of
+  a guest's at once (16 in all); past them the read is refused and asked
+  again for up to 3 s, and covers are counted apart (3 at once), so they
+  never take the room playback reads need.
 - **What it plays as.** A file played without importing it (negative id,
   `DetachedOrigin::File`): no history, no statistics and no scrobble on the
   guest (decision 9), and its end advances nothing; the host's next anchor
@@ -122,7 +131,9 @@ leaves:
 
 - **Its controls go through the host** (`control.rs`). Play, pause, seek,
   next and previous, from the player bar, the media keys, the tray, the
-  taskbar buttons or MPD, become requests to the host, which carries them
+  taskbar buttons, the system's media card (its position too) or MPD (its
+  `seek`, `seekid` and `seekcur` too, all through `player_actions::seek`),
+  become requests to the host, which carries them
   out with its own player only when _Everyone controls the playback_ is on
   (the host's panel; off by default, decision 6). Otherwise the host refuses
   and the guest's notice says so.

@@ -687,9 +687,11 @@ does the host for a guest's track it plays.
   answered by one data frame or a failure (`no cover` is new). The owner
   decodes its own artwork file (at most 32 MiB, 12 000 pixels a side) and
   sends a JPEG at most 600 pixels a side and 512 KiB; renditions are made one
-  at a time and the last 24 kept in memory. A cover asked for counts against
-  the same cap as a ranged read (per connection and in all); with none free
-  the answer is that the owner cannot answer now.
+  at a time and the last 24 kept in memory. Covers asked for are counted
+  per connection, apart from the ranged reads (3 at once); with none free
+  the answer is that the owner cannot answer now. (First counted against the
+  reads' own cap, which let covers starve playback: see the review of the
+  pull request below.)
 - **The host relays a guest's cover** as it relays its reads: through the
   owner's connection, the bytes passed on as they came.
 - **A listener takes nothing it did not make.** What arrives is hostile
@@ -761,6 +763,42 @@ A review of the branch found five defects, all real, fixed together.
   the loading state before asking; a refusal (a guest's control the host
   turned down) left it there, since no engine event came to clear it. The
   bar now goes back to the state the engine last reported.
+
+## Review of the pull request (2026-12-04)
+
+- **Covers no longer take the room of playback reads.** Three covers in
+  flight, the read-ahead and a seek's read made five reads against a cap of
+  four, and the refused read failed the track. Covers now have their own
+  count per connection, on the host and on a guest, and a read refused for
+  want of room is asked again for up to 3 s before it fails.
+- **Connections not let in are bounded.** The listener's handshake slot ends
+  with the code exchange; after it, a connection now has 10 s to send its
+  `join`, and a session holds at most 4 connections not let in yet (still to
+  send it, or awaiting approval). A fifth is told the session is full.
+- **Leaving stops what the decoder went on to.** Right after a gapless or
+  faded change the decoder plays the entry it was handed while the follower
+  still names the one before; leaving now stops any track the session handed
+  the decoder, not only the one it loaded.
+- **A late tick does not put the host's transition back.** The follower
+  applied the host's way of changing tracks off the session's lock, so a tick
+  on its way when the session ended set it again after `stop` released it.
+  It is now applied under the lock and for that session only, like the
+  speed's hold. The next entry handed after the lock is keyed to the entry
+  playing, so a late one finds nothing to follow.
+- **Every seek of a guest goes to the host.** MPD's `seek`, `seekid` and
+  `seekcur` and the system media card's position called the engine directly
+  and moved only the guest, which the follower then put back; they now go
+  through `player_actions::seek`, as the player's own seek does.
+- **A file changed to the same size is not served.** The served file's
+  modification time is kept with its size when it is announced, and a read
+  of a file whose time changed is refused as `changed`.
+- **Not changed: the code exchange's curve arithmetic.** The advisory on
+  `curve25519-dalek` 4.1.3 concerns its AVX-512 backend, which that version
+  compiles only under a nightly compiler; every build of WaveFlow uses the
+  pinned stable one (`rust-toolchain.toml`, CI, releases, the Flatpak's
+  stable SDK extension), which uses the AVX2 backend the advisory names
+  unaffected. The fixed `curve25519-dalek` 5.1 is reachable only through a
+  pre-release of `spake2`.
 
 ## Lots
 
