@@ -74,3 +74,16 @@ async fn a_session_asked_for_during_a_profile_close_is_refused() {
     drop(held);
     assert!(switch.try_lock().is_ok());
 }
+
+/// A load sent without a cover shows the one that came while it was sent;
+/// one sent with its cover shows nothing again.
+#[test]
+fn a_cover_that_came_during_a_load_is_shown_after_it() {
+    use super::announce::came_since;
+    use std::path::{Path, PathBuf};
+
+    let cached = PathBuf::from("cover.jpg");
+    assert_eq!(came_since(None, Some(cached.clone())), Some(cached.clone()));
+    assert_eq!(came_since(None, None), None);
+    assert_eq!(came_since(Some(Path::new("cover.jpg")), Some(cached)), None);
+}

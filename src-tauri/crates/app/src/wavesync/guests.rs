@@ -867,6 +867,7 @@ pub(super) async fn play(
     match sent {
         Ok(()) => {
             super::announce::media_card(app, &entry, cover.as_deref(), track_id);
+            super::announce::after_load(app, generation, &entry, cover.as_deref(), track_id);
             Sent::Yes
         }
         Err(err) => {

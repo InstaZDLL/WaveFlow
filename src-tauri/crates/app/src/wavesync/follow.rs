@@ -542,7 +542,10 @@ async fn load(
         replay_gain,
     });
     match sent {
-        Ok(()) => super::announce::media_card(app, &entry, cover.as_deref(), track_id),
+        Ok(()) => {
+            super::announce::media_card(app, &entry, cover.as_deref(), track_id);
+            super::announce::after_load(app, generation, &entry, cover.as_deref(), track_id);
+        }
         Err(err) => {
             tracing::warn!(%err, "wavesync: the host's track was not sent to the decoder");
         }

@@ -8,14 +8,12 @@
 //! that came after its entry started.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use tauri::{AppHandle, Manager};
 use waveflow_core::wavesync::Entry;
 
 use crate::audio::events::{emit_artwork_changed, emit_radio_metadata, RadioMetadataPayload};
-use crate::audio::AudioEngine;
 
 use super::guest::GuestSide;
 use super::host::HostSide;
@@ -116,14 +114,15 @@ pub(super) fn went_on(
     media_card(app, entry, cover.as_deref(), track_id);
 }
 
-/// The cover of `came` came: shown at once if the entry playing here has
-/// it. Entries of one owner share a cover (an album's tracks), so the one
-/// playing may not be the one it was asked for.
+/// The cover of `came` came: shown at once if the entry the session last
+/// loaded here has it. Entries of one owner share a cover (an album's
+/// tracks), so that entry may not be the one it was asked for.
+///
+/// The entry loaded, not only the track the decoder plays: a cover may come
+/// before the decoder has opened the track it was sent, and the player's
+/// announcement then carries it (an early cover is kept for the track it
+/// names), the media card once it shows that track.
 pub(super) fn cover_came(app: &AppHandle, generation: u64, came: &Entry) {
-    let Some(engine) = app.try_state::<Arc<AudioEngine>>() else {
-        return;
-    };
-    let playing = engine.shared().current_track_id.load(Ordering::Acquire);
     let same = |entry: &Entry| entry.owner == came.owner && entry.cover == came.cover;
     let ws = app.state::<WaveSync>();
     let found = {
@@ -132,41 +131,73 @@ pub(super) fn cover_came(app: &AppHandle, generation: u64, came: &Entry) {
             return;
         }
         match inner.session.as_ref() {
-            Some(Session::Guest(side)) => side
-                .follow
-                .loaded
-                .filter(|l| l.track_id == playing)
-                .and_then(|l| {
-                    let replica = side.replica.as_ref()?;
-                    replica
-                        .state()
-                        .queue()
-                        .iter()
-                        .find(|e| e.id == l.entry)
-                        .cloned()
-                })
-                .filter(|entry| same(entry))
-                .and_then(|entry| Some((guest_cover(side, &entry)?, entry))),
-            Some(Session::Host(side)) => side
-                .guests
-                .playing
-                .filter(|p| p.track_id == playing)
-                .and_then(|p| {
-                    side.host
-                        .state()
-                        .queue()
-                        .iter()
-                        .find(|e| e.id == p.entry)
-                        .cloned()
-                })
-                .filter(|entry| same(entry))
-                .and_then(|entry| Some((host_cover(side, &entry)?, entry))),
+            Some(Session::Guest(side)) => side.follow.loaded.and_then(|l| {
+                let entry = side
+                    .replica
+                    .as_ref()?
+                    .state()
+                    .queue()
+                    .iter()
+                    .find(|e| e.id == l.entry)
+                    .filter(|e| same(e))?
+                    .clone();
+                Some((guest_cover(side, &entry)?, entry, l.track_id))
+            }),
+            Some(Session::Host(side)) => side.guests.playing.and_then(|p| {
+                let entry = side
+                    .host
+                    .state()
+                    .queue()
+                    .iter()
+                    .find(|e| e.id == p.entry)
+                    .filter(|e| same(e))?
+                    .clone();
+                Some((host_cover(side, &entry)?, entry, p.track_id))
+            }),
             None => None,
         }
     };
-    let Some((cover, entry)) = found else {
+    let Some((cover, entry, track_id)) = found else {
         return;
     };
-    emit_artwork_changed(app, playing, Some(cover.display().to_string()));
-    card_cover(app, &entry, &cover, playing);
+    emit_artwork_changed(app, track_id, Some(cover.display().to_string()));
+    card_cover(app, &entry, &cover, track_id);
+}
+
+/// `entry` was sent to the decoder as `track_id` with the cover `sent`, and
+/// its media card given: a cover that came in between, after the cover was
+/// read and before the card named this track, found the card on the last
+/// track and was not shown on it. Shown now.
+pub(super) fn after_load(
+    app: &AppHandle,
+    generation: u64,
+    entry: &Entry,
+    sent: Option<&Path>,
+    track_id: i64,
+) {
+    if sent.is_some() {
+        return;
+    }
+    let now = {
+        let ws = app.state::<WaveSync>();
+        let inner = ws.lock();
+        if inner.generation != generation {
+            return;
+        }
+        match inner.session.as_ref() {
+            Some(Session::Guest(side)) => guest_cover(side, entry),
+            Some(Session::Host(side)) => host_cover(side, entry),
+            None => None,
+        }
+    };
+    if let Some(cover) = came_since(sent, now) {
+        emit_artwork_changed(app, track_id, Some(cover.display().to_string()));
+        card_cover(app, entry, &cover, track_id);
+    }
+}
+
+/// The cover to show after a load sent with `sent`, now that the cache holds
+/// `now`: only one that came meanwhile.
+pub(super) fn came_since(sent: Option<&Path>, now: Option<PathBuf>) -> Option<PathBuf> {
+    now.filter(|_| sent.is_none())
 }
