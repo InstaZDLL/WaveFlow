@@ -126,6 +126,8 @@ pub(super) struct GuestSide {
     serving_covers: Arc<AtomicUsize>,
     /// The covers of the entries this machine does not own (lot 6).
     pub covers: super::covers::CoverStore,
+    /// The host's offer to host the session, while it is answered (lot 7).
+    pub hand_over: Option<super::handover::Offered>,
 }
 
 /// The entries `ops` take out of the queue.
@@ -243,6 +245,55 @@ impl GuestSide {
             };
             let _ = tx.send(Message::binary(frame.encode()));
         });
+    }
+
+    /// Turn the host's offer down, or give it up: a listener opened for it
+    /// closes.
+    pub(super) fn decline_hand_over(&mut self) {
+        if let Some(offered) = self.hand_over.take() {
+            self.send(text(&GuestMessage::HandOverDeclined {
+                offer: offered.offer(),
+            }));
+        }
+    }
+
+    /// Whether this machine is ready to host the session the host offered:
+    /// let in, and listening.
+    pub(super) fn ready_to_host(&self) -> bool {
+        self.replica.is_some()
+            && self.me.is_some()
+            && matches!(self.hand_over, Some(super::handover::Offered::Ready(..)))
+    }
+
+    /// The listener opened to host the session offered.
+    pub(super) fn take_opened(&mut self) -> Option<Box<super::host::Opened>> {
+        match self.hand_over.take() {
+            Some(super::handover::Offered::Ready(_, opened)) => Some(opened),
+            other => {
+                self.hand_over = other;
+                None
+            }
+        }
+    }
+
+    /// This machine hosts the session from now on (lot 7): the old host's
+    /// connection and reads end, what the player holds of its track plays
+    /// on, and the next track the old host's transition prepared is taken
+    /// back, with the transition.
+    pub(super) fn release_for_hosting(&mut self, app: &AppHandle) {
+        self.tx.cut();
+        if let Some(port) = self.follow.port.take() {
+            super::stream::close(&port);
+        }
+        if let Some(engine) = app.try_state::<Arc<crate::audio::AudioEngine>>() {
+            super::next::release(engine.shared());
+            if let Some(prepared) = self.follow.prepared.take() {
+                let _ = engine.send(crate::audio::engine::AudioCmd::ClearNextTrack {
+                    after: prepared.after_track,
+                });
+            }
+        }
+        self.follow.handed.clear();
     }
 
     /// Say goodbye to the host; dropping the side closes the connection.
@@ -474,6 +525,7 @@ impl WaveSync {
                 serving: Arc::default(),
                 serving_covers: Arc::default(),
                 covers,
+                hand_over: None,
             })));
             // In the same critical section as the session, so a join that
             // ended meanwhile cannot put back its port over a newer one.
@@ -772,6 +824,16 @@ async fn read_loop(
                 ws.guest_ended(app, generation, reason);
                 return false;
             }
+            // The session has a new host: this machine goes to it.
+            Some(Next::Reconnect) => {
+                ws.emit(app);
+                break;
+            }
+            // The session is this machine's to host.
+            Some(Next::TakeOver(handed)) => {
+                super::handover::take_over(app, generation, *handed).await;
+                return false;
+            }
         }
     }
     true
@@ -798,6 +860,9 @@ async fn come_back(
     let back = ws.with_guest(generation, |side| {
         // The old socket may still be open, gone silent: its writer stops.
         side.tx.cut();
+        // An offer to host the session does not outlive the connection it
+        // came on: a listener opened for it closes.
+        side.hand_over = None;
         // A guest not let in yet has nothing to come back with: it joins
         // again, with the code.
         let (Some(token), Some(me), Some(_)) = (side.token.clone(), side.me, side.replica.as_ref())
@@ -1011,6 +1076,10 @@ enum Next {
     Changed,
     Quiet,
     End(EndReason),
+    /// The host handed the session to another guest: come back to that one.
+    Reconnect,
+    /// The host handed the session to this machine.
+    TakeOver(Box<super::handover::Handed>),
 }
 
 fn on_message(side: &mut GuestSide, message: HostMessage) -> Next {
@@ -1084,6 +1153,58 @@ fn on_message(side: &mut GuestSide, message: HostMessage) -> Next {
             Next::Quiet
         }
         HostMessage::Unsupported { .. } => Next::Quiet,
+        HostMessage::HandOverOffer { offer } => {
+            if side.replica.is_none() || side.hand_over.is_some() {
+                return Next::Quiet;
+            }
+            side.hand_over = Some(super::handover::Offered::Asked(offer));
+            tracing::info!("wavesync: the host offers this machine the session");
+            Next::Changed
+        }
+        HostMessage::HandOverWithdrawn { offer } => {
+            // Only the offer it names: a listener opened for it closes.
+            if side.hand_over.as_ref().map(|o| o.offer()) != Some(offer) {
+                return Next::Quiet;
+            }
+            side.hand_over = None;
+            tracing::info!("wavesync: the offer to host the session was withdrawn");
+            Next::Changed
+        }
+        HostMessage::HandOverTo {
+            next_participant,
+            approval,
+            tokens,
+            revoked,
+        } => {
+            // Handed only to a guest that said it was ready: anything else is
+            // not this session's.
+            if !side.ready_to_host() {
+                return Next::End(EndReason::Diverged);
+            }
+            Next::TakeOver(Box::new(super::handover::Handed {
+                next_participant,
+                approval,
+                tokens,
+                revoked,
+            }))
+        }
+        HostMessage::HandedOver { place } => {
+            // A place that cannot be read: the connection closing next ends
+            // the session for this machine as the host leaving does.
+            let Some((pin, addresses)) = super::handover::read_place(&place) else {
+                return Next::Quiet;
+            };
+            side.link.pin = pin;
+            side.link.addr = addresses[0];
+            side.link.others = addresses[1..].to_vec();
+            // Another host, another clock.
+            side.follow.new_clock();
+            // Nothing more goes to the old host: a request is refused as
+            // during any reconnection from here on.
+            side.reconnecting = Some(Instant::now());
+            tracing::info!("wavesync: the session has a new host");
+            Next::Reconnect
+        }
     }
 }
 

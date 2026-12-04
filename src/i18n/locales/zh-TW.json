@@ -4984,7 +4984,8 @@
     "wavesync_host_controls": "在此工作階段中，只有主持人可以控制播放。",
     "wavesync_owner_unreachable": "這首曲目的擁有者沒有回應。",
     "wavesync_time_held": "WaveSync 工作階段以正常速度與音高播放：離開工作階段後才能變更。",
-    "wavesync_reconnecting": "正在恢復與主持人的連線。"
+    "wavesync_reconnecting": "正在恢復與主持人的連線。",
+    "wavesync_hand_over_ended": "主持工作階段的邀請已失效。"
   },
   "wavesync": {
     "menu": {
@@ -5049,7 +5050,16 @@
       "addedBy": "由 {{name}} 加入",
       "ownerAway": "擁有者已離開：暫時略過",
       "remove": "從佇列移除 {{title}}",
-      "reconnecting": "與主持人的連線已中斷：正在重新連線… 已收到的部分會繼續播放。"
+      "reconnecting": "與主持人的連線已中斷：正在重新連線… 已收到的部分會繼續播放。",
+      "handOver": "將主持人轉交給 {{name}}",
+      "handOverConfirm": "將工作階段交給 {{name}}？你將離開工作階段。",
+      "handOverConfirmYes": "轉交",
+      "handOverWaiting": "正在等待回覆…",
+      "handOverFailed": "{{name}} 未能接手工作階段。",
+      "handOverOffered": "{{name}} 邀請你主持工作階段。",
+      "handOverAccept": "接受",
+      "handOverDecline": "拒絕",
+      "handOverPreparing": "正在讓此裝置準備主持工作階段…"
     },
     "ended": {
       "ended": "你結束了工作階段。",
@@ -5062,7 +5072,8 @@
       "profileChanged": "另一個設定檔已啟用：工作階段已結束。",
       "diverged": "工作階段與主持人不同步，已結束。",
       "incompatible": "主持人使用的是另一個版本的 WaveSync。",
-      "full": "工作階段已滿。"
+      "full": "工作階段已滿。",
+      "handedOver": "你已轉交工作階段並離開。"
     },
     "notice": {
       "addedSkipped": "已加入 WaveSync：{{count}} · 無法分享：{{skipped}}"

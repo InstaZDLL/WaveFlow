@@ -4984,7 +4984,8 @@
     "wavesync_host_controls": "在此会话中，只有主持人可以控制播放。",
     "wavesync_owner_unreachable": "这首曲目的所有者没有响应。",
     "wavesync_time_held": "WaveSync 会话以正常速度和音高播放：退出会话后才能更改。",
-    "wavesync_reconnecting": "正在恢复与主持人的连接。"
+    "wavesync_reconnecting": "正在恢复与主持人的连接。",
+    "wavesync_hand_over_ended": "主持会话的邀请已失效。"
   },
   "wavesync": {
     "menu": {
@@ -5049,7 +5050,16 @@
       "addedBy": "由 {{name}} 添加",
       "ownerAway": "其所有者已离开：暂时跳过",
       "remove": "从队列中移除 {{title}}",
-      "reconnecting": "与主持人的连接已断开：正在重新连接… 已收到的部分会继续播放。"
+      "reconnecting": "与主持人的连接已断开：正在重新连接… 已收到的部分会继续播放。",
+      "handOver": "将主持人转交给 {{name}}",
+      "handOverConfirm": "将会话交给 {{name}}？你将退出会话。",
+      "handOverConfirmYes": "转交",
+      "handOverWaiting": "正在等待回复…",
+      "handOverFailed": "{{name}} 未能接手会话。",
+      "handOverOffered": "{{name}} 邀请你主持会话。",
+      "handOverAccept": "接受",
+      "handOverDecline": "拒绝",
+      "handOverPreparing": "正在让此设备准备主持会话…"
     },
     "ended": {
       "ended": "你结束了会话。",
@@ -5062,7 +5072,8 @@
       "profileChanged": "另一个配置文件已激活：会话已结束。",
       "diverged": "会话与主持人不同步，已结束。",
       "incompatible": "主持人使用的是另一个版本的 WaveSync。",
-      "full": "会话已满。"
+      "full": "会话已满。",
+      "handedOver": "你已转交会话并退出。"
     },
     "notice": {
       "addedSkipped": "已添加到 WaveSync：{{count}} · 无法共享：{{skipped}}"

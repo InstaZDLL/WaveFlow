@@ -12,7 +12,8 @@ export type WaveSyncEndReason =
   | "full"
   | "offline"
   | "profileChanged"
-  | "diverged";
+  | "diverged"
+  | "handedOver";
 
 export interface WaveSyncParticipant {
   id: number;
@@ -67,6 +68,12 @@ export interface WaveSyncView {
   everyoneControlsPlayback: boolean;
   /** A guest's: the connection to the host dropped and is being made again. */
   reconnecting: boolean;
+  /** The host's: the guest it offered the session to, while the offer waits. */
+  offeredTo: number | null;
+  /** The host's: the guest the last offer went to, when it did not take it. */
+  handOverFailed: string | null;
+  /** A guest's: the host offers it the session, or it is getting ready to host. */
+  handOver: "offered" | "preparing" | null;
 }
 
 /** An error the backend sent about a guest's control (`wavesync:notice`). */
@@ -168,4 +175,19 @@ export function wavesyncRemove(entry: string): Promise<void> {
 /** Play an entry of the shared queue: the host's own queue row, on the host. */
 export function wavesyncPlayEntry(entry: string): Promise<void> {
   return invoke<void>("wavesync_play_entry", { entry });
+}
+
+/** The host offers the session to a guest, who has 30 s to take it. */
+export function wavesyncOfferHandOver(participant: number): Promise<void> {
+  return invoke<void>("wavesync_offer_hand_over", { participant });
+}
+
+/** A guest's answer to the host's offer to host the session. */
+export function wavesyncAnswerHandOver(accept: boolean): Promise<void> {
+  return invoke<void>("wavesync_answer_hand_over", { accept });
+}
+
+/** Forget, on the host, that the last offer was not taken. */
+export function wavesyncDismissHandOver(): Promise<void> {
+  return invoke<void>("wavesync_dismiss_hand_over");
 }

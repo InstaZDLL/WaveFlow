@@ -5131,7 +5131,8 @@
     "wavesync_host_controls": "Seul l'hôte contrôle la lecture dans cette session.",
     "wavesync_owner_unreachable": "Le propriétaire de cette piste ne répond pas.",
     "wavesync_time_held": "Une session WaveSync joue à vitesse et hauteur normales : quittez-la pour les changer.",
-    "wavesync_reconnecting": "La connexion à l'hôte est en cours de rétablissement."
+    "wavesync_reconnecting": "La connexion à l'hôte est en cours de rétablissement.",
+    "wavesync_hand_over_ended": "La proposition d'animer la session n'est plus valable."
   },
   "wavesync": {
     "menu": {
@@ -5196,7 +5197,16 @@
       "addedBy": "ajoutée par {{name}}",
       "ownerAway": "Son propriétaire est absent : passée pour l'instant",
       "remove": "Retirer {{title}} de la file",
-      "reconnecting": "Connexion à l'hôte perdue : reconnexion en cours… Ce qui a déjà été reçu continue de jouer."
+      "reconnecting": "Connexion à l'hôte perdue : reconnexion en cours… Ce qui a déjà été reçu continue de jouer.",
+      "handOver": "Passer l'hôte à {{name}}",
+      "handOverConfirm": "Confier la session à {{name}} ? Vous la quitterez.",
+      "handOverConfirmYes": "Confier",
+      "handOverWaiting": "En attente de la réponse…",
+      "handOverFailed": "{{name}} n'a pas pu reprendre la session.",
+      "handOverOffered": "{{name}} vous propose d'animer la session.",
+      "handOverAccept": "Accepter",
+      "handOverDecline": "Refuser",
+      "handOverPreparing": "Préparation de la session sur cet appareil…"
     },
     "ended": {
       "ended": "Vous avez terminé la session.",
@@ -5209,7 +5219,8 @@
       "profileChanged": "Un autre profil est actif : la session est terminée.",
       "diverged": "La session s'est désaccordée de l'hôte et s'est terminée.",
       "incompatible": "L'hôte utilise une autre version de WaveSync.",
-      "full": "La session est complète."
+      "full": "La session est complète.",
+      "handedOver": "Vous avez confié la session et l'avez quittée."
     },
     "notice": {
       "addedSkipped": "Ajoutées à WaveSync : {{count}} · impossibles à partager : {{skipped}}"

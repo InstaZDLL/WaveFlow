@@ -5507,7 +5507,8 @@
     "wavesync_host_controls": "في هذه الجلسة، المضيف وحده يتحكم في التشغيل.",
     "wavesync_owner_unreachable": "مالك هذا المقطع لا يستجيب.",
     "wavesync_time_held": "تُشغَّل جلسة WaveSync بالسرعة وطبقة الصوت العاديتين: غادرها لتغييرهما.",
-    "wavesync_reconnecting": "تجري استعادة الاتصال بالمضيف."
+    "wavesync_reconnecting": "تجري استعادة الاتصال بالمضيف.",
+    "wavesync_hand_over_ended": "لم يعد عرض إدارة الجلسة قائمًا."
   },
   "wavesync": {
     "menu": {
@@ -5572,7 +5573,16 @@
       "addedBy": "أضافه {{name}}",
       "ownerAway": "مالكه غائب: يُتخطّى حاليًا",
       "remove": "إزالة {{title}} من قائمة الانتظار",
-      "reconnecting": "انقطع الاتصال بالمضيف: جارٍ إعادة الاتصال… يستمر تشغيل ما وصل بالفعل."
+      "reconnecting": "انقطع الاتصال بالمضيف: جارٍ إعادة الاتصال… يستمر تشغيل ما وصل بالفعل.",
+      "handOver": "تسليم دور المضيف إلى {{name}}",
+      "handOverConfirm": "هل تسلّم الجلسة إلى {{name}}؟ ستغادرها.",
+      "handOverConfirmYes": "تسليم",
+      "handOverWaiting": "في انتظار الرد…",
+      "handOverFailed": "تعذّر على {{name}} تولّي الجلسة.",
+      "handOverOffered": "يقترح عليك {{name}} إدارة الجلسة.",
+      "handOverAccept": "قبول",
+      "handOverDecline": "رفض",
+      "handOverPreparing": "جارٍ تجهيز هذا الجهاز لإدارة الجلسة…"
     },
     "ended": {
       "ended": "أنهيت الجلسة.",
@@ -5585,7 +5595,8 @@
       "profileChanged": "ملف شخصي آخر نشط: انتهت الجلسة.",
       "diverged": "خرجت الجلسة عن التوافق مع المضيف وانتهت.",
       "incompatible": "يستخدم المضيف إصدارًا آخر من WaveSync.",
-      "full": "الجلسة ممتلئة."
+      "full": "الجلسة ممتلئة.",
+      "handedOver": "سلّمت الجلسة وغادرتها."
     },
     "notice": {
       "addedSkipped": "أُضيف إلى WaveSync: {{count}} · لا يمكن مشاركته: {{skipped}}"

@@ -5134,7 +5134,8 @@
     "wavesync_host_controls": "In questa sessione solo l'host controlla la riproduzione.",
     "wavesync_owner_unreachable": "Il proprietario di questo brano non risponde.",
     "wavesync_time_held": "Una sessione WaveSync suona a velocità e intonazione normali: esci per modificarle.",
-    "wavesync_reconnecting": "La connessione all'host è in fase di ripristino."
+    "wavesync_reconnecting": "La connessione all'host è in fase di ripristino.",
+    "wavesync_hand_over_ended": "La proposta di guidare la sessione non è più valida."
   },
   "wavesync": {
     "menu": {
@@ -5199,7 +5200,16 @@
       "addedBy": "aggiunto da {{name}}",
       "ownerAway": "Il proprietario è assente: saltato per ora",
       "remove": "Rimuovi {{title}} dalla coda",
-      "reconnecting": "Connessione all'host persa: riconnessione in corso… Ciò che è già arrivato continua a suonare."
+      "reconnecting": "Connessione all'host persa: riconnessione in corso… Ciò che è già arrivato continua a suonare.",
+      "handOver": "Passa il ruolo di host a {{name}}",
+      "handOverConfirm": "Affidare la sessione a {{name}}? La lascerai.",
+      "handOverConfirmYes": "Affida",
+      "handOverWaiting": "In attesa di una risposta…",
+      "handOverFailed": "{{name}} non è riuscito a riprendere la sessione.",
+      "handOverOffered": "{{name}} ti propone di guidare la sessione.",
+      "handOverAccept": "Accetta",
+      "handOverDecline": "Rifiuta",
+      "handOverPreparing": "Preparazione di questo dispositivo per guidare la sessione…"
     },
     "ended": {
       "ended": "Hai terminato la sessione.",
@@ -5212,7 +5222,8 @@
       "profileChanged": "È attivo un altro profilo: la sessione è terminata.",
       "diverged": "La sessione è andata fuori sincrono con l'host ed è terminata.",
       "incompatible": "L'host usa un'altra versione di WaveSync.",
-      "full": "La sessione è piena."
+      "full": "La sessione è piena.",
+      "handedOver": "Hai affidato la sessione e l'hai lasciata."
     },
     "notice": {
       "addedSkipped": "Aggiunti a WaveSync: {{count}} · non condivisibili: {{skipped}}"

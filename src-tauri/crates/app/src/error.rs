@@ -314,6 +314,9 @@ error_kinds! {
     /// A guest's request while its connection to the host is being made
     /// again.
     WavesyncReconnecting,
+    /// An answer to the host's offer to host the session, once the offer
+    /// no longer stands.
+    WavesyncHandOverEnded,
 }
 
 impl AppError {

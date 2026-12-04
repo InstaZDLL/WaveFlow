@@ -4990,7 +4990,8 @@
     "wavesync_host_controls": "Only the host controls the playback in this session.",
     "wavesync_owner_unreachable": "That track's owner does not answer.",
     "wavesync_time_held": "A WaveSync session plays at normal speed and pitch: leave it to change them.",
-    "wavesync_reconnecting": "The connection to the host is being restored."
+    "wavesync_reconnecting": "The connection to the host is being restored.",
+    "wavesync_hand_over_ended": "The offer to host the session no longer stands."
   },
   "wavesync": {
     "menu": {
@@ -5055,7 +5056,16 @@
       "addedBy": "added by {{name}}",
       "ownerAway": "Its owner is away: skipped for now",
       "remove": "Remove {{title}} from the queue",
-      "reconnecting": "Connection to the host lost: reconnecting… What has already arrived keeps playing."
+      "reconnecting": "Connection to the host lost: reconnecting… What has already arrived keeps playing.",
+      "handOver": "Hand hosting to {{name}}",
+      "handOverConfirm": "Hand the session to {{name}}? You will leave it.",
+      "handOverConfirmYes": "Hand over",
+      "handOverWaiting": "Waiting for an answer…",
+      "handOverFailed": "{{name}} could not take over the session.",
+      "handOverOffered": "{{name}} asks you to host the session.",
+      "handOverAccept": "Accept",
+      "handOverDecline": "Decline",
+      "handOverPreparing": "Getting this device ready to host…"
     },
     "ended": {
       "ended": "You ended the session.",
@@ -5068,7 +5078,8 @@
       "profileChanged": "Another profile is active: the session has ended.",
       "diverged": "The session got out of step with the host and ended.",
       "incompatible": "The host runs another version of WaveSync.",
-      "full": "The session is full."
+      "full": "The session is full.",
+      "handedOver": "You handed the session over and left it."
     },
     "notice": {
       "addedSkipped": "Added to WaveSync: {{count}} · cannot be shared: {{skipped}}"

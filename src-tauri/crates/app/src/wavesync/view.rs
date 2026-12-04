@@ -43,6 +43,15 @@ pub struct View {
     /// A guest's: its connection to the host dropped and is being made
     /// again (lot 7).
     pub reconnecting: bool,
+    /// The host's: the guest it offered the session to, while the offer
+    /// waits (lot 7).
+    pub offered_to: Option<u32>,
+    /// The host's: the name of the guest the last offer went to, when it did
+    /// not take the session.
+    pub hand_over_failed: Option<String>,
+    /// A guest's: `offered` while the host offers it the session,
+    /// `preparing` once it accepted and until the session is its.
+    pub hand_over: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Default, PartialEq, Eq)]
@@ -136,10 +145,13 @@ pub(super) fn build(inner: &Inner) -> View {
             view.wrong_codes = side.wrong_codes;
             view.started_at_ms = Some(side.started_at_ms);
             view.ever_joined = side.ever_joined;
+            view.offered_to = side.offer.as_ref().map(|o| o.to.0);
+            view.hand_over_failed = side.hand_over_failed.clone();
         }
         Some(Session::Guest(side)) => {
             view.role = Some("guest");
             view.reconnecting = side.reconnecting.is_some();
+            view.hand_over = side.hand_over.as_ref().map(|o| o.shown());
             match &side.replica {
                 None => view.status = Status::Waiting,
                 Some(replica) => {

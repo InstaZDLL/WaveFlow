@@ -18,6 +18,13 @@
 //! their controls go through the host ([`control`]). The guests' own tracks
 //! in the queue come in a later step.
 //!
+//! ## Handing the session over
+//!
+//! The host may hand the session to a guest ([`handover`], lot 7): the guest
+//! accepts, opens a listener of its own, and the host hands it the session
+//! with the tokens it kept, then leaves; the other guests come back to the
+//! new host as after a dropped connection.
+//!
 //! ## Locks
 //!
 //! One `std::sync::Mutex` over the whole state, never held across an await:
@@ -40,6 +47,7 @@ mod entries;
 mod follow;
 mod guest;
 mod guests;
+mod handover;
 mod host;
 mod mirror;
 mod next;
@@ -133,6 +141,8 @@ pub enum EndReason {
     ProfileChanged,
     /// The host's state and this replica disagreed.
     Diverged,
+    /// This machine handed the session it hosted to a guest (lot 7).
+    HandedOver,
 }
 
 /// The process-wide WaveSync state, managed by Tauri.
@@ -182,8 +192,20 @@ impl WaveSync {
     /// End whatever runs, for `reason`: offline mode, a profile switch, the
     /// user. Nothing happens when nothing runs.
     pub fn end(&self, app: &AppHandle, reason: EndReason) {
+        self.end_session(app, reason, None);
+    }
+
+    /// End the session `generation` for `reason`, and none started since.
+    pub(super) fn end_if(&self, app: &AppHandle, generation: u64, reason: EndReason) {
+        self.end_session(app, reason, Some(generation));
+    }
+
+    fn end_session(&self, app: &AppHandle, reason: EndReason, generation: Option<u64>) {
         let ended = {
             let mut inner = self.lock();
+            if generation.is_some_and(|g| g != inner.generation) {
+                return;
+            }
             let had = match inner.session.take() {
                 Some(Session::Host(mut side)) => {
                     side.end();

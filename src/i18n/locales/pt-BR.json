@@ -5144,7 +5144,8 @@
     "wavesync_host_controls": "Nesta sessão, só o anfitrião controla a reprodução.",
     "wavesync_owner_unreachable": "O dono desta faixa não responde.",
     "wavesync_time_held": "Uma sessão WaveSync toca em velocidade e tom normais: saia dela para alterá-los.",
-    "wavesync_reconnecting": "A conexão com o anfitrião está sendo restabelecida."
+    "wavesync_reconnecting": "A conexão com o anfitrião está sendo restabelecida.",
+    "wavesync_hand_over_ended": "A proposta de conduzir a sessão não é mais válida."
   },
   "wavesync": {
     "menu": {
@@ -5209,7 +5210,16 @@
       "addedBy": "adicionada por {{name}}",
       "ownerAway": "O dono está ausente: pulada por enquanto",
       "remove": "Remover {{title}} da fila",
-      "reconnecting": "Conexão com o anfitrião perdida: reconectando… O que já chegou continua tocando."
+      "reconnecting": "Conexão com o anfitrião perdida: reconectando… O que já chegou continua tocando.",
+      "handOver": "Passar o anfitrião para {{name}}",
+      "handOverConfirm": "Confiar a sessão a {{name}}? Você vai sair dela.",
+      "handOverConfirmYes": "Confiar",
+      "handOverWaiting": "Aguardando uma resposta…",
+      "handOverFailed": "{{name}} não conseguiu assumir a sessão.",
+      "handOverOffered": "{{name}} propõe que você conduza a sessão.",
+      "handOverAccept": "Aceitar",
+      "handOverDecline": "Recusar",
+      "handOverPreparing": "Preparando este dispositivo para conduzir a sessão…"
     },
     "ended": {
       "ended": "Você encerrou a sessão.",
@@ -5222,7 +5232,8 @@
       "profileChanged": "Outro perfil está ativo: a sessão foi encerrada.",
       "diverged": "A sessão saiu de sincronia com o anfitrião e foi encerrada.",
       "incompatible": "O anfitrião usa outra versão do WaveSync.",
-      "full": "A sessão está cheia."
+      "full": "A sessão está cheia.",
+      "handedOver": "Você confiou a sessão e saiu dela."
     },
     "notice": {
       "addedSkipped": "Adicionadas ao WaveSync: {{count}} · não podem ser compartilhadas: {{skipped}}"

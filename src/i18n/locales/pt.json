@@ -5132,7 +5132,8 @@
     "wavesync_host_controls": "Nesta sessão, só o anfitrião controla a reprodução.",
     "wavesync_owner_unreachable": "O dono desta faixa não responde.",
     "wavesync_time_held": "Uma sessão WaveSync toca a velocidade e tom normais: saia dela para os alterar.",
-    "wavesync_reconnecting": "A ligação ao anfitrião está a ser restabelecida."
+    "wavesync_reconnecting": "A ligação ao anfitrião está a ser restabelecida.",
+    "wavesync_hand_over_ended": "A proposta de dirigir a sessão já não é válida."
   },
   "wavesync": {
     "menu": {
@@ -5197,7 +5198,16 @@
       "addedBy": "adicionada por {{name}}",
       "ownerAway": "O dono está ausente: ignorada por agora",
       "remove": "Remover {{title}} da fila",
-      "reconnecting": "Ligação ao anfitrião perdida: a voltar a ligar… O que já chegou continua a tocar."
+      "reconnecting": "Ligação ao anfitrião perdida: a voltar a ligar… O que já chegou continua a tocar.",
+      "handOver": "Passar o anfitrião para {{name}}",
+      "handOverConfirm": "Confiar a sessão a {{name}}? Vais sair dela.",
+      "handOverConfirmYes": "Confiar",
+      "handOverWaiting": "À espera de uma resposta…",
+      "handOverFailed": "{{name}} não conseguiu assumir a sessão.",
+      "handOverOffered": "{{name}} propõe-te dirigir a sessão.",
+      "handOverAccept": "Aceitar",
+      "handOverDecline": "Recusar",
+      "handOverPreparing": "A preparar este dispositivo para dirigir a sessão…"
     },
     "ended": {
       "ended": "Terminou a sessão.",
@@ -5210,7 +5220,8 @@
       "profileChanged": "Outro perfil está ativo: a sessão terminou.",
       "diverged": "A sessão dessincronizou-se do anfitrião e terminou.",
       "incompatible": "O anfitrião usa outra versão do WaveSync.",
-      "full": "A sessão está cheia."
+      "full": "A sessão está cheia.",
+      "handedOver": "Confiaste a sessão e saíste dela."
     },
     "notice": {
       "addedSkipped": "Adicionadas ao WaveSync: {{count}} · impossíveis de partilhar: {{skipped}}"

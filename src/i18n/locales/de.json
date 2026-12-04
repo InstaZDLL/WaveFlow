@@ -4990,7 +4990,8 @@
     "wavesync_host_controls": "In dieser Sitzung steuert nur der Gastgeber die Wiedergabe.",
     "wavesync_owner_unreachable": "Der Besitzer dieses Titels antwortet nicht.",
     "wavesync_time_held": "Eine WaveSync-Sitzung spielt mit normaler Geschwindigkeit und Tonhöhe: Verlasse sie, um sie zu ändern.",
-    "wavesync_reconnecting": "Die Verbindung zum Host wird wiederhergestellt."
+    "wavesync_reconnecting": "Die Verbindung zum Host wird wiederhergestellt.",
+    "wavesync_hand_over_ended": "Das Angebot, die Sitzung zu leiten, gilt nicht mehr."
   },
   "wavesync": {
     "menu": {
@@ -5055,7 +5056,16 @@
       "addedBy": "von {{name}} hinzugefügt",
       "ownerAway": "Besitzer abwesend: vorerst übersprungen",
       "remove": "{{title}} aus der Warteschlange entfernen",
-      "reconnecting": "Verbindung zum Host verloren: Verbindung wird wiederhergestellt… Bereits Empfangenes spielt weiter."
+      "reconnecting": "Verbindung zum Host verloren: Verbindung wird wiederhergestellt… Bereits Empfangenes spielt weiter.",
+      "handOver": "Gastgeberrolle an {{name}} übergeben",
+      "handOverConfirm": "Sitzung an {{name}} übergeben? Du verlässt sie dann.",
+      "handOverConfirmYes": "Übergeben",
+      "handOverWaiting": "Warte auf eine Antwort…",
+      "handOverFailed": "{{name}} konnte die Sitzung nicht übernehmen.",
+      "handOverOffered": "{{name}} schlägt dir vor, die Sitzung zu leiten.",
+      "handOverAccept": "Annehmen",
+      "handOverDecline": "Ablehnen",
+      "handOverPreparing": "Dieses Gerät wird als Gastgeber vorbereitet…"
     },
     "ended": {
       "ended": "Du hast die Session beendet.",
@@ -5068,7 +5078,8 @@
       "profileChanged": "Ein anderes Profil ist aktiv: Die Session ist beendet.",
       "diverged": "Die Session ist mit dem Host aus dem Tritt geraten und wurde beendet.",
       "incompatible": "Der Host nutzt eine andere Version von WaveSync.",
-      "full": "Die Session ist voll."
+      "full": "Die Session ist voll.",
+      "handedOver": "Du hast die Sitzung übergeben und verlassen."
     },
     "notice": {
       "addedSkipped": "Zu WaveSync hinzugefügt: {{count}} · nicht teilbar: {{skipped}}"

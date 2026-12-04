@@ -4984,7 +4984,8 @@
     "wavesync_host_controls": "Dalam sesi ini, hanya tuan rumah yang mengendalikan pemutaran.",
     "wavesync_owner_unreachable": "Pemilik lagu ini tidak menjawab.",
     "wavesync_time_held": "Sesi WaveSync diputar dengan kecepatan dan nada normal: keluar dari sesi untuk mengubahnya.",
-    "wavesync_reconnecting": "Koneksi ke host sedang dipulihkan."
+    "wavesync_reconnecting": "Koneksi ke host sedang dipulihkan.",
+    "wavesync_hand_over_ended": "Tawaran untuk memandu sesi sudah tidak berlaku."
   },
   "wavesync": {
     "menu": {
@@ -5049,7 +5050,16 @@
       "addedBy": "ditambahkan oleh {{name}}",
       "ownerAway": "Pemiliknya tidak ada: dilewati untuk sementara",
       "remove": "Hapus {{title}} dari antrean",
-      "reconnecting": "Koneksi ke host terputus: menyambung ulang… Yang sudah diterima tetap diputar."
+      "reconnecting": "Koneksi ke host terputus: menyambung ulang… Yang sudah diterima tetap diputar.",
+      "handOver": "Serahkan peran host ke {{name}}",
+      "handOverConfirm": "Serahkan sesi ke {{name}}? Anda akan keluar dari sesi.",
+      "handOverConfirmYes": "Serahkan",
+      "handOverWaiting": "Menunggu jawaban…",
+      "handOverFailed": "{{name}} tidak dapat mengambil alih sesi.",
+      "handOverOffered": "{{name}} meminta Anda memandu sesi.",
+      "handOverAccept": "Terima",
+      "handOverDecline": "Tolak",
+      "handOverPreparing": "Menyiapkan perangkat ini untuk memandu sesi…"
     },
     "ended": {
       "ended": "Anda mengakhiri sesi.",
@@ -5062,7 +5072,8 @@
       "profileChanged": "Profil lain aktif: sesi berakhir.",
       "diverged": "Sesi tidak lagi selaras dengan tuan rumah dan berakhir.",
       "incompatible": "Tuan rumah memakai versi WaveSync yang lain.",
-      "full": "Sesi sudah penuh."
+      "full": "Sesi sudah penuh.",
+      "handedOver": "Anda telah menyerahkan sesi dan keluar darinya."
     },
     "notice": {
       "addedSkipped": "Ditambahkan ke WaveSync: {{count}} · tidak bisa dibagikan: {{skipped}}"

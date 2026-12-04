@@ -5131,7 +5131,8 @@
     "wavesync_host_controls": "Solo el anfitrión controla la reproducción en esta sesión.",
     "wavesync_owner_unreachable": "El propietario de esta pista no responde.",
     "wavesync_time_held": "Una sesión de WaveSync se reproduce a velocidad y tono normales: sal de ella para cambiarlos.",
-    "wavesync_reconnecting": "Se está restableciendo la conexión con el anfitrión."
+    "wavesync_reconnecting": "Se está restableciendo la conexión con el anfitrión.",
+    "wavesync_hand_over_ended": "La propuesta de dirigir la sesión ya no es válida."
   },
   "wavesync": {
     "menu": {
@@ -5196,7 +5197,16 @@
       "addedBy": "añadida por {{name}}",
       "ownerAway": "Su propietario está ausente: se salta por ahora",
       "remove": "Quitar {{title}} de la cola",
-      "reconnecting": "Se perdió la conexión con el anfitrión: reconectando… Lo que ya ha llegado sigue sonando."
+      "reconnecting": "Se perdió la conexión con el anfitrión: reconectando… Lo que ya ha llegado sigue sonando.",
+      "handOver": "Pasar el anfitrión a {{name}}",
+      "handOverConfirm": "¿Confiar la sesión a {{name}}? Saldrás de ella.",
+      "handOverConfirmYes": "Confiar",
+      "handOverWaiting": "Esperando una respuesta…",
+      "handOverFailed": "{{name}} no pudo hacerse cargo de la sesión.",
+      "handOverOffered": "{{name}} te propone dirigir la sesión.",
+      "handOverAccept": "Aceptar",
+      "handOverDecline": "Rechazar",
+      "handOverPreparing": "Preparando este dispositivo para dirigir la sesión…"
     },
     "ended": {
       "ended": "Has terminado la sesión.",
@@ -5209,7 +5219,8 @@
       "profileChanged": "Hay otro perfil activo: la sesión ha terminado.",
       "diverged": "La sesión se ha desincronizado del anfitrión y ha terminado.",
       "incompatible": "El anfitrión usa otra versión de WaveSync.",
-      "full": "La sesión está llena."
+      "full": "La sesión está llena.",
+      "handedOver": "Confiaste la sesión y saliste de ella."
     },
     "notice": {
       "addedSkipped": "Añadidas a WaveSync: {{count}} · no se pueden compartir: {{skipped}}"

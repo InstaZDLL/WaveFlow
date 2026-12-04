@@ -4990,7 +4990,8 @@
     "wavesync_host_controls": "Alleen de host bedient het afspelen in deze sessie.",
     "wavesync_owner_unreachable": "De eigenaar van dit nummer reageert niet.",
     "wavesync_time_held": "Een WaveSync-sessie speelt op normale snelheid en toonhoogte: verlaat haar om ze te wijzigen.",
-    "wavesync_reconnecting": "De verbinding met de host wordt hersteld."
+    "wavesync_reconnecting": "De verbinding met de host wordt hersteld.",
+    "wavesync_hand_over_ended": "Het voorstel om de sessie te leiden geldt niet meer."
   },
   "wavesync": {
     "menu": {
@@ -5055,7 +5056,16 @@
       "addedBy": "toegevoegd door {{name}}",
       "ownerAway": "De eigenaar is afwezig: voorlopig overgeslagen",
       "remove": "{{title}} uit de wachtrij verwijderen",
-      "reconnecting": "Verbinding met de host verbroken: opnieuw verbinden… Wat al binnen is, blijft spelen."
+      "reconnecting": "Verbinding met de host verbroken: opnieuw verbinden… Wat al binnen is, blijft spelen.",
+      "handOver": "Hostrol overdragen aan {{name}}",
+      "handOverConfirm": "De sessie aan {{name}} overdragen? Je verlaat haar dan.",
+      "handOverConfirmYes": "Overdragen",
+      "handOverWaiting": "Wachten op een antwoord…",
+      "handOverFailed": "{{name}} kon de sessie niet overnemen.",
+      "handOverOffered": "{{name}} stelt voor dat jij de sessie leidt.",
+      "handOverAccept": "Accepteren",
+      "handOverDecline": "Weigeren",
+      "handOverPreparing": "Dit apparaat wordt klaargemaakt om de sessie te leiden…"
     },
     "ended": {
       "ended": "Je hebt de sessie beëindigd.",
@@ -5068,7 +5078,8 @@
       "profileChanged": "Er is een ander profiel actief: de sessie is beëindigd.",
       "diverged": "De sessie raakte uit de pas met de host en is beëindigd.",
       "incompatible": "De host gebruikt een andere versie van WaveSync.",
-      "full": "De sessie is vol."
+      "full": "De sessie is vol.",
+      "handedOver": "Je hebt de sessie overgedragen en verlaten."
     },
     "notice": {
       "addedSkipped": "Toegevoegd aan WaveSync: {{count}} · niet te delen: {{skipped}}"
