@@ -655,10 +655,7 @@ fn handle_event(event: ControlEvent, app: AppHandle) {
         ControlEvent::Stop => crate::player_actions::stop(&app),
         ControlEvent::Next => spawn_next(app),
         ControlEvent::Previous => spawn_previous(app),
-        ControlEvent::SetPosition(d) => {
-            let engine = app.state::<Arc<AudioEngine>>();
-            let _ = engine.seek(d.as_millis() as u64);
-        }
+        ControlEvent::SetPosition(d) => spawn_seek(app, d.as_millis() as u64),
         ControlEvent::SeekBy(delta_ms) => seek_relative(&app, delta_ms),
         // Saved first, then published back to the overlay by
         // `emit_options_changed`, the way a click in the player is: the
@@ -688,7 +685,17 @@ fn seek_relative(app: &AppHandle, delta_ms: i64) {
     } else {
         cur.saturating_sub(delta_ms.unsigned_abs())
     };
-    let _ = engine.seek(new_ms);
+    spawn_seek(app.clone(), new_ms);
+}
+
+/// A seek from the overlay, through [`crate::player_actions::seek`]: on a
+/// WaveSync guest it goes to the host like the player's own.
+fn spawn_seek(app: AppHandle, ms: u64) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = crate::player_actions::seek(&app, ms).await {
+            tracing::debug!(%err, "media_controls: seek not carried out");
+        }
+    });
 }
 
 /// Queue advance for the OS overlay.

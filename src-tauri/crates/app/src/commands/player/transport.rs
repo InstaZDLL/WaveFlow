@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 use crate::{
     audio::{engine::AudioCmd, AudioEngine},
@@ -146,26 +146,6 @@ pub async fn player_play_test_tone(engine: tauri::State<'_, Arc<AudioEngine>>) -
 
 /// Seek the current track to an absolute position in milliseconds.
 #[tauri::command]
-pub async fn player_seek(
-    app: AppHandle,
-    engine: tauri::State<'_, Arc<AudioEngine>>,
-    ms: u64,
-) -> AppResult<()> {
-    if let Some(result) =
-        crate::wavesync::guest_control(&app, crate::wavesync::Control::Seek(ms)).await
-    {
-        return result;
-    }
-    engine.seek(ms)?;
-    // Resync the OS overlay's progress bar. The decoder doesn't
-    // transition state on a seek (Playing stays Playing), so the
-    // automatic state-change hook wouldn't fire here.
-    if let Some(controls) = app.try_state::<crate::media_controls::MediaControlsHandle>() {
-        let state = engine.shared().state();
-        controls.update_playback(state, ms);
-    }
-    if let Some(presence) = app.try_state::<crate::discord_presence::DiscordPresenceHandle>() {
-        presence.update_playback(engine.shared().state(), ms);
-    }
-    Ok(())
+pub async fn player_seek(app: AppHandle, ms: u64) -> AppResult<()> {
+    crate::player_actions::seek(&app, ms).await
 }

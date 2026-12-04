@@ -580,7 +580,7 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
                 )
                 .await;
             }
-            let _ = ctx.engine().seek(seconds_to_ms(seconds));
+            let _ = player_actions::seek(&ctx.app, seconds_to_ms(seconds)).await;
             ctx.idle.notify(Subsystem::Player);
             Ok(Response::new())
         }
@@ -599,7 +599,7 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
                         )
                         .await;
                     }
-                    let _ = ctx.engine().seek(seconds_to_ms(seconds));
+                    let _ = player_actions::seek(&ctx.app, seconds_to_ms(seconds)).await;
                     ctx.idle.notify(Subsystem::Player);
                     Ok(Response::new())
                 }
@@ -617,7 +617,7 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
             } else {
                 seconds_to_ms(seconds)
             };
-            let _ = engine.seek(target_ms);
+            let _ = player_actions::seek(&ctx.app, target_ms).await;
             ctx.idle.notify(Subsystem::Player);
             Ok(Response::new())
         }

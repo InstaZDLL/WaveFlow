@@ -179,6 +179,28 @@ pub async fn restart_current(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+/// Seek the track to `ms`, for every surface (the player, MPD, the OS media
+/// overlay). On a WaveSync guest it is a request to the host, whose position
+/// is the session's: a seek of the guest's own would only be put back by its
+/// follower. Otherwise the engine seeks, and the overlay and Discord are told,
+/// since a seek changes no playback state and no state hook fires.
+pub async fn seek(app: &AppHandle, ms: u64) -> AppResult<()> {
+    if let Some(result) =
+        crate::wavesync::guest_control(app, crate::wavesync::Control::Seek(ms)).await
+    {
+        return result;
+    }
+    let engine = app.state::<Arc<AudioEngine>>();
+    engine.seek(ms)?;
+    if let Some(controls) = app.try_state::<crate::media_controls::MediaControlsHandle>() {
+        controls.update_playback(engine.shared().state(), ms);
+    }
+    if let Some(presence) = app.try_state::<crate::discord_presence::DiscordPresenceHandle>() {
+        presence.update_playback(engine.shared().state(), ms);
+    }
+    Ok(())
+}
+
 /// Pause, for a surface with a separate Pause button (the OS media
 /// overlay): the open clip's if there is one, else the track's.
 pub fn pause(app: &AppHandle) {
