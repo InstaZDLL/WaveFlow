@@ -51,10 +51,29 @@ impl Advertisement {
     }
 }
 
+/// How long the daemon is kept after a withdrawal: it sends the goodbye
+/// again 120 ms after the first, for the peers that missed it, and stopping
+/// it at once would cancel that.
+const GOODBYE_RESENT_WITHIN: std::time::Duration = std::time::Duration::from_millis(300);
+
 impl Drop for Advertisement {
     fn drop(&mut self) {
-        let _ = self.daemon.unregister(&self.fullname);
-        let _ = self.daemon.shutdown();
+        let Ok(withdrawn) = self.daemon.unregister(&self.fullname) else {
+            let _ = self.daemon.shutdown();
+            return;
+        };
+        // Not waited for here: the drop may run on an async worker.
+        let daemon = self.daemon.clone();
+        let spawned = std::thread::Builder::new()
+            .name("mdns-goodbye".into())
+            .spawn(move || {
+                let _ = withdrawn.recv_timeout(GOODBYE_RESENT_WITHIN);
+                std::thread::sleep(GOODBYE_RESENT_WITHIN);
+                let _ = daemon.shutdown();
+            });
+        if spawned.is_err() {
+            let _ = self.daemon.shutdown();
+        }
     }
 }
 

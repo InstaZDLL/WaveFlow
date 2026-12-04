@@ -225,7 +225,11 @@ async fn accept_loop(
         // Before a byte of TLS: the address decides. Logged by kind only. A
         // peer in the shared block is judged against the machine's interfaces
         // as they are now: the VPN may have come up after the listener did.
-        let filter = if super::address::kind(peer.ip()) == super::address::Kind::Shared {
+        // With the switch off nothing in that block is admitted, so the
+        // interfaces are not read: the loop does not wait on them.
+        let filter = if shared.allow_private_vpn
+            && super::address::kind(peer.ip()) == super::address::Kind::Shared
+        {
             PeerFilter::for_this_machine(shared.allow_private_vpn)
         } else {
             shared.filter
@@ -374,13 +378,22 @@ async fn admit(tcp: TcpStream, peer: SocketAddr, shared: &Shared, tx: &mpsc::Sen
         send(&mut socket, &refuse(HandshakeRefusal::Expired, None)).await;
         return;
     }
-    if send(&mut socket, &HostHandshake::ExchangeDone).await {
+    if !send(&mut socket, &HostHandshake::ExchangeDone).await {
+        return;
+    }
+    // Withdrawn while "done" was on its way: the admission is committed
+    // under the code's lock, so a revocation is either before it (and the
+    // connection is dropped) or after it (and the owner ends it as any
+    // other).
+    let code = shared.code.lock().unwrap_or_else(PoisonError::into_inner);
+    if code.0 == generation {
         place.send(Incoming::Accepted(Box::new(Accepted {
             peer,
             admission: Admission::Code,
             socket,
         })));
     }
+    drop(code);
 }
 
 /// An exchange under way for one sender, settled exactly once. Dropped

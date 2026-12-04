@@ -324,7 +324,11 @@ async fn closing_admission_ends_the_exchanges_under_way() {
 #[tokio::test]
 async fn a_guest_that_never_confirms_is_counted() {
     let right = code("ABCDEFGH");
-    let mut host = host_with(Some(&right), Duration::from_secs(1)).await;
+    // Long enough that the second attempt surely comes while the first is
+    // under way, on a loaded machine too: its refusal is the one of an
+    // exchange in flight (a whole first wait), not what is left of the
+    // penalty once the first has run out.
+    let mut host = host_with(Some(&right), Duration::from_secs(5)).await;
     let (mut joined, _) = client::connect(host.addr, Some(host.identity.fingerprint()), filter())
         .await
         .unwrap();
@@ -417,19 +421,23 @@ async fn the_listener_answers_on_ipv6_too() {
 #[tokio::test]
 async fn a_dropped_listener_lets_nobody_in() {
     let right = code("ABCDEFGH");
-    let host = host(Some(&right)).await;
-    let addr = host.addr;
-    drop(host);
-    let mut refused = false;
+    let Host {
+        listener,
+        incoming,
+        addr,
+        ..
+    } = host(Some(&right)).await;
+    // Only the listener goes: with the receiver kept, a connection still
+    // accepted would get through, so what is checked is the port itself.
+    drop(listener);
+    let mut closed = false;
     for _ in 0..20 {
-        if client::join(addr, None, &right, CONTEXT, filter())
-            .await
-            .is_err()
-        {
-            refused = true;
+        if tokio::net::TcpStream::connect(addr).await.is_err() {
+            closed = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(refused);
+    assert!(closed, "the port still takes connections");
+    drop(incoming);
 }

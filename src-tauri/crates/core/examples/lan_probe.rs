@@ -164,7 +164,7 @@ async fn find(filter: PeerFilter) -> Result<(SocketAddr, Option<Fingerprint>)> {
 
 /// A WaveSync guest of a session a WaveFlow app hosts.
 async fn wavesync_guest(code: &str, addr: &str, vpn: bool) -> Result<()> {
-    use waveflow_core::wavesync::wire::{decode_host, encode, GuestMessage, HostMessage};
+    use waveflow_core::wavesync::wire::{decode_host, encode, GuestMessage, HostMessage, Outcome};
     use waveflow_core::wavesync::{
         Action, Entry, EntryId, ParticipantId, Position, Replica, PROTOCOL_VERSION,
     };
@@ -252,6 +252,9 @@ async fn wavesync_guest(code: &str, addr: &str, vpn: bool) -> Result<()> {
             }
             HostMessage::Answer { req, outcome } => {
                 println!("answer to {req}: {outcome:?}");
+                if let Outcome::Refused { reason } = outcome {
+                    return Err(format!("request {req} refused: {reason}").into());
+                }
                 if req == 1 && !added {
                     added = true;
                     // Time for the host's screen to show the entry.
@@ -277,7 +280,9 @@ async fn wavesync_guest(code: &str, addr: &str, vpn: bool) -> Result<()> {
 
 /// A one-guest WaveSync session on the core's `Host`.
 async fn wavesync_host(vpn: bool) -> Result<()> {
-    use waveflow_core::wavesync::wire::{decode_guest, encode, GuestMessage, HostMessage, Outcome};
+    use waveflow_core::wavesync::wire::{
+        check_protocol, decode_guest, encode, GuestMessage, HostMessage, Outcome,
+    };
     use waveflow_core::wavesync::{
         Action, Entry, EntryId, Host, ParticipantId, Position, Secret, PROTOCOL_VERSION,
     };
@@ -349,9 +354,17 @@ async fn wavesync_host(vpn: bool) -> Result<()> {
         let Some(Ok(Message::Text(first))) = accepted.socket.next().await else {
             continue;
         };
-        let Ok(GuestMessage::Join { name, .. }) = decode_guest(first.as_str()) else {
+        let Ok(GuestMessage::Join { protocol, name }) = decode_guest(first.as_str()) else {
             continue;
         };
+        if let Err(reason) = check_protocol(protocol) {
+            println!("{name} speaks protocol {protocol}: refused");
+            let _ = accepted
+                .socket
+                .send(Message::text(encode(&HostMessage::Refused { reason })))
+                .await;
+            continue;
+        }
         let (guest, _) = host.admit(&name).map_err(|e| e.to_string())?;
         println!("{} joined from {} as {guest}", name, accepted.peer);
         let welcome = HostMessage::Welcome {
