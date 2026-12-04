@@ -474,6 +474,8 @@ impl SessionState {
                     let drop = self.cursor - MAX_PLAYED_KEPT;
                     self.queue.drain(..drop);
                     self.cursor = MAX_PLAYED_KEPT;
+                    // A jump past many entries may take the transition's.
+                    self.forget_what_left();
                 }
             }
             Op::RightsChanged { rights } => self.rights = *rights,
