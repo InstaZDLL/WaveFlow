@@ -105,22 +105,24 @@ A guest follows the host (`follow.rs`, level 1 of RFC-010 decision 4):
   (`netlib::media::open`) hands that source to `wavesync::stream`. A
   read-ahead pulls the file in 512 KiB blocks while a second reader serves
   the seeks; a file past 512 MiB is read by range only. A read waits at most
-  15 s; one waiting a second when a command replaces what plays is let go
-  (`release_stalled_reads`, beside a share's), the session's port staying
-  open; and every read fails at once when the session ends. The host serves
-  only an entry the cursor has not passed, from the file it announced (same
-  size and same modification time, or `changed`: a tag edit that keeps the
-  size is another file, which the mirror then lists as a new entry once it
-  has described it again, so no stream mixes two versions), off the
-  session's lock. An owner allows 4 reads of
+  15 s; when a command replaces what plays, one that has waited a second
+  is let go at once and one still in time as soon as it has (`release_stalled_reads`,
+  beside a share's), the session's port staying open; and every read fails
+  at once when the session ends. The host serves only an entry the cursor
+  has not passed, from the file it announced (same size and same
+  modification time, or `changed`: a tag edit that keeps the size is
+  another file, which the mirror then lists as a new entry once it has
+  described it again). A file is known by its size and its modification
+  time only: one rewritten with both kept is taken for the same file.
+  Served off the session's lock. An owner allows 4 reads of
   a guest's at once (16 in all); past them the read is refused and asked
   again for up to 3 s, and covers are counted apart (3 at once), so they
   never take the room playback reads need.
 - **What it plays as.** A file played without importing it (negative id,
   `DetachedOrigin::File`): no history, no statistics and no scrobble on the
   guest (decision 9), and its end advances nothing; the host's next anchor
-  does. The player bar shows the title and the credits the host sent; no
-  cover crosses yet.
+  does. The player bar shows the title and the credits the host sent, and
+  the entry's cover once it has come ([Covers](#covers)).
 
 A track on a network share, or in DSD, is listed in the panel with _Not
 streamed to the others yet_, and the guests hear nothing while it plays
@@ -262,8 +264,10 @@ The design is in [RFC-010](../rfcs/RFC-010-wavesync.md#lot-6--covers).
 - **Which, and when.** The covers of the entries around the one playing (3
   before, 40 after) that are not this machine's own, three at a time. One
   that comes after its entry started is shown at once
-  (`player:artwork-changed`). A track without a cover shows the usual
-  placeholder.
+  (`player:artwork-changed`, kept for the announcement if it arrives
+  first), and on the media card only while the card still shows that very
+  announcement (each one is numbered), never on the track after it. A track
+  without a cover shows the usual placeholder.
 - **A change without a gap now says what plays**: the title, the artists
   and the cover of the entry the decoder went on to by itself are announced
   to the player bar and the media card.
