@@ -297,6 +297,23 @@ function HostBox({ view }: { view: WaveSyncView }) {
 /** A guest's line: whose playback this is, and who controls it. */
 function GuestBox({ view }: { view: WaveSyncView }) {
   const { t } = useTranslation();
+  // The connection dropped: the guest comes back by itself (lot 7), and
+  // what it holds of the track plays meanwhile.
+  if (view.reconnecting) {
+    return (
+      <p
+        role="status"
+        className="flex shrink-0 items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-200"
+      >
+        <Loader2
+          size={14}
+          className="mt-0.5 shrink-0 animate-spin"
+          aria-hidden="true"
+        />
+        <span>{t("wavesync.panel.reconnecting")}</span>
+      </p>
+    );
+  }
   return (
     <p className="flex shrink-0 items-start gap-2 rounded-xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/40 dark:bg-emerald-900/20 dark:text-emerald-200">
       <Volume2 size={14} className="mt-0.5 shrink-0" aria-hidden="true" />

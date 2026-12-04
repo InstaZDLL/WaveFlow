@@ -3654,6 +3654,10 @@
       "stripShown": "The quality strip under the player applies these words to the current track: hover over it to see what WaveFlow does with it.",
       "stripHidden": "The quality strip applies these words to the current track. Show it under the player, then hover over it to see what WaveFlow does with it.",
       "showStrip": "Show the quality strip"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync: allow private VPN addresses",
+      "subtitle": "Also accepts the 100.64.0.0/10 addresses of a mesh VPN (Tailscale…), only while this device has one itself. Mobile carriers use the same block: turn it on only on a private VPN. Applies from the next session."
     }
   },
   "scanProgress": {
@@ -4985,7 +4989,8 @@
     "wavesync_listening": "You are listening to the host's session: leave it to play your own music.",
     "wavesync_host_controls": "Only the host controls the playback in this session.",
     "wavesync_owner_unreachable": "That track's owner does not answer.",
-    "wavesync_time_held": "A WaveSync session plays at normal speed and pitch: leave it to change them."
+    "wavesync_time_held": "A WaveSync session plays at normal speed and pitch: leave it to change them.",
+    "wavesync_reconnecting": "The connection to the host is being restored."
   },
   "wavesync": {
     "menu": {
@@ -5049,7 +5054,8 @@
       "addedByYou": "added by you",
       "addedBy": "added by {{name}}",
       "ownerAway": "Its owner is away: skipped for now",
-      "remove": "Remove {{title}} from the queue"
+      "remove": "Remove {{title}} from the queue",
+      "reconnecting": "Connection to the host lost: reconnecting… What has already arrived keeps playing."
     },
     "ended": {
       "ended": "You ended the session.",

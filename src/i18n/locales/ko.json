@@ -3651,6 +3651,10 @@
       "stripShown": "플레이어 아래의 품질 바에서 현재 재생 중인 곡의 오디오 정보를 확인할 수 있습니다. 마우스를 올리면 WaveFlow의 처리 과정을 볼 수 있습니다.",
       "stripHidden": "품질 바에서 현재 재생 중인 곡의 오디오 정보를 확인할 수 있습니다. 플레이어 아래에 품질 바를 표시한 뒤 마우스를 올리면 WaveFlow의 처리 과정을 볼 수 있습니다.",
       "showStrip": "품질 바 표시"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync: 사설 VPN 주소 허용",
+      "subtitle": "메시 VPN(Tailscale 등)의 100.64.0.0/10 주소도 받아들입니다. 이 기기 자체에 그런 주소가 있을 때만 해당합니다. 이동통신사도 같은 대역을 쓰므로 사설 VPN에서만 켜세요. 다음 세션부터 적용됩니다."
     }
   },
   "scanProgress": {
@@ -4979,7 +4983,8 @@
     "wavesync_listening": "호스트의 세션을 듣고 있습니다. 내 음악을 재생하려면 세션에서 나가세요.",
     "wavesync_host_controls": "이 세션에서는 호스트만 재생을 제어합니다.",
     "wavesync_owner_unreachable": "이 트랙의 소유자가 응답하지 않습니다.",
-    "wavesync_time_held": "WaveSync 세션은 기본 속도와 음높이로 재생됩니다. 바꾸려면 세션에서 나가세요."
+    "wavesync_time_held": "WaveSync 세션은 기본 속도와 음높이로 재생됩니다. 바꾸려면 세션에서 나가세요.",
+    "wavesync_reconnecting": "호스트와의 연결을 복구하는 중입니다."
   },
   "wavesync": {
     "menu": {
@@ -5043,7 +5048,8 @@
       "addedByYou": "내가 추가함",
       "addedBy": "{{name}} 님이 추가함",
       "ownerAway": "소유자가 자리 비움: 지금은 건너뜀",
-      "remove": "{{title}}을(를) 대기열에서 제거"
+      "remove": "{{title}}을(를) 대기열에서 제거",
+      "reconnecting": "호스트와의 연결이 끊겼습니다. 다시 연결하는 중… 이미 받은 부분은 계속 재생됩니다."
     },
     "ended": {
       "ended": "세션을 종료했어요.",

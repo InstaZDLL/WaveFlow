@@ -3651,6 +3651,10 @@
       "stripShown": "Bilah kualitas di bawah pemutar menerapkan istilah ini ke lagu yang sedang diputar: arahkan kursor ke atasnya untuk melihat apa yang dilakukan WaveFlow.",
       "stripHidden": "Bilah kualitas menerapkan istilah ini ke lagu yang sedang diputar. Tampilkan di bawah pemutar, lalu arahkan kursor ke atasnya untuk melihat apa yang dilakukan WaveFlow.",
       "showStrip": "Tampilkan bilah kualitas"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync: izinkan alamat VPN pribadi",
+      "subtitle": "Juga menerima alamat 100.64.0.0/10 dari VPN mesh (Tailscale…), hanya selama perangkat ini juga memilikinya. Operator seluler memakai blok yang sama: aktifkan hanya di VPN pribadi. Berlaku mulai sesi berikutnya."
     }
   },
   "scanProgress": {
@@ -4979,7 +4983,8 @@
     "wavesync_listening": "Anda sedang mendengarkan sesi tuan rumah: keluar dari sesi untuk memutar musik Anda sendiri.",
     "wavesync_host_controls": "Dalam sesi ini, hanya tuan rumah yang mengendalikan pemutaran.",
     "wavesync_owner_unreachable": "Pemilik lagu ini tidak menjawab.",
-    "wavesync_time_held": "Sesi WaveSync diputar dengan kecepatan dan nada normal: keluar dari sesi untuk mengubahnya."
+    "wavesync_time_held": "Sesi WaveSync diputar dengan kecepatan dan nada normal: keluar dari sesi untuk mengubahnya.",
+    "wavesync_reconnecting": "Koneksi ke host sedang dipulihkan."
   },
   "wavesync": {
     "menu": {
@@ -5043,7 +5048,8 @@
       "addedByYou": "ditambahkan oleh Anda",
       "addedBy": "ditambahkan oleh {{name}}",
       "ownerAway": "Pemiliknya tidak ada: dilewati untuk sementara",
-      "remove": "Hapus {{title}} dari antrean"
+      "remove": "Hapus {{title}} dari antrean",
+      "reconnecting": "Koneksi ke host terputus: menyambung ulang… Yang sudah diterima tetap diputar."
     },
     "ended": {
       "ended": "Anda mengakhiri sesi.",

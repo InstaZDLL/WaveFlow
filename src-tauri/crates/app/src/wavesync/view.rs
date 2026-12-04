@@ -1,7 +1,6 @@
 //! What the interface draws, built from the state in one place.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -41,6 +40,9 @@ pub struct View {
     pub ever_joined: bool,
     /// Whether every guest may play, pause, seek and skip for everyone.
     pub everyone_controls_playback: bool,
+    /// A guest's: its connection to the host dropped and is being made
+    /// again (lot 7).
+    pub reconnecting: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Default, PartialEq, Eq)]
@@ -116,13 +118,7 @@ pub(super) fn build(inner: &Inner) -> View {
             );
             view.code = Some(side.code.grouped());
             view.fingerprint = Some(side.fingerprint.short());
-            view.invitation = side.address.map(|ip| {
-                super::guest::invitation(
-                    SocketAddr::from((ip, side.port)),
-                    &side.fingerprint,
-                    &side.code,
-                )
-            });
+            view.invitation = side.invitation();
             let mut pending: Vec<PendingView> = side
                 .conns
                 .values()
@@ -143,6 +139,7 @@ pub(super) fn build(inner: &Inner) -> View {
         }
         Some(Session::Guest(side)) => {
             view.role = Some("guest");
+            view.reconnecting = side.reconnecting.is_some();
             match &side.replica {
                 None => view.status = Status::Waiting,
                 Some(replica) => {

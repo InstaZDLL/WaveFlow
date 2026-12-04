@@ -65,6 +65,8 @@ export interface WaveSyncView {
   everJoined: boolean;
   /** Whether every guest may play, pause, seek and skip for everyone. */
   everyoneControlsPlayback: boolean;
+  /** A guest's: the connection to the host dropped and is being made again. */
+  reconnecting: boolean;
 }
 
 /** An error the backend sent about a guest's control (`wavesync:notice`). */

@@ -3654,6 +3654,10 @@
       "stripShown": "Die Audioqualitätsleiste unter dem Player wendet diese Begriffe auf den aktuellen Titel an: Fahre mit der Maus darüber, um zu sehen, was WaveFlow damit macht.",
       "stripHidden": "Die Audioqualitätsleiste wendet diese Begriffe auf den aktuellen Titel an. Blende sie unter dem Player ein und fahre mit der Maus darüber, um zu sehen, was WaveFlow damit macht.",
       "showStrip": "Audioqualitätsleiste anzeigen"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync: Adressen privater VPNs erlauben",
+      "subtitle": "Akzeptiert auch die Adressen 100.64.0.0/10 eines Mesh-VPNs (Tailscale…), nur solange dieses Gerät selbst eine hat. Mobilfunkanbieter nutzen denselben Block: nur in einem privaten VPN einschalten. Gilt ab der nächsten Sitzung."
     }
   },
   "scanProgress": {
@@ -4985,7 +4989,8 @@
     "wavesync_listening": "Du hörst die Sitzung des Gastgebers: Verlasse sie, um deine eigene Musik abzuspielen.",
     "wavesync_host_controls": "In dieser Sitzung steuert nur der Gastgeber die Wiedergabe.",
     "wavesync_owner_unreachable": "Der Besitzer dieses Titels antwortet nicht.",
-    "wavesync_time_held": "Eine WaveSync-Sitzung spielt mit normaler Geschwindigkeit und Tonhöhe: Verlasse sie, um sie zu ändern."
+    "wavesync_time_held": "Eine WaveSync-Sitzung spielt mit normaler Geschwindigkeit und Tonhöhe: Verlasse sie, um sie zu ändern.",
+    "wavesync_reconnecting": "Die Verbindung zum Host wird wiederhergestellt."
   },
   "wavesync": {
     "menu": {
@@ -5049,7 +5054,8 @@
       "addedByYou": "von dir hinzugefügt",
       "addedBy": "von {{name}} hinzugefügt",
       "ownerAway": "Besitzer abwesend: vorerst übersprungen",
-      "remove": "{{title}} aus der Warteschlange entfernen"
+      "remove": "{{title}} aus der Warteschlange entfernen",
+      "reconnecting": "Verbindung zum Host verloren: Verbindung wird wiederhergestellt… Bereits Empfangenes spielt weiter."
     },
     "ended": {
       "ended": "Du hast die Session beendet.",

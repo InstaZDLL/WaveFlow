@@ -3730,6 +3730,10 @@
       "stripShown": "La franja de calidad, bajo el reproductor, aplica estas palabras a la canción actual: pasa el ratón por encima para ver qué hace WaveFlow con ella.",
       "stripHidden": "La franja de calidad aplica estas palabras a la canción actual. Muéstrala bajo el reproductor y pasa el ratón por encima para ver qué hace WaveFlow con ella.",
       "showStrip": "Mostrar la franja de calidad"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync: permitir direcciones de VPN privada",
+      "subtitle": "Acepta también las direcciones 100.64.0.0/10 de una VPN en malla (Tailscale…), solo cuando este dispositivo tiene una propia. Los operadores móviles usan el mismo bloque: actívalo solo en una VPN privada. Se aplica a partir de la próxima sesión."
     }
   },
   "scanProgress": {
@@ -5126,7 +5130,8 @@
     "wavesync_listening": "Estás escuchando la sesión del anfitrión: sal de ella para reproducir tu propia música.",
     "wavesync_host_controls": "Solo el anfitrión controla la reproducción en esta sesión.",
     "wavesync_owner_unreachable": "El propietario de esta pista no responde.",
-    "wavesync_time_held": "Una sesión de WaveSync se reproduce a velocidad y tono normales: sal de ella para cambiarlos."
+    "wavesync_time_held": "Una sesión de WaveSync se reproduce a velocidad y tono normales: sal de ella para cambiarlos.",
+    "wavesync_reconnecting": "Se está restableciendo la conexión con el anfitrión."
   },
   "wavesync": {
     "menu": {
@@ -5190,7 +5195,8 @@
       "addedByYou": "añadida por ti",
       "addedBy": "añadida por {{name}}",
       "ownerAway": "Su propietario está ausente: se salta por ahora",
-      "remove": "Quitar {{title}} de la cola"
+      "remove": "Quitar {{title}} de la cola",
+      "reconnecting": "Se perdió la conexión con el anfitrión: reconectando… Lo que ya ha llegado sigue sonando."
     },
     "ended": {
       "ended": "Has terminado la sesión.",

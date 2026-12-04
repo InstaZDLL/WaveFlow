@@ -83,6 +83,30 @@ pub const CHANGED_EVENT: &str = "wavesync:changed";
 /// How long a guest waits for the host to answer a request.
 const ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The profile setting _Allow private VPN addresses_ (Settings, off by
+/// default in `settingsRegistry.ts`).
+const VPN_SETTING: &str = "wavesync.allow_private_vpn";
+
+/// Whether the user lets WaveSync use the shared block a private mesh VPN
+/// numbers its devices from (RFC-010 decision 1): read from the active
+/// profile when a session starts, joins or looks around, so a session keeps
+/// the rule it began with. A setting that cannot be read counts as off.
+async fn allow_private_vpn(app: &AppHandle) -> bool {
+    let Some(state) = app.try_state::<crate::state::AppState>() else {
+        return false;
+    };
+    let Ok(pool) = state.require_profile_pool().await else {
+        return false;
+    };
+    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM profile_setting WHERE key = ?")
+        .bind(VPN_SETTING)
+        .fetch_optional(&*pool)
+        .await
+        .ok()
+        .flatten();
+    matches!(raw.as_deref(), Some("true") | Some("1"))
+}
+
 /// Why the last session ended, for the interface to say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -3733,6 +3733,10 @@
       "stripShown": "La barra della qualità, sotto il lettore, applica queste parole al brano in corso: passaci sopra con il mouse per vedere cosa ne fa WaveFlow.",
       "stripHidden": "La barra della qualità applica queste parole al brano in corso. Mostrala sotto il lettore, poi passaci sopra con il mouse per vedere cosa ne fa WaveFlow.",
       "showStrip": "Mostra la barra della qualità"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync: consenti indirizzi di VPN privata",
+      "subtitle": "Accetta anche gli indirizzi 100.64.0.0/10 di una VPN mesh (Tailscale…), solo quando questo dispositivo ne ha uno. Gli operatori mobili usano lo stesso blocco: attivalo solo su una VPN privata. Vale dalla prossima sessione."
     }
   },
   "scanProgress": {
@@ -5129,7 +5133,8 @@
     "wavesync_listening": "Stai ascoltando la sessione dell'host: esci per riprodurre la tua musica.",
     "wavesync_host_controls": "In questa sessione solo l'host controlla la riproduzione.",
     "wavesync_owner_unreachable": "Il proprietario di questo brano non risponde.",
-    "wavesync_time_held": "Una sessione WaveSync suona a velocità e intonazione normali: esci per modificarle."
+    "wavesync_time_held": "Una sessione WaveSync suona a velocità e intonazione normali: esci per modificarle.",
+    "wavesync_reconnecting": "La connessione all'host è in fase di ripristino."
   },
   "wavesync": {
     "menu": {
@@ -5193,7 +5198,8 @@
       "addedByYou": "aggiunto da te",
       "addedBy": "aggiunto da {{name}}",
       "ownerAway": "Il proprietario è assente: saltato per ora",
-      "remove": "Rimuovi {{title}} dalla coda"
+      "remove": "Rimuovi {{title}} dalla coda",
+      "reconnecting": "Connessione all'host persa: riconnessione in corso… Ciò che è già arrivato continua a suonare."
     },
     "ended": {
       "ended": "Hai terminato la sessione.",

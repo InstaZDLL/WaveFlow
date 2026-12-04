@@ -22,8 +22,11 @@ pub async fn wavesync_start(
 }
 
 #[tauri::command]
-pub async fn wavesync_discover(ws: tauri::State<'_, WaveSync>) -> AppResult<Vec<Discovered>> {
-    ws.discover().await
+pub async fn wavesync_discover(
+    app: AppHandle,
+    ws: tauri::State<'_, WaveSync>,
+) -> AppResult<Vec<Discovered>> {
+    ws.discover(&app).await
 }
 
 #[tauri::command]

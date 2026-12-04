@@ -3730,6 +3730,10 @@
       "stripShown": "La barre de qualité, sous le lecteur, applique ces mots au titre en cours : survolez-la pour voir ce que WaveFlow en fait.",
       "stripHidden": "La barre de qualité applique ces mots au titre en cours. Affichez-la sous le lecteur, puis survolez-la pour voir ce que WaveFlow en fait.",
       "showStrip": "Afficher la barre de qualité"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync : autoriser les adresses de VPN privé",
+      "subtitle": "Accepte aussi les adresses 100.64.0.0/10 d'un VPN maillé (Tailscale…), seulement quand cet appareil en a une lui-même. Ce bloc sert aussi aux opérateurs mobiles : à n'activer que sur un VPN privé. S'applique à la prochaine session."
     }
   },
   "scanProgress": {
@@ -5126,7 +5130,8 @@
     "wavesync_listening": "Vous écoutez la session de l'hôte : quittez-la pour lire votre propre musique.",
     "wavesync_host_controls": "Seul l'hôte contrôle la lecture dans cette session.",
     "wavesync_owner_unreachable": "Le propriétaire de cette piste ne répond pas.",
-    "wavesync_time_held": "Une session WaveSync joue à vitesse et hauteur normales : quittez-la pour les changer."
+    "wavesync_time_held": "Une session WaveSync joue à vitesse et hauteur normales : quittez-la pour les changer.",
+    "wavesync_reconnecting": "La connexion à l'hôte est en cours de rétablissement."
   },
   "wavesync": {
     "menu": {
@@ -5190,7 +5195,8 @@
       "addedByYou": "ajoutée par vous",
       "addedBy": "ajoutée par {{name}}",
       "ownerAway": "Son propriétaire est absent : passée pour l'instant",
-      "remove": "Retirer {{title}} de la file"
+      "remove": "Retirer {{title}} de la file",
+      "reconnecting": "Connexion à l'hôte perdue : reconnexion en cours… Ce qui a déjà été reçu continue de jouer."
     },
     "ended": {
       "ended": "Vous avez terminé la session.",

@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use symphonia::core::io::MediaSource;
@@ -59,8 +59,20 @@ const RELEASE_POLL: Duration = Duration::from_millis(100);
 type Answer = Result<Vec<u8>, ReadFailure>;
 
 /// The reads of one joined session.
+///
+/// A guest's port outlives a dropped connection (lot 7): the decoder's
+/// source holds it, so while the guest reconnects the port is suspended
+/// ([`Self::suspend`]) rather than closed, a read waits for the new
+/// connection ([`Self::relink`]) within its own timeout, and one that was
+/// in flight on the old connection is asked again on the new one.
 pub(super) struct ReadPort {
-    tx: Tx,
+    /// The connection reads go out on; `None` while suspended.
+    link: Mutex<Option<Tx>>,
+    /// Woken when the link comes back or the port closes.
+    relinked: Condvar,
+    /// Bumped at each suspension: a read whose answer the dropped
+    /// connection took is asked again rather than failed.
+    drops: AtomicU64,
     next: AtomicU32,
     waiting: Mutex<HashMap<u32, (mpsc::SyncSender<Answer>, Instant)>>,
     closed: AtomicBool,
@@ -73,7 +85,9 @@ pub(super) struct ReadPort {
 impl ReadPort {
     pub(super) fn new(tx: Tx) -> Arc<Self> {
         Arc::new(Self {
-            tx,
+            link: Mutex::new(Some(tx)),
+            relinked: Condvar::new(),
+            drops: AtomicU64::new(0),
             next: AtomicU32::new(1),
             waiting: Mutex::new(HashMap::new()),
             closed: AtomicBool::new(false),
@@ -107,9 +121,12 @@ impl ReadPort {
         len: u32,
     ) -> io::Result<Vec<u8>> {
         let started = Instant::now();
+        // One deadline for every try: a read asked again after a drop has
+        // what is left of its time, not a new one.
+        let deadline = started + READ_TIMEOUT;
         let mut wait = BUSY_FIRST_WAIT;
         loop {
-            let answer = self.ask(releases, |req| {
+            let answer = self.ask(releases, deadline, |req| {
                 Frame::Read(ReadRequest {
                     req,
                     entry,
@@ -118,6 +135,13 @@ impl ReadPort {
                 })
             });
             match answer {
+                // The connection dropped under it: asked again on the next
+                // one, within the read's own time.
+                Err(err) if is_dropped(&err) && Instant::now() < deadline => {
+                    if self.releases() != releases {
+                        return Err(let_go());
+                    }
+                }
                 Err(err) if is_busy(&err) => {
                     // Let go before it was asked again: not asked again, and
                     // said as a read let go, so the source's other reader
@@ -148,31 +172,48 @@ impl ReadPort {
     /// The cover of `entry`, as its owner sends it (not checked yet), or why
     /// not. Blocks.
     pub(super) fn cover(&self, entry: EntryId) -> io::Result<Vec<u8>> {
-        self.ask(self.releases.load(Ordering::Acquire), |req| Frame::Cover {
-            req,
-            entry,
-        })
+        self.ask(
+            self.releases.load(Ordering::Acquire),
+            Instant::now() + READ_TIMEOUT,
+            |req| Frame::Cover { req, entry },
+        )
     }
 
     /// Send the request `frame` makes with a fresh number, and wait for its
     /// answer. `releases` is the port's count of releases when the read
     /// began, read before anything was asked: a release since, between two
-    /// tries of the same read included, lets this one go once it stalls.
-    fn ask(&self, releases: u64, frame: impl FnOnce(u32) -> Frame) -> io::Result<Vec<u8>> {
+    /// tries of the same read included, lets this one go once it stalls. The
+    /// answer, and the connection while the port is suspended, are waited for
+    /// until `deadline` at most.
+    fn ask(
+        &self,
+        releases: u64,
+        deadline: Instant,
+        frame: impl FnOnce(u32) -> Frame,
+    ) -> io::Result<Vec<u8>> {
+        let (tx, drops) = self.link_within(releases, deadline)?;
         let req = self.next.fetch_add(1, Ordering::Relaxed);
         let (send, receive) = mpsc::sync_channel(1);
         {
-            // Checked and registered under the lock `shut` empties, so a
-            // read cannot slip in after the session closed.
+            // Checked and registered under the lock `shut` and `suspend`
+            // empty, so a read cannot slip in after the session closed, nor
+            // wait on a connection already dropped.
             let mut waiting = self.waiting();
             if self.closed.load(Ordering::Acquire) {
                 return Err(ended());
             }
+            if self.drops.load(Ordering::Acquire) != drops {
+                return Err(dropped());
+            }
             waiting.insert(req, (send, Instant::now()));
         }
-        if self.tx.send(Message::binary(frame(req).encode())).is_err() {
+        if tx.send(Message::binary(frame(req).encode())).is_err() {
             self.waiting().remove(&req);
-            return Err(ended());
+            return Err(if self.drops.load(Ordering::Acquire) != drops {
+                dropped()
+            } else {
+                ended()
+            });
         }
         // Waited for in slices: a command that replaces what plays while
         // this read is still in time lets it go too, once it has stalled,
@@ -182,7 +223,7 @@ impl ReadPort {
             match receive.recv_timeout(RELEASE_POLL) {
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let waited = asked_at.elapsed();
-                    if waited >= READ_TIMEOUT {
+                    if Instant::now() >= deadline {
                         break Err(mpsc::RecvTimeoutError::Timeout);
                     }
                     if waited >= STALLED_AFTER && self.releases.load(Ordering::Acquire) != releases
@@ -201,6 +242,13 @@ impl ReadPort {
                 io::ErrorKind::TimedOut,
                 "the host did not send the bytes",
             )),
+            // The connection it went out on dropped: to be asked again.
+            Err(mpsc::RecvTimeoutError::Disconnected)
+                if !self.closed.load(Ordering::Acquire)
+                    && self.drops.load(Ordering::Acquire) != drops =>
+            {
+                Err(dropped())
+            }
             // Let go for a newer load, or the session is over.
             Err(mpsc::RecvTimeoutError::Disconnected) if !self.closed.load(Ordering::Acquire) => {
                 Err(let_go())
@@ -235,6 +283,62 @@ impl ReadPort {
         let mut waiting = self.waiting();
         self.closed.store(true, Ordering::Release);
         waiting.clear();
+        drop(waiting);
+        let _link = self.link();
+        self.relinked.notify_all();
+    }
+
+    fn link(&self) -> std::sync::MutexGuard<'_, Option<Tx>> {
+        self.link.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The connection to the host dropped: reads wait for the next one, and
+    /// those in flight on this one are asked again there.
+    pub(super) fn suspend(&self) {
+        let mut link = self.link();
+        *link = None;
+        self.drops.fetch_add(1, Ordering::AcqRel);
+        self.waiting().clear();
+    }
+
+    /// The guest is back on a new connection: reads go out on `tx`.
+    pub(super) fn relink(&self, tx: Tx) {
+        let mut link = self.link();
+        *link = Some(tx);
+        self.relinked.notify_all();
+    }
+
+    /// The connection to send a read on, with the count of drops it belongs
+    /// to (both read under the lock `suspend` takes, so they match), waiting
+    /// for one while the port is suspended, until `deadline` at most, and let
+    /// go once a command let the port's reads go after it has waited
+    /// [`STALLED_AFTER`].
+    fn link_within(&self, releases: u64, deadline: Instant) -> io::Result<(Tx, u64)> {
+        let since = Instant::now();
+        let mut link = self.link();
+        loop {
+            if self.closed.load(Ordering::Acquire) {
+                return Err(ended());
+            }
+            if let Some(tx) = link.as_ref() {
+                return Ok((tx.clone(), self.drops.load(Ordering::Acquire)));
+            }
+            let waited = since.elapsed();
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the host could not be reached again",
+                ));
+            };
+            if waited >= STALLED_AFTER && self.releases() != releases {
+                return Err(let_go());
+            }
+            link = self
+                .relinked
+                .wait_timeout(link, RELEASE_POLL.min(left))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
     }
 }
 
@@ -254,6 +358,18 @@ fn is_busy(err: &io::Error) -> bool {
     err.get_ref()
         .and_then(|e| e.downcast_ref::<ReadFailure>())
         .is_some_and(|f| *f == ReadFailure::Unavailable)
+}
+
+/// What a read whose connection dropped under it says, before it is asked
+/// again on the next one.
+const DROPPED: &str = "the connection to the host dropped";
+
+fn dropped() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionReset, DROPPED)
+}
+
+fn is_dropped(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::ConnectionReset && err.to_string() == DROPPED
 }
 
 fn ended() -> io::Error {
@@ -635,7 +751,7 @@ mod tests {
         let began = port.releases.load(Ordering::Acquire);
         port.release_stalled();
         let started = Instant::now();
-        let read = port.ask(began, |req| Frame::Cover {
+        let read = port.ask(began, started + READ_TIMEOUT, |req| Frame::Cover {
             req,
             entry: entry().id,
         });
@@ -691,6 +807,61 @@ mod tests {
         });
         assert_eq!(port.read(entry().id, 5, 3).unwrap(), vec![1, 2, 3]);
         answering.join().unwrap();
+    }
+
+    /// The connection to the host drops under a read (lot 7): the read
+    /// waits for the guest to come back and is asked again on the new
+    /// connection, so the track goes on.
+    #[test]
+    fn a_read_waits_out_a_dropped_connection_and_is_asked_again() {
+        let (tx, mut rx) = super::super::outbox::channel();
+        let (again, mut rx_again) = super::super::outbox::channel();
+        let port = ReadPort::new(tx);
+        let host = Arc::clone(&port);
+        let answering = std::thread::spawn(move || {
+            let Some(Message::Binary(_)) = rx.blocking_recv() else {
+                panic!("no read sent");
+            };
+            // Its answer is lost with the connection.
+            host.suspend();
+            std::thread::sleep(Duration::from_millis(300));
+            host.relink(again);
+            let Some(Message::Binary(frame)) = rx_again.blocking_recv() else {
+                panic!("not asked again");
+            };
+            let Ok(Frame::Read(request)) = Frame::decode(&frame) else {
+                panic!("not a read");
+            };
+            assert_eq!((request.offset, request.len), (9, 2));
+            host.answer(
+                &Frame::Data {
+                    req: request.req,
+                    bytes: vec![4, 5],
+                }
+                .encode(),
+            );
+        });
+        assert_eq!(port.read(entry().id, 9, 2).unwrap(), vec![4, 5]);
+        answering.join().unwrap();
+    }
+
+    /// A session that ends while the guest is away fails the read waiting
+    /// for the connection at once.
+    #[test]
+    fn a_read_waiting_for_the_connection_fails_when_the_session_ends() {
+        let (tx, _rx) = super::super::outbox::channel();
+        let port = ReadPort::new(tx);
+        port.suspend();
+        let ending = Arc::clone(&port);
+        let started = Instant::now();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            close(&ending);
+        });
+        let err = port.read(entry().id, 0, 1).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotConnected);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        closer.join().unwrap();
     }
 
     /// The owner's reads in flight were all taken (covers, the read-ahead, a

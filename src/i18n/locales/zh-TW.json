@@ -3651,6 +3651,10 @@
       "stripShown": "播放器下方的音質資訊列會把這些術語用在目前的歌曲上：將滑鼠停在上面，即可查看 WaveFlow 做了什麼。",
       "stripHidden": "音質資訊列會把這些術語用在目前的歌曲上。在播放器下方顯示它，再將滑鼠停在上面，即可查看 WaveFlow 做了什麼。",
       "showStrip": "顯示音質資訊列"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync：允許私人 VPN 位址",
+      "subtitle": "同時接受網狀 VPN（如 Tailscale）的 100.64.0.0/10 位址，僅在本裝置自身也有此類位址時生效。行動電信業者也使用此位址區段：請只在私人 VPN 上開啟。從下一次工作階段起生效。"
     }
   },
   "scanProgress": {
@@ -4979,7 +4983,8 @@
     "wavesync_listening": "你正在收聽主持人的工作階段：離開後才能播放自己的音樂。",
     "wavesync_host_controls": "在此工作階段中，只有主持人可以控制播放。",
     "wavesync_owner_unreachable": "這首曲目的擁有者沒有回應。",
-    "wavesync_time_held": "WaveSync 工作階段以正常速度與音高播放：離開工作階段後才能變更。"
+    "wavesync_time_held": "WaveSync 工作階段以正常速度與音高播放：離開工作階段後才能變更。",
+    "wavesync_reconnecting": "正在恢復與主持人的連線。"
   },
   "wavesync": {
     "menu": {
@@ -5043,7 +5048,8 @@
       "addedByYou": "由你加入",
       "addedBy": "由 {{name}} 加入",
       "ownerAway": "擁有者已離開：暫時略過",
-      "remove": "從佇列移除 {{title}}"
+      "remove": "從佇列移除 {{title}}",
+      "reconnecting": "與主持人的連線已中斷：正在重新連線… 已收到的部分會繼續播放。"
     },
     "ended": {
       "ended": "你結束了工作階段。",
