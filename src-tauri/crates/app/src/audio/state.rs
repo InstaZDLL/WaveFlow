@@ -700,16 +700,36 @@ impl SharedPlayback {
         // An episode that plays on takes its channel's speed back, and is not
         // transposed: nothing more to rebuild for it than the speed.
         let episode = self.episode_speed_held.load(Ordering::Acquire);
-        let speed = f32::from_bits(if episode {
-            self.episode_speed_bits.load(Ordering::Acquire)
-        } else {
-            self.user_speed_bits.load(Ordering::Acquire)
-        });
+        let speed = self.speed_due();
         let speed_changed = speed != self.playback_speed();
         if speed_changed || (!episode && self.pitch_semitones.load(Ordering::Relaxed) != 0) {
             self.set_playback_speed(speed);
         }
         speed_changed
+    }
+
+    /// The speed due now, from the holds as they stand: 1× in a WaveSync
+    /// session, the channel's speed during an episode, the user's otherwise.
+    fn speed_due(&self) -> f32 {
+        if self.session_time_held.load(Ordering::Acquire) {
+            1.0
+        } else if self.episode_speed_held.load(Ordering::Acquire) {
+            f32::from_bits(self.episode_speed_bits.load(Ordering::Acquire))
+        } else {
+            f32::from_bits(self.user_speed_bits.load(Ordering::Acquire))
+        }
+    }
+
+    /// A DoP track, which plays at 1× whatever is set, is done: the speed due
+    /// now goes back in, decided by the holds as they stand and not by the
+    /// speed the track found when it started. A WaveSync session that began
+    /// during the track keeps 1×; one that ended gives the user's back.
+    pub fn unpin_dop_speed(&self) {
+        let _writing = self.lock_speed_writers();
+        let speed = self.speed_due();
+        if speed != self.playback_speed() {
+            self.set_playback_speed(speed);
+        }
     }
 
     /// The user's speed, with no stream decoding: no clock to rebase and no

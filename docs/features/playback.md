@@ -779,7 +779,7 @@ The same `transition_state()` hook also feeds [`discord_presence.rs`](../../src-
 
 ## Playback speed and pitch
 
-Speed from 0.5× to 2×, transposition from -12 to +12 semitones, and a switch for whether the speed keeps the pitch. **At 1× with no transposition none of this code runs**: no stretcher exists, no resampler is told anything but the true rate, and the samples are the ones they were, to the bit, in exclusive mode as anywhere. DoP stays at 1× with no transposition whatever the settings say, since its words cannot be processed ([`DopSpeedPin`](../../src-tauri/crates/app/src/audio/decoder/dop.rs)); the settings wait for the next PCM track, and the pipeline popover does not show them.
+Speed from 0.5× to 2×, transposition from -12 to +12 semitones, and a switch for whether the speed keeps the pitch. **At 1× with no transposition none of this code runs**: no stretcher exists, no resampler is told anything but the true rate, and the samples are the ones they were, to the bit, in exclusive mode as anywhere. DoP stays at 1× with no transposition whatever the settings say, since its words cannot be processed ([`DopSpeedPin`](../../src-tauri/crates/app/src/audio/decoder/dop.rs)); the settings wait for the next PCM track, and the pipeline popover does not show them. What the track puts back at its end is the speed due then (`SharedPlayback::unpin_dop_speed`: a WaveSync session's 1×, an episode's, or the user's), not the one it found when it started.
 
 ### Mechanism
 

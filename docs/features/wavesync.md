@@ -295,7 +295,10 @@ of step with the host.
   (`SharedPlayback::hold_session_time`), the user's settings are left as
   they are and come back when it ends; the speed slider and the
   transposition are disabled in the "⋯" menu, and a change from elsewhere is
-  refused with a sentence (`wavesync_time_held`).
+  refused with a sentence (`wavesync_time_held`). A DoP track, which pins 1×
+  of its own, gives back at its end the speed due then
+  (`SharedPlayback::unpin_dop_speed`), not the one it found: a session
+  begun during the track keeps 1× after it.
 - **What waits for a peer is bounded**: a read or a cover gives its slot
   back once it is read, before the socket has written it, so a connection's
   channel counts the bytes waiting (`outbox`). Past 16 MiB, or a message not

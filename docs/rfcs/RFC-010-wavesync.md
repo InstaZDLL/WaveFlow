@@ -753,6 +753,10 @@ A review of the branch found five defects, all real, fixed together.
   source's own time, and a host at another speed would drift its guests the
   same way. Not taken: publishing the host's speed with its anchor, which
   would need every guest's stretcher to follow it and a protocol change.
+  A DoP track, which pins 1× of its own, used to put back at its end the
+  speed it had found, past the session's hold, so a host that started a
+  session during one played the next track at its own speed; it now puts
+  back the speed due when it ends.
 - **A refused Play leaves no spinner.** From a stopped player, Play showed
   the loading state before asking; a refusal (a guest's control the host
   turned down) left it there, since no engine event came to clear it. The
