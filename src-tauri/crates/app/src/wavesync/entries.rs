@@ -295,10 +295,15 @@ impl WaveSync {
             self.emit(app);
             return Ok(());
         }
-        // Taken out by this machine: whatever the host answers, it reads the
-        // file no more.
-        self.with_guest(generation, |side| side.revoke_own([entry]));
-        let answered = self.request(generation, Action::Remove { entry }).await?;
+        let answered = self.request(generation, Action::Remove { entry }).await;
+        // Taken out, as the host says: it reads the file no more, even if
+        // the op that says so never comes. Refused or unanswered, the entry
+        // may still be in the queue, playing, and stays served; the op
+        // revokes it if the host takes it out later.
+        if revokes(&answered) {
+            self.with_guest(generation, |side| side.revoke_own([entry]));
+        }
+        let answered = answered?;
         self.emit(app);
         if !answered {
             return Err(AppError::shown(
@@ -308,6 +313,11 @@ impl WaveSync {
         }
         Ok(())
     }
+}
+
+/// Whether the host's answer to a removal took the entry out.
+fn revokes(answered: &AppResult<bool>) -> bool {
+    matches!(answered, Ok(true))
 }
 
 /// Sent with an [`AddOutcome`] when a guest's tracks reached the shared
@@ -326,4 +336,18 @@ fn no_session() -> AppError {
         ShownKind::WavesyncNoSession,
         "No WaveSync session is running.",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a removal the host applied stops the serving at once: refused
+    /// or unanswered, the entry may still be in the queue, even playing.
+    #[test]
+    fn only_an_applied_removal_revokes_at_once() {
+        assert!(revokes(&Ok(true)));
+        assert!(!revokes(&Ok(false)));
+        assert!(!revokes(&Err(entry_gone())));
+    }
 }

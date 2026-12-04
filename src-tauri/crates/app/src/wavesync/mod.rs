@@ -238,13 +238,14 @@ pub fn profile_changing(app: &AppHandle) {
     }
 }
 
-/// Wait out a profile switch under way: the session's generation is read
-/// after it, so a session never starts on a profile that is going and runs
-/// on the one that comes, and a switch that starts later ends it.
-async fn after_profile_switch(app: &AppHandle) {
-    if let Some(state) = app.try_state::<crate::state::AppState>() {
-        drop(state.profile_switch_lock.clone().lock_owned().await);
-    }
+/// Wait out a profile switch under way, and keep the next one out until
+/// the guard is dropped: the session's generation is read under it, so a
+/// session never starts on a profile that is going and runs on the one that
+/// comes, and a switch that starts later ends it. Held only while the
+/// generation is read, never over the network.
+async fn after_profile_switch(app: &AppHandle) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    let state = app.try_state::<crate::state::AppState>()?;
+    Some(state.profile_switch_lock.clone().lock_owned().await)
 }
 
 fn refuse_offline() -> AppResult<()> {

@@ -314,7 +314,7 @@ impl WaveSync {
         refuse_offline()?;
         let host_name = display_name(host_name)?;
         let name = display_name(name)?;
-        super::after_profile_switch(app).await;
+        let switching = super::after_profile_switch(app).await;
         let asked = {
             let inner = self.lock();
             if inner.session.is_some() {
@@ -325,6 +325,7 @@ impl WaveSync {
             }
             inner.generation
         };
+        drop(switching);
         let start_failed = |e: &dyn std::fmt::Display| {
             tracing::warn!(error = %e, "wavesync: the listener did not start");
             AppError::shown(
