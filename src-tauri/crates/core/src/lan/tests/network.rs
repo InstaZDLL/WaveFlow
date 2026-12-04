@@ -10,7 +10,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::lan::address::PeerFilter;
 use crate::lan::cert::Identity;
-use crate::lan::client::{self, ClientStream, JoinError};
+use crate::lan::client::{self, ClientStream, JoinError, Joined};
 use crate::lan::code::Code;
 use crate::lan::exchange::GuestExchange;
 use crate::lan::handshake::{GuestHandshake, HandshakeRefusal, HostHandshake};
@@ -318,21 +318,13 @@ async fn closing_admission_ends_the_exchanges_under_way() {
     );
 }
 
-/// A guest that goes silent after the host's confirmation is counted when its
-/// handshake runs out, and a second attempt from the same address meanwhile
-/// waits for the first.
-#[tokio::test]
-async fn a_guest_that_never_confirms_is_counted() {
-    let right = code("ABCDEFGH");
-    // Long enough that the second attempt surely comes while the first is
-    // under way, on a loaded machine too: its refusal is the one of an
-    // exchange in flight (a whole first wait), not what is left of the
-    // penalty once the first has run out.
-    let mut host = host_with(Some(&right), Duration::from_secs(5)).await;
+/// Start an exchange with the right code and stop after the host's reply:
+/// the exchange stays under way, unconfirmed, as long as the socket is held.
+async fn silent_after_the_reply(host: &Host, right: &Code) -> Joined {
     let (mut joined, _) = client::connect(host.addr, Some(host.identity.fingerprint()), filter())
         .await
         .unwrap();
-    let (_exchange, message) = GuestExchange::start(&right, CONTEXT);
+    let (_exchange, message) = GuestExchange::start(right, CONTEXT);
     send_json(
         &mut joined.socket,
         &GuestHandshake::ExchangeStart {
@@ -346,6 +338,32 @@ async fn a_guest_that_never_confirms_is_counted() {
         read_host(&mut joined.socket).await,
         HostHandshake::ExchangeReply { .. }
     ));
+    joined
+}
+
+/// A guest that goes silent after the host's confirmation is counted when its
+/// handshake runs out.
+#[tokio::test]
+async fn a_guest_that_never_confirms_is_counted() {
+    let right = code("ABCDEFGH");
+    let mut host = host_with(Some(&right), Duration::from_millis(300)).await;
+    let joined = silent_after_the_reply(&host, &right).await;
+    assert!(matches!(
+        next(&mut host.incoming).await,
+        Incoming::WrongCode { total: 1 }
+    ));
+    drop(joined);
+}
+
+/// A second attempt from the same address while the first is under way
+/// waits for it, whatever is left of any penalty; the first is counted once
+/// it ends. The first ends when the test lets it go, never on a clock, so the
+/// order of the two does not depend on how loaded the machine is.
+#[tokio::test]
+async fn a_second_attempt_waits_for_the_one_under_way() {
+    let right = code("ABCDEFGH");
+    let mut host = host_with(Some(&right), Duration::from_secs(3_600)).await;
+    let joined = silent_after_the_reply(&host, &right).await;
     assert_eq!(
         client::join(host.addr, None, &right, CONTEXT, filter())
             .await
@@ -355,11 +373,11 @@ async fn a_guest_that_never_confirms_is_counted() {
             Some(1_000)
         ))
     );
+    drop(joined);
     assert!(matches!(
         next(&mut host.incoming).await,
         Incoming::WrongCode { total: 1 }
     ));
-    drop(joined);
 }
 
 #[tokio::test]
