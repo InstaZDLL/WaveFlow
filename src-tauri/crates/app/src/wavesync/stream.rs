@@ -118,15 +118,20 @@ impl ReadPort {
                 })
             });
             match answer {
-                Err(err)
-                    if is_busy(&err)
-                        && started.elapsed() + wait < BUSY_RETRY_FOR
-                        && self.releases.load(Ordering::Acquire) == releases =>
-                {
-                    std::thread::sleep(wait);
-                    // Let go while it waited: not asked again.
-                    if self.releases.load(Ordering::Acquire) != releases {
+                Err(err) if is_busy(&err) => {
+                    // Let go before it was asked again: not asked again, and
+                    // said as a read let go, so the source's other reader
+                    // is let go in turn once it stalls. Checked before the
+                    // budget: a last refusal says it too.
+                    if self.releases() != releases {
+                        return Err(let_go());
+                    }
+                    if started.elapsed() + wait >= BUSY_RETRY_FOR {
                         return Err(err);
+                    }
+                    std::thread::sleep(wait);
+                    if self.releases() != releases {
+                        return Err(let_go());
                     }
                     wait = (wait * 2).min(Duration::from_millis(400));
                 }
@@ -198,7 +203,7 @@ impl ReadPort {
             )),
             // Let go for a newer load, or the session is over.
             Err(mpsc::RecvTimeoutError::Disconnected) if !self.closed.load(Ordering::Acquire) => {
-                Err(io::Error::new(io::ErrorKind::TimedOut, LET_GO))
+                Err(let_go())
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(ended()),
         }
@@ -236,6 +241,10 @@ impl ReadPort {
 /// Whether a read failed because its owner had no room for it now.
 /// What a read let go for a command says.
 const LET_GO: &str = "the read was let go for another track";
+
+fn let_go() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, LET_GO)
+}
 
 fn is_let_go(err: &io::Error) -> bool {
     err.kind() == io::ErrorKind::TimedOut && err.to_string() == LET_GO
@@ -713,6 +722,37 @@ mod tests {
             }
         });
         assert_eq!(port.read(entry().id, 0, 2).unwrap(), vec![7, 8]);
+        answering.join().unwrap();
+    }
+
+    /// A read refused for want of room while a command let the port's reads
+    /// go is not asked again, and fails as a read let go.
+    #[test]
+    fn a_read_refused_after_a_release_fails_as_let_go() {
+        let (tx, mut rx) = super::super::outbox::channel();
+        let port = ReadPort::new(tx);
+        let host = Arc::clone(&port);
+        let answering = std::thread::spawn(move || {
+            let Some(Message::Binary(frame)) = rx.blocking_recv() else {
+                panic!("no read sent");
+            };
+            let Ok(Frame::Read(request)) = Frame::decode(&frame) else {
+                panic!("not a read");
+            };
+            host.release_stalled();
+            host.answer(
+                &Frame::Fail {
+                    req: request.req,
+                    failure: ReadFailure::Unavailable,
+                }
+                .encode(),
+            );
+        });
+        let asked = port.next.load(Ordering::Relaxed);
+        let err = port.read(entry().id, 0, 2).unwrap_err();
+        assert!(is_let_go(&err), "{err}");
+        // Asked once, not again.
+        assert_eq!(port.next.load(Ordering::Relaxed), asked + 1);
         answering.join().unwrap();
     }
 

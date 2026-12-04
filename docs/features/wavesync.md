@@ -118,7 +118,7 @@ A guest follows the host (`follow.rs`, level 1 of RFC-010 decision 4):
   time only: one rewritten with both kept is taken for the same file.
   Served off the session's lock. An owner allows 4 reads of
   a guest's at once (16 in all); past them the read is refused and asked
-  again for up to 3 s, and covers are counted apart (3 at once), so they
+  again for up to 3 s (not once a command let the reads go), and covers are counted apart (3 at once), so they
   never take the room playback reads need.
 - **What it plays as.** A file played without importing it (negative id,
   `DetachedOrigin::File`): no history, no statistics and no scrobble on the
