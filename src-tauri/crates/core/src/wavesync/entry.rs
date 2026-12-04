@@ -151,24 +151,35 @@ impl Entry {
 
 impl Entry {
     /// The text cleaned and cut: to the caps in characters, then to what JSON
-    /// writes of it, the credits kept in order while they fit.
+    /// writes of it, the credits kept in order while they fit. A first credit
+    /// longer than the whole room (a long name in a script of three bytes a
+    /// character) is cut to it rather than dropped with every other: an
+    /// entry keeps its first artist.
     fn tidy_text(&mut self) {
         self.title = fit_json(clean(&self.title, MAX_TITLE_CHARS), MAX_TITLE_JSON);
         let mut room = MAX_CREDITS_JSON;
-        self.artists = self
+        let mut kept = Vec::new();
+        let credits = self
             .artists
             .iter()
             .map(|a| clean(a, MAX_ARTIST_CHARS))
             .filter(|a| !a.is_empty())
-            .take(MAX_ARTISTS)
-            .take_while(|a| match room.checked_sub(json_len(a)) {
+            .take(MAX_ARTISTS);
+        for credit in credits {
+            match room.checked_sub(json_len(&credit)) {
                 Some(left) => {
                     room = left;
-                    true
+                    kept.push(credit);
                 }
-                None => false,
-            })
-            .collect();
+                None => {
+                    if kept.is_empty() {
+                        kept.push(fit_json(credit, room));
+                    }
+                    break;
+                }
+            }
+        }
+        self.artists = kept;
         self.album = self
             .album
             .as_deref()

@@ -57,6 +57,37 @@ fn an_entry_belongs_to_whoever_sent_it() {
     assert_eq!(host.state().queue()[0].owner, guest);
 }
 
+/// Credits are kept in order up to their budget, the last that fits
+/// included; one past it is dropped. A first credit longer than the whole
+/// budget is cut to it, not dropped with every other.
+#[test]
+fn credits_are_kept_to_their_budget_and_a_long_first_one_is_cut() {
+    let (mut host, _, guest) = session();
+    let mut add = |e: Entry| {
+        host.handle(
+            guest,
+            Action::Add {
+                entries: vec![e],
+                position: Position::End,
+            },
+            0,
+        )
+        .unwrap();
+        host.state().queue().last().unwrap().artists.clone()
+    };
+
+    let full = vec!["a".repeat(256), "b".repeat(256), "c".repeat(128)];
+    let mut e = entry(1);
+    e.artists = full.iter().cloned().chain(["d".to_string()]).collect();
+    assert_eq!(add(e), full);
+
+    let mut e = entry(2);
+    e.artists = vec!["語".repeat(256), "Other".into()];
+    let kept = add(e);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0], "語".repeat(213));
+}
+
 #[test]
 fn a_peers_entry_is_cleaned_or_refused() {
     let (mut host, _, guest) = session();

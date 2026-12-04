@@ -222,6 +222,9 @@ fn a_full_queue_at_every_cap_fits_in_a_text_frame() {
         },
     );
     assert_eq!(host.state().queue().len(), MAX_PLAYED_KEPT + MAX_UPCOMING);
+    // Every text field at its cap, the credits included: the first is cut to
+    // the whole budget rather than dropped.
+    assert!(!host.state().queue()[0].artists.is_empty());
     let welcome = encode(&HostMessage::Welcome {
         protocol: PROTOCOL_VERSION,
         you: ParticipantId(u32::MAX),
