@@ -50,6 +50,10 @@ pub enum HostMessage {
         token: Option<Secret>,
         snapshot: Snapshot,
     },
+    /// A returning participant's token was good: what it missed follows,
+    /// as [`Self::Ops`] or [`Self::Snapshot`], or nothing when it missed
+    /// nothing. Its number and token stay what they were.
+    Resumed { protocol: u32 },
     /// Not admitted, or no longer.
     Refused { reason: Refusal },
     /// Ops, in sequence: the next ones, or those a reconnection missed.
@@ -99,6 +103,7 @@ pub enum WireError {
 const GUEST_TYPES: &[&str] = &["join", "resume", "request", "ping"];
 const HOST_TYPES: &[&str] = &[
     "welcome",
+    "resumed",
     "refused",
     "ops",
     "snapshot",

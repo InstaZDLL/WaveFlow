@@ -187,6 +187,33 @@ impl Host {
         self.set_state(who, ParticipantState::Listening)
     }
 
+    /// A guest coming back on a new connection with the token the app has
+    /// checked (lot 7): what it missed since `after`, the last op it
+    /// applied, then the ops that mark it present again. The caller sends
+    /// the catch-up to that connection first and broadcasts the ops after
+    /// it, to everyone, the returning guest included, so its replica meets
+    /// them in order.
+    ///
+    /// Refused when the session ended, when `who` is not in it any more (it
+    /// left on purpose or was removed: decision 13, it does not come back as
+    /// the same participant), and for the host, who has no connection.
+    pub fn resume(
+        &mut self,
+        who: ParticipantId,
+        after: u64,
+    ) -> Result<(CatchUp, Vec<Sequenced>), Refusal> {
+        self.live()?;
+        let participant = self
+            .state
+            .participant(who)
+            .ok_or(Refusal::UnknownParticipant)?;
+        if participant.role != Role::Guest {
+            return Err(Refusal::NotAllowed);
+        }
+        let catch_up = self.catch_up(after);
+        Ok((catch_up, self.reconnected(who)))
+    }
+
     fn set_state(&mut self, who: ParticipantId, state: ParticipantState) -> Vec<Sequenced> {
         match self.state.participant(who) {
             Some(p) if p.role == Role::Guest && p.state != state && !self.state.has_ended() => self

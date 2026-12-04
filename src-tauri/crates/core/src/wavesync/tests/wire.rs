@@ -45,6 +45,9 @@ fn every_message_reads_back_as_itself() {
             token: Some(Secret::new("wst_abc")),
             snapshot: host.snapshot(),
         },
+        HostMessage::Resumed {
+            protocol: PROTOCOL_VERSION,
+        },
         HostMessage::Refused {
             reason: Refusal::SessionFull,
         },
