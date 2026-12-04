@@ -94,8 +94,19 @@ impl ReadPort {
     /// that is asked again for a while ([`BUSY_RETRY_FOR`]), since the reads
     /// behind playback must not fail because others were in flight.
     pub(super) fn read(&self, entry: EntryId, offset: u64, len: u32) -> io::Result<Vec<u8>> {
+        self.read_since(self.releases(), entry, offset, len)
+    }
+
+    /// [`Self::read`], let go once it stalls if the port's stalled reads were
+    /// let go since its count of releases was `releases`.
+    fn read_since(
+        &self,
+        releases: u64,
+        entry: EntryId,
+        offset: u64,
+        len: u32,
+    ) -> io::Result<Vec<u8>> {
         let started = Instant::now();
-        let releases = self.releases.load(Ordering::Acquire);
         let mut wait = BUSY_FIRST_WAIT;
         loop {
             let answer = self.ask(releases, |req| {
@@ -122,6 +133,11 @@ impl ReadPort {
                 answer => return answer,
             }
         }
+    }
+
+    /// How many times this port's stalled reads were let go.
+    fn releases(&self) -> u64 {
+        self.releases.load(Ordering::Acquire)
     }
 
     /// The cover of `entry`, as its owner sends it (not checked yet), or why
@@ -182,10 +198,7 @@ impl ReadPort {
             )),
             // Let go for a newer load, or the session is over.
             Err(mpsc::RecvTimeoutError::Disconnected) if !self.closed.load(Ordering::Acquire) => {
-                Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "the read was let go for another track",
-                ))
+                Err(io::Error::new(io::ErrorKind::TimedOut, LET_GO))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(ended()),
         }
@@ -221,6 +234,13 @@ impl ReadPort {
 }
 
 /// Whether a read failed because its owner had no room for it now.
+/// What a read let go for a command says.
+const LET_GO: &str = "the read was let go for another track";
+
+fn is_let_go(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::TimedOut && err.to_string() == LET_GO
+}
+
 fn is_busy(err: &io::Error) -> bool {
     err.get_ref()
         .and_then(|e| e.downcast_ref::<ReadFailure>())
@@ -392,29 +412,39 @@ pub fn open(path: &str) -> Result<Box<dyn MediaSource>, String> {
             .cloned()
     }
     .ok_or_else(|| "no WaveSync session".to_string())?;
-    let reader = Ranged {
-        port: Arc::clone(&port),
-        entry,
-        pos: 0,
-        len,
-        block: Vec::new(),
-        block_at: 0,
-    };
-    if len > MAX_READ_AHEAD_BYTES {
-        return Ok(Box::new(reader));
-    }
-    let direct = Ranged {
+    source(port, entry, len)
+}
+
+/// The decoder's source for `len` bytes of `entry`, read through `port`: a
+/// read ahead with a second reader for what it has not reached, or the
+/// reader alone for a file too long to hold.
+///
+/// The two readers share what was let go: once a read of either is let go
+/// for a command, the next of the other (the read ahead falls back to it)
+/// is let go as soon as it stalls too, rather than holding the decoder, and
+/// the command, for a whole timeout. A read the owner answers ends that.
+fn source(port: Arc<ReadPort>, entry: EntryId, len: u64) -> Result<Box<dyn MediaSource>, String> {
+    let let_go = Arc::new(AtomicU64::new(NOT_LET_GO));
+    let ranged = |port| Ranged {
         port,
         entry,
         pos: 0,
         len,
         block: Vec::new(),
         block_at: 0,
+        let_go: Arc::clone(&let_go),
     };
-    ReadAhead::spawn(reader, Some(Box::new(direct)), len)
+    let reader = ranged(Arc::clone(&port));
+    if len > MAX_READ_AHEAD_BYTES {
+        return Ok(Box::new(reader));
+    }
+    ReadAhead::spawn(reader, Some(Box::new(ranged(port))), len)
         .map(|source| Box::new(source) as Box<dyn MediaSource>)
         .map_err(|e| e.to_string())
 }
+
+/// No read of the source was let go.
+const NOT_LET_GO: u64 = u64::MAX;
 
 /// The bytes of one entry, read from the host a block at a time.
 struct Ranged {
@@ -425,6 +455,9 @@ struct Ranged {
     /// The last block read, which the small reads of a probe land in.
     block: Vec<u8>,
     block_at: u64,
+    /// The port's count of releases a read of this source was let go
+    /// under, shared by its two readers, or [`NOT_LET_GO`].
+    let_go: Arc<AtomicU64>,
 }
 
 impl Read for Ranged {
@@ -436,7 +469,32 @@ impl Read for Ranged {
             self.pos >= self.block_at && self.pos < self.block_at + self.block.len() as u64;
         if !in_block {
             let want = u32::try_from((self.len - self.pos).min(u64::from(BLOCK))).unwrap_or(BLOCK);
-            let bytes = self.port.read(self.entry, self.pos, want)?;
+            // Counted from before the read let go, if one was: a release
+            // already came, and this read is let go as soon as it stalls.
+            let since = self.let_go.load(Ordering::Acquire);
+            let releases = if since == NOT_LET_GO {
+                self.port.releases()
+            } else {
+                since
+            };
+            let bytes = match self.port.read_since(releases, self.entry, self.pos, want) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    if is_let_go(&err) {
+                        self.let_go.store(releases, Ordering::Release);
+                    }
+                    return Err(err);
+                }
+            };
+            // The owner answered: the stall is over.
+            if since != NOT_LET_GO {
+                let _ = self.let_go.compare_exchange(
+                    since,
+                    NOT_LET_GO,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
             // Short of the length announced, nothing is not the end.
             if bytes.is_empty() {
                 return Err(io::Error::new(
@@ -576,6 +634,29 @@ mod tests {
         assert_eq!(read.unwrap_err().kind(), io::ErrorKind::TimedOut);
         assert!(waited >= STALLED_AFTER, "{waited:?}");
         assert!(waited < STALLED_AFTER * 3, "{waited:?}");
+    }
+
+    /// A read ahead whose transfer was let go for a command falls back to
+    /// its second reader: that read is let go once it stalls too, not after
+    /// the whole timeout, so the decoder, and the command, do not wait 15 s
+    /// on an owner that does not answer.
+    #[test]
+    fn a_read_ahead_let_go_does_not_wait_on_its_second_reader() {
+        let (tx, _rx) = super::super::outbox::channel();
+        let port = ReadPort::new(tx);
+        let mut source = source(Arc::clone(&port), entry().id, 1_000).unwrap();
+        let reading = std::thread::spawn(move || {
+            let started = Instant::now();
+            let mut buf = [0u8; 10];
+            let read = source.read(&mut buf);
+            (read, started.elapsed())
+        });
+        // The transfer's read has stalled: a command lets it go.
+        std::thread::sleep(STALLED_AFTER + Duration::from_millis(200));
+        port.release_stalled();
+        let (read, waited) = reading.join().unwrap();
+        assert!(read.is_err());
+        assert!(waited < STALLED_AFTER * 4, "{waited:?}");
     }
 
     #[test]
