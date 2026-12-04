@@ -48,8 +48,9 @@ skin's side panel while a session runs).
   the host's answer: nothing answers there, or not in 20 s (a LAN address
   seen from another network is dropped, not refused), or another machine
   does (another certificate, no TLS); never after the host refused or did
-  not take the code. When none answers, the first failure that says more
-  than silence is the one shown. Multicast does not cross most overlays, so over one the link is
+  not take the code, nor once offline mode is on (the join then says so).
+  When none answers, the first failure that says more than silence is the
+  one shown. Multicast does not cross most overlays, so over one the link is
   the way in. Only IP literals: a host name would be a DNS lookup nobody
   asked for. A host advertises every address it has, a VPN's and a
   virtual adapter's included; discovery keeps the one on the subnet of the

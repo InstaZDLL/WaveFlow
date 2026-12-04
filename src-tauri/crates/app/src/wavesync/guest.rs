@@ -460,10 +460,18 @@ impl WaveSync {
                 candidates.extend(more.iter().copied());
             }
         }
-        let (joined, reached) = client::in_turn(&candidates, |addr| {
-            client::join(addr, pin, &code, CONTEXT, filter)
+        // Offline mode coming on stops the addresses in turn: none more is
+        // tried (`Closed` ends them), and the user is told it is offline
+        // mode rather than that the host did not answer.
+        let code = &code;
+        let (joined, reached) = client::in_turn(&candidates, |addr| async move {
+            if crate::offline::is_offline() {
+                return Err(client::JoinError::Closed);
+            }
+            client::join(addr, pin, code, CONTEXT, filter).await
         })
         .await;
+        refuse_offline()?;
         let joined = joined.map_err(join_error)?;
         let mut others: Vec<SocketAddr> = Vec::new();
         for addr in candidates {
