@@ -197,6 +197,15 @@ fn a_token_is_kept_as_its_hash() {
     assert!(!hash.matches(""));
     assert_eq!(format!("{hash:?}"), "TokenHash(***)");
     assert_ne!(token::generate("wst_"), token::generate("wst_"));
+
+    // Handed to another host as hex, the hash still checks the token alone.
+    let handed = TokenHash::from_hex(&hash.to_hex()).unwrap();
+    assert!(handed.matches(&token));
+    assert!(!handed.to_hex().contains(&token[4..]));
+    let one_not_hex = format!("{}g", "a".repeat(63));
+    for bad in ["", "zz", &"ab".repeat(31), &"ab".repeat(33), &one_not_hex] {
+        assert!(TokenHash::from_hex(bad).is_none(), "{bad:?}");
+    }
 }
 
 fn exchange(

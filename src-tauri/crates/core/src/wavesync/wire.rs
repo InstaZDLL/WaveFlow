@@ -9,7 +9,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Action, ParticipantId, Refusal, Secret, Sequenced, Snapshot, PROTOCOL_VERSION};
+use super::{
+    Action, EntryId, ParticipantId, Refusal, Secret, Sequenced, Snapshot, PROTOCOL_VERSION,
+};
 
 /// Largest text frame read, in bytes, under the WebSocket's own cap
 /// ([`crate::lan::MAX_MESSAGE_BYTES`]). A full queue's snapshot fits, its
@@ -36,6 +38,31 @@ pub enum GuestMessage {
     Request { req: u32, action: Action },
     /// A clock probe: the guest's clock when it was sent.
     Ping { sent_ms: u64 },
+    /// The host's offer `offer` to hand the session over is turned down
+    /// (lot 7).
+    HandOverDeclined { offer: u64 },
+    /// The offer `offer` is taken: this guest listens at `place`, ready to
+    /// host. An answer to an offer that no longer stands is ignored.
+    HandOverReady { offer: u64, place: Place },
+}
+
+/// Where a session's new host listens (lot 7): the fingerprint of its
+/// certificate in hex, its port and its addresses, the best first. Hostile
+/// input like any other: the app reads the fingerprint and bounds the
+/// addresses before it uses them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub fingerprint: String,
+    pub port: u16,
+    pub addresses: Vec<std::net::Ipv4Addr>,
+}
+
+/// A guest's token as the host keeps it, handed to the next host with the
+/// session (lot 7): the hash, in hex, never the token.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HandedToken {
+    pub participant: ParticipantId,
+    pub hash: Secret,
 }
 
 /// What the host sends.
@@ -70,6 +97,28 @@ pub enum HostMessage {
     Pong { sent_ms: u64, host_ms: u64 },
     /// A message whose `type` the host does not know.
     Unsupported { kind: String },
+    /// The host offers this guest to host the session in its place (lot 7):
+    /// [`GuestMessage::HandOverReady`] or [`GuestMessage::HandOverDeclined`]
+    /// answers it, naming the same `offer`.
+    HandOverOffer { offer: u64 },
+    /// The offer `offer` stands no more: its time ran out, or the session
+    /// changed.
+    HandOverWithdrawn { offer: u64 },
+    /// The session is this guest's to host from now on: the ops that made
+    /// it the host came before. What the old host kept comes with it: the
+    /// tokens' hashes that let the others back in, the number the next
+    /// participant gets, whether joining waits for an approval, and the
+    /// entry ids no longer in the queue, which are never taken again
+    /// ([`Host::revoked`](super::Host::revoked)).
+    HandOverTo {
+        next_participant: u32,
+        approval: bool,
+        tokens: Vec<HandedToken>,
+        revoked: Vec<EntryId>,
+    },
+    /// The session has a new host, at `place`: this guest comes back to it
+    /// as it would after a dropped connection.
+    HandedOver { place: Place },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +149,14 @@ pub enum WireError {
 
 /// Message types a guest may send, for telling a malformed message from an
 /// unknown one.
-const GUEST_TYPES: &[&str] = &["join", "resume", "request", "ping"];
+const GUEST_TYPES: &[&str] = &[
+    "join",
+    "resume",
+    "request",
+    "ping",
+    "hand_over_declined",
+    "hand_over_ready",
+];
 const HOST_TYPES: &[&str] = &[
     "welcome",
     "resumed",
@@ -110,6 +166,10 @@ const HOST_TYPES: &[&str] = &[
     "answer",
     "pong",
     "unsupported",
+    "hand_over_offer",
+    "hand_over_withdrawn",
+    "hand_over_to",
+    "handed_over",
 ];
 
 /// Longest message type echoed back in [`HostMessage::Unsupported`].

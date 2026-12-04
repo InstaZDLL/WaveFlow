@@ -35,6 +35,19 @@ impl TokenHash {
             .fold(0u8, |acc, (a, b)| acc | (a ^ b))
             == 0
     }
+
+    /// The hash in hex, for a host handing its session over (WaveSync lot
+    /// 7): the token itself never leaves the guest it was given to.
+    pub fn to_hex(&self) -> String {
+        hex::encode(self.0)
+    }
+
+    /// A hash [`Self::to_hex`] wrote, or `None` for anything else.
+    pub fn from_hex(text: &str) -> Option<Self> {
+        let mut bytes = [0u8; 32];
+        hex::decode_to_slice(text, &mut bytes).ok()?;
+        Some(Self(bytes))
+    }
 }
 
 impl fmt::Debug for TokenHash {

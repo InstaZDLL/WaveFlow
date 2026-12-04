@@ -1,8 +1,16 @@
 use super::*;
 use crate::wavesync::wire::{
-    check_protocol, decode_guest, decode_host, encode, GuestMessage, HostMessage, Outcome,
-    WireError, MAX_TEXT_FRAME,
+    check_protocol, decode_guest, decode_host, encode, GuestMessage, HandedToken, HostMessage,
+    Outcome, Place, WireError, MAX_TEXT_FRAME,
 };
+
+fn place() -> Place {
+    Place {
+        fingerprint: "ab".repeat(32),
+        port: 4056,
+        addresses: vec![std::net::Ipv4Addr::new(192, 168, 1, 20)],
+    }
+}
 
 #[test]
 fn every_message_reads_back_as_itself() {
@@ -33,6 +41,11 @@ fn every_message_reads_back_as_itself() {
             action: Action::Seek { position_ms: 1 },
         },
         GuestMessage::Ping { sent_ms: 12 },
+        GuestMessage::HandOverDeclined { offer: 3 },
+        GuestMessage::HandOverReady {
+            offer: 3,
+            place: place(),
+        },
     ];
     for message in guests {
         assert_eq!(decode_guest(&encode(&message)), Ok(message));
@@ -72,6 +85,18 @@ fn every_message_reads_back_as_itself() {
         HostMessage::Unsupported {
             kind: "teleport".into(),
         },
+        HostMessage::HandOverOffer { offer: 3 },
+        HostMessage::HandOverWithdrawn { offer: 3 },
+        HostMessage::HandOverTo {
+            next_participant: 5,
+            approval: true,
+            tokens: vec![HandedToken {
+                participant: guest,
+                hash: Secret::new("cd".repeat(32)),
+            }],
+            revoked: vec![id(9)],
+        },
+        HostMessage::HandedOver { place: place() },
     ];
     for message in hosts {
         assert_eq!(decode_host(&encode(&message)), Ok(message));
@@ -117,6 +142,25 @@ fn the_json_shape_is_pinned() {
             }
         }),
         r#"{"type":"answer","req":1,"outcome":"refused","reason":"queue_full"}"#
+    );
+    assert_eq!(
+        encode(&GuestMessage::HandOverReady {
+            offer: 3,
+            place: place()
+        }),
+        format!(
+            r#"{{"type":"hand_over_ready","offer":3,"place":{{"fingerprint":"{}","port":4056,"addresses":["192.168.1.20"]}}}}"#,
+            "ab".repeat(32)
+        )
+    );
+    assert_eq!(
+        encode(&Sequenced {
+            seq: 9,
+            op: Op::HostChanged {
+                participant: ParticipantId(2)
+            }
+        }),
+        r#"{"seq":9,"op":"host_changed","participant":2}"#
     );
 }
 
@@ -167,6 +211,18 @@ fn a_token_never_reaches_a_debug_line() {
     assert!(!format!("{message:?}").contains("wst_do_not_print"));
     // It does cross the wire, inside TLS: that is its only way.
     assert!(encode(&message).contains("wst_do_not_print"));
+
+    // Nor does a token's hash, handed to the next host.
+    let handed = HostMessage::HandOverTo {
+        next_participant: 3,
+        approval: false,
+        tokens: vec![HandedToken {
+            participant: ParticipantId(2),
+            hash: Secret::new("hash_do_not_print"),
+        }],
+        revoked: Vec::new(),
+    };
+    assert!(!format!("{handed:?}").contains("hash_do_not_print"));
 }
 
 #[test]
