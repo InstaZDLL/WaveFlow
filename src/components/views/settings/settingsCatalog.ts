@@ -550,6 +550,8 @@ export const SETTINGS_CATEGORIES = [
         searchKeys: [
           "settings.offlineMode.title",
           "settings.offlineMode.subtitle",
+          "settings.wavesyncVpn.title",
+          "settings.wavesyncVpn.subtitle",
         ],
       },
       {

@@ -311,6 +311,12 @@ error_kinds! {
     /// A change of speed or transposition while a session holds them at 1×
     /// and untransposed.
     WavesyncTimeHeld,
+    /// A guest's request while its connection to the host is being made
+    /// again.
+    WavesyncReconnecting,
+    /// An answer to the host's offer to host the session, once the offer
+    /// no longer stands.
+    WavesyncHandOverEnded,
 }
 
 impl AppError {

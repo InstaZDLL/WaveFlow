@@ -2,8 +2,10 @@ use super::*;
 
 mod clock;
 mod frame;
+mod hand_over;
 mod host;
 mod replica;
+mod resume;
 mod wire;
 
 /// An entry with id `[n; 16]`, well-formed, owned by nobody yet (the host

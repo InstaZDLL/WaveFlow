@@ -23,6 +23,11 @@
 //! no last-write-wins. RFC-005 dropped logical clocks for the server's sync
 //! for the same reason.
 //!
+//! The host may hand the session to a guest ([`Host::hand_over`]): an
+//! [`Op::HostChanged`] names the new host, the old one leaves like a guest,
+//! and the new one goes on from its replica at the same sequence
+//! ([`Host::take_over`]). There is still one writer at any moment.
+//!
 //! ## What may be read
 //!
 //! An entry's bytes are readable while the session's cursor has not passed
@@ -62,7 +67,7 @@ mod state;
 pub mod wire;
 
 pub use entry::{Entry, Gain};
-pub use host::{Action, CatchUp, Host};
+pub use host::{Action, CatchUp, Host, MAX_REVOKED_HANDED};
 pub use ids::{BadEntryId, EntryId, ParticipantId, Secret};
 pub use replica::{Applied, Replica, ReplicaError};
 pub use state::{
@@ -75,7 +80,7 @@ use serde::{Deserialize, Serialize};
 /// The protocol this build speaks. A peer on another version is refused
 /// with [`Refusal::ProtocolMismatch`] at the first message, never half
 /// understood.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// Most participants in one session, the host included (RFC-010 Decision 6).
 pub const MAX_PARTICIPANTS: usize = 8;

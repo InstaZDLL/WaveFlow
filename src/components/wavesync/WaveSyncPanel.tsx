@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Check,
   Copy,
   Crown,
@@ -27,10 +28,13 @@ import {
 import { backendErrorText } from "../../lib/backendError";
 import { formatDuration } from "../../lib/tauri/track";
 import {
+  wavesyncAnswerHandOver,
   wavesyncApprove,
   wavesyncDismiss,
+  wavesyncDismissHandOver,
   wavesyncLeave,
   wavesyncNewCode,
+  wavesyncOfferHandOver,
   wavesyncPlayEntry,
   wavesyncRemove,
   wavesyncRemoveParticipant,
@@ -289,6 +293,14 @@ function HostBox({ view }: { view: WaveSyncView }) {
           />
         )}
         {lonely && <Warning text={t("wavesync.panel.firewall")} />}
+        {view.handOverFailed != null && (
+          <Warning
+            text={t("wavesync.panel.handOverFailed", {
+              name: view.handOverFailed,
+            })}
+            onDismiss={() => void wavesyncDismissHandOver()}
+          />
+        )}
       </div>
     </div>
   );
@@ -297,6 +309,27 @@ function HostBox({ view }: { view: WaveSyncView }) {
 /** A guest's line: whose playback this is, and who controls it. */
 function GuestBox({ view }: { view: WaveSyncView }) {
   const { t } = useTranslation();
+  // The host offers this machine the session (lot 7).
+  if (view.handOver != null) {
+    return <HandOverOffer view={view} />;
+  }
+  // The connection dropped: the guest comes back by itself (lot 7), and
+  // what it holds of the track plays meanwhile.
+  if (view.reconnecting) {
+    return (
+      <p
+        role="status"
+        className="flex shrink-0 items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/40 dark:bg-amber-900/20 dark:text-amber-200"
+      >
+        <Loader2
+          size={14}
+          className="mt-0.5 shrink-0 animate-spin"
+          aria-hidden="true"
+        />
+        <span>{t("wavesync.panel.reconnecting")}</span>
+      </p>
+    );
+  }
   return (
     <p className="flex shrink-0 items-start gap-2 rounded-xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/40 dark:bg-emerald-900/20 dark:text-emerald-200">
       <Volume2 size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -345,11 +378,92 @@ function RightsSwitch({ view }: { view: WaveSyncView }) {
   );
 }
 
-function Warning({ text }: { text: string }) {
+/**
+ * The host's offer to this guest to host the session: accept or decline,
+ * then, accepted, the moment this machine gets ready.
+ */
+function HandOverOffer({ view }: { view: WaveSyncView }) {
+  const { t } = useTranslation();
+  const host = view.participants.find((p) => p.host)?.name ?? "";
+  const answer = async (accept: boolean) => {
+    try {
+      await wavesyncAnswerHandOver(accept);
+    } catch (err) {
+      showWaveSyncNotice(backendErrorText(err, t));
+    }
+  };
+  if (view.handOver === "preparing") {
+    return (
+      <p
+        role="status"
+        className="flex shrink-0 items-start gap-2 rounded-xl border border-emerald-100 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/40 dark:bg-emerald-900/20 dark:text-emerald-200"
+      >
+        <Loader2
+          size={14}
+          className="mt-0.5 shrink-0 animate-spin"
+          aria-hidden="true"
+        />
+        <span>{t("wavesync.panel.handOverPreparing")}</span>
+      </p>
+    );
+  }
+  return (
+    <div
+      role="group"
+      aria-label={t("wavesync.panel.handOverOffered", { name: host })}
+      className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 p-3 dark:border-emerald-900/40 dark:bg-emerald-900/20"
+    >
+      <p className="mb-2 flex items-start gap-2 text-sm text-zinc-800 dark:text-zinc-100">
+        <Crown
+          size={14}
+          className="mt-0.5 shrink-0 text-amber-500"
+          aria-hidden="true"
+        />
+        <span>{t("wavesync.panel.handOverOffered", { name: host })}</span>
+      </p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => void answer(true)}
+          className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-400"
+        >
+          {t("wavesync.panel.handOverAccept")}
+        </button>
+        <button
+          type="button"
+          onClick={() => void answer(false)}
+          className="rounded-lg px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+        >
+          {t("wavesync.panel.handOverDecline")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Warning({
+  text,
+  onDismiss,
+}: {
+  text: string;
+  onDismiss?: () => void;
+}) {
+  const { t } = useTranslation();
   return (
     <p className="flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
       <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-      <span>{text}</span>
+      <span className="flex-1">{text}</span>
+      {onDismiss && (
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label={t("common.close")}
+          title={t("common.close")}
+          className="shrink-0 rounded-full p-0.5 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+        >
+          <X size={12} />
+        </button>
+      )}
     </p>
   );
 }
@@ -357,6 +471,19 @@ function Warning({ text }: { text: string }) {
 function Participants({ view }: { view: WaveSyncView }) {
   const { t } = useTranslation();
   const hosting = view.role === "host";
+  // The guest the host is about to hand the session to, asked once more.
+  const [confirming, setConfirming] = useState<number | null>(null);
+  const confirmed = view.participants.find(
+    (p) => p.id === confirming && !p.host && p.state !== "away",
+  );
+  const offer = async (participant: number) => {
+    setConfirming(null);
+    try {
+      await wavesyncOfferHandOver(participant);
+    } catch (err) {
+      showWaveSyncNotice(backendErrorText(err, t));
+    }
+  };
   return (
     <section className="shrink-0" aria-label={t("wavesync.panel.participants")}>
       <h3 className="mb-2 text-[10px] font-bold uppercase tracking-widest text-zinc-500">
@@ -392,6 +519,33 @@ function Participants({ view }: { view: WaveSyncView }) {
                 {t("wavesync.panel.away")}
               </span>
             )}
+            {hosting && view.offeredTo === p.id && (
+              <span
+                role="status"
+                className="flex shrink-0 items-center gap-1 text-[11px] text-zinc-500"
+              >
+                <Loader2
+                  size={11}
+                  className="animate-spin"
+                  aria-hidden="true"
+                />
+                {t("wavesync.panel.handOverWaiting")}
+              </span>
+            )}
+            {hosting &&
+              !p.host &&
+              p.state !== "away" &&
+              view.offeredTo == null && (
+                <button
+                  type="button"
+                  onClick={() => setConfirming(p.id)}
+                  aria-label={t("wavesync.panel.handOver", { name: p.name })}
+                  title={t("wavesync.panel.handOver", { name: p.name })}
+                  className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-zinc-100 hover:text-emerald-600 dark:hover:bg-zinc-800"
+                >
+                  <ArrowRightLeft size={13} />
+                </button>
+              )}
             {hosting && !p.host && (
               <button
                 type="button"
@@ -408,6 +562,35 @@ function Participants({ view }: { view: WaveSyncView }) {
           </li>
         ))}
       </ul>
+      {hosting && confirmed && view.offeredTo == null && (
+        <div
+          role="group"
+          aria-label={t("wavesync.panel.handOverConfirm", {
+            name: confirmed.name,
+          })}
+          className="mt-2 rounded-xl border border-zinc-200 p-3 dark:border-zinc-700"
+        >
+          <p className="mb-2 text-sm text-zinc-800 dark:text-zinc-100">
+            {t("wavesync.panel.handOverConfirm", { name: confirmed.name })}
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void offer(confirmed.id)}
+              className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-400"
+            >
+              {t("wavesync.panel.handOverConfirmYes")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirming(null)}
+              className="rounded-lg px-3 py-1.5 text-xs font-medium text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              {t("common.cancel")}
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

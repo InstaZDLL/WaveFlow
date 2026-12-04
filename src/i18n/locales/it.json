@@ -3733,6 +3733,10 @@
       "stripShown": "La barra della qualità, sotto il lettore, applica queste parole al brano in corso: passaci sopra con il mouse per vedere cosa ne fa WaveFlow.",
       "stripHidden": "La barra della qualità applica queste parole al brano in corso. Mostrala sotto il lettore, poi passaci sopra con il mouse per vedere cosa ne fa WaveFlow.",
       "showStrip": "Mostra la barra della qualità"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync: consenti indirizzi di VPN privata",
+      "subtitle": "Accetta anche gli indirizzi 100.64.0.0/10 di una VPN mesh (Tailscale…), solo quando questo dispositivo ne ha uno. Gli operatori mobili usano lo stesso blocco: attivalo solo su una VPN privata. Vale dalla prossima sessione."
     }
   },
   "scanProgress": {
@@ -5129,7 +5133,9 @@
     "wavesync_listening": "Stai ascoltando la sessione dell'host: esci per riprodurre la tua musica.",
     "wavesync_host_controls": "In questa sessione solo l'host controlla la riproduzione.",
     "wavesync_owner_unreachable": "Il proprietario di questo brano non risponde.",
-    "wavesync_time_held": "Una sessione WaveSync suona a velocità e intonazione normali: esci per modificarle."
+    "wavesync_time_held": "Una sessione WaveSync suona a velocità e intonazione normali: esci per modificarle.",
+    "wavesync_reconnecting": "La connessione all'host è in fase di ripristino.",
+    "wavesync_hand_over_ended": "La proposta di guidare la sessione non è più valida."
   },
   "wavesync": {
     "menu": {
@@ -5193,7 +5199,17 @@
       "addedByYou": "aggiunto da te",
       "addedBy": "aggiunto da {{name}}",
       "ownerAway": "Il proprietario è assente: saltato per ora",
-      "remove": "Rimuovi {{title}} dalla coda"
+      "remove": "Rimuovi {{title}} dalla coda",
+      "reconnecting": "Connessione all'host persa: riconnessione in corso… Ciò che è già arrivato continua a suonare.",
+      "handOver": "Passa il ruolo di host a {{name}}",
+      "handOverConfirm": "Affidare la sessione a {{name}}? La lascerai.",
+      "handOverConfirmYes": "Affida",
+      "handOverWaiting": "In attesa di una risposta…",
+      "handOverFailed": "{{name}} non è riuscito a riprendere la sessione.",
+      "handOverOffered": "{{name}} ti propone di guidare la sessione.",
+      "handOverAccept": "Accetta",
+      "handOverDecline": "Rifiuta",
+      "handOverPreparing": "Preparazione di questo dispositivo per guidare la sessione…"
     },
     "ended": {
       "ended": "Hai terminato la sessione.",
@@ -5206,7 +5222,8 @@
       "profileChanged": "È attivo un altro profilo: la sessione è terminata.",
       "diverged": "La sessione è andata fuori sincrono con l'host ed è terminata.",
       "incompatible": "L'host usa un'altra versione di WaveSync.",
-      "full": "La sessione è piena."
+      "full": "La sessione è piena.",
+      "handedOver": "Hai affidato la sessione e l'hai lasciata."
     },
     "notice": {
       "addedSkipped": "Aggiunti a WaveSync: {{count}} · non condivisibili: {{skipped}}"

@@ -113,6 +113,23 @@ pub(super) struct Mirrored {
 }
 
 impl Mirrored {
+    /// Take `row` for `entry`, serving `file`: a session handed over to this
+    /// machine (lot 7) keeps the ids its own tracks had, while the row still
+    /// serves the file they were announced with.
+    pub fn adopt(
+        &mut self,
+        row: i64,
+        entry: EntryId,
+        file: super::stream::ServedFile,
+        cover: Option<PathBuf>,
+    ) {
+        self.rows.insert(row, entry);
+        self.paths.insert(entry, file);
+        if let Some(cover) = cover {
+            self.covers.insert(entry, cover);
+        }
+    }
+
     /// The queue row `entry` stands for: what a jump to it keeps hold of,
     /// whatever index the row has by then.
     pub fn row_of(&self, entry: EntryId) -> Option<i64> {
@@ -452,6 +469,15 @@ fn publish(
         }
     }
     let cursor = cursor.unwrap_or(entries.len());
+    // This machine's own tracks among the guests' (a session handed over to
+    // it, lot 7): served from its files like its rows.
+    for (id, file) in &guests.own_files {
+        paths.insert(*id, file.file.clone());
+        if let Some(cover) = &file.cover {
+            covers.insert(*id, cover.clone());
+        }
+        own.insert(*id, file.track_id);
+    }
     mirrored.rows = rows_now;
     mirrored.index = index;
     mirrored.paths = paths;

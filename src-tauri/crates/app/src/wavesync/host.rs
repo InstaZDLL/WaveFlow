@@ -1,12 +1,13 @@
 //! Hosting a session: the listener, the admission, the guests' requests.
 
 use std::collections::HashMap;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Instant;
 
 use futures::StreamExt;
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
+use waveflow_core::lan::address::PeerFilter;
 use waveflow_core::lan::cert::{Fingerprint, Identity};
 use waveflow_core::lan::code::Code;
 use waveflow_core::lan::listener::{Accepted, Admission, Config, Incoming, Listener};
@@ -14,10 +15,11 @@ use waveflow_core::lan::mdns::Advertisement;
 use waveflow_core::lan::token::{self, TokenHash};
 use waveflow_core::lan::HANDSHAKE_TIMEOUT;
 use waveflow_core::wavesync::wire::{
-    check_protocol, decode_guest, GuestMessage, HostMessage, Outcome, WireError,
+    check_protocol, decode_guest, GuestMessage, HandedToken, HostMessage, Outcome, Place, WireError,
 };
 use waveflow_core::wavesync::{
-    clean_name, Action, EntryId, Host, ParticipantId, Refusal, Secret, Sequenced, PROTOCOL_VERSION,
+    clean_name, Action, CatchUp, EntryId, Host, ParticipantId, ParticipantState, Refusal, Role,
+    Secret, Sequenced, PROTOCOL_VERSION,
 };
 
 use std::sync::Arc;
@@ -29,8 +31,8 @@ use waveflow_core::wavesync::{Entry, Position};
 use super::stream::ReadPort;
 
 use super::{
-    display_name, next_text, refusal_error, refuse_offline, text, write_loop, Session, Tx,
-    WaveSync, CONTEXT, SERVICE,
+    display_name, next_text, refusal_error, refuse_offline, text, write_loop, EndReason, Session,
+    Tx, WaveSync, CONTEXT, SERVICE,
 };
 use crate::error::{AppError, AppResult, ShownKind};
 
@@ -48,8 +50,127 @@ const MAX_UNADMITTED: usize = 4;
 /// request of a session that ended can never name one of the next.
 static NEXT_REQUEST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
+/// Most addresses an invitation names: the one to try first, then the
+/// others a guest tries when that one does not answer.
+const MAX_INVITED: usize = 4;
+
 /// How long a connection that proved the code has to send its `join`.
 const JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long a guest's connection may say nothing before it is taken for
+/// dropped. A guest pings every 2 s, so this is several pings lost: a Wi-Fi
+/// gone without closing the socket, which no read would ever report.
+const GUEST_SILENCE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How long a guest offered the session has to take it (lot 7).
+const HAND_OVER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The number of the next offer to hand the session over, for the process:
+/// the end of an offer's wait names that offer and no later one.
+static NEXT_OFFER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// The host's offer to hand the session to a guest, waiting for its answer.
+pub(super) struct Offer {
+    pub to: ParticipantId,
+    name: String,
+    number: u64,
+}
+
+/// A listener opened for a session hosted here: by its start, or by a guest
+/// getting ready to take a session over (lot 7).
+pub(super) struct Opened {
+    listener: Listener,
+    incoming: mpsc::Receiver<Incoming>,
+    advertisement: Option<Advertisement>,
+    fingerprint: Fingerprint,
+    code: Code,
+    port: u16,
+    addresses: Vec<Ipv4Addr>,
+}
+
+impl Opened {
+    /// Where the guests of a session handed over find it.
+    pub(super) fn place(&self) -> Place {
+        Place {
+            fingerprint: self.fingerprint.to_string(),
+            port: self.port,
+            addresses: self.addresses.clone(),
+        }
+    }
+
+    /// Whether a guest has an address to come to.
+    pub(super) fn reachable(&self) -> bool {
+        !self.addresses.is_empty()
+    }
+
+    /// Advertise the session named `session_name`, hosted by `host_shown`
+    /// (names already cleaned), once it is hosted here: a guest getting
+    /// ready to take one over is not found before it has it.
+    pub(super) fn advertise(&mut self, session_name: &str, host_shown: &str) {
+        let fingerprint = self.fingerprint.to_string();
+        self.advertisement = Advertisement::start(
+            SERVICE,
+            self.port,
+            &[
+                ("v", "1"),
+                ("fp", fingerprint.as_str()),
+                ("sn", session_name),
+                ("hn", host_shown),
+            ],
+        )
+        .map_err(|e| tracing::warn!(error = %e, "wavesync: not advertised"))
+        .ok();
+    }
+}
+
+/// Open the listener of a session hosted here: a certificate made for it, a
+/// code, and the addresses an invitation names. Not advertised yet
+/// ([`Opened::advertise`]).
+pub(super) async fn open(app: &AppHandle) -> AppResult<Opened> {
+    let start_failed = |e: &dyn std::fmt::Display| {
+        tracing::warn!(error = %e, "wavesync: the listener did not start");
+        AppError::shown(
+            ShownKind::WavesyncStartFailed,
+            "The session could not start on this network.",
+        )
+    };
+    let identity = Identity::generate().map_err(|e| start_failed(&e))?;
+    let allow_private_vpn = super::allow_private_vpn(app).await;
+    let (listener, incoming) = Listener::start(
+        &identity,
+        Config {
+            context: CONTEXT.into(),
+            allow_private_vpn,
+            port: 0,
+            handshake_timeout: HANDSHAKE_TIMEOUT,
+        },
+    )
+    .await
+    .map_err(|e| start_failed(&e))?;
+    let code = Code::generate();
+    listener.set_code(Some(code.clone()));
+    let port = listener.port();
+    let fingerprint = identity.fingerprint();
+    // Those a guest may connect to: private ones, and the VPN's only when
+    // allowed and this machine is on one (the filter's own rule).
+    let filter = PeerFilter::for_this_machine(allow_private_vpn);
+    let addresses = invited(
+        crate::dlna::lan_addrs()
+            .into_iter()
+            .map(|a| a.ip)
+            .filter(|ip| filter.admits((*ip).into()))
+            .collect(),
+    );
+    Ok(Opened {
+        listener,
+        incoming,
+        advertisement: None,
+        fingerprint,
+        code,
+        port,
+        addresses,
+    })
+}
 
 pub(super) struct HostSide {
     pub host: Host,
@@ -63,11 +184,21 @@ pub(super) struct HostSide {
     /// This library's tracks in the queue, by the entry that names them.
     pub own: HashMap<EntryId, i64>,
     pub wrong_codes: u32,
+    /// What each guest let in was given to come back with, as its hash
+    /// only: kept while the guest is in the session, connected or not, so
+    /// that a dropped connection can resume (lot 7).
+    tokens: HashMap<ParticipantId, TokenHash>,
+    /// The tokens of guests no longer in the session (removed while away,
+    /// or left): one presented again is told it is not in the session, which
+    /// only its holder can learn, rather than taken for a stranger.
+    gone_tokens: HashMap<ParticipantId, TokenHash>,
     started: Instant,
     pub started_at_ms: i64,
     pub ever_joined: bool,
     pub port: u16,
-    pub address: Option<Ipv4Addr>,
+    /// This machine's addresses a guest may join at, the best first: the
+    /// invitation names them (the private VPN's too when it is allowed).
+    pub addresses: Vec<Ipv4Addr>,
     /// The host's play queue as the session shows it.
     pub mirrored: super::mirror::Mirrored,
     /// The guests' tracks placed in it (lot 4).
@@ -83,6 +214,11 @@ pub(super) struct HostSide {
     pub mirror_redescribe: Arc<std::sync::atomic::AtomicBool>,
     /// The guests' covers, for their tracks the host plays (lot 6).
     pub covers: super::covers::CoverStore,
+    /// The offer to hand the session to a guest, while it waits (lot 7).
+    pub offer: Option<Offer>,
+    /// The guest the last offer went to, by name, when it did not take the
+    /// session: the panel says so until the next offer.
+    pub hand_over_failed: Option<String>,
 }
 
 pub(super) struct Conn {
@@ -100,14 +236,217 @@ pub(super) enum ConnState {
     /// Proved the code, its `join` not read yet.
     Joining,
     /// Waiting for the host's approval.
-    Pending { request: u32, name: String },
+    Pending {
+        request: u32,
+        name: String,
+    },
     Admitted {
         participant: ParticipantId,
-        _token: TokenHash,
     },
 }
 
 impl HostSide {
+    /// A session hosted here on `opened`, hosted from `host`'s state; the
+    /// listener's connections, for [`accept_loop`].
+    pub(super) fn new(
+        host: Host,
+        opened: Opened,
+        approval: bool,
+        covers: super::covers::CoverStore,
+    ) -> (Self, mpsc::Receiver<Incoming>) {
+        let side = Self {
+            host,
+            listener: opened.listener,
+            _advertisement: opened.advertisement,
+            fingerprint: opened.fingerprint,
+            code: opened.code,
+            approval,
+            conns: HashMap::new(),
+            next_conn: 0,
+            own: HashMap::new(),
+            wrong_codes: 0,
+            tokens: HashMap::new(),
+            gone_tokens: HashMap::new(),
+            started: Instant::now(),
+            started_at_ms: chrono::Utc::now().timestamp_millis(),
+            ever_joined: false,
+            port: opened.port,
+            addresses: opened.addresses,
+            mirrored: Default::default(),
+            guests: Default::default(),
+            guest_ports: HashMap::new(),
+            mirror_wake: None,
+            mirror_redescribe: Arc::default(),
+            covers,
+            offer: None,
+            hand_over_failed: None,
+        };
+        (side, opened.incoming)
+    }
+
+    /// Keep the tokens a session handed over came with (lot 7): the hashes
+    /// the old host kept, one that cannot be read left out.
+    pub(super) fn keep_tokens(&mut self, handed: &[HandedToken]) {
+        for token in handed {
+            if let Some(hash) = TokenHash::from_hex(token.hash.expose()) {
+                self.tokens.insert(token.participant, hash);
+            }
+        }
+    }
+
+    /// The connection of `participant`, once let in.
+    fn conn_of(&self, participant: ParticipantId) -> Option<&Conn> {
+        self.conns
+            .values()
+            .find(|c| matches!(c.state, ConnState::Admitted { participant: p } if p == participant))
+    }
+
+    /// Offer the session to the guest `to` (lot 7): it answers within
+    /// [`HAND_OVER_WAIT`], or the offer is withdrawn. One offer at a time, to
+    /// a guest whose connection is up. The offer's number, for its wait.
+    fn offer_hand_over(&mut self, to: ParticipantId) -> Result<u64, Refusal> {
+        if self.offer.is_some() {
+            return Err(Refusal::NotAllowed);
+        }
+        let participant = self
+            .host
+            .state()
+            .participant(to)
+            .ok_or(Refusal::UnknownParticipant)?;
+        if participant.role != Role::Guest || participant.state == ParticipantState::Away {
+            return Err(Refusal::NotAllowed);
+        }
+        let name = participant.name.clone();
+        let conn = self.conn_of(to).ok_or(Refusal::NotAllowed)?;
+        let number = NEXT_OFFER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        conn.tx
+            .send(text(&HostMessage::HandOverOffer { offer: number }))
+            .map_err(|_| Refusal::NotAllowed)?;
+        self.offer = Some(Offer { to, name, number });
+        self.hand_over_failed = None;
+        tracing::info!(participant = %to, "wavesync: the session offered to a guest");
+        Ok(number)
+    }
+
+    /// The offer came to nothing (declined, unanswered, the guest gone): the
+    /// session stays here, and the panel says the guest could not take it.
+    /// `tell` withdraws it from the guest, which may still be asking.
+    fn offer_failed(&mut self, tell: bool) {
+        let Some(offer) = self.offer.take() else {
+            return;
+        };
+        if tell {
+            if let Some(conn) = self.conn_of(offer.to) {
+                let _ = conn.tx.send(text(&HostMessage::HandOverWithdrawn {
+                    offer: offer.number,
+                }));
+            }
+        }
+        tracing::info!(participant = %offer.to, "wavesync: the guest did not take the session");
+        self.hand_over_failed = Some(offer.name);
+    }
+
+    /// The wait of offer `number` is over: withdrawn if it still waits.
+    fn offer_expired(&mut self, number: u64) -> bool {
+        if self.offer.as_ref().is_some_and(|o| o.number == number) {
+            self.offer_failed(true);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Whether `offer`, from `participant`'s connection, names the offer
+    /// waiting, made to that guest.
+    fn answers_offer(&self, participant: Option<ParticipantId>, offer: u64) -> bool {
+        self.offer
+            .as_ref()
+            .is_some_and(|o| Some(o.to) == participant && o.number == offer)
+    }
+
+    /// The guest offered the session can no longer take it: away, gone, or
+    /// its connection lost.
+    fn check_offer(&mut self) {
+        let Some(to) = self.offer.as_ref().map(|o| o.to) else {
+            return;
+        };
+        let present = self
+            .host
+            .state()
+            .participant(to)
+            .is_some_and(|p| p.state != ParticipantState::Away);
+        if !present || self.conn_of(to).is_none() {
+            self.offer_failed(false);
+        }
+    }
+
+    /// The guest offered the session is ready at `place`: the session is
+    /// its from now on (lot 7). The ops that make it the host and see this
+    /// one leave go to everyone; the new host is handed the tokens, so the
+    /// others can come back to it; the others are told where it is, and a
+    /// connection not let in yet is told the session is over here. `false`
+    /// when `offer` is not the one waiting, or the guest's connection `conn`
+    /// that answered it is not its connection any more (either ended
+    /// meanwhile), and, the offer failed, when the session could not be
+    /// handed.
+    fn hand_over(&mut self, offer: u64, conn: u64, place: &Place) -> bool {
+        let Some(waiting) = self.offer.as_ref() else {
+            return false;
+        };
+        let answered_here = matches!(
+            self.conns.get(&conn).map(|c| &c.state),
+            Some(ConnState::Admitted { participant }) if *participant == waiting.to
+        );
+        if waiting.number != offer || !answered_here {
+            return false;
+        }
+        let Some(offer) = self.offer.take() else {
+            return false;
+        };
+        let to = offer.to;
+        let ops = match self.host.hand_over(to) {
+            Ok(ops) => ops,
+            Err(reason) => {
+                tracing::debug!(?reason, "wavesync: the session could not be handed over");
+                self.offer = Some(offer);
+                self.offer_failed(true);
+                return false;
+            }
+        };
+        self.broadcast(&ops, None);
+        let tokens: Vec<HandedToken> = self
+            .tokens
+            .iter()
+            .filter(|(participant, _)| **participant != to)
+            .map(|(participant, hash)| HandedToken {
+                participant: *participant,
+                hash: Secret::new(hash.to_hex()),
+            })
+            .collect();
+        let handed = text(&HostMessage::HandOverTo {
+            next_participant: self.host.next_participant(),
+            approval: self.approval,
+            tokens,
+            revoked: self.host.revoked(),
+        });
+        let elsewhere = text(&HostMessage::HandedOver {
+            place: place.clone(),
+        });
+        let over = text(&HostMessage::Refused {
+            reason: Refusal::SessionEnded,
+        });
+        for conn in self.conns.values() {
+            let message = match conn.state {
+                ConnState::Admitted { participant } if participant == to => handed.clone(),
+                ConnState::Admitted { .. } => elsewhere.clone(),
+                _ => over.clone(),
+            };
+            let _ = conn.tx.send(message);
+        }
+        tracing::info!(participant = %to, "wavesync: the session handed to a guest");
+        true
+    }
+
     /// Where the cover of `entry` a guest asks for comes from: this
     /// library's artwork, or the guest who owns the track.
     pub(super) fn cover_source(&self, entry: EntryId) -> Option<super::covers::Source> {
@@ -126,6 +465,17 @@ impl HostSide {
                 .get(&shown.owner)
                 .map(|port| super::covers::Source::Relay(Arc::clone(port), entry)),
         }
+    }
+
+    /// The invitation link: every address a guest may join at, the
+    /// certificate and the code.
+    pub(super) fn invitation(&self) -> Option<String> {
+        let addresses: Vec<SocketAddr> = self
+            .addresses
+            .iter()
+            .map(|ip| SocketAddr::from((*ip, self.port)))
+            .collect();
+        super::guest::invitation(&addresses, &self.fingerprint, &self.code)
     }
 
     pub fn now_ms(&self) -> u64 {
@@ -164,6 +514,17 @@ impl HostSide {
             _ => true,
         });
         self.own.retain(|entry, _| state.index_of(*entry).is_some());
+        let left: Vec<ParticipantId> = self
+            .tokens
+            .keys()
+            .copied()
+            .filter(|participant| state.participant(*participant).is_none())
+            .collect();
+        for participant in left {
+            if let Some(hash) = self.tokens.remove(&participant) {
+                self.gone_tokens.insert(participant, hash);
+            }
+        }
         // A guest gone for good takes along the tracks it had still to play:
         // nobody can read them any more. Its port may be gone already, with
         // its connection: its tracks name it all the same.
@@ -180,6 +541,7 @@ impl HostSide {
                 super::stream::close(&port);
             }
         }
+        self.check_offer();
         self.wake_mirror();
     }
 
@@ -261,6 +623,8 @@ impl HostSide {
         let ops = self.host.end();
         self.broadcast(&ops, None);
         self.conns.clear();
+        self.tokens.clear();
+        self.gone_tokens.clear();
         self.guests.clear();
         for (_, port) in self.guest_ports.drain() {
             super::stream::close(&port);
@@ -277,10 +641,8 @@ impl HostSide {
         match admitted {
             Ok((participant, ops)) => {
                 let token = token::generate(TOKEN_PREFIX);
-                entry.state = ConnState::Admitted {
-                    participant,
-                    _token: TokenHash::of(&token),
-                };
+                entry.state = ConnState::Admitted { participant };
+                self.tokens.insert(participant, TokenHash::of(&token));
                 let port = ReadPort::new(entry.tx.clone());
                 entry.port = Some(Arc::clone(&port));
                 self.guest_ports.insert(participant, port);
@@ -300,6 +662,133 @@ impl HostSide {
             }
         }
     }
+
+    /// A guest coming back on `tx` with the token it was given (lot 7): no
+    /// code, no approval. The token is checked against the one kept for
+    /// that participant; then the guest is sent what it missed, takes its
+    /// place again, and its tracks are read through the new connection.
+    /// The connection the host still held for it, if it never saw that one
+    /// drop, is cut.
+    fn resume(
+        &mut self,
+        tx: &Tx,
+        participant: ParticipantId,
+        presented: &Secret,
+        after: u64,
+    ) -> Result<u64, Refusal> {
+        check_token(&self.tokens, &self.gone_tokens, participant, presented)?;
+        let (catch_up, ops) = self.host.resume(participant, after)?;
+        let stale: Vec<u64> = self
+            .conns
+            .iter()
+            .filter(|(_, c)| matches!(c.state, ConnState::Admitted { participant: p } if p == participant))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in stale {
+            if let Some(old) = self.conns.remove(&id) {
+                old.tx.cut();
+            }
+        }
+        // An offer made to it went with the connection it was sent on: the
+        // guest forgot it when that one dropped.
+        if self.offer.as_ref().is_some_and(|o| o.to == participant) {
+            self.offer_failed(false);
+        }
+        if let Some(port) = self.guest_ports.remove(&participant) {
+            super::stream::close(&port);
+        }
+        let port = ReadPort::new(tx.clone());
+        for item in self
+            .guests
+            .items
+            .iter()
+            .filter(|i| i.entry.owner == participant)
+        {
+            super::stream::route(item.entry.id, Arc::clone(&port));
+        }
+        self.guest_ports.insert(participant, Arc::clone(&port));
+        let conn = self.next_conn;
+        self.next_conn += 1;
+        self.conns.insert(
+            conn,
+            Conn {
+                tx: tx.clone(),
+                state: ConnState::Admitted { participant },
+                reads: Default::default(),
+                covers: Default::default(),
+                port: Some(port),
+            },
+        );
+        // In this order, under the session's lock: the catch-up before any
+        // op broadcast after it, so the guest's replica meets them in turn.
+        let _ = tx.send(text(&HostMessage::Resumed {
+            protocol: PROTOCOL_VERSION,
+        }));
+        match catch_up {
+            CatchUp::UpToDate => {}
+            CatchUp::Ops(ops) => {
+                let _ = tx.send(text(&HostMessage::Ops { ops }));
+            }
+            CatchUp::Snapshot(snapshot) => {
+                let _ = tx.send(text(&HostMessage::Snapshot { snapshot }));
+            }
+        }
+        self.broadcast(&ops, None);
+        self.wake_mirror();
+        tracing::info!(%participant, "wavesync: a guest came back");
+        Ok(conn)
+    }
+}
+
+/// Whether `presented` is the token `participant` was given. A participant
+/// the session no longer keeps a token for (it left, it was removed, it
+/// never was) has none that matches.
+/// The addresses an invitation names out of those a guest may connect to,
+/// best first: at most [`MAX_INVITED`], a VPN's among them when there is one,
+/// since a guest that reaches this machine only over the VPN has nothing
+/// else to try, however many local adapters rank before it.
+fn invited(admitted: Vec<Ipv4Addr>) -> Vec<Ipv4Addr> {
+    let shared = |ip: &Ipv4Addr| {
+        waveflow_core::lan::address::kind((*ip).into()) == waveflow_core::lan::address::Kind::Shared
+    };
+    let vpn = admitted.iter().copied().find(shared);
+    let mut kept: Vec<Ipv4Addr> = admitted.into_iter().take(MAX_INVITED).collect();
+    if let Some(vpn) = vpn {
+        if !kept.iter().any(shared) {
+            kept.pop();
+            kept.push(vpn);
+        }
+    }
+    kept
+}
+
+/// Whether `presented` lets `participant` come back: its own token while it
+/// is in the session; the token of one no longer in it is told so
+/// (`unknown_participant`, which ends that guest's session as removed); any
+/// other is not allowed, which tells a stranger nothing.
+fn check_token(
+    tokens: &HashMap<ParticipantId, TokenHash>,
+    gone: &HashMap<ParticipantId, TokenHash>,
+    participant: ParticipantId,
+    presented: &Secret,
+) -> Result<(), Refusal> {
+    if token_matches(tokens, participant, presented) {
+        Ok(())
+    } else if token_matches(gone, participant, presented) {
+        Err(Refusal::UnknownParticipant)
+    } else {
+        Err(Refusal::NotAllowed)
+    }
+}
+
+fn token_matches(
+    tokens: &HashMap<ParticipantId, TokenHash>,
+    participant: ParticipantId,
+    presented: &Secret,
+) -> bool {
+    tokens
+        .get(&participant)
+        .is_some_and(|hash| hash.matches(presented.expose()))
 }
 
 impl WaveSync {
@@ -326,45 +815,11 @@ impl WaveSync {
             inner.generation
         };
         drop(switching);
-        let start_failed = |e: &dyn std::fmt::Display| {
-            tracing::warn!(error = %e, "wavesync: the listener did not start");
-            AppError::shown(
-                ShownKind::WavesyncStartFailed,
-                "The session could not start on this network.",
-            )
-        };
-        let identity = Identity::generate().map_err(|e| start_failed(&e))?;
-        let (listener, incoming) = Listener::start(
-            &identity,
-            Config {
-                context: CONTEXT.into(),
-                allow_private_vpn: false,
-                port: 0,
-                handshake_timeout: HANDSHAKE_TIMEOUT,
-            },
-        )
-        .await
-        .map_err(|e| start_failed(&e))?;
         let host = Host::new(&name, &host_name, 0).map_err(super::refusal_error)?;
-        let code = Code::generate();
-        listener.set_code(Some(code.clone()));
-        let port = listener.port();
-        let fingerprint = identity.fingerprint();
-        let fingerprint_hex = fingerprint.to_string();
         let host_shown = host.state().participants()[0].name.clone();
-        let advertisement = Advertisement::start(
-            SERVICE,
-            port,
-            &[
-                ("v", "1"),
-                ("fp", fingerprint_hex.as_str()),
-                ("sn", host.state().name()),
-                ("hn", host_shown.as_str()),
-            ],
-        )
-        .map_err(|e| tracing::warn!(error = %e, "wavesync: not advertised"))
-        .ok();
-        let address = crate::dlna::lan_addrs().first().map(|a| a.ip);
+        let mut opened = open(app).await?;
+        opened.advertise(host.state().name(), &host_shown);
+        let port = opened.port;
 
         let generation = {
             let mut inner = self.lock();
@@ -388,34 +843,14 @@ impl WaveSync {
                 &app.state::<crate::state::AppState>().paths.cache_root,
                 inner.generation,
             );
-            inner.session = Some(Session::Host(Box::new(HostSide {
-                host,
-                listener,
-                _advertisement: advertisement,
-                fingerprint,
-                code,
-                approval,
-                conns: HashMap::new(),
-                next_conn: 0,
-                own: HashMap::new(),
-                wrong_codes: 0,
-                started: Instant::now(),
-                started_at_ms: chrono::Utc::now().timestamp_millis(),
-                ever_joined: false,
-                port,
-                address,
-                mirrored: Default::default(),
-                guests: Default::default(),
-                guest_ports: HashMap::new(),
-                mirror_wake: None,
-                mirror_redescribe: Arc::default(),
-                covers,
-            })));
+            let (side, incoming) = HostSide::new(host, opened, approval, covers);
+            inner.session = Some(Session::Host(Box::new(side)));
             // Under the session's lock, as its end gives it back: an end
             // that came in between cannot leave it held.
             super::hold_time(app);
-            inner.generation
+            (inner.generation, incoming)
         };
+        let (generation, incoming) = generation;
         tracing::info!(port, "wavesync: hosting");
         tauri::async_runtime::spawn(accept_loop(app.clone(), generation, incoming));
         super::mirror::spawn(app, generation);
@@ -477,6 +912,84 @@ impl WaveSync {
         )
     }
 
+    /// Offer the session to the guest `participant` (lot 7): it has
+    /// [`HAND_OVER_WAIT`] to take it, after which the offer is withdrawn.
+    pub fn offer_hand_over(&self, app: &AppHandle, participant: u32) -> AppResult<()> {
+        let (generation, number) = {
+            let mut inner = self.lock();
+            let generation = inner.generation;
+            let Some(Session::Host(side)) = inner.session.as_mut() else {
+                return Err(no_session());
+            };
+            let number = side
+                .offer_hand_over(ParticipantId(participant))
+                .map_err(refusal_error)?;
+            (generation, number)
+        };
+        self.emit(app);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(HAND_OVER_WAIT).await;
+            let ws = app.state::<WaveSync>();
+            if ws.with_host(generation, |side| side.offer_expired(number)) == Some(true) {
+                ws.emit(&app);
+            }
+        });
+        Ok(())
+    }
+
+    /// Forget that the last offer was not taken, once the panel said it.
+    pub fn dismiss_hand_over(&self, app: &AppHandle) {
+        if self
+            .with_host_now(|side| side.hand_over_failed.take())
+            .flatten()
+            .is_some()
+        {
+            self.emit(app);
+        }
+    }
+
+    /// The guest offered the session is ready at `place`, answering `offer`:
+    /// the session is handed to it, and this machine's part ends as it would
+    /// at its end, with nothing sent to end it for the others. Whether it
+    /// was handed: not when that offer no longer waits.
+    fn complete_hand_over(
+        &self,
+        app: &AppHandle,
+        generation: u64,
+        offer: u64,
+        conn: u64,
+        place: &Place,
+    ) -> bool {
+        let handed = {
+            let mut inner = self.lock();
+            if inner.generation != generation {
+                return false;
+            }
+            let Some(Session::Host(side)) = inner.session.as_mut() else {
+                return false;
+            };
+            if side.hand_over(offer, conn, place) {
+                if let Some(Session::Host(mut side)) = inner.session.take() {
+                    // The session's end here: every connection is let go once
+                    // what it was sent is written.
+                    side.end();
+                    super::release_time(app);
+                }
+                inner.generation += 1;
+                inner.last_end = Some(EndReason::HandedOver);
+                true
+            } else {
+                false
+            }
+        };
+        if handed {
+            tracing::info!("wavesync: session ended here, handed over");
+        }
+        self.emit(app);
+        handed
+    }
+
     /// Send a guest away for good.
     pub fn remove_participant(&self, app: &AppHandle, participant: u32) -> AppResult<()> {
         self.host_act(
@@ -534,7 +1047,11 @@ fn no_session() -> AppError {
     )
 }
 
-async fn accept_loop(app: AppHandle, generation: u64, mut incoming: mpsc::Receiver<Incoming>) {
+pub(super) async fn accept_loop(
+    app: AppHandle,
+    generation: u64,
+    mut incoming: mpsc::Receiver<Incoming>,
+) {
     while let Some(event) = incoming.recv().await {
         let ws = app.state::<WaveSync>();
         match event {
@@ -550,13 +1067,10 @@ async fn accept_loop(app: AppHandle, generation: u64, mut incoming: mpsc::Receiv
                 }
                 ws.emit(&app);
             }
+            // Both a guest proving the code and one coming back with its
+            // token (whose first message is `resume`, judged in `serve`).
             Incoming::Accepted(accepted) => {
-                let accepted = *accepted;
-                if accepted.admission != Admission::Code {
-                    // A returning guest's token: reconnection comes in lot 5.
-                    continue;
-                }
-                tauri::async_runtime::spawn(serve(app.clone(), generation, accepted));
+                tauri::async_runtime::spawn(serve(app.clone(), generation, *accepted));
             }
         }
     }
@@ -572,106 +1086,33 @@ fn room_for_one_more(conns: &HashMap<u64, Conn>) -> bool {
         < MAX_UNADMITTED
 }
 
+type GuestStream = futures::stream::SplitStream<
+    tokio_tungstenite::WebSocketStream<waveflow_core::lan::listener::ServerStream>,
+>;
+
 /// One guest's connection, from its first message to its last.
 async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
     let (sink, mut stream) = accepted.socket.split();
     let (tx, rx) = super::outbox::channel();
     tauri::async_runtime::spawn(write_loop(sink, rx));
     let ws = app.state::<WaveSync>();
-
-    // Counted from here, before its `join` is read: past the connections not
-    // let in yet that a session holds, the newcomer is turned away.
-    let Some(conn) = ws
-        .with_host(generation, |side| {
-            if !room_for_one_more(&side.conns) {
-                return None;
-            }
-            let conn = side.next_conn;
-            side.next_conn += 1;
-            side.conns.insert(
-                conn,
-                Conn {
-                    tx: tx.clone(),
-                    state: ConnState::Joining,
-                    reads: Default::default(),
-                    covers: Default::default(),
-                    port: None,
-                },
-            );
-            Some(conn)
-        })
-        .flatten()
-    else {
-        let _ = tx.send(text(&HostMessage::Refused {
-            reason: Refusal::SessionFull,
-        }));
+    let conn = match accepted.admission {
+        Admission::Code => join(&ws, generation, &tx, &mut stream).await,
+        Admission::Unverified { first } => come_back(&ws, generation, &tx, &first),
+    };
+    let Some(conn) = conn else {
         return;
     };
-    let forget = |ws: &WaveSync| {
-        ws.with_host(generation, |side| side.conns.remove(&conn));
-    };
-
-    let first = tokio::time::timeout(JOIN_TIMEOUT, next_text(&mut stream))
-        .await
-        .ok()
-        .flatten();
-    let refused = |reason| {
-        let _ = tx.send(text(&HostMessage::Refused { reason }));
-    };
-    let name = match first.as_deref().map(decode_guest) {
-        Some(Ok(GuestMessage::Join { protocol, name })) => match check_protocol(protocol) {
-            // Cleaned here, as the session will keep it, so that the name the
-            // host approves is the name it admits.
-            Ok(()) => clean_name(&name),
-            Err(reason) => {
-                refused(reason);
-                forget(&ws);
-                return;
-            }
-        },
-        // Closed, or no `join` in time.
-        None => {
-            forget(&ws);
-            return;
-        }
-        Some(_) => {
-            refused(Refusal::NotAllowed);
-            forget(&ws);
-            return;
-        }
-    };
-    if name.is_empty() {
-        refused(Refusal::InvalidName);
-        forget(&ws);
-        return;
-    }
-
-    let still_there = ws.with_host(generation, |side| {
-        if !side.conns.contains_key(&conn) {
-            return false;
-        }
-        if side.approval {
-            let request = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if let Some(entry) = side.conns.get_mut(&conn) {
-                entry.state = ConnState::Pending { request, name };
-            }
-        } else {
-            side.admit(conn, &name);
-        }
-        true
-    });
-    if still_there != Some(true) {
-        return;
-    }
     let cut = tx.cut_watch();
     drop(tx);
     ws.emit(&app);
 
     loop {
         // A guest that stops reading what it is sent is cut off by its
-        // writer; then it is gone as if its connection had dropped.
+        // writer, and one that says nothing for a while is taken for gone;
+        // either way it is gone as if its connection had dropped.
         let next = tokio::select! {
-            next = stream.next() => next,
+            next = tokio::time::timeout(GUEST_SILENCE, stream.next()) => next.ok().flatten(),
             () = cut.until_cut() => None,
         };
         let frame = match next {
@@ -716,6 +1157,13 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
             None | Some(Flow::Close) => break,
             Some(Flow::Changed) => ws.emit(&app),
             Some(Flow::Quiet) => {}
+            Some(Flow::HandOver { offer, place }) => {
+                // The guest's connection goes on when the offer it answered
+                // ended meanwhile.
+                if ws.complete_hand_over(&app, generation, offer, conn, &place) {
+                    break;
+                }
+            }
             Some(Flow::Control { tx, req, action }) => {
                 // Carried out by the host's own player; the mirror publishes
                 // what came of it.
@@ -741,6 +1189,9 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
         let Some(entry) = side.conns.remove(&conn) else {
             return true;
         };
+        // A connection gone silent may still hold its socket: its writer
+        // stops now rather than after its stall.
+        entry.tx.cut();
         if let ConnState::Admitted { participant, .. } = entry.state {
             let ops = side.host.connection_lost(participant);
             side.broadcast(&ops, None);
@@ -753,10 +1204,134 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
             }
             tracing::info!(%participant, "wavesync: a guest's connection dropped");
         }
+        side.check_offer();
         true
     });
     if gone.is_some() {
         ws.emit(&app);
+    }
+}
+
+/// A guest proving the code: its `join`, then the host's approval or
+/// straight in. The connection's number once it is kept, `None` once it
+/// is turned away or gone.
+async fn join(ws: &WaveSync, generation: u64, tx: &Tx, stream: &mut GuestStream) -> Option<u64> {
+    // Counted from here, before its `join` is read: past the connections not
+    // let in yet that a session holds, the newcomer is turned away.
+    let Some(conn) = ws
+        .with_host(generation, |side| {
+            if !room_for_one_more(&side.conns) {
+                return None;
+            }
+            let conn = side.next_conn;
+            side.next_conn += 1;
+            side.conns.insert(
+                conn,
+                Conn {
+                    tx: tx.clone(),
+                    state: ConnState::Joining,
+                    reads: Default::default(),
+                    covers: Default::default(),
+                    port: None,
+                },
+            );
+            Some(conn)
+        })
+        .flatten()
+    else {
+        let _ = tx.send(text(&HostMessage::Refused {
+            reason: Refusal::SessionFull,
+        }));
+        return None;
+    };
+    let forget = |ws: &WaveSync| {
+        ws.with_host(generation, |side| side.conns.remove(&conn));
+    };
+
+    let first = tokio::time::timeout(JOIN_TIMEOUT, next_text(stream))
+        .await
+        .ok()
+        .flatten();
+    let refused = |reason| {
+        let _ = tx.send(text(&HostMessage::Refused { reason }));
+    };
+    let name = match first.as_deref().map(decode_guest) {
+        Some(Ok(GuestMessage::Join { protocol, name })) => match check_protocol(protocol) {
+            // Cleaned here, as the session will keep it, so that the name the
+            // host approves is the name it admits.
+            Ok(()) => clean_name(&name),
+            Err(reason) => {
+                refused(reason);
+                forget(ws);
+                return None;
+            }
+        },
+        // Closed, or no `join` in time.
+        None => {
+            forget(ws);
+            return None;
+        }
+        Some(_) => {
+            refused(Refusal::NotAllowed);
+            forget(ws);
+            return None;
+        }
+    };
+    if name.is_empty() {
+        refused(Refusal::InvalidName);
+        forget(ws);
+        return None;
+    }
+
+    let still_there = ws.with_host(generation, |side| {
+        if !side.conns.contains_key(&conn) {
+            return false;
+        }
+        if side.approval {
+            let request = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Some(entry) = side.conns.get_mut(&conn) {
+                entry.state = ConnState::Pending { request, name };
+            }
+        } else {
+            side.admit(conn, &name);
+        }
+        true
+    });
+    if still_there != Some(true) {
+        return None;
+    }
+    Some(conn)
+}
+
+/// A guest coming back with its token, whose first message the listener
+/// handed over unverified: in at once if the token is the participant's,
+/// turned away otherwise.
+fn come_back(ws: &WaveSync, generation: u64, tx: &Tx, first: &str) -> Option<u64> {
+    let refused = |reason| -> Option<u64> {
+        let _ = tx.send(text(&HostMessage::Refused { reason }));
+        None
+    };
+    let Ok(GuestMessage::Resume {
+        protocol,
+        participant,
+        token,
+        after,
+    }) = decode_guest(first)
+    else {
+        return refused(Refusal::NotAllowed);
+    };
+    if let Err(reason) = check_protocol(protocol) {
+        return refused(reason);
+    }
+    match ws.with_host(generation, |side| {
+        side.resume(tx, participant, &token, after)
+    }) {
+        Some(Ok(conn)) => Some(conn),
+        Some(Err(reason)) => {
+            tracing::debug!(%participant, ?reason, "wavesync: a guest could not come back");
+            refused(reason)
+        }
+        None => refused(Refusal::SessionEnded),
     }
 }
 
@@ -770,6 +1345,12 @@ enum Flow {
         tx: super::Tx,
         req: u32,
         action: Action,
+    },
+    /// The guest offered the session is ready to host it, at `place`,
+    /// answering the offer `offer`.
+    HandOver {
+        offer: u64,
+        place: Place,
     },
 }
 
@@ -898,6 +1479,28 @@ fn on_message(side: &mut HostSide, conn: u64, frame: &str) -> Flow {
             }));
             Flow::Close
         }
+        // An answer to the offer to host the session, from the guest it went
+        // to and naming it; anyone else's, or one to an offer that ended,
+        // changes nothing.
+        Ok(GuestMessage::HandOverDeclined { offer }) => {
+            if !side.answers_offer(participant, offer) {
+                return Flow::Quiet;
+            }
+            side.offer_failed(false);
+            Flow::Changed
+        }
+        Ok(GuestMessage::HandOverReady { offer, place }) => {
+            if !side.answers_offer(participant, offer) {
+                return Flow::Quiet;
+            }
+            match super::handover::read_place(&place) {
+                Some(_) => Flow::HandOver { offer, place },
+                None => {
+                    side.offer_failed(true);
+                    Flow::Changed
+                }
+            }
+        }
         Err(WireError::Unsupported(kind)) => {
             let _ = tx.send(text(&HostMessage::Unsupported { kind }));
             Flow::Quiet
@@ -921,6 +1524,96 @@ mod unadmitted_tests {
         }
     }
 
+    /// The invitation keeps a place for the VPN's address however many
+    /// local ones rank before it, and changes nothing without one.
+    #[test]
+    fn an_invitation_names_the_vpn_address_past_the_local_ones() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let local = [
+            "192.168.1.20",
+            "10.5.0.2",
+            "192.168.237.1",
+            "10.0.2.1",
+            "172.16.0.9",
+        ];
+        let mut admitted: Vec<Ipv4Addr> = local.iter().map(|s| ip(s)).collect();
+        assert_eq!(invited(admitted.clone()), admitted[..MAX_INVITED].to_vec());
+        admitted.push(ip("100.101.1.2"));
+        let kept = invited(admitted);
+        assert_eq!(kept.len(), MAX_INVITED);
+        assert_eq!(kept[0], ip("192.168.1.20"), "the best stays first");
+        assert_eq!(kept[MAX_INVITED - 1], ip("100.101.1.2"));
+        // Already among the first: nothing moves.
+        let early = vec![ip("192.168.1.20"), ip("100.101.1.2"), ip("10.5.0.2")];
+        assert_eq!(invited(early.clone()), early);
+    }
+
+    /// Coming back takes the token the participant was given, and nothing
+    /// else: not another participant's, not a fresh one, not once the
+    /// session has forgotten it (lot 7).
+    #[test]
+    fn only_the_token_a_guest_was_given_brings_it_back() {
+        let given = token::generate(TOKEN_PREFIX);
+        let mut tokens = HashMap::new();
+        tokens.insert(ParticipantId(2), TokenHash::of(&given));
+        tokens.insert(
+            ParticipantId(3),
+            TokenHash::of(&token::generate(TOKEN_PREFIX)),
+        );
+        assert!(token_matches(
+            &tokens,
+            ParticipantId(2),
+            &Secret::new(given.clone())
+        ));
+        assert!(
+            !token_matches(&tokens, ParticipantId(3), &Secret::new(given.clone())),
+            "another participant's number"
+        );
+        assert!(!token_matches(
+            &tokens,
+            ParticipantId(2),
+            &Secret::new(token::generate(TOKEN_PREFIX))
+        ));
+        assert!(!token_matches(&tokens, ParticipantId(2), &Secret::new("")));
+        assert!(!token_matches(
+            &tokens,
+            ParticipantId(2),
+            &Secret::new(given[..given.len() - 1].to_string())
+        ));
+        let hash = tokens.remove(&ParticipantId(2)).unwrap();
+        assert!(
+            !token_matches(&tokens, ParticipantId(2), &Secret::new(given.clone())),
+            "gone from the session"
+        );
+
+        // Removed while away: told so with its own token, and only with it.
+        let mut gone = HashMap::new();
+        gone.insert(ParticipantId(2), hash);
+        assert_eq!(
+            check_token(
+                &tokens,
+                &gone,
+                ParticipantId(2),
+                &Secret::new(given.clone())
+            ),
+            Err(Refusal::UnknownParticipant)
+        );
+        assert_eq!(
+            check_token(
+                &tokens,
+                &gone,
+                ParticipantId(2),
+                &Secret::new(token::generate(TOKEN_PREFIX))
+            ),
+            Err(Refusal::NotAllowed),
+            "a stranger learns nothing"
+        );
+        assert_eq!(
+            check_token(&tokens, &gone, ParticipantId(9), &Secret::new(given)),
+            Err(Refusal::NotAllowed)
+        );
+    }
+
     #[test]
     fn connections_not_let_in_are_bounded_and_the_guests_do_not_count() {
         let mut conns = HashMap::new();
@@ -942,7 +1635,6 @@ mod unadmitted_tests {
             100,
             conn(ConnState::Admitted {
                 participant: ParticipantId(2),
-                _token: TokenHash::of("wst_x"),
             }),
         );
         assert!(!room_for_one_more(&conns));

@@ -19,6 +19,13 @@
 //! A track the host's queue leaves behind (its row removed, the queue
 //! replaced by an album, the host jumped past it) plays next: a guest's
 //! contribution is never lost to a gesture of the host's.
+//!
+//! The tracks before the host's first row (`after_row` 0) come first: those
+//! added while its queue was empty, and, in a session handed over to this
+//! machine (lot 7), the track that was playing and the others' tracks before
+//! this machine's own first one. While one of them plays, the others stay
+//! there, and the row under the library cursor, not played yet, comes after
+//! them ([`host_turn`]).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -75,6 +82,18 @@ pub(super) struct GuestTracks {
     /// hands the decoder another next track (and takes this), and a
     /// hand-off to it before then is the session's.
     pub withdrawn_after: Option<i64>,
+    /// This machine's own tracks among the items: in a session handed over
+    /// to it (lot 7), the track of its own that was playing stays one of
+    /// them until it ends. The mirror serves their files and covers.
+    pub own_files: HashMap<EntryId, OwnFile>,
+}
+
+/// One of this machine's tracks among the items (lot 7).
+#[derive(Debug, Clone)]
+pub(super) struct OwnFile {
+    pub track_id: i64,
+    pub file: stream::ServedFile,
+    pub cover: Option<PathBuf>,
 }
 
 /// A next track the session prepared for the host's decoder: a guest's
@@ -146,9 +165,21 @@ pub(super) fn set_next_is_a_guests(value: bool) {
 }
 
 impl GuestTracks {
+    /// Whether a track before the host's first row plays: the row under the
+    /// cursor has not played yet.
+    fn leading(&self) -> bool {
+        self.playing.is_some_and(|p| p.after_row == 0)
+    }
+
     /// Place `entries` in the queue: at its end, or right after what plays.
     pub fn insert(&mut self, entries: Vec<Entry>, position: Position) {
-        let Some(current) = self.current_row.or(self.last_row) else {
+        let current = if self.leading() && position == Position::Next {
+            // Right after what plays, before the host's first row.
+            Some(0)
+        } else {
+            self.current_row.or(self.last_row)
+        };
+        let Some(current) = current else {
             // An empty queue: they wait for the first row.
             self.items
                 .extend(entries.into_iter().map(|entry| GuestItem {
@@ -188,15 +219,17 @@ impl GuestTracks {
     }
 
     /// After the host's queue was read again: a track whose row is gone, or
-    /// behind the cursor, plays next.
+    /// behind the cursor, plays next. Those before the host's first row stay
+    /// there while one of them plays.
     pub fn reanchor(&mut self) {
         let Some(current) = self.current_row else {
             return;
         };
         let here = self.row_index.get(&current).copied().unwrap_or(0);
         let playing = self.playing.map(|p| p.entry);
+        let leading = self.leading();
         for item in &mut self.items {
-            if Some(item.entry.id) == playing {
+            if Some(item.entry.id) == playing || (leading && item.after_row == 0) {
                 continue;
             }
             let behind = match self.row_index.get(&item.after_row) {
@@ -244,6 +277,7 @@ impl GuestTracks {
     pub fn remove(&mut self, entry: EntryId) -> Option<GuestItem> {
         let at = self.items.iter().position(|i| i.entry.id == entry)?;
         stream::unroute(entry);
+        self.own_files.remove(&entry);
         self.withdraw(|e| e == entry);
         Some(self.items.remove(at))
     }
@@ -268,6 +302,7 @@ impl GuestTracks {
             }
             keep
         });
+        self.own_files.retain(|entry, _| !gone.contains(entry));
         self.withdraw(|e| gone.contains(&e));
     }
 
@@ -275,6 +310,7 @@ impl GuestTracks {
         for item in self.items.drain(..) {
             stream::unroute(item.entry.id);
         }
+        self.own_files.clear();
         self.playing = None;
     }
 }
@@ -353,12 +389,18 @@ async fn host_turn_on(
         }
         let plan = match (turn, on_guest) {
             (Turn::Ended | Turn::Next, Some(p)) => {
-                match guests.after_entry(p.entry, p.after_row, present) {
-                    Some(next) => Plan::Play {
+                match (
+                    guests.after_entry(p.entry, p.after_row, present),
+                    guests.current_row,
+                ) {
+                    (Some(next), _) => Plan::Play {
                         entry: Box::new(next.entry.clone()),
                         row: p.after_row,
                     },
-                    None => Plan::StepLibrary,
+                    // Before the host's first row: that row, under the
+                    // cursor, has not played yet, and comes now.
+                    (None, Some(row)) if p.after_row == 0 => Plan::JumpTo { row },
+                    (None, _) => Plan::StepLibrary,
                 }
             }
             (Turn::Ended | Turn::Next, None) => {
@@ -474,8 +516,15 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
         }
     }
     enum Next {
-        Guest { entry: Box<Entry>, row: i64 },
-        RowAfter { row: i64 },
+        Guest {
+            entry: Box<Entry>,
+            row: i64,
+        },
+        RowAfter {
+            row: i64,
+        },
+        /// Nothing ahead: the turn plays the row under the cursor.
+        Turn,
     }
     let (generation, next) = {
         let inner = ws.lock();
@@ -496,6 +545,9 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
                     entry: Box::new(next.entry.clone()),
                     row: p.after_row,
                 },
+                // Before the host's first row: the turn plays the row under
+                // the cursor when this track ends, nothing is handed ahead.
+                None if p.after_row == 0 => Next::Turn,
                 None => Next::RowAfter { row: p.after_row },
             },
             None => {
@@ -579,6 +631,26 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
                 crossfade_ms: 0,
                 automix_fade: None,
             });
+        }
+        Next::Turn => {
+            // A guest's track handed after this one and taken out since is
+            // withdrawn from the decoder: nothing replaces it.
+            let ours = ws.with_host(generation, |side| {
+                let made_here = side
+                    .guests
+                    .pending_next
+                    .is_some_and(|p| p.after_track == player_track);
+                if made_here {
+                    side.guests.pending_next = None;
+                }
+                made_here
+            });
+            if ours == Some(true) {
+                let _ = engine.send(AudioCmd::ClearNextTrack {
+                    after: player_track,
+                });
+            }
+            return true;
         }
         Next::RowAfter { row } => {
             let repeat = crate::queue::read_repeat_mode(&pool).await;

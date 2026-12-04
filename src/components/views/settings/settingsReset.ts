@@ -143,6 +143,7 @@ import { setSortIgnoreArticles } from "../../../hooks/useSortIgnoreArticles";
 import { applyWindowChrome } from "../../../hooks/useWindowChrome";
 import { SINGLE_CLICK_PLAY_EVENT } from "../../../hooks/useSingleClickPlay";
 import { AUTOPLAY_EVENT } from "../../../hooks/useAutoplay";
+import { WAVESYNC_VPN_EVENT } from "../../../hooks/useWaveSyncVpn";
 import { ENRICHMENT_SETTING_EVENTS } from "../../../hooks/useEnrichmentSettings";
 import { PODCASTS_ENABLED_EVENT } from "../../../hooks/usePodcastsEnabled";
 import {
@@ -1069,6 +1070,10 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
     "network.offline_mode",
     getOfflineMode,
     setOfflineMode,
+  ),
+  "wavesync.allow_private_vpn": profileBool(
+    "wavesync.allow_private_vpn",
+    WAVESYNC_VPN_EVENT,
   ),
   "integrations.discord_rpc": command(
     "integrations.discord_rpc",

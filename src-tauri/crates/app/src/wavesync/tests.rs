@@ -15,14 +15,46 @@ fn a_target_is_an_address_with_its_port_or_an_invitation() {
     let identity = Identity::generate().unwrap();
     let code = Code::parse("ABCD-EFGH").unwrap();
     let link = invitation(
-        "192.168.1.20:43399".parse().unwrap(),
+        &["192.168.1.20:43399".parse().unwrap()],
         &identity.fingerprint(),
         &code,
-    );
+    )
+    .unwrap();
     let read = parse_target(&link).unwrap();
     assert_eq!(read.addr, "192.168.1.20:43399".parse().unwrap());
     assert_eq!(read.fingerprint, Some(identity.fingerprint()));
     assert_eq!(read.code.as_deref(), Some("ABCDEFGH"));
+    assert!(read.alternatives.is_empty());
+    assert_eq!(invitation(&[], &identity.fingerprint(), &code), None);
+
+    // A host on a private VPN too: the link names its LAN address first,
+    // then the others, which a join tries when the first does not answer.
+    let addresses: Vec<std::net::SocketAddr> = [
+        "192.168.1.20:43399",
+        "100.101.102.103:43399",
+        "10.0.0.5:43399",
+        "172.16.0.9:43399",
+        "192.168.9.9:43399",
+    ]
+    .iter()
+    .map(|a| a.parse().unwrap())
+    .collect();
+    let read =
+        parse_target(&invitation(&addresses, &identity.fingerprint(), &code).unwrap()).unwrap();
+    assert_eq!(read.addr, addresses[0]);
+    assert_eq!(read.alternatives, addresses[1..4].to_vec(), "three at most");
+    // A pasted link is read under the same bound, a repeat once.
+    let pasted = format!(
+        "wavesync://192.168.1.20:9/?fp={}&alt=10.0.0.1:9&alt=10.0.0.1:9&alt=192.168.1.20:9&alt=10.0.0.2:9&alt=10.0.0.3:9&alt=10.0.0.4:9",
+        identity.fingerprint()
+    );
+    assert_eq!(
+        parse_target(&pasted).unwrap().alternatives,
+        ["10.0.0.1:9", "10.0.0.2:9", "10.0.0.3:9"]
+            .iter()
+            .map(|a| a.parse().unwrap())
+            .collect::<Vec<std::net::SocketAddr>>()
+    );
 
     for bad in [
         "",
@@ -32,6 +64,7 @@ fn a_target_is_an_address_with_its_port_or_an_invitation() {
         "wavesync://192.168.1.20/",
         "wavesync://192.168.1.20:9/?fp=xyz",
         "http://192.168.1.20:9/",
+        "wavesync://192.168.1.20:9/?alt=host.local:9",
     ] {
         assert!(parse_target(bad).is_err(), "{bad:?}");
     }
