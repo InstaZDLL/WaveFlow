@@ -39,6 +39,9 @@ pub(super) struct OwnTrack {
     pub track_id: i64,
     pub path: PathBuf,
     pub size: u64,
+    /// Its modification time when it was put in the queue: a read of a file
+    /// changed since is refused, whatever its size.
+    pub modified: Option<std::time::SystemTime>,
     /// Its cover, which the host and the other guests ask for (lot 6).
     pub cover: Option<super::covers::OwnCover>,
 }
@@ -145,6 +148,7 @@ async fn build(state: &AppState, track_ids: &[i64]) -> AppResult<(Vec<(Entry, Ow
             track_id: id,
             path: PathBuf::from(&path),
             size,
+            modified: metadata.modified().ok(),
             cover: super::covers::OwnCover::of(
                 &artwork_dir,
                 row.get("artwork_hash"),

@@ -30,8 +30,9 @@ use crate::error::{AppError, AppResult, ShownKind};
 /// Reads of this machine's tracks the host may have in flight here.
 const MAX_SERVING: usize = 8;
 
-/// One of the host's reads of this machine's tracks or covers being served,
-/// within [`MAX_SERVING`]; given back when dropped.
+/// One of the host's reads of this machine's tracks being served, within
+/// [`MAX_SERVING`]; given back when dropped. Covers are counted apart
+/// ([`super::covers::CoverSlot`]).
 struct Serving(Arc<AtomicUsize>);
 
 impl Serving {
@@ -74,6 +75,8 @@ pub(super) struct GuestSide {
     pub pending_own: HashSet<EntryId>,
     /// The host's reads of them still being served.
     serving: Arc<AtomicUsize>,
+    /// The covers of them the host asked for still being served.
+    serving_covers: Arc<AtomicUsize>,
     /// The covers of the entries this machine does not own (lot 6).
     pub covers: super::covers::CoverStore,
 }
@@ -128,17 +131,24 @@ impl GuestSide {
         };
         tauri::async_runtime::spawn_blocking(move || {
             let _slot = slot;
-            let frame =
-                match super::stream::read_file_span(&own.path, own.size, request.offset, span) {
-                    Ok(bytes) => Frame::Data {
-                        req: request.req,
-                        bytes,
-                    },
-                    Err(failure) => Frame::Fail {
-                        req: request.req,
-                        failure,
-                    },
-                };
+            let frame = match super::stream::read_file_span(
+                &super::stream::ServedFile {
+                    path: own.path,
+                    size: own.size,
+                    modified: own.modified,
+                },
+                request.offset,
+                span,
+            ) {
+                Ok(bytes) => Frame::Data {
+                    req: request.req,
+                    bytes,
+                },
+                Err(failure) => Frame::Fail {
+                    req: request.req,
+                    failure,
+                },
+            };
             let _ = tx.send(Message::binary(frame.encode()));
         });
     }
@@ -220,12 +230,15 @@ impl WaveSync {
                         };
                         found.insert(
                             service.fullname.clone(),
-                            Discovered {
-                                name: field("sn"),
-                                host: field("hn"),
-                                address: addr.to_string(),
-                                fingerprint,
-                            },
+                            (
+                                Discovered {
+                                    name: field("sn"),
+                                    host: field("hn"),
+                                    address: addr.to_string(),
+                                    fingerprint,
+                                },
+                                addresses,
+                            ),
                         );
                     }
                     Event::Lost { fullname } => {
@@ -312,6 +325,7 @@ impl WaveSync {
                 own: HashMap::new(),
                 pending_own: HashSet::new(),
                 serving: Arc::default(),
+                serving_covers: Arc::default(),
                 covers,
             })));
             // In the same critical section as the session, so a join that
@@ -518,7 +532,7 @@ where
                             .get(&entry)
                             .and_then(|own| own.cover.as_ref())
                             .map(|cover| super::covers::Source::Own(cover.path.clone()));
-                        let slot = Serving::take(&side.serving);
+                        let slot = super::covers::CoverSlot::take(&side.serving_covers);
                         super::covers::serve(side.tx.clone(), req, source, slot);
                         None
                     }

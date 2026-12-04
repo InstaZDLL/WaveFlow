@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -44,6 +45,31 @@ const RETRY_NONE: Duration = Duration::from_secs(300);
 
 /// Renditions an owner keeps made.
 const RENDITIONS_KEPT: usize = 24;
+
+/// Covers one peer may have being served here at once. They are counted
+/// apart from its ranged reads: a cover never takes the room the reads
+/// behind playback need, and past this one is refused and asked again later.
+const COVERS_PER_PEER: usize = FETCHING_AT_ONCE;
+
+/// One cover being served to a peer, counted against [`COVERS_PER_PEER`]
+/// until dropped.
+pub(super) struct CoverSlot(Arc<AtomicUsize>);
+
+impl CoverSlot {
+    pub(super) fn take(peer: &Arc<AtomicUsize>) -> Option<Self> {
+        if peer.fetch_add(1, Ordering::AcqRel) >= COVERS_PER_PEER {
+            peer.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self(Arc::clone(peer)))
+    }
+}
+
+impl Drop for CoverSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// This library's cover of one of its tracks: the key it is shared under,
 /// and its artwork file.
@@ -125,10 +151,9 @@ pub(super) enum Source {
 
 /// Answer the `cover` frame `req` on `tx`, off the session's lock: the
 /// rendition, the relayed cover, or why not. `slot` is one of the peer's
-/// reads in flight, held until the answer is sent: a cover counts against
-/// the same cap as a ranged read, and with none free the answer is that the
-/// owner cannot answer now.
-pub(super) fn serve<S: Send + 'static>(tx: Tx, req: u32, source: Option<Source>, slot: Option<S>) {
+/// covers in flight ([`CoverSlot`]), held until the answer is sent; with none
+/// free the answer is that the owner cannot answer now.
+pub(super) fn serve(tx: Tx, req: u32, source: Option<Source>, slot: Option<CoverSlot>) {
     let send = move |answer: Result<Vec<u8>, ReadFailure>| {
         let frame = match answer {
             Ok(bytes) => Frame::Data { req, bytes },
@@ -413,5 +438,27 @@ pub(super) fn want(app: &AppHandle, generation: u64) {
     };
     for (port, dir, wanted) in asks {
         fetch(app, generation, port, dir, wanted);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Covers have their own count: a peer asking for covers takes nothing
+    /// from the reads behind its playback.
+    #[test]
+    fn covers_are_counted_apart_from_the_reads() {
+        let covers = Arc::new(AtomicUsize::new(0));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let held: Vec<_> = (0..COVERS_PER_PEER)
+            .map(|_| CoverSlot::take(&covers).expect("a cover within the cap"))
+            .collect();
+        assert!(CoverSlot::take(&covers).is_none(), "past the cap");
+        assert_eq!(reads.load(Ordering::Acquire), 0);
+        let read = super::super::mirror::InFlight::take(&reads);
+        assert!(read.is_some(), "a read found no room");
+        drop(held);
+        assert_eq!(covers.load(Ordering::Acquire), 0, "slots given back");
     }
 }

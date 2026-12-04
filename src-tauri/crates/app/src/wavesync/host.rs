@@ -37,6 +37,15 @@ use crate::error::{AppError, AppResult, ShownKind};
 /// What a returning guest's token starts with.
 const TOKEN_PREFIX: &str = "wst_";
 
+/// Connections that proved the code and are not let in yet (their `join` on
+/// its way, or the host's approval awaited): the listener's handshake slot is
+/// given back once the code is proved, so this is what bounds the sockets,
+/// the memory and the approval panel a peer that knows the code can take.
+const MAX_UNADMITTED: usize = 4;
+
+/// How long a connection that proved the code has to send its `join`.
+const JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 pub(super) struct HostSide {
     pub host: Host,
     listener: Listener,
@@ -73,12 +82,14 @@ pub(super) struct Conn {
     pub state: ConnState,
     /// Ranged reads of this guest's still being served.
     reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Covers this guest asked for still being served, counted apart.
+    covers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// The host's reads of this guest's own tracks, once it is let in.
     port: Option<Arc<ReadPort>>,
 }
 
 pub(super) enum ConnState {
-    /// Proved the code, sent its name, not admitted yet.
+    /// Proved the code, its `join` not read yet.
     Joining,
     /// Waiting for the host's approval.
     Pending { request: u32, name: String },
@@ -529,6 +540,16 @@ async fn accept_loop(app: AppHandle, generation: u64, mut incoming: mpsc::Receiv
     }
 }
 
+/// Whether a session holding `conns` takes one more connection not let in
+/// yet ([`MAX_UNADMITTED`]); the guests let in do not count.
+fn room_for_one_more(conns: &HashMap<u64, Conn>) -> bool {
+    conns
+        .values()
+        .filter(|c| !matches!(c.state, ConnState::Admitted { .. }))
+        .count()
+        < MAX_UNADMITTED
+}
+
 /// One guest's connection, from its first message to its last.
 async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
     let (sink, mut stream) = accepted.socket.split();
@@ -536,45 +557,77 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
     tauri::async_runtime::spawn(write_loop(sink, rx));
     let ws = app.state::<WaveSync>();
 
-    let Some(first) = next_text(&mut stream).await else {
+    // Counted from here, before its `join` is read: past the connections not
+    // let in yet that a session holds, the newcomer is turned away.
+    let Some(conn) = ws
+        .with_host(generation, |side| {
+            if !room_for_one_more(&side.conns) {
+                return None;
+            }
+            let conn = side.next_conn;
+            side.next_conn += 1;
+            side.conns.insert(
+                conn,
+                Conn {
+                    tx: tx.clone(),
+                    state: ConnState::Joining,
+                    reads: Default::default(),
+                    covers: Default::default(),
+                    port: None,
+                },
+            );
+            Some(conn)
+        })
+        .flatten()
+    else {
+        let _ = tx.send(text(&HostMessage::Refused {
+            reason: Refusal::SessionFull,
+        }));
         return;
     };
-    let name = match decode_guest(&first) {
-        Ok(GuestMessage::Join { protocol, name }) => match check_protocol(protocol) {
+    let forget = |ws: &WaveSync| {
+        ws.with_host(generation, |side| side.conns.remove(&conn));
+    };
+
+    let first = tokio::time::timeout(JOIN_TIMEOUT, next_text(&mut stream))
+        .await
+        .ok()
+        .flatten();
+    let refused = |reason| {
+        let _ = tx.send(text(&HostMessage::Refused { reason }));
+    };
+    let name = match first.as_deref().map(decode_guest) {
+        Some(Ok(GuestMessage::Join { protocol, name })) => match check_protocol(protocol) {
             // Cleaned here, as the session will keep it, so that the name the
             // host approves is the name it admits.
             Ok(()) => clean_name(&name),
             Err(reason) => {
-                let _ = tx.send(text(&HostMessage::Refused { reason }));
+                refused(reason);
+                forget(&ws);
                 return;
             }
         },
-        _ => {
-            let _ = tx.send(text(&HostMessage::Refused {
-                reason: Refusal::NotAllowed,
-            }));
+        // Closed, or no `join` in time.
+        None => {
+            forget(&ws);
+            return;
+        }
+        Some(_) => {
+            refused(Refusal::NotAllowed);
+            forget(&ws);
             return;
         }
     };
     if name.is_empty() {
-        let _ = tx.send(text(&HostMessage::Refused {
-            reason: Refusal::InvalidName,
-        }));
+        refused(Refusal::InvalidName);
+        forget(&ws);
         return;
     }
 
-    let Some(conn) = ws.with_host(generation, |side| {
-        let conn = side.next_conn;
-        side.next_conn += 1;
-        side.conns.insert(
-            conn,
-            Conn {
-                tx: tx.clone(),
-                state: ConnState::Joining,
-                reads: Default::default(),
-                port: None,
-            },
-        );
+    let still_there = ws.with_host(generation, |side| {
+        if !side.conns.contains_key(&conn) {
+            return false;
+        }
         if side.approval {
             let request = side.next_request;
             side.next_request += 1;
@@ -584,10 +637,11 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
         } else {
             side.admit(conn, &name);
         }
-        conn
-    }) else {
+        true
+    });
+    if still_there != Some(true) {
         return;
-    };
+    }
     let cut = tx.cut_watch();
     drop(tx);
     ws.emit(&app);
@@ -606,27 +660,30 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
                 // A ranged read of what plays or of what follows.
                 let admitted = ws.with_host(generation, |side| {
                     side.conns.get(&conn).and_then(|c| match c.state {
-                        ConnState::Admitted { .. } => {
-                            Some((c.tx.clone(), c.reads.clone(), c.port.clone()))
-                        }
+                        ConnState::Admitted { .. } => Some((
+                            c.tx.clone(),
+                            c.reads.clone(),
+                            c.covers.clone(),
+                            c.port.clone(),
+                        )),
                         _ => None,
                     })
                 });
                 match (admitted, Frame::decode(&bytes)) {
                     (None, _) => break,
-                    (Some(Some((tx, reads, _))), Ok(Frame::Read(request))) => {
+                    (Some(Some((tx, reads, _, _))), Ok(Frame::Read(request))) => {
                         super::mirror::serve_read(&app, generation, tx, &reads, request);
                     }
-                    (Some(Some((tx, reads, _))), Ok(Frame::Cover { req, entry })) => {
+                    (Some(Some((tx, _, covers, _))), Ok(Frame::Cover { req, entry })) => {
                         let source = ws
                             .with_host(generation, |side| side.cover_source(entry))
                             .flatten();
-                        let slot = super::mirror::InFlight::take(&reads);
+                        let slot = super::covers::CoverSlot::take(&covers);
                         super::covers::serve(tx, req, source, slot);
                     }
                     // The bytes of one of this guest's own tracks, which the
                     // host asked for.
-                    (Some(Some((_, _, Some(port)))), Ok(_)) => port.answer(&bytes),
+                    (Some(Some((_, _, _, Some(port)))), Ok(_)) => port.answer(&bytes),
                     (Some(_), _) => {}
                 }
                 continue;
@@ -818,5 +875,53 @@ fn on_message(side: &mut HostSide, conn: u64, frame: &str) -> Flow {
             Flow::Quiet
         }
         Err(_) => Flow::Close,
+    }
+}
+
+#[cfg(test)]
+mod unadmitted_tests {
+    use super::*;
+
+    fn conn(state: ConnState) -> Conn {
+        let (tx, _rx) = super::super::outbox::channel();
+        Conn {
+            tx,
+            state,
+            reads: Default::default(),
+            covers: Default::default(),
+            port: None,
+        }
+    }
+
+    #[test]
+    fn connections_not_let_in_are_bounded_and_the_guests_do_not_count() {
+        let mut conns = HashMap::new();
+        for id in 0..MAX_UNADMITTED as u64 {
+            assert!(room_for_one_more(&conns));
+            let state = if id % 2 == 0 {
+                ConnState::Joining
+            } else {
+                ConnState::Pending {
+                    request: id as u32,
+                    name: "N".into(),
+                }
+            };
+            conns.insert(id, conn(state));
+        }
+        assert!(!room_for_one_more(&conns), "one past the bound");
+        // A guest let in frees nothing and takes nothing.
+        conns.insert(
+            100,
+            conn(ConnState::Admitted {
+                participant: ParticipantId(2),
+                _token: TokenHash::of("wst_x"),
+            }),
+        );
+        assert!(!room_for_one_more(&conns));
+        conns.remove(&0);
+        assert!(
+            room_for_one_more(&conns),
+            "a join that ended gives its room back"
+        );
     }
 }

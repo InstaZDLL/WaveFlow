@@ -73,8 +73,9 @@ const DSD: &[&str] = &["dsd", "dsf", "dff"];
 const RETRY_UNREADABLE: Duration = Duration::from_secs(30);
 
 /// Ranged reads one guest may have in flight on the host, and all guests
-/// together: past them a read fails at once, and the guest's read-ahead asks
-/// again.
+/// together: past them a read is refused at once, and the guest asks it again
+/// for a while (`stream::ReadPort::read`). Covers are counted apart
+/// (`covers::CoverSlot`), so they never take this room.
 const READS_PER_GUEST: usize = 4;
 const READS_IN_ALL: usize = 16;
 
@@ -84,7 +85,7 @@ struct Track {
     /// The entry without its id.
     entry: Entry,
     /// The file to serve, or `None` when it cannot be read by range.
-    path: Option<PathBuf>,
+    path: Option<super::stream::ServedFile>,
     /// Its cover, which the guests ask for by the entry (lot 6).
     cover: Option<super::covers::OwnCover>,
     /// When to look at the file again: set when it could not be looked at,
@@ -106,7 +107,7 @@ pub(super) struct Mirrored {
     /// Entry → queue index, for a guest's "play this one".
     pub index: HashMap<EntryId, i64>,
     /// Entry → the file it serves.
-    pub paths: HashMap<EntryId, PathBuf>,
+    pub paths: HashMap<EntryId, super::stream::ServedFile>,
     /// Entry → its cover's artwork file.
     pub covers: HashMap<EntryId, PathBuf>,
 }
@@ -580,9 +581,9 @@ async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) 
             None
         } else {
             match tokio::fs::metadata(&file_path).await {
-                Ok(m) if m.is_file() && m.len() > 0 && m.len() <= MAX_FILE_BYTES => {
-                    Some((PathBuf::from(&file_path), m.len()))
-                }
+                Ok(m) if m.is_file() && m.len() > 0 && m.len() <= MAX_FILE_BYTES => Some(
+                    super::stream::ServedFile::new(PathBuf::from(&file_path), &m),
+                ),
                 _ => None,
             }
         };
@@ -612,7 +613,7 @@ async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) 
                 .get::<Option<i64>, _>("channels")
                 .filter(|c| (1..=8).contains(c))
                 .map_or(2, |c| c as u16),
-            size: served.as_ref().map_or(0, |(_, size)| *size),
+            size: served.as_ref().map_or(0, |served| served.size),
             full_hash: None,
             cover: cover.as_ref().map(|c| c.key.clone()),
             gain: Some(Gain {
@@ -630,7 +631,7 @@ async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) 
             id,
             Track {
                 entry,
-                path: served.map(|(path, _)| path),
+                path: served,
                 cover,
                 retry_at,
             },
@@ -714,9 +715,7 @@ pub(super) fn serve_read(
     tauri::async_runtime::spawn_blocking(move || {
         let _slot = slot;
         let read = match &source {
-            Source::File(path) => {
-                super::stream::read_file_span(path, entry.size, request.offset, span)
-            }
+            Source::File(served) => super::stream::read_file_span(served, request.offset, span),
             Source::Relay(port) => relay(port, &entry, request.offset, span),
         };
         let frame = match read {
@@ -735,7 +734,7 @@ pub(super) fn serve_read(
 
 /// Where the bytes of a readable entry come from.
 enum Source {
-    File(PathBuf),
+    File(super::stream::ServedFile),
     Relay(Arc<super::stream::ReadPort>),
 }
 

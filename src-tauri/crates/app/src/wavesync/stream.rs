@@ -36,6 +36,12 @@ pub const LOCATOR_SOURCE: &str = "wavesync";
 /// How long one ranged read waits for the host.
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// How long a read the owner refused for want of room (its reads in flight
+/// all taken) is asked again before it fails, and the first wait between two
+/// asks, doubled each time.
+const BUSY_RETRY_FOR: Duration = Duration::from_secs(3);
+const BUSY_FIRST_WAIT: Duration = Duration::from_millis(25);
+
 /// The block the transfer behind playback asks for.
 const BLOCK: u32 = 512 * 1024;
 
@@ -68,15 +74,30 @@ impl ReadPort {
     }
 
     /// `len` bytes of `entry` from `offset`, or why not. Blocks.
+    ///
+    /// An owner with no room for one more read answers that it cannot now:
+    /// that is asked again for a while ([`BUSY_RETRY_FOR`]), since the reads
+    /// behind playback must not fail because others were in flight.
     pub(super) fn read(&self, entry: EntryId, offset: u64, len: u32) -> io::Result<Vec<u8>> {
-        self.ask(|req| {
-            Frame::Read(ReadRequest {
-                req,
-                entry,
-                offset,
-                len: len.clamp(1, MAX_READ_LEN),
-            })
-        })
+        let started = std::time::Instant::now();
+        let mut wait = BUSY_FIRST_WAIT;
+        loop {
+            let answer = self.ask(|req| {
+                Frame::Read(ReadRequest {
+                    req,
+                    entry,
+                    offset,
+                    len: len.clamp(1, MAX_READ_LEN),
+                })
+            });
+            match answer {
+                Err(err) if is_busy(&err) && started.elapsed() + wait < BUSY_RETRY_FOR => {
+                    std::thread::sleep(wait);
+                    wait = (wait * 2).min(Duration::from_millis(400));
+                }
+                answer => return answer,
+            }
+        }
     }
 
     /// The cover of `entry`, as its owner sends it (not checked yet), or why
@@ -137,6 +158,13 @@ impl ReadPort {
     }
 }
 
+/// Whether a read failed because its owner had no room for it now.
+fn is_busy(err: &io::Error) -> bool {
+    err.get_ref()
+        .and_then(|e| e.downcast_ref::<ReadFailure>())
+        .is_some_and(|f| *f == ReadFailure::Unavailable)
+}
+
 fn ended() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "the WaveSync session is over")
 }
@@ -189,22 +217,52 @@ pub(super) fn close(port: &Arc<ReadPort>) {
     routes.by_entry.retain(|_, p| !Arc::ptr_eq(p, port));
 }
 
-/// The bytes of `path` from `offset`, exactly `span` of them, from a file
-/// announced at `size` bytes: what one participant serves another.
+/// A file one participant serves another, as it was when it was announced:
+/// a read finds that file or nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ServedFile {
+    pub path: std::path::PathBuf,
+    /// Its size, the entry's.
+    pub size: u64,
+    /// Its modification time then, where the system keeps one.
+    pub modified: Option<std::time::SystemTime>,
+}
+
+impl ServedFile {
+    pub(super) fn new(path: std::path::PathBuf, metadata: &std::fs::Metadata) -> Self {
+        Self {
+            path,
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        }
+    }
+
+    /// Whether `metadata` is still the file announced: the same size and
+    /// the same modification time. A tag edit that keeps the size, or a
+    /// replacement of the same length, is another file.
+    fn unchanged(&self, metadata: &std::fs::Metadata) -> bool {
+        metadata.len() == self.size && metadata.modified().ok() == self.modified
+    }
+}
+
+/// The bytes of `served` from `offset`, exactly `span` of them: what one
+/// participant serves another.
 pub(super) fn read_file_span(
-    path: &std::path::Path,
-    size: u64,
+    served: &ServedFile,
     offset: u64,
     span: u64,
 ) -> Result<Vec<u8>, ReadFailure> {
-    let mut file = std::fs::File::open(path).map_err(|_| ReadFailure::Unavailable)?;
-    // The file announced is the file served: one rewritten since to another
-    // size is not.
-    match file.metadata() {
-        Ok(m) if m.len() == size => {}
-        Ok(_) => return Err(ReadFailure::Changed),
-        Err(_) => return Err(ReadFailure::Unavailable),
-    }
+    let mut file = std::fs::File::open(&served.path).map_err(|_| ReadFailure::Unavailable)?;
+    // The file announced is the file served: one rewritten since is not,
+    // whatever its size, since the listeners already hold bytes of the first.
+    // Asked before the read and again after it, since an open file can still
+    // be rewritten while it is read.
+    let same = |file: &std::fs::File| match file.metadata() {
+        Ok(m) if served.unchanged(&m) => Ok(()),
+        Ok(_) => Err(ReadFailure::Changed),
+        Err(_) => Err(ReadFailure::Unavailable),
+    };
+    same(&file)?;
     file.seek(SeekFrom::Start(offset))
         .map_err(|_| ReadFailure::Unavailable)?;
     // Exactly the span: a file cut short since it was looked at is not sent
@@ -214,6 +272,7 @@ pub(super) fn read_file_span(
         io::ErrorKind::UnexpectedEof => ReadFailure::Changed,
         _ => ReadFailure::Unavailable,
     })?;
+    same(&file)?;
     Ok(bytes)
 }
 
@@ -416,6 +475,89 @@ mod tests {
             );
         });
         assert_eq!(port.read(entry().id, 5, 3).unwrap(), vec![1, 2, 3]);
+        answering.join().unwrap();
+    }
+
+    /// The owner's reads in flight were all taken (covers, the read-ahead, a
+    /// seek): the read is asked again rather than failing the track.
+    #[test]
+    fn a_read_refused_for_want_of_room_is_asked_again() {
+        let (tx, mut rx) = super::super::outbox::channel();
+        let port = ReadPort::new(tx);
+        let host = Arc::clone(&port);
+        let answering = std::thread::spawn(move || {
+            for answer in [None, None, Some(vec![7u8, 8])] {
+                let Some(Message::Binary(frame)) = rx.blocking_recv() else {
+                    panic!("no read sent");
+                };
+                let Ok(Frame::Read(request)) = Frame::decode(&frame) else {
+                    panic!("not a read");
+                };
+                let frame = match answer {
+                    Some(bytes) => Frame::Data {
+                        req: request.req,
+                        bytes,
+                    },
+                    None => Frame::Fail {
+                        req: request.req,
+                        failure: ReadFailure::Unavailable,
+                    },
+                };
+                host.answer(&frame.encode());
+            }
+        });
+        assert_eq!(port.read(entry().id, 0, 2).unwrap(), vec![7, 8]);
+        answering.join().unwrap();
+    }
+
+    /// A tag edit that keeps the file's size is still another file: the
+    /// listeners hold bytes of the first, and new ones under the same entry
+    /// would be spliced into them.
+    #[test]
+    fn a_file_rewritten_to_the_same_size_is_not_served() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.flac");
+        std::fs::write(&path, b"abcdefgh").unwrap();
+        let first = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(first)
+            .unwrap();
+        let served = ServedFile::new(path.clone(), &std::fs::metadata(&path).unwrap());
+        assert_eq!(read_file_span(&served, 2, 3).unwrap(), b"cde");
+
+        let mut file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.write_all(b"ABCDEFGH").unwrap();
+        file.set_modified(first + Duration::from_secs(60)).unwrap();
+        drop(file);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), served.size);
+        assert_eq!(read_file_span(&served, 2, 3), Err(ReadFailure::Changed));
+    }
+
+    #[test]
+    fn a_read_refused_for_another_reason_fails_at_once() {
+        let (tx, mut rx) = super::super::outbox::channel();
+        let port = ReadPort::new(tx);
+        let host = Arc::clone(&port);
+        let answering = std::thread::spawn(move || {
+            let Some(Message::Binary(frame)) = rx.blocking_recv() else {
+                panic!("no read sent");
+            };
+            let Ok(Frame::Read(request)) = Frame::decode(&frame) else {
+                panic!("not a read");
+            };
+            host.answer(
+                &Frame::Fail {
+                    req: request.req,
+                    failure: ReadFailure::Changed,
+                }
+                .encode(),
+            );
+        });
+        assert!(port.read(entry().id, 0, 2).is_err());
         answering.join().unwrap();
     }
 }
