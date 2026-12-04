@@ -35,8 +35,9 @@ fn an_op_that_does_not_apply_leaves_the_replica_as_it_was() {
     let (host, _, _) = session();
     let mut replica = Replica::from_snapshot(host.snapshot()).unwrap();
     let before = replica.state().clone();
+    let seq = replica.seq();
     let bogus = Sequenced {
-        seq: replica.seq() + 1,
+        seq: seq + 1,
         op: Op::EntryRemoved { entry: id(9) },
     };
     assert_eq!(
@@ -44,8 +45,9 @@ fn an_op_that_does_not_apply_leaves_the_replica_as_it_was() {
         Err(ReplicaError::Diverged(ApplyError::UnknownEntry))
     );
     assert_eq!(replica.state(), &before);
+    assert_eq!(replica.seq(), seq, "a refused op consumed its number");
     let bad_cursor = Sequenced {
-        seq: replica.seq() + 1,
+        seq: seq + 1,
         op: Op::Transport {
             cursor: 3,
             anchor: Anchor::idle(0),
@@ -55,6 +57,8 @@ fn an_op_that_does_not_apply_leaves_the_replica_as_it_was() {
         replica.apply(&bad_cursor),
         Err(ReplicaError::Diverged(ApplyError::BadCursor))
     );
+    assert_eq!(replica.state(), &before);
+    assert_eq!(replica.seq(), seq, "a refused op consumed its number");
 }
 
 #[test]

@@ -7,6 +7,13 @@ use super::{EntryId, ParticipantId, Refusal, MAX_FILE_BYTES};
 
 /// Longest title or album kept, in characters.
 const MAX_TITLE_CHARS: usize = 512;
+/// Most bytes JSON writes for an entry's title, its album and all its
+/// credits together: with them a whole queue's snapshot fits in one text
+/// frame ([`super::wire::MAX_TEXT_FRAME`]), whatever its script (a test
+/// holds the two together).
+const MAX_TITLE_JSON: usize = 640;
+const MAX_ALBUM_JSON: usize = 448;
+const MAX_CREDITS_JSON: usize = 640;
 /// Longest single credit kept, in characters.
 const MAX_ARTIST_CHARS: usize = 256;
 /// Most credits kept for one entry.
@@ -77,18 +84,15 @@ impl Entry {
     /// track on a share) is listed all the same and refused when read.
     pub(super) fn mirrored(mut self, owner: ParticipantId) -> Self {
         self.owner = owner;
-        self.title = clean(&self.title, MAX_TITLE_CHARS);
-        self.artists = self
-            .artists
-            .iter()
-            .map(|a| clean(a, MAX_ARTIST_CHARS))
-            .filter(|a| !a.is_empty())
-            .take(MAX_ARTISTS)
+        self.tidy_text();
+        // The host's own extension, kept to what an entry may name.
+        self.codec = self
+            .codec
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .flat_map(|c| c.to_lowercase())
+            .take(MAX_CODEC_BYTES)
             .collect();
-        self.album = self
-            .album
-            .map(|a| clean(&a, MAX_TITLE_CHARS))
-            .filter(|a| !a.is_empty());
         self.gain = self.gain.map(Gain::finite);
         self.cover = self.cover.filter(|k| super::cover::valid_key(k));
         self
@@ -100,21 +104,10 @@ impl Entry {
     /// on every other screen.
     pub(super) fn admitted(mut self, owner: ParticipantId) -> Result<Self, Refusal> {
         self.owner = owner;
-        self.title = clean(&self.title, MAX_TITLE_CHARS);
+        self.tidy_text();
         if self.title.is_empty() {
             return Err(Refusal::InvalidEntry);
         }
-        self.artists = self
-            .artists
-            .iter()
-            .map(|a| clean(a, MAX_ARTIST_CHARS))
-            .filter(|a| !a.is_empty())
-            .take(MAX_ARTISTS)
-            .collect();
-        self.album = self
-            .album
-            .map(|a| clean(&a, MAX_TITLE_CHARS))
-            .filter(|a| !a.is_empty());
 
         if self.codec.is_empty()
             || self.codec.len() > MAX_CODEC_BYTES
@@ -154,6 +147,58 @@ impl Entry {
         self.cover = self.cover.filter(|k| super::cover::valid_key(k));
         Ok(self)
     }
+}
+
+impl Entry {
+    /// The text cleaned and cut: to the caps in characters, then to what JSON
+    /// writes of it, the credits kept in order while they fit.
+    fn tidy_text(&mut self) {
+        self.title = fit_json(clean(&self.title, MAX_TITLE_CHARS), MAX_TITLE_JSON);
+        let mut room = MAX_CREDITS_JSON;
+        self.artists = self
+            .artists
+            .iter()
+            .map(|a| clean(a, MAX_ARTIST_CHARS))
+            .filter(|a| !a.is_empty())
+            .take(MAX_ARTISTS)
+            .take_while(|a| match room.checked_sub(json_len(a)) {
+                Some(left) => {
+                    room = left;
+                    true
+                }
+                None => false,
+            })
+            .collect();
+        self.album = self
+            .album
+            .as_deref()
+            .map(|a| fit_json(clean(a, MAX_TITLE_CHARS), MAX_ALBUM_JSON))
+            .filter(|a| !a.is_empty());
+    }
+}
+
+/// What JSON writes of a char of cleaned text: control characters are gone,
+/// so only a quote and a backslash take more than their bytes.
+fn json_width(c: char) -> usize {
+    c.len_utf8() + usize::from(matches!(c, '"' | '\\'))
+}
+
+fn json_len(text: &str) -> usize {
+    text.chars().map(json_width).sum()
+}
+
+/// `text` cut at a character so that JSON writes at most `max` bytes of it.
+fn fit_json(text: String, max: usize) -> String {
+    let mut used = 0;
+    let mut end = 0;
+    for (at, c) in text.char_indices() {
+        used += json_width(c);
+        if used > max {
+            return text[..end].trim_end().to_string();
+        }
+        end = at + c.len_utf8();
+    }
+    text
 }
 
 impl Gain {

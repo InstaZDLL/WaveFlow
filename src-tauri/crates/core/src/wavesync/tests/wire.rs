@@ -132,6 +132,8 @@ fn an_unknown_message_is_told_apart_from_a_broken_one() {
         "",
         "null",
         "[]",
+        r#"["teleport"]"#,
+        r#"["ping",1]"#,
         r#"{"type":"ping"}"#,
         r#"{"type":"ping","sent_ms":"soon"}"#,
         r#"{"type":"request","req":1,"action":{"action":"fly"}}"#,
@@ -172,4 +174,70 @@ fn another_protocol_version_is_refused() {
         Err(Refusal::ProtocolMismatch)
     );
     assert_eq!(check_protocol(0), Err(Refusal::ProtocolMismatch));
+}
+
+/// The longest text every field may carry, in the script and the characters
+/// that take the most bytes, over a whole queue: the snapshot a new guest is
+/// sent, and the mirror of it, still fit in one text frame.
+#[test]
+fn a_full_queue_at_every_cap_fits_in_a_text_frame() {
+    let (mut host, _, _) = session();
+    let text = |n: usize| "\"語\\😀".repeat(n);
+    let total = MAX_UPCOMING + MAX_PLAYED_KEPT + 20;
+    let queue: Vec<Entry> = (0..total as u32)
+        .map(|n| {
+            let mut bytes = [0xffu8; 16];
+            bytes[..4].copy_from_slice(&n.to_be_bytes());
+            Entry {
+                id: EntryId::from_bytes(bytes),
+                owner: ParticipantId(u32::MAX),
+                title: text(400),
+                artists: vec![text(100); 32],
+                album: Some(text(400)),
+                duration_ms: u64::MAX,
+                codec: "x".repeat(64),
+                sample_rate: u32::MAX,
+                channels: u16::MAX,
+                size: u64::MAX,
+                full_hash: Some("f".repeat(64)),
+                gain: Some(crate::wavesync::Gain {
+                    track_gain_db: Some(-1.234_567_9e-30),
+                    track_peak: Some(-1.234_567_9e-30),
+                    album_gain_db: Some(-1.234_567_9e-30),
+                    album_peak: Some(-1.234_567_9e-30),
+                }),
+                cover: Some("f".repeat(64)),
+            }
+        })
+        .collect();
+    let playing = queue[MAX_PLAYED_KEPT + 10].id;
+    let ops = host.mirror(
+        queue,
+        MAX_PLAYED_KEPT + 10,
+        Anchor {
+            entry: Some(playing),
+            position_ms: 1,
+            at_ms: 1,
+            playing: true,
+        },
+    );
+    assert_eq!(host.state().queue().len(), MAX_PLAYED_KEPT + MAX_UPCOMING);
+    let welcome = encode(&HostMessage::Welcome {
+        protocol: PROTOCOL_VERSION,
+        you: ParticipantId(u32::MAX),
+        token: Some(Secret::new("wst_x")),
+        snapshot: host.snapshot(),
+    });
+    assert!(
+        welcome.len() <= MAX_TEXT_FRAME,
+        "{} bytes for a frame of {MAX_TEXT_FRAME}",
+        welcome.len()
+    );
+    assert!(matches!(
+        decode_host(&welcome),
+        Ok(HostMessage::Welcome { .. })
+    ));
+    let mirror = encode(&HostMessage::Ops { ops });
+    assert!(mirror.len() <= MAX_TEXT_FRAME);
+    assert!(matches!(decode_host(&mirror), Ok(HostMessage::Ops { .. })));
 }

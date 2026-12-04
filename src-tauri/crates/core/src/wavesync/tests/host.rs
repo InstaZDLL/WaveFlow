@@ -319,16 +319,8 @@ fn playing_skips_the_entries_of_whoever_is_away() {
     assert_eq!(host.state().current().map(|e| e.id), Some(id(2)));
 
     // An away guest cannot add.
-    host.connection_lost(guest);
-    let away = host.handle(
-        guest,
-        Action::Add {
-            entries: vec![entry(7)],
-            position: Position::End,
-        },
-        0,
-    );
-    assert_eq!(away.err(), Some(Refusal::NotAllowed));
+    // Asked while still connected, so that it is the state asked for that is
+    // refused and not the state the guest is in.
     assert_eq!(
         host.handle(
             guest,
@@ -341,6 +333,16 @@ fn playing_skips_the_entries_of_whoever_is_away() {
         Some(Refusal::NotAllowed),
         "only the host marks someone away"
     );
+    host.connection_lost(guest);
+    let away = host.handle(
+        guest,
+        Action::Add {
+            entries: vec![entry(7)],
+            position: Position::End,
+        },
+        0,
+    );
+    assert_eq!(away.err(), Some(Refusal::NotAllowed));
 }
 
 #[test]
@@ -1056,6 +1058,38 @@ fn control_goes_through_the_host_and_its_switch() {
 }
 
 #[test]
+fn a_queue_too_long_from_its_start_keeps_no_more_than_upcoming() {
+    let (mut host, _, _) = session();
+    let long: Vec<Entry> = (0..(MAX_UPCOMING + 20) as u16)
+        .map(|n| {
+            let mut bytes = [0u8; 16];
+            bytes[..2].copy_from_slice(&n.to_be_bytes());
+            bytes[15] = 1;
+            Entry {
+                id: EntryId::from_bytes(bytes),
+                ..entry(0)
+            }
+        })
+        .collect();
+    let playing_id = long[0].id;
+    host.mirror(
+        long,
+        0,
+        Anchor {
+            entry: Some(playing_id),
+            position_ms: 0,
+            at_ms: 5,
+            playing: true,
+        },
+    );
+    let state = host.state();
+    // Nothing played yet: the room of the played part is not lent to what
+    // follows.
+    assert_eq!(state.queue().len(), MAX_UPCOMING);
+    assert_eq!(state.cursor(), 0);
+}
+
+#[test]
 fn a_queue_too_long_is_cut_around_what_plays() {
     let (mut host, _, _) = session();
     let long: Vec<Entry> = (0..700u16)
@@ -1105,6 +1139,7 @@ fn a_guests_tracks_are_admitted_then_mirrored_with_their_owner() {
         Err(Refusal::DuplicateEntry)
     );
 
+    let theirs = admitted[1].clone();
     let mut queue = mirrored(&[1]);
     queue.extend(admitted);
     host.mirror(queue, 0, playing(1, 0, 1));
@@ -1124,7 +1159,8 @@ fn a_guests_tracks_are_admitted_then_mirrored_with_their_owner() {
 
     // Once the owner has left, a stale entry of theirs is the host's.
     host.handle(guest, Action::Leave, 2).unwrap();
-    host.mirror(mirrored(&[1, 6]), 0, playing(1, 0, 3));
+    assert_eq!(theirs.owner, guest);
+    host.mirror(vec![entry(1), theirs], 0, playing(1, 0, 3));
     assert!(host.state().queue().iter().all(|e| e.owner == me));
     assert_eq!(
         host.admit_entries(guest, mirrored(&[7])),
@@ -1172,4 +1208,26 @@ fn the_hosts_transition_reaches_the_guests_once() {
     host.set_transition(transition);
     let next = host.state().transition().next.expect("prepared after 1");
     assert_eq!(next.entry, None);
+
+    // Nor once named, when it goes out of the queue afterwards: the replica
+    // forgets it along with the host.
+    host.mirror(mirrored(&[1, 2]), 0, playing(1, 0, 1));
+    host.set_transition(transition);
+    let mut replica = Replica::from_snapshot(host.snapshot()).unwrap();
+    assert_eq!(
+        replica.state().transition().next.and_then(|n| n.entry),
+        Some(id(2))
+    );
+    let seq = replica.seq();
+    host.mirror(mirrored(&[1]), 0, playing(1, 0, 1));
+    let CatchUp::Ops(missed) = host.catch_up(seq) else {
+        panic!("the replica is a few ops behind");
+    };
+    for op in &missed {
+        replica.apply(op).unwrap();
+    }
+    for transition in [host.state().transition(), replica.state().transition()] {
+        let next = transition.next.expect("still prepared after 1");
+        assert_eq!(next.entry, None);
+    }
 }

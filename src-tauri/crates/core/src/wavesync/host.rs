@@ -417,9 +417,10 @@ impl Host {
         }
         let cursor = cursor_at.unwrap_or(kept.len());
         // Too long a queue is cut around the cursor: the played entries the
-        // state keeps before it, then what plays and what follows.
-        let cap = MAX_UPCOMING + MAX_PLAYED_KEPT;
+        // state keeps before it, then what plays and what follows, at most
+        // `MAX_UPCOMING` of those, whatever room the played part left.
         let start = cursor.saturating_sub(MAX_PLAYED_KEPT);
+        let cap = (cursor - start) + MAX_UPCOMING;
         // A guest's entry keeps its owner while the owner is in the session
         // (it was admitted by `admit_entries`); every other entry is the
         // host's.

@@ -2,17 +2,20 @@
 //!
 //! Every message is an object whose `type` names it. A peer that receives a
 //! `type` it does not know answers [`HostMessage::Unsupported`] (or a guest
-//! drops the connection) rather than skipping it: a newer peer must learn
-//! that it was not understood. A text frame is read only up to
-//! [`MAX_TEXT_FRAME`].
+//! ends its part, the frame past [`MAX_TEXT_FRAME`] likewise) rather than
+//! skipping it: a newer peer must learn that it was not understood. A text
+//! frame is read only up to [`MAX_TEXT_FRAME`]; anything but an object is
+//! malformed, whatever it holds.
 
 use serde::{Deserialize, Serialize};
 
 use super::{Action, ParticipantId, Refusal, Secret, Sequenced, Snapshot, PROTOCOL_VERSION};
 
-/// Largest text frame read, in bytes. A full queue's snapshot is well under
-/// a quarter of it.
-pub const MAX_TEXT_FRAME: usize = 1024 * 1024;
+/// Largest text frame read, in bytes, under the WebSocket's own cap
+/// ([`crate::lan::MAX_MESSAGE_BYTES`]). A full queue's snapshot fits, its
+/// text at the caps of every entry and in any script: the entries' text is
+/// cut to what JSON writes of it, and a test holds the two together.
+pub const MAX_TEXT_FRAME: usize = 1536 * 1024;
 
 /// What a guest sends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -124,6 +127,11 @@ pub fn encode<T: Serialize>(message: &T) -> String {
 fn decode<T: for<'de> Deserialize<'de>>(text: &str, known: &[&str]) -> Result<T, WireError> {
     if text.len() > MAX_TEXT_FRAME {
         return Err(WireError::TooLarge);
+    }
+    // An object or nothing: serde would read `["teleport"]` as a message
+    // whose fields come in order, and take it for a type unknown.
+    if !text.trim_start().starts_with('{') {
+        return Err(WireError::Malformed);
     }
     match serde_json::from_str::<T>(text) {
         Ok(message) => Ok(message),

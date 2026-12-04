@@ -27,7 +27,10 @@ pub const MAX_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
 /// owner sends.
 const MAX_ACCEPTED_EDGE: u32 = 2048;
 
-/// The most memory one decode may take.
+/// The memory one decode is allowed: a budget the decoders are asked to
+/// keep, not a bound they all enforce (`image` leaves some free to ignore
+/// it). What holds for every format is the edge checked before decoding:
+/// a listener's image is at most 2048 pixels a side, 16 MiB once decoded.
 const MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
 
 /// The widest and tallest of the owner's own images it decodes.

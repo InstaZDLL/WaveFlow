@@ -443,6 +443,7 @@ impl SessionState {
                     self.anchor.playing = false;
                     self.anchor.position_ms = 0;
                 }
+                self.forget_what_left();
             }
             Op::EntryMoved { entry, position } => {
                 let index = self.index_of(*entry).ok_or(ApplyError::UnknownEntry)?;
@@ -492,10 +493,28 @@ impl SessionState {
                 self.queue = next.queue;
                 self.cursor = *cursor;
                 self.anchor = *anchor;
+                self.forget_what_left();
             }
             Op::Ended => self.ended = true,
         }
         Ok(())
+    }
+
+    /// The transition never names an entry the queue does not hold (the rule
+    /// `Host::set_transition` keeps): one taken out is forgotten there too,
+    /// on every side alike, since every side applies the same op.
+    fn forget_what_left(&mut self) {
+        let Some(next) = self.transition.next.as_mut() else {
+            return;
+        };
+        if self.queue.iter().all(|e| e.id != next.after) {
+            self.transition.next = None;
+        } else if next
+            .entry
+            .is_some_and(|entry| self.queue.iter().all(|e| e.id != entry))
+        {
+            next.entry = None;
+        }
     }
 
     /// Whether `anchor` can stand at `cursor`: the cursor within the queue,
