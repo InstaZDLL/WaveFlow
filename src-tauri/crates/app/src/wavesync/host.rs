@@ -43,6 +43,11 @@ const TOKEN_PREFIX: &str = "wst_";
 /// the memory and the approval panel a peer that knows the code can take.
 const MAX_UNADMITTED: usize = 4;
 
+/// The number of the next request awaiting the host's approval, counted
+/// for the whole process rather than per session: an approval clicked on a
+/// request of a session that ended can never name one of the next.
+static NEXT_REQUEST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
 /// How long a connection that proved the code has to send its `join`.
 const JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -55,7 +60,6 @@ pub(super) struct HostSide {
     pub approval: bool,
     pub conns: HashMap<u64, Conn>,
     next_conn: u64,
-    next_request: u32,
     /// This library's tracks in the queue, by the entry that names them.
     pub own: HashMap<EntryId, i64>,
     pub wrong_codes: u32,
@@ -73,6 +77,10 @@ pub(super) struct HostSide {
     /// Wakes the mirror when the queue changed here rather than in the
     /// library (a guest's add or removal).
     pub mirror_wake: Option<Arc<tokio::sync::Notify>>,
+    /// Set when what the mirror knows of the tracks may be out of date (the
+    /// library changed, or a file it serves could not be read as described):
+    /// it describes them again from the database.
+    pub mirror_redescribe: Arc<std::sync::atomic::AtomicBool>,
     /// The guests' covers, for their tracks the host plays (lot 6).
     pub covers: super::covers::CoverStore,
 }
@@ -157,11 +165,13 @@ impl HostSide {
         });
         self.own.retain(|entry, _| state.index_of(*entry).is_some());
         // A guest gone for good takes along the tracks it had still to play:
-        // nobody can read them any more.
-        let gone: Vec<ParticipantId> = self
+        // nobody can read them any more. Its port may be gone already, with
+        // its connection: its tracks name it all the same.
+        let gone: std::collections::BTreeSet<ParticipantId> = self
             .guest_ports
             .keys()
             .copied()
+            .chain(self.guests.items.iter().map(|item| item.entry.owner))
             .filter(|p| state.participant(*p).is_none())
             .collect();
         for participant in gone {
@@ -239,6 +249,13 @@ impl HostSide {
         }
     }
 
+    /// Have the mirror describe the tracks again, then publish.
+    pub fn redescribe(&self) {
+        self.mirror_redescribe
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.wake_mirror();
+    }
+
     /// Tell every guest the session is over and let them go.
     pub fn end(&mut self) {
         let ops = self.host.end();
@@ -297,6 +314,7 @@ impl WaveSync {
         refuse_offline()?;
         let host_name = display_name(host_name)?;
         let name = display_name(name)?;
+        super::after_profile_switch(app).await;
         let asked = {
             let inner = self.lock();
             if inner.session.is_some() {
@@ -378,7 +396,6 @@ impl WaveSync {
                 approval,
                 conns: HashMap::new(),
                 next_conn: 0,
-                next_request: 1,
                 own: HashMap::new(),
                 wrong_codes: 0,
                 started: Instant::now(),
@@ -390,6 +407,7 @@ impl WaveSync {
                 guests: Default::default(),
                 guest_ports: HashMap::new(),
                 mirror_wake: None,
+                mirror_redescribe: Arc::default(),
                 covers,
             })));
             // Under the session's lock, as its end gives it back: an end
@@ -521,7 +539,10 @@ async fn accept_loop(app: AppHandle, generation: u64, mut incoming: mpsc::Receiv
         match event {
             Incoming::WrongCode { total } => {
                 if ws
-                    .with_host(generation, |side| side.wrong_codes = total)
+                    // Notices may arrive out of order: the count never goes back.
+                    .with_host(generation, |side| {
+                        side.wrong_codes = side.wrong_codes.max(total);
+                    })
                     .is_none()
                 {
                     return;
@@ -629,8 +650,7 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
             return false;
         }
         if side.approval {
-            let request = side.next_request;
-            side.next_request += 1;
+            let request = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Some(entry) = side.conns.get_mut(&conn) {
                 entry.state = ConnState::Pending { request, name };
             }
@@ -723,6 +743,13 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
         if let ConnState::Admitted { participant, .. } = entry.state {
             let ops = side.host.connection_lost(participant);
             side.broadcast(&ops, None);
+            // Its tracks stay, marked away, but nothing reads them through a
+            // connection that is gone: a read waiting on it is woken now
+            // rather than at its timeout, and the port's sender no longer
+            // keeps the socket's writer going.
+            if let Some(port) = side.guest_ports.remove(&participant) {
+                super::stream::close(&port);
+            }
             tracing::info!(%participant, "wavesync: a guest's connection dropped");
         }
         true

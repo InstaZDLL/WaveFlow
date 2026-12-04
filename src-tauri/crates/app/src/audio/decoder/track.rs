@@ -642,6 +642,7 @@ pub(super) fn play_track(
                     finished_listened_ms: listened,
                     finished_source_type: stream.source_type.clone(),
                     finished_source_id: stream.source_id,
+                    next_track_id: pending_next.as_ref().map_or(0, |s| s.track_id),
                 });
 
                 // The new track has been playing under the fade for
@@ -728,6 +729,7 @@ pub(super) fn play_track(
                         finished_listened_ms: listened,
                         finished_source_type: stream.source_type.clone(),
                         finished_source_id: stream.source_id,
+                        next_track_id: pending_next.as_ref().map_or(0, |s| s.track_id),
                     });
 
                     stream = pending_next.take().expect("pending_next set");

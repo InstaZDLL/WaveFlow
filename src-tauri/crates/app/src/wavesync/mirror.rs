@@ -112,6 +112,16 @@ pub(super) struct Mirrored {
     pub covers: HashMap<EntryId, PathBuf>,
 }
 
+impl Mirrored {
+    /// The queue row `entry` stands for: what a jump to it keeps hold of,
+    /// whatever index the row has by then.
+    pub fn row_of(&self, entry: EntryId) -> Option<i64> {
+        self.rows
+            .iter()
+            .find_map(|(&row, &e)| (e == entry).then_some(row))
+    }
+}
+
 /// Start mirroring the host's queue for the session `generation`.
 pub(super) fn spawn(app: &AppHandle, generation: u64) {
     let dirty = Arc::new(AtomicBool::new(true));
@@ -126,22 +136,47 @@ pub(super) fn spawn(app: &AppHandle, generation: u64) {
         }));
     }
     // A guest's add or removal wakes the mirror at once.
-    app.state::<WaveSync>().with_host(generation, |side| {
+    let Some(redescribe) = app.state::<WaveSync>().with_host(generation, |side| {
         side.mirror_wake = Some(Arc::clone(&wake));
-    });
+        Arc::clone(&side.mirror_redescribe)
+    }) else {
+        for id in listeners {
+            app.unlisten(id);
+        }
+        return;
+    };
+    // A track edited, moved or relinked keeps its id: what was read of it
+    // (its file above all) is read again.
+    for event in ["library:rescanned", "track:updated"] {
+        let dirty = Arc::clone(&dirty);
+        let redescribe = Arc::clone(&redescribe);
+        let wake = Arc::clone(&wake);
+        listeners.push(app.listen_any(event, move |_| {
+            redescribe.store(true, Ordering::Release);
+            dirty.store(true, Ordering::Release);
+            wake.notify_one();
+        }));
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        run(&app, generation, &dirty, &wake).await;
+        run(&app, generation, &dirty, &redescribe, &wake).await;
         for id in listeners {
             app.unlisten(id);
         }
     });
 }
 
-async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify) {
+async fn run(
+    app: &AppHandle,
+    generation: u64,
+    dirty: &AtomicBool,
+    redescribe: &AtomicBool,
+    wake: &Notify,
+) {
     let ws = app.state::<WaveSync>();
     let engine = app.state::<Arc<AudioEngine>>();
     let mut tracks: HashMap<i64, Track> = HashMap::new();
+    let mut described_at: Option<Instant> = None;
     let mut queue: Vec<QueueRow> = Vec::new();
     let mut current: usize = 0;
     let mut read_at: Option<Instant> = None;
@@ -151,7 +186,15 @@ async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify
     loop {
         let track_now = engine.shared().current_track_id.load(Ordering::Acquire);
         let stale = !read_at.is_some_and(|t| t.elapsed() < QUEUE_EVERY);
-        if dirty.swap(false, Ordering::AcqRel) || stale || track_now != last_track {
+        // Described again at most once a queue read: a file that keeps
+        // failing does not have the window read again at every request.
+        let again = redescribe.load(Ordering::Acquire)
+            && !described_at.is_some_and(|t| t.elapsed() < QUEUE_EVERY);
+        if again {
+            redescribe.store(false, Ordering::Release);
+            described_at = Some(Instant::now());
+        }
+        if dirty.swap(false, Ordering::AcqRel) || stale || again || track_now != last_track {
             last_track = track_now;
             // A read that failed (the database busy a moment) keeps the last
             // one: an empty queue would revoke what the guests are reading.
@@ -166,12 +209,20 @@ async fn run(app: &AppHandle, generation: u64, dirty: &AtomicBool, wake: &Notify
             let missing: Vec<i64> = window(&queue, current)
                 .iter()
                 .map(|r| r.track)
-                .filter(|t| !tracks.contains_key(t))
+                .filter(|t| again || !tracks.contains_key(t))
                 .collect::<HashSet<_>>()
                 .into_iter()
                 .collect();
             if !missing.is_empty() {
-                describe(app, &missing, &mut tracks).await;
+                // Described afresh beside the last descriptions, which stay
+                // for whatever could not be read now (the database busy a
+                // moment): a guest's read must not find a file gone that
+                // is still there. Asked again at the next queue read.
+                let mut fresh = HashMap::new();
+                if !describe(app, &missing, &mut fresh).await && again {
+                    redescribe.store(true, Ordering::Release);
+                }
+                tracks.extend(fresh);
             }
             // Keep only what the window may show again soon.
             let shown: HashSet<i64> = window(&queue, current).iter().map(|r| r.track).collect();
@@ -369,9 +420,12 @@ fn publish(
     for (i, row) in rows.iter().enumerate() {
         let is_current = start + i == current;
         if let Some(track) = tracks.get(&row.track) {
+            // The row keeps its entry while it serves the file announced;
+            // the file rewritten in place is another entry, so that no guest
+            // reads one version after the other in the same stream.
             let id = match mirrored.rows.get(&row.row) {
-                Some(id) => *id,
-                None => EntryId::from_bytes(lan::random()),
+                Some(id) if mirrored.paths.get(id) == track.path.as_ref() => *id,
+                _ => EntryId::from_bytes(lan::random()),
             };
             rows_now.insert(row.row, id);
             index.insert(id, (start + i) as i64);
@@ -450,23 +504,32 @@ fn publish(
     // it for what plays (the guests then take the entry after theirs);
     // `Some(None)` when it goes to nothing the session shows: the end of the
     // queue, or a row outside the window shown.
-    let row_at = |position: i64| {
-        side.mirrored
-            .index
-            .iter()
-            .find(|(_, at)| **at == position)
-            .map(|(id, _)| *id)
+    // The row at that position in this read of the queue, and only if it
+    // still holds the track handed: after a reorder the position names
+    // another row, and naming it would show the guests a track the decoder
+    // was not given. Then the offer names nothing, and the guests follow the
+    // host's change when it comes.
+    let row_at = |position: i64, track: i64| {
+        let row = queue
+            .get(usize::try_from(position).ok()?)
+            .filter(|r| r.track == track)?;
+        side.mirrored.rows.get(&row.row).copied()
     };
     let next_entry = match side
         .guests
         .pending_next
         .filter(|p| p.after_track == player_track)
     {
-        Some(p) => Some(p.entry.or_else(|| p.position.and_then(row_at))),
+        Some(p) => Some(
+            p.entry
+                .or_else(|| p.position.and_then(|at| row_at(at, p.track_id))),
+        ),
         None => match super::guests::next_offered() {
-            offered if offered.after == player_track => {
-                Some(offered.next.and_then(|(_, position)| row_at(position)))
-            }
+            offered if offered.after == player_track => Some(
+                offered
+                    .next
+                    .and_then(|(track, position)| row_at(position, track)),
+            ),
             _ => None,
         },
     };
@@ -498,13 +561,24 @@ fn publish(
 async fn read_queue(app: &AppHandle) -> Option<(Vec<QueueRow>, usize)> {
     let state = app.state::<AppState>();
     let pool = state.require_profile_pool().await.ok()?;
+    // The rows and the cursor in one statement, so one snapshot: a write
+    // that moves both (an insert before what plays) is seen whole or not at
+    // all, never the old rows under the new cursor.
     let rows = sqlx::query(
-        "SELECT q.id, q.track_id FROM queue_item q JOIN track t ON t.id = q.track_id \
+        "SELECT q.id, q.track_id, \
+                (SELECT value FROM profile_setting WHERE key = 'queue.current_index') \
+                  AS current \
+         FROM queue_item q JOIN track t ON t.id = q.track_id \
          ORDER BY q.position",
     )
     .fetch_all(&*pool)
     .await
     .ok()?;
+    let current = rows
+        .first()
+        .and_then(|r| r.get::<Option<String>, _>("current"))
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
     let rows: Vec<QueueRow> = rows
         .iter()
         .map(|r| QueueRow {
@@ -512,17 +586,20 @@ async fn read_queue(app: &AppHandle) -> Option<(Vec<QueueRow>, usize)> {
             track: r.get("track_id"),
         })
         .collect();
-    let current = usize::try_from(crate::queue::current_index(&pool).await).unwrap_or(0);
+    let current = usize::try_from(current).unwrap_or(0);
     let current = current.min(rows.len().saturating_sub(1));
     Some((rows, current))
 }
 
 /// Read what the session shows of `ids`, and whether each can be served.
-async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) {
+/// `false` when some of `ids` could not be read (no profile, a query that
+/// failed): a track that is not in the database is not one of them.
+async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) -> bool {
     let state = app.state::<AppState>();
     let Ok((pool, profile_id)) = state.require_profile_snapshot().await else {
-        return;
+        return false;
     };
+    let mut complete = true;
     let artwork_dir = state.paths.profile_artwork_dir(profile_id);
     for &id in ids {
         let row = sqlx::query(
@@ -547,8 +624,13 @@ async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) 
         .bind(id)
         .fetch_optional(&*pool)
         .await;
-        let Ok(Some(row)) = row else {
-            continue;
+        let row = match row {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(_) => {
+                complete = false;
+                continue;
+            }
         };
         let file_path: String = row.get("file_path");
         let extension = std::path::Path::new(&file_path)
@@ -637,6 +719,7 @@ async fn describe(app: &AppHandle, ids: &[i64], into: &mut HashMap<i64, Track>) 
             },
         );
     }
+    complete
 }
 
 /// Reads in flight on the host, all guests together.
@@ -688,6 +771,7 @@ pub(super) fn serve_read(
         };
         Some((entry, source))
     });
+    let app = app.clone();
     let fail = |failure| {
         let _ = tx.send(Message::binary(
             Frame::Fail {
@@ -718,6 +802,14 @@ pub(super) fn serve_read(
             Source::File(served) => super::stream::read_file_span(served, request.offset, span),
             Source::Relay(port) => relay(port, &entry, request.offset, span),
         };
+        // A file that is not where, or what, it was described as (moved and
+        // relinked, rewritten): the mirror reads its row again.
+        if matches!(source, Source::File(_))
+            && matches!(read, Err(ReadFailure::Unavailable | ReadFailure::Changed))
+        {
+            app.state::<WaveSync>()
+                .with_host(generation, |side| side.redescribe());
+        }
         let frame = match read {
             Ok(bytes) => Frame::Data {
                 req: request.req,

@@ -556,6 +556,15 @@ pub async fn next(app: &AppHandle, label: &str) -> Moved {
 
 /// Go back, applying the [`PREVIOUS_RESTART_THRESHOLD_MS`] rule.
 pub async fn previous(app: &AppHandle, label: &str) -> Moved {
+    // A guest asks the host before looking at its own position: the rule is
+    // the host's, applied to where the host is, which may be the other side
+    // of the threshold.
+    if crate::wavesync::guest_control(app, crate::wavesync::Control::Previous)
+        .await
+        .is_some()
+    {
+        return Moved::Nothing;
+    }
     let engine = app.state::<Arc<AudioEngine>>();
     if engine.position_ms() > PREVIOUS_RESTART_THRESHOLD_MS {
         if let Err(err) = restart_current(app).await {
@@ -786,6 +795,52 @@ async fn try_remote_advance(app: &AppHandle, direction: Direction, label: &str) 
             Some(Moved::Nothing)
         }
     }
+}
+
+/// Jump to queue row `row` (`queue_item.id`) wherever it stands at the
+/// jump: its index is read under the publish lock, so a reorder between the
+/// gesture and the jump still plays the row chosen, and a row taken out
+/// meanwhile plays nothing. `intent` is the gesture's, claimed when it
+/// started, before whatever it awaited.
+pub async fn play_row_with(
+    app: &AppHandle,
+    pool: &sqlx::SqlitePool,
+    profile_id: i64,
+    row: i64,
+    label: &str,
+    intent: LoadIntent,
+) -> Moved {
+    if crate::wavesync::refuse_own_playback(app).is_err() {
+        return Moved::Nothing;
+    }
+    let engine = app.state::<Arc<AudioEngine>>();
+    let _publish = engine.lock_publish().await;
+    let (index, track_id) = match queue::row_index(pool, row).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return Moved::Nothing,
+        Err(err) => {
+            tracing::warn!(%err, surface = label, "player action: row lookup failed");
+            return Moved::Nothing;
+        }
+    };
+    let track = match queue::peek_jump(pool, index).await {
+        Ok(Some((at, track))) if at == index && track.id == track_id => track,
+        Ok(_) => return Moved::Nothing,
+        Err(err) => {
+            tracing::warn!(%err, surface = label, "player action: jump_to failed");
+            return Moved::Nothing;
+        }
+    };
+    if !engine.claim_dispatch(intent) {
+        tracing::debug!(surface = label, "jump superseded by a newer selection");
+        return Moved::Nothing;
+    }
+    if let Err(err) = queue::commit_index(pool, index).await {
+        tracing::warn!(%err, surface = label, "player action: cursor write failed");
+        return Moved::Nothing;
+    }
+    load_and_play(app, pool, track, Some(profile_id), intent).await;
+    Moved::Track
 }
 
 /// Jump to an absolute queue position and play it.

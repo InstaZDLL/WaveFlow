@@ -47,10 +47,12 @@ fn following(app: &AppHandle) -> Option<(u64, bool)> {
     }
 }
 
-/// Whether this machine is a guest in a session right now: then its player
-/// is the host's.
-pub fn is_following(app: &AppHandle) -> bool {
-    following(app).is_some()
+/// Whether this machine is a guest in a session right now, from the moment
+/// the session is installed, before the host's first state has come: then
+/// its player is the host's.
+fn is_guest(app: &AppHandle) -> bool {
+    app.try_state::<WaveSync>()
+        .is_some_and(|ws| matches!(ws.lock().session, Some(Session::Guest(_))))
 }
 
 /// On a guest, send `control` to the host and say what came of it; `None`
@@ -125,7 +127,7 @@ pub fn forward_if_following(app: &AppHandle, control: Control) -> bool {
 
 /// Refuse to start this machine's own playback while it follows a host.
 pub fn refuse_own_playback(app: &AppHandle) -> AppResult<()> {
-    if is_following(app) {
+    if is_guest(app) {
         let err = AppError::shown(
             ShownKind::WavesyncListening,
             "You are listening to the host's session: leave it to play your own music.",
@@ -168,22 +170,31 @@ pub(super) async fn carry_out(app: &AppHandle, action: Action) -> AppResult<()> 
             Ok(())
         }
         Action::Seek { position_ms } => app.state::<Arc<AudioEngine>>().seek(position_ms),
-        Action::Next => {
-            crate::player_actions::next(app, LABEL).await;
-            Ok(())
-        }
-        Action::Previous => {
-            crate::player_actions::previous(app, LABEL).await;
-            Ok(())
-        }
+        Action::Next => moved(crate::player_actions::next(app, LABEL).await),
+        Action::Previous => moved(crate::player_actions::previous(app, LABEL).await),
+        _ => Ok(()),
+    }
+}
+
+/// A move that moved nothing (the end of the queue, repeat off) is not
+/// answered as done.
+fn moved(moved: crate::player_actions::Moved) -> AppResult<()> {
+    match moved {
+        crate::player_actions::Moved::Nothing => Err(AppError::shown(
+            ShownKind::WavesyncEntryGone,
+            "There is nothing to move to.",
+        )),
         _ => Ok(()),
     }
 }
 
 /// Play the queue row `entry` names, from the host's own queue.
 pub(super) async fn play_entry(app: &AppHandle, entry: EntryId) -> AppResult<()> {
+    // The gesture's intent, claimed before anything is awaited: a choice made
+    // while this one waits is newer and wins (#632).
+    let intent = app.state::<Arc<AudioEngine>>().next_load_intent();
     // A guest's track in the host's queue.
-    match super::guests::play_now(app, entry).await {
+    match super::guests::play_now(app, entry, intent).await {
         Some(true) => return Ok(()),
         Some(false) => {
             return Err(AppError::shown(
@@ -193,24 +204,32 @@ pub(super) async fn play_entry(app: &AppHandle, entry: EntryId) -> AppResult<()>
         }
         None => {}
     }
-    let index = {
+    let gone = || {
+        AppError::shown(
+            ShownKind::WavesyncEntryGone,
+            "That track is no longer in the queue.",
+        )
+    };
+    // The row, not its index: the queue may be reordered before the jump.
+    let row = {
         let ws = app.state::<WaveSync>();
         let inner = ws.lock();
         match inner.session.as_ref() {
-            Some(Session::Host(side)) => side.mirrored.index.get(&entry).copied(),
+            Some(Session::Host(side)) => side.mirrored.row_of(entry),
             _ => None,
         }
     };
-    let Some(index) = index else {
-        return Err(AppError::shown(
-            ShownKind::WavesyncEntryGone,
-            "That track is no longer in the queue.",
-        ));
-    };
+    let row = row.ok_or_else(gone)?;
     let state = app.state::<AppState>();
     let (pool, profile_id) = state.require_profile_snapshot().await?;
-    crate::player_actions::play_at_index_with(app, &pool, profile_id, index, "wavesync").await;
-    Ok(())
+    match crate::player_actions::play_row_with(app, &pool, profile_id, row, "wavesync", intent)
+        .await
+    {
+        crate::player_actions::Moved::Track => Ok(()),
+        // Gone meanwhile, or a newer choice took the player: either way
+        // this one did not start.
+        _ => Err(gone()),
+    }
 }
 
 impl WaveSync {

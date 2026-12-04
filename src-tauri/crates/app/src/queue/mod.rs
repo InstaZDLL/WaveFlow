@@ -576,6 +576,19 @@ pub async fn jump_to(pool: &SqlitePool, position: i64) -> AppResult<Option<Queue
     track_at_position(pool, clamped).await
 }
 
+/// Where queue row `row` (`queue_item.id`) stands now, as the index
+/// [`peek_jump`] takes, and the track it holds; `None` once it is gone.
+/// Counted over the rows whose track exists, as the jump counts them.
+pub async fn row_index(pool: &SqlitePool, row: i64) -> AppResult<Option<(i64, i64)>> {
+    let found = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT (SELECT COUNT(*) FROM queue_item q JOIN track t ON t.id = q.track_id                  WHERE q.position < x.position),                 x.track_id          FROM queue_item x JOIN track tx ON tx.id = x.track_id WHERE x.id = ?",
+    )
+    .bind(row)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found)
+}
+
 /// What an absolute jump *would* land on, **without moving the cursor**
 /// — the [`peek_step`] sibling for [`jump_to`], and the same reason
 /// (#632).

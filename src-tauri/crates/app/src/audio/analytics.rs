@@ -114,6 +114,8 @@ pub enum AnalyticsMsg {
         finished_listened_ms: u64,
         finished_source_type: String,
         finished_source_id: Option<i64>,
+        /// The track the decoder went on to.
+        next_track_id: i64,
     },
 }
 
@@ -440,6 +442,7 @@ async fn handle_message(
             finished_listened_ms,
             finished_source_type,
             finished_source_id,
+            next_track_id,
         } => {
             // Credit the just-finished track (treated as completed
             // since the crossfade window only starts at the tail). A track
@@ -457,7 +460,7 @@ async fn handle_message(
             }
             // WaveSync: a hand-off into or out of a guest's track is the
             // session's, and a guest's own hand-offs move no library queue.
-            match crate::wavesync::host_handed_off(app, *finished_track_id) {
+            match crate::wavesync::host_handed_off(app, *finished_track_id, *next_track_id) {
                 crate::wavesync::HandOff::Handled => return Ok(()),
                 crate::wavesync::HandOff::Library => {}
                 crate::wavesync::HandOff::NotMine if *finished_track_id <= 0 => return Ok(()),

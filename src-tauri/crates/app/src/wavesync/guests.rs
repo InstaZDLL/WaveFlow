@@ -388,7 +388,10 @@ async fn host_turn_on(
             playing: p,
             played: turn != Turn::Previous,
         });
-        if let (Some(l), Plan::StepLibrary | Plan::JumpTo { .. }) = (leaving, &plan) {
+        // A jump back to the host's row settles it only once it is made:
+        // without that row (gone, or a queue that is empty), the guest's
+        // track goes on and stays the session's.
+        if let (Some(l), Plan::StepLibrary) = (leaving, &plan) {
             l.apply(&mut side.guests);
         }
         tracing::debug!(
@@ -434,7 +437,11 @@ async fn host_turn_on(
             }
         }
         Plan::JumpTo { row } => {
-            jump_to_row(app, row).await;
+            if jump_to_row(app, row, intent).await == crate::player_actions::Moved::Track {
+                if let Some(l) = leaving {
+                    ws.with_host(generation, |side| l.apply(&mut side.guests));
+                }
+            }
             true
         }
     }
@@ -517,12 +524,18 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
             // Already handed: nothing to send again. A session that ended
             // meanwhile hands nothing.
             let fresh = ws.with_host(generation, |side| {
+                // Chosen before the awaits above: taken out meanwhile (its
+                // route with it), it is not handed, and the choice is made
+                // again on what the queue holds now.
+                if !side.guests.items.iter().any(|i| i.entry.id == entry.id) {
+                    return Err(());
+                }
                 let same = side
                     .guests
                     .pending_next
                     .is_some_and(|p| p.after_track == player_track && p.entry == Some(entry.id));
                 if same {
-                    return None;
+                    return Ok(None);
                 }
                 let track_id = crate::commands::player::next_radio_track_id();
                 side.guests.pending_next = Some(PendingNext {
@@ -532,10 +545,15 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
                     row,
                     position: None,
                 });
-                Some(track_id)
+                Ok(Some(track_id))
             });
-            let Some(Some(track_id)) = fresh else {
-                return true;
+            let track_id = match fresh {
+                Some(Ok(Some(track_id))) => track_id,
+                Some(Err(())) => {
+                    crate::audio::next_track::revise_soon(app);
+                    return true;
+                }
+                _ => return true,
             };
             tracing::debug!(
                 after = player_track,
@@ -627,17 +645,23 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
     true
 }
 
-/// On the host, after the decoder handed off from `finished` to the track
-/// it was prepared with: settle the session's side of it.
-pub fn host_handed_off(app: &AppHandle, finished: i64) -> HandOff {
+/// On the host, after the decoder handed off from `finished` to `taken`:
+/// settle the session's side of it.
+pub fn host_handed_off(app: &AppHandle, finished: i64, taken: i64) -> HandOff {
     let Some(ws) = app.try_state::<WaveSync>() else {
         return HandOff::NotMine;
     };
-    // The decoder sends this before it publishes the new track's id, so
-    // the track that ended is what identifies the hand-off: the decoder
-    // swaps only to the next track handed after it, the session's last.
+    // The hand-off is the session's only when the decoder took the track
+    // the session handed it after `finished`: a next track handed by
+    // anything else since leaves the session's one unplayed.
     let outcome = ws.with_host_now(|side| {
         let guests = &mut side.guests;
+        if guests
+            .pending_next
+            .is_some_and(|p| p.after_track == finished && p.track_id != taken)
+        {
+            guests.pending_next = None;
+        }
         let Some(pending) = guests.pending_next.filter(|p| p.after_track == finished) else {
             // The decoder went on to a guest's track taken out meanwhile:
             // the session's, and it ends like any guest's track.
@@ -852,25 +876,24 @@ pub(super) async fn play(
     }
 }
 
-/// Back to the host's own row `row`, wherever it is in the queue now.
-async fn jump_to_row(app: &AppHandle, row: i64) {
+/// Back to the host's own row `row`, wherever it is in the queue at the
+/// jump, under the turn's `intent`.
+async fn jump_to_row(
+    app: &AppHandle,
+    row: i64,
+    intent: LoadIntent,
+) -> crate::player_actions::Moved {
     let state = app.state::<AppState>();
     let Ok((pool, profile_id)) = state.require_profile_snapshot().await else {
-        return;
+        return crate::player_actions::Moved::Nothing;
     };
-    if !row_exists(&pool, row).await {
-        return;
-    }
-    let Some(index) = index_of_row(&pool, row).await else {
-        return;
-    };
-    crate::player_actions::play_at_index_with(app, &pool, profile_id, index, "wavesync").await;
+    crate::player_actions::play_row_with(app, &pool, profile_id, row, "wavesync", intent).await
 }
 
 /// Play the guest's track `entry` now, on the host's own gesture or a
 /// guest's request: `None` when it is not a guest's track, else whether it
 /// started.
-pub(super) async fn play_now(app: &AppHandle, entry: EntryId) -> Option<bool> {
+pub(super) async fn play_now(app: &AppHandle, entry: EntryId, intent: LoadIntent) -> Option<bool> {
     let player_track = app
         .state::<Arc<AudioEngine>>()
         .shared()
@@ -901,7 +924,6 @@ pub(super) async fn play_now(app: &AppHandle, entry: EntryId) -> Option<bool> {
         }
     };
     let (generation, entry, row, leaving) = found?;
-    let intent = app.state::<Arc<AudioEngine>>().next_load_intent();
     Some(play(app, generation, entry, row, intent, leaving).await != Sent::Failed)
 }
 
