@@ -58,9 +58,15 @@ pub async fn send_next(
     if current_id <= 0 {
         return Ok(());
     }
+    // Hosting WaveSync with a guest's track next: the session hands that
+    // one to the decoder (`wavesync::host_prepare_next`), not the queue.
+    if crate::wavesync::next_is_a_guests() {
+        return Ok(());
+    }
     let cursor = queue::current_track(pool).await?.map(|t| t.id);
     // An emptied queue (cleared from an MPD client) names no next track.
     if cursor.is_none() && queue::queue_length(pool).await? == 0 {
+        crate::wavesync::note_next_offered(current_id, None);
         send(AudioCmd::ClearNextTrack { after: current_id });
         return Ok(());
     }
@@ -71,7 +77,8 @@ pub async fn send_next(
         );
         return Ok(());
     }
-    let Some(track) = queue::peek_next(pool, repeat).await? else {
+    let Some((position, track)) = queue::peek_next_at(pool, repeat).await? else {
+        crate::wavesync::note_next_offered(current_id, None);
         send(AudioCmd::ClearNextTrack { after: current_id });
         return Ok(());
     };
@@ -80,6 +87,7 @@ pub async fn send_next(
     // transition is left to the end of the track, a short gap instead of a
     // cut. The download that makes it ready revises this answer.
     if !crate::netlib::ready_for_transition(&track.file_path) {
+        crate::wavesync::note_next_offered(current_id, None);
         send(AudioCmd::ClearNextTrack { after: current_id });
         return Ok(());
     }
@@ -137,6 +145,7 @@ pub async fn send_next(
         automix_fade = automix_plan(pool, current_id, &track, u64::from(base_ms)).await;
     }
 
+    crate::wavesync::note_next_offered(current_id, Some((track.id, position)));
     send(AudioCmd::SetNextTrack {
         after: current_id,
         path: track.as_path(),
@@ -181,9 +190,14 @@ pub async fn revise(app: &AppHandle) {
     // prefetch's own rule): a file played without importing it, or a
     // remote track, must not grow it through autoplay below.
     let shared = engine.shared();
-    if !shared.next_wanted.load(Ordering::Acquire)
-        || shared.current_track_id.load(Ordering::Acquire) <= 0
-    {
+    if !shared.next_wanted.load(Ordering::Acquire) {
+        return;
+    }
+    // WaveSync's next, if the session decides it.
+    if crate::wavesync::guest_prepare_next(app) || crate::wavesync::host_prepare_next(app).await {
+        return;
+    }
+    if shared.current_track_id.load(Ordering::Acquire) <= 0 {
         return;
     }
     let Ok(pool) = app.state::<AppState>().require_profile_pool().await else {

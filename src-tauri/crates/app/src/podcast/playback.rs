@@ -314,6 +314,7 @@ pub(crate) async fn play_episode(
     episode_id: i64,
     at_ms: Option<u64>,
 ) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(app)?;
     let engine = app.state::<Arc<AudioEngine>>();
     // Claimed before anything is read (#622): a track picked while this prepares
     // is the newer choice.
@@ -523,6 +524,7 @@ pub(crate) async fn advance(app: &AppHandle, step: Step, intent: LoadIntent) -> 
 
 /// Moves the cursor to `index` and plays it: the queue panel's click.
 pub(crate) async fn jump_to(app: &AppHandle, index: usize) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(app)?;
     #[cfg(feature = "sync_v2")]
     if is_server_session(&app.state::<AppState>()) {
         return super::server::jump_to(app, index).await;

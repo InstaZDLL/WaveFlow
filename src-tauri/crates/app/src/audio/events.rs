@@ -17,6 +17,17 @@ use tauri::{AppHandle, Emitter};
 /// Tauri event name for live-stream "now playing" updates.
 pub const EVENT_RADIO_METADATA: &str = "player:radio-metadata";
 
+/// The cover of the track without a library row that plays came after it
+/// started (a WaveSync entry's, asked of its owner): the same track, a new
+/// `artwork_url`, and nothing else changes (the position is not reset).
+pub const EVENT_ARTWORK_CHANGED: &str = "player:artwork-changed";
+
+#[derive(Serialize, Clone)]
+pub struct ArtworkChangedPayload {
+    pub track_id: i64,
+    pub artwork_url: Option<String>,
+}
+
 /// Wire shape of [`EVENT_RADIO_METADATA`]. `track_id` is the negative
 /// sentinel `player_play_url` mints for URL streams. snake_case (no
 /// `rename_all`) to match the frontend type verbatim.
@@ -89,6 +100,11 @@ pub struct RadioMetadataPayload {
 /// plays or playback stops.
 static LAST_RADIO_METADATA: Mutex<Option<RadioMetadataPayload>> = Mutex::new(None);
 
+/// A cover that came before its track was announced: given to that track's
+/// metadata when it is. Read and written under [`LAST_RADIO_METADATA`]'s
+/// lock, which both emits hold, so the two reach the webview in order.
+static EARLY_ARTWORK: Mutex<Option<(i64, String)>> = Mutex::new(None);
+
 /// Snapshot the last radio metadata (for the hydration command). Poison
 /// is recovered rather than panicking — a dropped snapshot is cosmetic.
 pub fn last_radio_metadata() -> Option<RadioMetadataPayload> {
@@ -111,9 +127,45 @@ pub fn clear_radio_metadata() {
 /// Errors are swallowed — a dropped metadata frame is cosmetic (the
 /// PlayerBar keeps the prior title) and never worth interrupting
 /// playback for.
-pub fn emit_radio_metadata(app: &AppHandle, payload: RadioMetadataPayload) {
-    *LAST_RADIO_METADATA
+pub fn emit_radio_metadata(app: &AppHandle, mut payload: RadioMetadataPayload) {
+    let mut last = LAST_RADIO_METADATA
         .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(payload.clone());
+        .unwrap_or_else(|e| e.into_inner());
+    let mut pending = EARLY_ARTWORK.lock().unwrap_or_else(|e| e.into_inner());
+    let its_own = pending
+        .as_ref()
+        .is_some_and(|(track_id, _)| *track_id == payload.track_id);
+    let early = if its_own { pending.take() } else { None };
+    if let Some((_, artwork)) = early.filter(|_| payload.artwork_url.is_none()) {
+        payload.artwork_url = Some(artwork.clone());
+        payload.station_artwork = Some(artwork);
+    }
+    *last = Some(payload.clone());
     let _ = app.emit(EVENT_RADIO_METADATA, payload);
+}
+
+/// Emit [`EVENT_ARTWORK_CHANGED`] for `track_id`, and keep the cover in the
+/// stored metadata when it is that track's, for a webview mounting later.
+pub fn emit_artwork_changed(app: &AppHandle, track_id: i64, artwork_url: Option<String>) {
+    let mut last = LAST_RADIO_METADATA
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    match last.as_mut().filter(|m| m.track_id == track_id) {
+        Some(stored) => {
+            stored.artwork_url = artwork_url.clone();
+            stored.station_artwork = artwork_url.clone();
+        }
+        // Its track not announced yet: the announcement carries it.
+        None => {
+            *EARLY_ARTWORK.lock().unwrap_or_else(|e| e.into_inner()) =
+                artwork_url.clone().map(|url| (track_id, url));
+        }
+    }
+    let _ = app.emit(
+        EVENT_ARTWORK_CHANGED,
+        ArtworkChangedPayload {
+            track_id,
+            artwork_url,
+        },
+    );
 }

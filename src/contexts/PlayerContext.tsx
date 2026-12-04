@@ -161,7 +161,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // so we model "which is open" as a single value rather than three
   // booleans — that guarantees mutual exclusion by construction.
   const [activeRightPanel, setActiveRightPanel] = useState<
-    "queue" | "nowPlaying" | "lyrics" | "transcript" | null
+    "queue" | "nowPlaying" | "lyrics" | "transcript" | "wavesync" | null
   >(null);
   const isQueueOpen = activeRightPanel === "queue";
   const isNowPlayingOpen = activeRightPanel === "nowPlaying";
@@ -721,6 +721,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
           }),
         );
         unlisten.push(
+          // The cover of a track without a library row came after it started
+          // (a WaveSync entry's, sent by its owner): the same track, its
+          // position untouched.
+          await listen<{ track_id: number; artwork_url: string | null }>(
+            "player:artwork-changed",
+            (e) => {
+              setCurrentTrack((prev) =>
+                prev && prev.id === e.payload.track_id
+                  ? {
+                      ...prev,
+                      artwork_path: e.payload.artwork_url,
+                      artwork_path_1x: null,
+                      artwork_path_2x: null,
+                    }
+                  : prev,
+              );
+            },
+          ),
+        );
+        unlisten.push(
           // An episode took its channel's speed, or gave the user's back. A
           // slider moved by hand gets no such echo.
           await listen<{ speed: number }>("player:speed-changed", (e) => {
@@ -1015,7 +1035,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
     } catch (err) {
       console.error("[PlayerContext] toggle playback failed", err);
-      setPlaybackState("idle");
+      // Refused before the decoder (a WaveSync guest's control the host
+      // turned down, a track that cannot resume): nothing changed there, so
+      // the bar shows the state the engine last reported, not the `loading`
+      // put up in advance, which no event would ever clear. A WaveSync
+      // refusal is said by its notice.
+      setPlaybackState(confirmedStateRef.current);
     }
   }, [playbackState, currentTrack]);
 
@@ -1119,7 +1144,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // a tab opens its panel whatever is up, and the shell's close button
   // closes whichever it is.
   const openRightPanel = useCallback(
-    (panel: "queue" | "nowPlaying" | "lyrics" | "transcript") =>
+    (panel: "queue" | "nowPlaying" | "lyrics" | "transcript" | "wavesync") =>
       setActiveRightPanel(panel),
     [],
   );

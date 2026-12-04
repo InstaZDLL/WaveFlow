@@ -25,7 +25,7 @@ pub(super) fn current_resume_point(app: &AppHandle) -> Option<(i64, u64)> {
 ///
 /// Idempotent, so every caller can write without coordinating with the
 /// others: the exit event, and the ten-second ticker spawned in `setup`.
-pub(super) async fn write_resume_point(app: &AppHandle) -> bool {
+pub(crate) async fn write_resume_point(app: &AppHandle) -> bool {
     let Some((track_id, position_ms)) = current_resume_point(app) else {
         return false;
     };

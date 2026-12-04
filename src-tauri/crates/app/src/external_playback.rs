@@ -240,6 +240,7 @@ pub async fn play_paths_with_intent(
     paths: Vec<PathBuf>,
     intent: LoadIntent,
 ) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(app)?;
     let files = tokio::task::spawn_blocking(move || expand(&paths))
         .await
         .map_err(|e| AppError::Other(format!("listing the files to play: {e}")))?;
@@ -420,6 +421,7 @@ async fn play_entries(
 
 /// Move the cursor to `index` and play it: the queue panel's click.
 pub async fn jump_to(app: &AppHandle, index: usize) -> AppResult<()> {
+    crate::wavesync::refuse_own_playback(app)?;
     let engine = app.state::<Arc<AudioEngine>>();
     let intent = engine.next_load_intent();
     let state = app.state::<AppState>();

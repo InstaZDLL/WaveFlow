@@ -162,6 +162,11 @@ impl Read for Transfer {
 /// [`NetworkOpener`](waveflow_core::playback::stream::NetworkOpener).
 pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
     let parsed = network_locator::parse(locator).ok_or_else(|| "bad locator".to_string())?;
+    // A WaveSync guest playing the host's track: read from the host by
+    // range, over the session's connection, never from a share.
+    if parsed.source == crate::wavesync::LOCATOR_SOURCE {
+        return crate::wavesync::open_stream(parsed.path);
+    }
     // The source and the cache read together, so that a profile switch in
     // between cannot pair one profile's copy with the other's share, nor
     // offer the next profile's copy for a source this one had removed.

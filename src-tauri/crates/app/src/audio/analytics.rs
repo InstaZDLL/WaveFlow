@@ -114,6 +114,8 @@ pub enum AnalyticsMsg {
         finished_listened_ms: u64,
         finished_source_type: String,
         finished_source_id: Option<i64>,
+        /// The track the decoder went on to.
+        next_track_id: i64,
     },
 }
 
@@ -182,6 +184,10 @@ async fn handle_message(
         });
         if pause_after {
             tracing::info!("sleep-timer end-of-track armed: skipping the auto-advance");
+            return Ok(());
+        }
+        // A guest's track the WaveSync host played: the shared queue moves on.
+        if crate::wavesync::host_turn(app, crate::wavesync::Turn::Ended, *intent).await {
             return Ok(());
         }
         // An episode: the next one of its channel that has not been heard.
@@ -270,6 +276,11 @@ async fn handle_message(
                     tracing::debug!("auto-advance with no engine in state; skipping it");
                     return Ok(());
                 };
+                // Hosting WaveSync: a guest's track may come before the next
+                // row of the queue.
+                if crate::wavesync::host_turn(app, crate::wavesync::Turn::Ended, *intent).await {
+                    return Ok(());
+                }
                 // Peeked, and under the publish lock from here: the cursor
                 // moves only once this auto-advance has claimed the
                 // dispatch (#632), and the index it commits has to belong
@@ -354,6 +365,13 @@ async fn handle_message(
         | AnalyticsMsg::EpisodeLeft { .. }
         | AnalyticsMsg::Flush(_) => {}
         AnalyticsMsg::PrefetchNext => {
+            // WaveSync: a guest prepares the session's next entry; a host
+            // the guest's track that comes next, or the row after one.
+            if crate::wavesync::guest_prepare_next(app)
+                || crate::wavesync::host_prepare_next(app).await
+            {
+                return Ok(());
+            }
             // Only a library track hands over to the library queue. A
             // remote track or a file played without importing it plays
             // under a negative id and advances its own queue at its end;
@@ -424,18 +442,30 @@ async fn handle_message(
             finished_listened_ms,
             finished_source_type,
             finished_source_id,
+            next_track_id,
         } => {
             // Credit the just-finished track (treated as completed
-            // since the crossfade window only starts at the tail).
-            insert_play_event(
-                &pool,
-                *finished_track_id,
-                *finished_listened_ms,
-                true,
-                finished_source_type,
-                *finished_source_id,
-            )
-            .await;
+            // since the crossfade window only starts at the tail). A track
+            // without a library row (WaveSync's) has no play to credit.
+            if *finished_track_id > 0 {
+                insert_play_event(
+                    &pool,
+                    *finished_track_id,
+                    *finished_listened_ms,
+                    true,
+                    finished_source_type,
+                    *finished_source_id,
+                )
+                .await;
+            }
+            // WaveSync: a hand-off into or out of a guest's track is the
+            // session's, and a guest's own hand-offs move no library queue.
+            match crate::wavesync::host_handed_off(app, *finished_track_id, *next_track_id) {
+                crate::wavesync::HandOff::Handled => return Ok(()),
+                crate::wavesync::HandOff::Library => {}
+                crate::wavesync::HandOff::NotMine if *finished_track_id <= 0 => return Ok(()),
+                crate::wavesync::HandOff::NotMine => {}
+            }
 
             // Bump the cursor so the QueuePanel reflects the new
             // current track. The decoder is already playing it — do

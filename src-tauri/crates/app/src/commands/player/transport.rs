@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 use crate::{
     audio::{engine::AudioCmd, AudioEngine},
@@ -12,7 +12,15 @@ use crate::{
 
 /// Pause the current track. No-op if nothing is playing.
 #[tauri::command]
-pub async fn player_pause(engine: tauri::State<'_, Arc<AudioEngine>>) -> AppResult<()> {
+pub async fn player_pause(
+    app: AppHandle,
+    engine: tauri::State<'_, Arc<AudioEngine>>,
+) -> AppResult<()> {
+    if let Some(result) =
+        crate::wavesync::guest_control(&app, crate::wavesync::Control::Pause).await
+    {
+        return result;
+    }
     engine.send(AudioCmd::Pause)
 }
 
@@ -108,7 +116,14 @@ fn current_ab_loop(shared: &crate::audio::state::SharedPlayback) -> AbLoopSnapsh
 
 /// Resume a paused track. No-op if already playing.
 #[tauri::command]
-pub async fn player_resume(engine: tauri::State<'_, Arc<AudioEngine>>) -> AppResult<()> {
+pub async fn player_resume(
+    app: AppHandle,
+    engine: tauri::State<'_, Arc<AudioEngine>>,
+) -> AppResult<()> {
+    if let Some(result) = crate::wavesync::guest_control(&app, crate::wavesync::Control::Play).await
+    {
+        return result;
+    }
     engine.send(AudioCmd::Resume)
 }
 
@@ -131,21 +146,6 @@ pub async fn player_play_test_tone(engine: tauri::State<'_, Arc<AudioEngine>>) -
 
 /// Seek the current track to an absolute position in milliseconds.
 #[tauri::command]
-pub async fn player_seek(
-    app: AppHandle,
-    engine: tauri::State<'_, Arc<AudioEngine>>,
-    ms: u64,
-) -> AppResult<()> {
-    engine.seek(ms)?;
-    // Resync the OS overlay's progress bar. The decoder doesn't
-    // transition state on a seek (Playing stays Playing), so the
-    // automatic state-change hook wouldn't fire here.
-    if let Some(controls) = app.try_state::<crate::media_controls::MediaControlsHandle>() {
-        let state = engine.shared().state();
-        controls.update_playback(state, ms);
-    }
-    if let Some(presence) = app.try_state::<crate::discord_presence::DiscordPresenceHandle>() {
-        presence.update_playback(engine.shared().state(), ms);
-    }
-    Ok(())
+pub async fn player_seek(app: AppHandle, ms: u64) -> AppResult<()> {
+    crate::player_actions::seek(&app, ms).await
 }

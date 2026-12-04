@@ -127,6 +127,22 @@ fn ack_arg(command: &str, message: &str) -> Ack {
     Ack::new(ACK_ERROR_ARG, command, message)
 }
 
+/// A command understood that could not be carried out: a WaveSync host that
+/// refused it, an engine that is gone.
+fn ack_failed(command: &str, err: &crate::error::AppError) -> Ack {
+    Ack::new(super::protocol::ACK_ERROR_SYSTEM, command, err.to_string())
+}
+
+/// A song that was not played: a WaveSync guest's own playback is refused,
+/// or a newer selection took its place.
+fn ack_not_played(command: &str) -> Ack {
+    Ack::new(
+        super::protocol::ACK_ERROR_SYSTEM,
+        command,
+        "Cannot play that song",
+    )
+}
+
 /// MPD sends seek targets as fractional seconds; the engine wants
 /// milliseconds.
 ///
@@ -467,10 +483,14 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
                     if p >= len {
                         return Err(ack_arg("play", "Bad song index"));
                     }
-                    player_actions::play_at_index_with(
+                    if player_actions::play_at_index_with(
                         &ctx.app, &pool, profile_id, p as i64, SURFACE,
                     )
-                    .await;
+                    .await
+                        == player_actions::Moved::Nothing
+                    {
+                        return Err(ack_not_played("play"));
+                    }
                 }
             }
             ctx.idle.notify(Subsystem::Player);
@@ -501,10 +521,14 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
                         .map_err(|_| Ack::new(ACK_ERROR_NO_EXIST, "playid", "no active profile"))?;
                     match queue::position_of_queue_id(&pool, id as i64).await {
                         Ok(Some(position)) => {
-                            player_actions::play_at_index_with(
+                            if player_actions::play_at_index_with(
                                 &ctx.app, &pool, profile_id, position, SURFACE,
                             )
-                            .await;
+                            .await
+                                == player_actions::Moved::Nothing
+                            {
+                                return Err(ack_not_played("playid"));
+                            }
                         }
                         _ => return Err(Ack::new(ACK_ERROR_NO_EXIST, "playid", "No such song")),
                     }
@@ -574,13 +598,20 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
             // it (which restarts from 0) — only switch tracks when the target
             // differs from the current cursor. Scrubbing the progress bar is
             // exactly this case.
-            if !is_current_track(ctx, &pool, pos as i64).await {
-                player_actions::play_at_index_with(
+            // A track that could not be played (a guest's own playback is
+            // refused) is not sought in: the seek would move another track.
+            if !is_current_track(ctx, &pool, pos as i64).await
+                && player_actions::play_at_index_with(
                     &ctx.app, &pool, profile_id, pos as i64, SURFACE,
                 )
-                .await;
+                .await
+                    == player_actions::Moved::Nothing
+            {
+                return Err(ack_not_played("seek"));
             }
-            let _ = ctx.engine().seek(seconds_to_ms(seconds));
+            player_actions::seek(&ctx.app, seconds_to_ms(seconds))
+                .await
+                .map_err(|e| ack_failed("seek", &e))?;
             ctx.idle.notify(Subsystem::Player);
             Ok(Response::new())
         }
@@ -593,13 +624,18 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
                 .map_err(|_| Ack::new(ACK_ERROR_NO_EXIST, "seekid", "no active profile"))?;
             match queue::position_of_queue_id(&pool, id as i64).await {
                 Ok(Some(position)) => {
-                    if !is_current_track(ctx, &pool, position).await {
-                        player_actions::play_at_index_with(
+                    if !is_current_track(ctx, &pool, position).await
+                        && player_actions::play_at_index_with(
                             &ctx.app, &pool, profile_id, position, SURFACE,
                         )
-                        .await;
+                        .await
+                            == player_actions::Moved::Nothing
+                    {
+                        return Err(ack_not_played("seekid"));
                     }
-                    let _ = ctx.engine().seek(seconds_to_ms(seconds));
+                    player_actions::seek(&ctx.app, seconds_to_ms(seconds))
+                        .await
+                        .map_err(|e| ack_failed("seekid", &e))?;
                     ctx.idle.notify(Subsystem::Player);
                     Ok(Response::new())
                 }
@@ -617,7 +653,9 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
             } else {
                 seconds_to_ms(seconds)
             };
-            let _ = engine.seek(target_ms);
+            player_actions::seek(&ctx.app, target_ms)
+                .await
+                .map_err(|e| ack_failed("seekcur", &e))?;
             ctx.idle.notify(Subsystem::Player);
             Ok(Response::new())
         }

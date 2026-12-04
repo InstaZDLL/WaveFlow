@@ -186,7 +186,7 @@ pub(super) fn restore_pcm_output(
 }
 
 /// Holds the shared playback speed at 1.0 for the duration of a DoP
-/// track, and puts the user's value back on the way out.
+/// track, and puts the speed due back on the way out.
 ///
 /// Speed is implemented by the resampler and the stretcher, which the DoP
 /// path doesn't run: the words go to the DAC at its fixed carrier rate whatever the
@@ -195,41 +195,38 @@ pub(super) fn restore_pcm_output(
 /// and the scrobble clock run away from music that plays at 1×. Pinning
 /// it keeps the reported position honest without discarding the
 /// preference — the next PCM track picks the user's speed back up.
+///
+/// What comes back is not the speed the track found when it started but
+/// the one due when it ends ([`SharedPlayback::unpin_dop_speed`]): a
+/// WaveSync session that began during the track holds 1× after it, and a
+/// speed the user chose meanwhile is kept by the shared state, not here.
 struct DopSpeedPin<'a> {
     shared: &'a SharedPlayback,
-    restore: f32,
 }
 
 impl<'a> DopSpeedPin<'a> {
     fn new(shared: &'a SharedPlayback) -> Self {
-        let restore = shared.playback_speed();
         // `set_playback_speed` re-bases the position clock, so it's only
         // called when the value actually has to move.
-        if (restore - 1.0).abs() > f32::EPSILON {
+        if (shared.playback_speed() - 1.0).abs() > f32::EPSILON {
             shared.set_playback_speed(1.0);
         }
         // Swallow the `speed_dirty` flag our own write just raised, so
-        // `resync` below can use it as a pure "the user asked for
-        // something" signal.
+        // `resync` below can use it as a pure "the speed moved" signal.
         shared.speed_dirty.store(false, Ordering::Release);
-        Self { shared, restore }
+        Self { shared }
     }
 
-    /// Re-pin after a `SetSpeed` reached `drain_commands` mid-track,
-    /// remembering the requested value as the one to restore.
+    /// Re-pin after the speed moved mid-track: a `SetSpeed` that reached
+    /// `drain_commands`, or a WaveSync session that ended.
     ///
-    /// The trigger is `speed_dirty`, not the value: reading the shared
-    /// speed alone can't tell "the user just asked for 1.0×" apart from
-    /// "we pinned it to 1.0× ourselves", and mistaking the first for the
-    /// second would resurrect a speed the user had already cancelled
-    /// once the next PCM track started. Nothing else consumes the flag
-    /// on this path — the PCM loop does, and it isn't running.
+    /// The trigger is `speed_dirty`, not the value. Nothing else consumes
+    /// the flag on this path — the PCM loop does, and it isn't running.
     fn resync(&mut self) {
         if !self.shared.speed_dirty.swap(false, Ordering::AcqRel) {
             return;
         }
-        self.restore = self.shared.playback_speed();
-        if (self.restore - 1.0).abs() > f32::EPSILON {
+        if (self.shared.playback_speed() - 1.0).abs() > f32::EPSILON {
             self.shared.set_playback_speed(1.0);
             self.shared.speed_dirty.store(false, Ordering::Release);
         }
@@ -238,9 +235,7 @@ impl<'a> DopSpeedPin<'a> {
 
 impl Drop for DopSpeedPin<'_> {
     fn drop(&mut self) {
-        if (self.restore - 1.0).abs() > f32::EPSILON {
-            self.shared.set_playback_speed(self.restore);
-        }
+        self.shared.unpin_dop_speed();
     }
 }
 
@@ -476,5 +471,54 @@ pub(super) fn play_dop_track(
         Ok((PlaybackEnd::Natural, listened_ms, finished))
     } else {
         Ok((PlaybackEnd::Interrupted, listened_ms, finished))
+    }
+}
+
+#[cfg(test)]
+mod speed_pin_tests {
+    use super::*;
+
+    #[test]
+    fn a_session_started_during_a_dop_track_keeps_normal_speed_after_it() {
+        let shared = SharedPlayback::new();
+        shared.restore_user_speed(1.5);
+        let pin = DopSpeedPin::new(&shared);
+        assert_eq!(shared.playback_speed(), 1.0);
+        shared.hold_session_time();
+        drop(pin);
+        assert_eq!(shared.playback_speed(), 1.0, "the session's 1×");
+        shared.release_session_time();
+        assert_eq!(shared.playback_speed(), 1.5, "the user's speed");
+    }
+
+    #[test]
+    fn a_session_ended_during_a_dop_track_gives_the_users_speed_after_it() {
+        let shared = SharedPlayback::new();
+        shared.restore_user_speed(1.5);
+        shared.hold_session_time();
+        let mut pin = DopSpeedPin::new(&shared);
+        shared.release_session_time();
+        pin.resync();
+        assert_eq!(shared.playback_speed(), 1.0, "the DoP track plays at 1×");
+        drop(pin);
+        assert_eq!(shared.playback_speed(), 1.5);
+    }
+
+    #[test]
+    fn a_speed_chosen_during_a_dop_track_is_the_one_after_it() {
+        let shared = SharedPlayback::new();
+        shared.restore_user_speed(1.5);
+        let mut pin = DopSpeedPin::new(&shared);
+        shared.set_user_speed(1.0);
+        pin.resync();
+        drop(pin);
+        assert_eq!(shared.playback_speed(), 1.0, "a cancelled speed came back");
+
+        let mut pin = DopSpeedPin::new(&shared);
+        shared.set_user_speed(1.25);
+        pin.resync();
+        assert_eq!(shared.playback_speed(), 1.0);
+        drop(pin);
+        assert_eq!(shared.playback_speed(), 1.25);
     }
 }

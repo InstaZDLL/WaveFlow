@@ -419,6 +419,7 @@ impl AudioEngine {
         // Past the budget the play is lost, so a dead share, a station that is
         // reconnecting or an episode's host must not spend it.
         crate::netlib::media::release_starved_readers();
+        crate::wavesync::release_stalled_reads();
         super::live::release_starved_reader();
         crate::podcast::stream::release_starved_reader();
         let decoder = self
@@ -494,6 +495,7 @@ impl AudioEngine {
         if releases {
             super::live::release_starved_reader();
             crate::netlib::media::release_starved_readers();
+            crate::wavesync::release_stalled_reads();
             crate::podcast::stream::release_starved_reader();
         }
         // A pause on a live station is time behind live, counted by its
@@ -517,6 +519,7 @@ impl AudioEngine {
             .map_err(|e| e.to_string())?;
         super::live::release_starved_reader();
         crate::netlib::media::release_starved_readers();
+        crate::wavesync::release_stalled_reads();
         crate::podcast::stream::release_starved_reader();
         Ok(())
     }

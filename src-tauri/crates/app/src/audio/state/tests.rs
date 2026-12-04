@@ -499,3 +499,78 @@ fn a_pause_moment_counts_only_with_its_published_state() {
     shared.set_state(PlayerState::Paused);
     assert!(shared.paused_within(window));
 }
+
+#[test]
+fn a_session_holds_normal_time_and_gives_the_users_back() {
+    let shared = SharedPlayback::new();
+    shared.restore_user_speed(1.5);
+    shared.set_pitch_semitones(3);
+    assert!(shared.hold_session_time(), "the speed changed");
+    assert_eq!(shared.playback_speed(), 1.0);
+    assert_eq!(shared.time_shift().semitones, 0.0);
+    assert!(shared.speed_dirty.load(Ordering::Acquire));
+    // A second hold changes nothing.
+    assert!(!shared.hold_session_time());
+
+    // What the user chooses meanwhile is kept for later, not heard.
+    shared.set_user_speed(1.25);
+    shared.restore_user_speed(1.25);
+    assert_eq!(shared.playback_speed(), 1.0);
+
+    assert!(shared.release_session_time());
+    assert_eq!(shared.playback_speed(), 1.25);
+    assert_eq!(shared.time_shift().semitones, 3.0);
+    assert!(!shared.release_session_time(), "released twice");
+}
+
+#[test]
+fn a_session_with_the_users_time_already_normal_rebuilds_for_the_transposition_alone() {
+    let shared = SharedPlayback::new();
+    shared.set_pitch_semitones(-2);
+    shared.speed_dirty.store(false, Ordering::Release);
+    assert!(!shared.hold_session_time(), "the speed did not change");
+    assert!(
+        shared.speed_dirty.load(Ordering::Acquire),
+        "the decoder is not told to drop the transposition"
+    );
+    assert_eq!(shared.time_shift().semitones, 0.0);
+    shared.speed_dirty.store(false, Ordering::Release);
+    assert!(!shared.release_session_time());
+    assert!(shared.speed_dirty.load(Ordering::Acquire));
+    assert_eq!(shared.time_shift().semitones, -2.0);
+}
+
+#[test]
+fn an_episode_that_ends_in_a_session_leaves_normal_speed() {
+    let shared = SharedPlayback::new();
+    shared.restore_user_speed(1.5);
+    shared.hold_session_time();
+    shared.hold_episode_speed(2.0);
+    shared.release_episode_speed();
+    assert_eq!(shared.playback_speed(), 1.0);
+}
+
+#[test]
+fn an_episode_playing_when_a_session_starts_gets_its_speed_back_when_it_ends() {
+    let shared = SharedPlayback::new();
+    shared.restore_user_speed(1.25);
+    shared.hold_episode_speed(2.0);
+    assert!(shared.hold_session_time());
+    assert_eq!(shared.playback_speed(), 1.0);
+    assert!(shared.release_session_time());
+    assert_eq!(shared.playback_speed(), 2.0, "the episode's speed");
+    shared.release_episode_speed();
+    assert_eq!(shared.playback_speed(), 1.25, "the user's speed");
+}
+
+#[test]
+fn an_episode_started_or_sped_up_in_a_session_plays_at_normal_speed_until_it_ends() {
+    let shared = SharedPlayback::new();
+    shared.hold_session_time();
+    shared.hold_episode_speed(1.5);
+    assert_eq!(shared.playback_speed(), 1.0);
+    shared.set_episode_speed(1.75);
+    assert_eq!(shared.playback_speed(), 1.0);
+    shared.release_session_time();
+    assert_eq!(shared.playback_speed(), 1.75);
+}

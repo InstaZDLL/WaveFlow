@@ -77,6 +77,9 @@ pub enum Moved {
 /// Play is the one button it offers: here it plays or pauses the clip,
 /// where [`play_and_wait`]'s Play (MPD's) only ever plays it.
 pub fn play(app: &AppHandle, label: &str) {
+    if crate::wavesync::forward_if_following(app, crate::wavesync::Control::Play) {
+        return;
+    }
     if route_to_clip(app, ClipControl::Toggle) {
         return;
     }
@@ -163,6 +166,11 @@ pub fn stop(app: &AppHandle) {
 /// the sound server drops the stream each time a clip opens, that was the
 /// usual case, not a rare one.
 pub async fn restart_current(app: &AppHandle) -> AppResult<()> {
+    if let Some(result) =
+        crate::wavesync::guest_control(app, crate::wavesync::Control::Seek(0)).await
+    {
+        return result;
+    }
     let engine = app.state::<Arc<AudioEngine>>();
     engine.seek(0)?;
     if CLIP_OPEN.load(Ordering::Acquire) {
@@ -171,9 +179,34 @@ pub async fn restart_current(app: &AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+/// Seek the track to `ms`, for every surface (the player, MPD, the OS media
+/// overlay). On a WaveSync guest it is a request to the host, whose position
+/// is the session's: a seek of the guest's own would only be put back by its
+/// follower. Otherwise the engine seeks, and the overlay and Discord are told,
+/// since a seek changes no playback state and no state hook fires.
+pub async fn seek(app: &AppHandle, ms: u64) -> AppResult<()> {
+    if let Some(result) =
+        crate::wavesync::guest_control(app, crate::wavesync::Control::Seek(ms)).await
+    {
+        return result;
+    }
+    let engine = app.state::<Arc<AudioEngine>>();
+    engine.seek(ms)?;
+    if let Some(controls) = app.try_state::<crate::media_controls::MediaControlsHandle>() {
+        controls.update_playback(engine.shared().state(), ms);
+    }
+    if let Some(presence) = app.try_state::<crate::discord_presence::DiscordPresenceHandle>() {
+        presence.update_playback(engine.shared().state(), ms);
+    }
+    Ok(())
+}
+
 /// Pause, for a surface with a separate Pause button (the OS media
 /// overlay): the open clip's if there is one, else the track's.
 pub fn pause(app: &AppHandle) {
+    if crate::wavesync::forward_if_following(app, crate::wavesync::Control::Pause) {
+        return;
+    }
     if route_to_clip(app, ClipControl::Pause) {
         return;
     }
@@ -185,6 +218,10 @@ pub fn pause(app: &AppHandle) {
 /// [`play`]'s rule, awaited, so MPD can answer its client once the work
 /// is done rather than once it is queued.
 pub async fn play_and_wait(app: &AppHandle) -> AppResult<()> {
+    if let Some(result) = crate::wavesync::guest_control(app, crate::wavesync::Control::Play).await
+    {
+        return result;
+    }
     // The open music video's Play, for the overlay and MPD alike.
     if route_to_clip(app, ClipControl::Play) {
         return Ok(());
@@ -225,6 +262,9 @@ async fn start_track(app: &AppHandle) -> AppResult<()> {
 /// persisted resume point through [`resume_last`] instead. `Loading` is
 /// left alone: a track is already on its way.
 pub fn toggle_play_pause(app: &AppHandle, label: &str) {
+    if crate::wavesync::forward_if_following(app, crate::wavesync::Control::Toggle) {
+        return;
+    }
     if route_to_clip(app, ClipControl::Toggle) {
         return;
     }
@@ -258,6 +298,10 @@ pub fn toggle_play_pause(app: &AppHandle, label: &str) {
 /// Behind both the in-app Play button from idle
 /// (`commands::player::player_resume_last`) and [`toggle_play_pause`].
 pub async fn resume_last(app: &AppHandle) -> AppResult<()> {
+    if let Some(result) = crate::wavesync::guest_control(app, crate::wavesync::Control::Play).await
+    {
+        return result;
+    }
     let state = app.state::<AppState>();
     let engine = app.state::<Arc<AudioEngine>>();
     // One resume at a time (#609). Two Play events landing together — a
@@ -422,11 +466,27 @@ async fn load_and_play(
 /// `label` only tags the log lines so a failure can be traced back to
 /// the surface that triggered it (`"tray"`, `"mpd"`, …).
 pub async fn step(app: &AppHandle, direction: Direction, label: &str) -> Moved {
+    let control = match direction {
+        Direction::Next => crate::wavesync::Control::Next,
+        Direction::Previous => crate::wavesync::Control::Previous,
+    };
+    if crate::wavesync::guest_control(app, control).await.is_some() {
+        return Moved::Nothing;
+    }
     let state = app.state::<AppState>();
     // Claimed with the key press (#622), before the profile snapshot and
     // the queue advance below — a resume still preparing when this lands
     // is older than this step, however much faster it finishes.
     let intent = app.state::<Arc<AudioEngine>>().next_load_intent();
+    // Hosting WaveSync: a guest's track may come next, or this may be the
+    // way back from one.
+    let turn = match direction {
+        Direction::Next => crate::wavesync::Turn::Next,
+        Direction::Previous => crate::wavesync::Turn::Previous,
+    };
+    if crate::wavesync::host_turn(app, turn, intent).await {
+        return Moved::Track;
+    }
     // One atomic snapshot: the pool and the profile id come from the same
     // read guard, so a profile switch can't slip a mismatched pair between
     // two separate `require_*` calls.
@@ -496,6 +556,15 @@ pub async fn next(app: &AppHandle, label: &str) -> Moved {
 
 /// Go back, applying the [`PREVIOUS_RESTART_THRESHOLD_MS`] rule.
 pub async fn previous(app: &AppHandle, label: &str) -> Moved {
+    // A guest asks the host before looking at its own position: the rule is
+    // the host's, applied to where the host is, which may be the other side
+    // of the threshold.
+    if crate::wavesync::guest_control(app, crate::wavesync::Control::Previous)
+        .await
+        .is_some()
+    {
+        return Moved::Nothing;
+    }
     let engine = app.state::<Arc<AudioEngine>>();
     if engine.position_ms() > PREVIOUS_RESTART_THRESHOLD_MS {
         if let Err(err) = restart_current(app).await {
@@ -728,6 +797,52 @@ async fn try_remote_advance(app: &AppHandle, direction: Direction, label: &str) 
     }
 }
 
+/// Jump to queue row `row` (`queue_item.id`) wherever it stands at the
+/// jump: its index is read under the publish lock, so a reorder between the
+/// gesture and the jump still plays the row chosen, and a row taken out
+/// meanwhile plays nothing. `intent` is the gesture's, claimed when it
+/// started, before whatever it awaited.
+pub async fn play_row_with(
+    app: &AppHandle,
+    pool: &sqlx::SqlitePool,
+    profile_id: i64,
+    row: i64,
+    label: &str,
+    intent: LoadIntent,
+) -> Moved {
+    if crate::wavesync::refuse_own_playback(app).is_err() {
+        return Moved::Nothing;
+    }
+    let engine = app.state::<Arc<AudioEngine>>();
+    let _publish = engine.lock_publish().await;
+    let (index, track_id) = match queue::row_index(pool, row).await {
+        Ok(Some(found)) => found,
+        Ok(None) => return Moved::Nothing,
+        Err(err) => {
+            tracing::warn!(%err, surface = label, "player action: row lookup failed");
+            return Moved::Nothing;
+        }
+    };
+    let track = match queue::peek_jump(pool, index).await {
+        Ok(Some((at, track))) if at == index && track.id == track_id => track,
+        Ok(_) => return Moved::Nothing,
+        Err(err) => {
+            tracing::warn!(%err, surface = label, "player action: jump_to failed");
+            return Moved::Nothing;
+        }
+    };
+    if !engine.claim_dispatch(intent) {
+        tracing::debug!(surface = label, "jump superseded by a newer selection");
+        return Moved::Nothing;
+    }
+    if let Err(err) = queue::commit_index(pool, index).await {
+        tracing::warn!(%err, surface = label, "player action: cursor write failed");
+        return Moved::Nothing;
+    }
+    load_and_play(app, pool, track, Some(profile_id), intent).await;
+    Moved::Track
+}
+
 /// Jump to an absolute queue position and play it.
 ///
 /// Mirrors `commands::player::player_jump_to_index`, which the frontend
@@ -747,6 +862,9 @@ pub async fn play_at_index_with(
     position: i64,
     label: &str,
 ) -> Moved {
+    if crate::wavesync::refuse_own_playback(app).is_err() {
+        return Moved::Nothing;
+    }
     let intent = app.state::<Arc<AudioEngine>>().next_load_intent();
     // Same as `step`: lock, peek, claim, then move the cursor (#632).
     let engine = app.state::<Arc<AudioEngine>>();

@@ -576,6 +576,19 @@ pub async fn jump_to(pool: &SqlitePool, position: i64) -> AppResult<Option<Queue
     track_at_position(pool, clamped).await
 }
 
+/// Where queue row `row` (`queue_item.id`) stands now, as the index
+/// [`peek_jump`] takes, and the track it holds; `None` once it is gone.
+/// Counted over the rows whose track exists, as the jump counts them.
+pub async fn row_index(pool: &SqlitePool, row: i64) -> AppResult<Option<(i64, i64)>> {
+    let found = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT (SELECT COUNT(*) FROM queue_item q JOIN track t ON t.id = q.track_id                  WHERE q.position < x.position),                 x.track_id          FROM queue_item x JOIN track tx ON tx.id = x.track_id WHERE x.id = ?",
+    )
+    .bind(row)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found)
+}
+
 /// What an absolute jump *would* land on, **without moving the cursor**
 /// — the [`peek_step`] sibling for [`jump_to`], and the same reason
 /// (#632).
@@ -706,6 +719,15 @@ pub async fn advance(
 /// committing to a queue advance — the cursor is bumped only when
 /// the crossfade actually starts.
 pub async fn peek_next(pool: &SqlitePool, repeat: RepeatMode) -> AppResult<Option<QueueTrack>> {
+    Ok(peek_next_at(pool, repeat).await?.map(|(_, track)| track))
+}
+
+/// [`peek_next`] with the queue position it comes from: with repeat-one, or
+/// the same track twice in the queue, the track alone does not say which row.
+pub async fn peek_next_at(
+    pool: &SqlitePool,
+    repeat: RepeatMode,
+) -> AppResult<Option<(i64, QueueTrack)>> {
     let length = queue_length(pool).await?;
     let current = read_setting_i64(pool, "queue.current_index")
         .await?
@@ -715,11 +737,7 @@ pub async fn peek_next(pool: &SqlitePool, repeat: RepeatMode) -> AppResult<Optio
     let Some(next_index) = stepped_index(length, current, Direction::Next, repeat) else {
         return Ok(None);
     };
-    Ok(
-        first_playable(pool, next_index, length, Direction::Next, repeat)
-            .await?
-            .map(|(_, track)| track),
-    )
+    first_playable(pool, next_index, length, Direction::Next, repeat).await
 }
 
 /// How close to the end a stored position has to be to count as "the

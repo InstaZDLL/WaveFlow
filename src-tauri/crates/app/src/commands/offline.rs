@@ -22,8 +22,17 @@ pub async fn get_offline_mode() -> AppResult<bool> {
 }
 
 #[tauri::command]
-pub async fn set_offline_mode(state: tauri::State<'_, AppState>, enabled: bool) -> AppResult<()> {
+pub async fn set_offline_mode(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    enabled: bool,
+) -> AppResult<()> {
     crate::offline::set(enabled);
+    // What the switch stops follows it at once, before the write that can
+    // fail: a session that connects out must not outlive offline mode
+    // because the setting could not be saved (RFC-010).
+    crate::netlib::offline_changed();
+    crate::wavesync::offline_changed(&app);
     sqlx::query(
         "INSERT INTO app_setting (key, value, value_type, updated_at)
          VALUES (?, ?, 'bool', ?)
@@ -35,6 +44,5 @@ pub async fn set_offline_mode(state: tauri::State<'_, AppState>, enabled: bool) 
     .bind(Utc::now().timestamp_millis())
     .execute(&state.app_db)
     .await?;
-    crate::netlib::offline_changed();
     Ok(())
 }

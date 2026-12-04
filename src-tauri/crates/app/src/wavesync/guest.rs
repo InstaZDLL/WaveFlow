@@ -1,0 +1,801 @@
+//! Joining a session: discovery, the connection, the replica, requests.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::StreamExt;
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use tokio::sync::oneshot;
+use waveflow_core::lan::address::PeerFilter;
+use waveflow_core::lan::cert::Fingerprint;
+use waveflow_core::lan::client;
+use waveflow_core::lan::code::Code;
+use waveflow_core::lan::mdns::{Browser, Event};
+use waveflow_core::wavesync::frame::{Frame, ReadFailure, ReadRequest};
+use waveflow_core::wavesync::wire::{decode_host, GuestMessage, HostMessage, Outcome, WireError};
+use waveflow_core::wavesync::{
+    Action, EntryId, Op, ParticipantId, Refusal, Replica, Sequenced, PROTOCOL_VERSION,
+};
+
+use tokio_tungstenite::tungstenite::Message;
+
+use super::{
+    display_name, join_error, refusal_error, refuse_offline, text, write_loop, EndReason, Session,
+    Tx, WaveSync, ANSWER_TIMEOUT, CONTEXT, SERVICE,
+};
+use crate::error::{AppError, AppResult, ShownKind};
+
+/// The most own tracks remembered: every one the host can hold of a guest's
+/// (its cap on them) and the played part the session shows.
+const MAX_OWN_KEPT: usize =
+    waveflow_core::wavesync::MAX_UPCOMING + waveflow_core::wavesync::MAX_PLAYED_KEPT;
+
+/// Reads of this machine's tracks the host may have in flight here.
+const MAX_SERVING: usize = 8;
+
+/// One of the host's reads of this machine's tracks being served, within
+/// [`MAX_SERVING`]; given back when dropped. Covers are counted apart
+/// ([`super::covers::CoverSlot`]).
+struct Serving(Arc<AtomicUsize>);
+
+impl Serving {
+    fn take(serving: &Arc<AtomicUsize>) -> Option<Self> {
+        if serving.fetch_add(1, Ordering::AcqRel) >= MAX_SERVING {
+            serving.fetch_sub(1, Ordering::AcqRel);
+            return None;
+        }
+        Some(Self(Arc::clone(serving)))
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// How long discovery listens before answering.
+const DISCOVERY: Duration = Duration::from_millis(2_500);
+
+/// Most sessions discovery lists: a LAN has a handful, and a network that
+/// answers with more is not one to list in full.
+const MAX_DISCOVERED: usize = 12;
+
+pub(super) struct GuestSide {
+    tx: Tx,
+    /// `None` until the host has let this machine in.
+    pub replica: Option<Replica>,
+    pub me: Option<ParticipantId>,
+    next_request: u32,
+    waiting: HashMap<u32, oneshot::Sender<Outcome>>,
+    /// Following the host's playback: the clock, the track loaded here.
+    pub follow: super::follow::FollowState,
+    /// This library's tracks in the shared queue, which the host reads from
+    /// here (lot 4).
+    pub own: HashMap<EntryId, super::entries::OwnTrack>,
+    /// Those this machine asked to add and the host has not confirmed yet:
+    /// kept while ops for other changes arrive before theirs.
+    pub pending_own: HashSet<EntryId>,
+    /// The own tracks in the order they were added, the oldest first: which
+    /// to forget first once there are more than the host can hold.
+    pub own_order: std::collections::VecDeque<EntryId>,
+    /// The host's reads of them still being served.
+    serving: Arc<AtomicUsize>,
+    /// The covers of them the host asked for still being served.
+    serving_covers: Arc<AtomicUsize>,
+    /// The covers of the entries this machine does not own (lot 6).
+    pub covers: super::covers::CoverStore,
+}
+
+/// The entries `ops` take out of the queue.
+fn removed(ops: &[Sequenced]) -> Vec<EntryId> {
+    ops.iter()
+        .filter_map(|s| match &s.op {
+            Op::EntryRemoved { entry } => Some(*entry),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Forget `entries` of this machine's tracks: a read of one is refused.
+fn revoke(
+    own: &mut HashMap<EntryId, super::entries::OwnTrack>,
+    pending: &mut HashSet<EntryId>,
+    entries: impl IntoIterator<Item = EntryId>,
+) {
+    for entry in entries {
+        own.remove(&entry);
+        pending.remove(&entry);
+    }
+}
+
+impl GuestSide {
+    /// Queue `message` for the host.
+    pub fn send(&self, message: tokio_tungstenite::tungstenite::Message) {
+        let _ = self.tx.send(message);
+    }
+
+    /// Stop serving `entries`: they were taken out of the queue, which is
+    /// not the same as being outside the part of it the session shows.
+    pub(super) fn revoke_own(&mut self, entries: impl IntoIterator<Item = EntryId>) {
+        revoke(&mut self.own, &mut self.pending_own, entries);
+    }
+
+    /// Forget the own tracks that left the queue, but not those still on
+    /// their way into it.
+    ///
+    /// One missing from the replica may only be outside the part of the
+    /// host's queue the session shows: the host keeps a guest's tracks
+    /// beyond it, and asks for their bytes when their turn comes. Nothing
+    /// says when one is gone for good, so they are forgotten only past the
+    /// most the host can hold of them, the oldest first.
+    fn prune_own(&mut self) {
+        let Some(replica) = self.replica.as_ref() else {
+            return;
+        };
+        let state = replica.state();
+        // Pending until the host's queue shows it: its answer comes before
+        // the op that adds it, and the host may read it in between.
+        self.pending_own
+            .retain(|entry| state.index_of(*entry).is_none());
+        let mut excess = self.own.len().saturating_sub(MAX_OWN_KEPT);
+        let mut kept = std::collections::VecDeque::with_capacity(self.own_order.len());
+        while let Some(entry) = self.own_order.pop_front() {
+            if !self.own.contains_key(&entry) {
+                continue;
+            }
+            if excess > 0 && !self.pending_own.contains(&entry) && state.index_of(entry).is_none() {
+                self.own.remove(&entry);
+                excess -= 1;
+                continue;
+            }
+            kept.push_back(entry);
+        }
+        self.own_order = kept;
+    }
+
+    /// The host asks for bytes of one of this machine's tracks: read them off
+    /// the session's lock and send them back.
+    fn serve(&self, request: ReadRequest) {
+        let tx = self.tx.clone();
+        let fail = |failure| {
+            let _ = tx.send(Message::binary(
+                Frame::Fail {
+                    req: request.req,
+                    failure,
+                }
+                .encode(),
+            ));
+        };
+        let Some(own) = self.own.get(&request.entry).cloned() else {
+            fail(ReadFailure::Gone);
+            return;
+        };
+        if request.offset > own.size {
+            fail(ReadFailure::OutOfRange);
+            return;
+        }
+        let span = u64::from(request.len).min(own.size - request.offset);
+        let Some(slot) = Serving::take(&self.serving) else {
+            fail(ReadFailure::Unavailable);
+            return;
+        };
+        tauri::async_runtime::spawn_blocking(move || {
+            let _slot = slot;
+            let frame = match super::stream::read_file_span(
+                &super::stream::ServedFile {
+                    path: own.path,
+                    size: own.size,
+                    modified: own.modified,
+                },
+                request.offset,
+                span,
+            ) {
+                Ok(bytes) => Frame::Data {
+                    req: request.req,
+                    bytes,
+                },
+                Err(failure) => Frame::Fail {
+                    req: request.req,
+                    failure,
+                },
+            };
+            let _ = tx.send(Message::binary(frame.encode()));
+        });
+    }
+
+    /// Say goodbye to the host; dropping the side closes the connection.
+    pub fn leave(&self) {
+        let _ = self.tx.send(text(&GuestMessage::Request {
+            req: 0,
+            action: Action::Leave,
+        }));
+    }
+}
+
+/// A session another machine advertises.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Discovered {
+    /// The session's name, as its host advertises it.
+    pub name: String,
+    /// The host's name.
+    pub host: String,
+    /// Where to join it.
+    pub address: String,
+    pub fingerprint: Option<String>,
+}
+
+impl WaveSync {
+    /// The sessions advertised on the network, after listening a moment.
+    pub async fn discover(&self) -> AppResult<Vec<Discovered>> {
+        refuse_offline()?;
+        let filter = PeerFilter::for_this_machine(false);
+        // A host advertises every address it has, a VPN's or a virtual
+        // adapter's included. The one to use is on this machine's own subnet,
+        // and among several, on the subnet of its best interface: the order
+        // DLNA ranks them in, a private physical network first.
+        let local = crate::dlna::lan_addrs();
+        let rank = |ip: std::net::IpAddr| match ip {
+            std::net::IpAddr::V4(v4) => local
+                .iter()
+                .position(|l| l.contains(v4))
+                .unwrap_or(usize::MAX),
+            std::net::IpAddr::V6(_) => usize::MAX,
+        };
+        let own = match self.lock().session.as_ref() {
+            Some(Session::Host(side)) => Some(side.fingerprint.to_string()),
+            _ => None,
+        };
+        let mut browser = Browser::start(SERVICE).map_err(|e| {
+            tracing::warn!(error = %e, "wavesync: discovery did not start");
+            AppError::shown(
+                ShownKind::WavesyncUnreachable,
+                "Sessions cannot be looked for on this network.",
+            )
+        })?;
+        let mut found: BTreeMap<String, (Discovered, Vec<SocketAddr>)> = BTreeMap::new();
+        let _ = tokio::time::timeout(DISCOVERY, async {
+            while let Some(event) = browser.next().await {
+                match event {
+                    Event::Found(service) => {
+                        let mut addresses: Vec<SocketAddr> = service
+                            .addresses
+                            .iter()
+                            .copied()
+                            .filter(|a| filter.admits(a.ip()))
+                            .collect();
+                        addresses
+                            .sort_by_key(|a| (rank(a.ip()), a.ip().is_loopback(), a.is_ipv6()));
+                        let Some(&addr) = addresses.first() else {
+                            continue;
+                        };
+                        let fingerprint = service.txt.get("fp").cloned();
+                        if fingerprint.is_some() && fingerprint == own {
+                            continue;
+                        }
+                        if found.len() >= MAX_DISCOVERED && !found.contains_key(&service.fullname) {
+                            continue;
+                        }
+                        let field = |key: &str| {
+                            waveflow_core::wavesync::clean_name(
+                                service.txt.get(key).map(String::as_str).unwrap_or_default(),
+                            )
+                        };
+                        found.insert(
+                            service.fullname.clone(),
+                            (
+                                Discovered {
+                                    name: field("sn"),
+                                    host: field("hn"),
+                                    address: addr.to_string(),
+                                    fingerprint,
+                                },
+                                addresses,
+                            ),
+                        );
+                    }
+                    Event::Lost { fullname } => {
+                        found.remove(&fullname);
+                    }
+                }
+            }
+        })
+        .await;
+        let mut alternatives = self
+            .alternatives
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        alternatives.clear();
+        Ok(found
+            .into_values()
+            .map(|(discovered, mut addresses)| {
+                let shown = addresses.remove(0);
+                if !addresses.is_empty() {
+                    alternatives.insert(shown, addresses);
+                }
+                discovered
+            })
+            .collect())
+    }
+
+    /// Join the session at `target` (an address with its port, or an
+    /// invitation link) with `code`, under `name`.
+    pub async fn join(
+        &self,
+        app: &AppHandle,
+        target: &str,
+        fingerprint: Option<&str>,
+        code: Option<&str>,
+        name: &str,
+    ) -> AppResult<super::View> {
+        refuse_offline()?;
+        let name = display_name(name)?;
+        let switching = super::after_profile_switch(app).await?;
+        let asked = {
+            let inner = self.lock();
+            if inner.session.is_some() {
+                return Err(already());
+            }
+            inner.generation
+        };
+        drop(switching);
+        let target = parse_target(target)?;
+        let pin = match fingerprint.filter(|f| !f.is_empty()) {
+            Some(f) => Some(f.parse::<Fingerprint>().map_err(|_| invalid_address())?),
+            None => target.fingerprint,
+        };
+        let code = code
+            .filter(|c| !c.trim().is_empty())
+            .or(target.code.as_deref())
+            .and_then(Code::parse)
+            .ok_or_else(|| {
+                AppError::shown(
+                    ShownKind::WavesyncInvalidCode,
+                    "That is not a WaveSync code.",
+                )
+            })?;
+        let filter = PeerFilter::for_this_machine(false);
+        // A session found on the network may answer on another of the
+        // addresses it advertised (a stale IPv4 in the cache, a live IPv6):
+        // those are tried in turn when one cannot be reached at all, never
+        // after a refusal, and only under the certificate the advertisement
+        // named, so no other machine can stand in.
+        let mut candidates = vec![target.addr];
+        if pin.is_some() {
+            if let Some(more) = self
+                .alternatives
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&target.addr)
+            {
+                candidates.extend(more.iter().copied());
+            }
+        }
+        let mut joined = Err(client::JoinError::Unreachable);
+        for addr in candidates {
+            joined = client::join(addr, pin, &code, CONTEXT, filter).await;
+            if !matches!(joined, Err(client::JoinError::Unreachable)) {
+                break;
+            }
+        }
+        let joined = joined.map_err(join_error)?;
+
+        let (sink, stream) = joined.socket.split();
+        let (tx, rx) = super::outbox::channel();
+        let port = super::stream::ReadPort::new(tx.clone());
+        let generation = {
+            let mut inner = self.lock();
+            if inner.session.is_some() {
+                return Err(already());
+            }
+            // Offline mode may have come on during the exchange, or a profile
+            // switch ended "the session" meanwhile: then the connection goes
+            // with this scope.
+            refuse_offline()?;
+            if inner.generation != asked {
+                return Err(no_session());
+            }
+            inner.generation += 1;
+            inner.last_end = None;
+            let covers = super::covers::CoverStore::new(
+                &app.state::<crate::state::AppState>().paths.cache_root,
+                inner.generation,
+            );
+            inner.session = Some(Session::Guest(Box::new(GuestSide {
+                tx: tx.clone(),
+                replica: None,
+                me: None,
+                next_request: 1,
+                waiting: HashMap::new(),
+                follow: {
+                    let mut follow = super::follow::FollowState::new();
+                    follow.port = Some(std::sync::Arc::clone(&port));
+                    follow
+                },
+                own: HashMap::new(),
+                own_order: std::collections::VecDeque::new(),
+                pending_own: HashSet::new(),
+                serving: Arc::default(),
+                serving_covers: Arc::default(),
+                covers,
+            })));
+            // In the same critical section as the session, so a join that
+            // ended meanwhile cannot put back its port over a newer one.
+            super::stream::install(port);
+            inner.generation
+        };
+        tauri::async_runtime::spawn(write_loop(sink, rx));
+        let _ = tx.send(text(&GuestMessage::Join {
+            protocol: PROTOCOL_VERSION,
+            name,
+        }));
+        tauri::async_runtime::spawn(read_loop(app.clone(), generation, stream, tx.cut_watch()));
+        super::follow::spawn(app, generation);
+        tracing::info!("wavesync: joined a host, waiting to be let in");
+        self.emit(app);
+        Ok(self.view())
+    }
+
+    /// Ask the host of session `generation` for `action` and wait for its
+    /// answer. `Ok(false)` when no answer came in time: the host may still
+    /// have applied it.
+    pub(super) async fn request(&self, generation: u64, action: Action) -> AppResult<bool> {
+        let (req, answer) = {
+            let mut inner = self.lock();
+            if inner.generation != generation {
+                return Err(no_session());
+            }
+            let Some(Session::Guest(side)) = inner.session.as_mut() else {
+                return Err(no_session());
+            };
+            if side.replica.is_none() {
+                return Err(AppError::shown(
+                    ShownKind::WavesyncNotAllowed,
+                    "The host has not let this machine in yet.",
+                ));
+            }
+            let req = side.next_request;
+            side.next_request += 1;
+            let (send, receive) = oneshot::channel();
+            side.waiting.insert(req, send);
+            let _ = side.tx.send(text(&GuestMessage::Request { req, action }));
+            (req, receive)
+        };
+        match tokio::time::timeout(ANSWER_TIMEOUT, answer).await {
+            Ok(Ok(Outcome::Applied { .. })) => Ok(true),
+            Ok(Ok(Outcome::Refused { reason })) => Err(refusal_error(reason)),
+            // The session ended under the request: its channel went with it.
+            Ok(Err(_)) => Err(no_session()),
+            Err(_) => {
+                // Cleaned in the session that sent it: a newer one may have a
+                // request under the same number.
+                self.with_guest(generation, |side| side.waiting.remove(&req));
+                Ok(false)
+            }
+        }
+    }
+
+    /// Whether the session running is still the one `generation` names, and
+    /// a joined one; then `f` on it.
+    pub(super) fn with_guest<R>(
+        &self,
+        generation: u64,
+        f: impl FnOnce(&mut GuestSide) -> R,
+    ) -> Option<R> {
+        let mut inner = self.lock();
+        if inner.generation != generation {
+            return None;
+        }
+        match inner.session.as_mut() {
+            Some(Session::Guest(side)) => Some(f(side)),
+            _ => None,
+        }
+    }
+
+    /// End the joined session `generation` for `reason`, if it still runs.
+    fn guest_ended(&self, app: &AppHandle, generation: u64, reason: EndReason) {
+        let ended = {
+            let mut inner = self.lock();
+            if inner.generation != generation || !matches!(inner.session, Some(Session::Guest(_))) {
+                false
+            } else {
+                if let Some(Session::Guest(side)) = inner.session.take() {
+                    super::follow::stop(app, &side.follow);
+                }
+                inner.generation += 1;
+                inner.last_end = Some(reason);
+                true
+            }
+        };
+        if ended {
+            tracing::info!(?reason, "wavesync: the joined session ended");
+            self.emit(app);
+        }
+    }
+}
+
+fn already() -> AppError {
+    AppError::shown(
+        ShownKind::WavesyncAlreadyInSession,
+        "A WaveSync session is already running.",
+    )
+}
+
+fn no_session() -> AppError {
+    AppError::shown(
+        ShownKind::WavesyncNoSession,
+        "No WaveSync session is running.",
+    )
+}
+
+fn invalid_address() -> AppError {
+    AppError::shown(
+        ShownKind::WavesyncInvalidAddress,
+        "That is not an address with its port, nor a WaveSync invitation.",
+    )
+}
+
+/// What to join: an address, and what an invitation adds to it.
+#[derive(Debug, PartialEq)]
+pub(super) struct Target {
+    pub addr: SocketAddr,
+    pub fingerprint: Option<Fingerprint>,
+    pub code: Option<String>,
+}
+
+/// `192.168.1.20:43399`, `[fd00::2]:43399`, or an invitation
+/// `wavesync://192.168.1.20:43399/?fp=<hex>&code=<CODE>`. Only an IP
+/// literal with its port: a host name would be a DNS lookup nobody asked for.
+/// Read by hand rather than through a URL parser, which would drop a port it
+/// takes for its scheme's default.
+pub(super) fn parse_target(target: &str) -> AppResult<Target> {
+    let target = target.trim();
+    let Some(rest) = target.strip_prefix("wavesync://") else {
+        let addr = target
+            .parse::<SocketAddr>()
+            .map_err(|_| invalid_address())?;
+        return Ok(Target {
+            addr,
+            fingerprint: None,
+            code: None,
+        });
+    };
+    let (authority, query) = match rest.split_once('?') {
+        Some((authority, query)) => (authority, query),
+        None => (rest, ""),
+    };
+    let addr = authority
+        .trim_end_matches('/')
+        .parse::<SocketAddr>()
+        .map_err(|_| invalid_address())?;
+    let mut fingerprint = None;
+    let mut code = None;
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        match key.as_ref() {
+            "fp" => fingerprint = Some(value.parse().map_err(|_| invalid_address())?),
+            "code" => code = Some(value.into_owned()),
+            _ => {}
+        }
+    }
+    Ok(Target {
+        addr,
+        fingerprint,
+        code,
+    })
+}
+
+/// The invitation for a host at `addr`.
+pub(super) fn invitation(addr: SocketAddr, fingerprint: &Fingerprint, code: &Code) -> String {
+    format!("wavesync://{addr}/?fp={fingerprint}&code={}", code.as_str())
+}
+
+async fn read_loop<S>(app: AppHandle, generation: u64, mut stream: S, cut: super::outbox::CutWatch)
+where
+    S: futures::Stream<
+            Item = Result<
+                tokio_tungstenite::tungstenite::Message,
+                tokio_tungstenite::tungstenite::Error,
+            >,
+        > + Unpin,
+{
+    let ws = app.state::<WaveSync>();
+    loop {
+        // A host that stops reading what this machine serves it is cut off
+        // by the writer; then the session is lost as if the host had gone.
+        let next = tokio::select! {
+            next = stream.next() => next,
+            () = cut.until_cut() => None,
+        };
+        let frame = match next {
+            None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
+            Some(Ok(Message::Text(t))) => t,
+            Some(Ok(Message::Binary(bytes))) => {
+                // The host asking for one of this machine's tracks, or
+                // answering one of the decoder's reads.
+                let handled = ws.with_guest(generation, |side| match Frame::decode(&bytes) {
+                    Ok(Frame::Read(request)) => {
+                        side.serve(request);
+                        None
+                    }
+                    Ok(Frame::Cover { req, entry }) => {
+                        let source = side
+                            .own
+                            .get(&entry)
+                            .and_then(|own| own.cover.as_ref())
+                            .map(|cover| super::covers::Source::Own(cover.path.clone()));
+                        let slot = super::covers::CoverSlot::take(&side.serving_covers);
+                        super::covers::serve(side.tx.clone(), req, source, slot);
+                        None
+                    }
+                    _ => side.follow.port.clone(),
+                });
+                match handled {
+                    None => return,
+                    Some(Some(port)) => port.answer(&bytes),
+                    Some(None) => {}
+                }
+                continue;
+            }
+            Some(Ok(_)) => continue,
+        };
+        let message = match decode_host(frame.as_str()) {
+            Ok(message) => message,
+            // A host of the same protocol sends nothing this side cannot
+            // read: a type it does not know, or a frame past the cap, is a
+            // part of the session missed, and following on would show a
+            // queue that is not the host's (wire.rs's rule).
+            Err(WireError::Unsupported(_) | WireError::TooLarge) => {
+                ws.guest_ended(&app, generation, EndReason::Diverged);
+                return;
+            }
+            Err(WireError::Malformed) => continue,
+        };
+        let next = ws.with_guest(generation, |side| on_message(side, message));
+        match next {
+            None => return,
+            Some(Next::Changed) => ws.emit(&app),
+            Some(Next::Quiet) => {}
+            Some(Next::End(reason)) => {
+                ws.guest_ended(&app, generation, reason);
+                return;
+            }
+        }
+    }
+    ws.guest_ended(&app, generation, EndReason::HostLeft);
+}
+
+enum Next {
+    Changed,
+    Quiet,
+    End(EndReason),
+}
+
+fn on_message(side: &mut GuestSide, message: HostMessage) -> Next {
+    match message {
+        HostMessage::Welcome {
+            protocol,
+            you,
+            token: _,
+            snapshot,
+        } => {
+            if protocol != PROTOCOL_VERSION {
+                return Next::End(EndReason::Incompatible);
+            }
+            match Replica::from_snapshot(snapshot) {
+                Ok(replica) => {
+                    side.replica = Some(replica);
+                    side.me = Some(you);
+                    tracing::info!(participant = %you, "wavesync: let in");
+                    Next::Changed
+                }
+                Err(_) => Next::End(EndReason::Diverged),
+            }
+        }
+        HostMessage::Refused { reason } => Next::End(match reason {
+            Refusal::ProtocolMismatch => EndReason::Incompatible,
+            Refusal::SessionFull => EndReason::Full,
+            Refusal::SessionEnded => EndReason::HostEnded,
+            _ => EndReason::Refused,
+        }),
+        HostMessage::Ops { ops } => {
+            let Some(replica) = side.replica.as_mut() else {
+                return Next::Quiet;
+            };
+            for op in &ops {
+                if replica.apply(op).is_err() {
+                    return Next::End(EndReason::Diverged);
+                }
+            }
+            let state = replica.state();
+            if state.has_ended() {
+                return Next::End(EndReason::HostEnded);
+            }
+            if side.me.is_some_and(|me| state.participant(me).is_none()) {
+                return Next::End(EndReason::Removed);
+            }
+            // Taken out of the queue, by anyone: the host reads them no more.
+            side.revoke_own(removed(&ops));
+            side.prune_own();
+            Next::Changed
+        }
+        HostMessage::Snapshot { snapshot } => match Replica::from_snapshot(snapshot) {
+            Ok(replica) => {
+                side.replica = Some(replica);
+                side.prune_own();
+                Next::Changed
+            }
+            Err(_) => Next::End(EndReason::Diverged),
+        },
+        HostMessage::Answer { req, outcome } => {
+            if let Some(waiting) = side.waiting.remove(&req) {
+                let _ = waiting.send(outcome);
+            }
+            Next::Quiet
+        }
+        HostMessage::Pong { sent_ms, host_ms } => {
+            side.follow.pong(sent_ms, host_ms);
+            Next::Quiet
+        }
+        HostMessage::Unsupported { .. } => Next::Quiet,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use waveflow_core::wavesync::{Anchor, Op};
+
+    fn own(track_id: i64) -> super::super::entries::OwnTrack {
+        super::super::entries::OwnTrack {
+            track_id,
+            path: PathBuf::from(format!("{track_id}.flac")),
+            size: 10,
+            modified: None,
+            cover: None,
+        }
+    }
+
+    /// A track taken out of the queue is served no more, whoever took it
+    /// out; one only gone from the part the session shows still is.
+    #[test]
+    fn an_entry_taken_out_is_no_longer_served() {
+        let (taken, kept, waiting) = (
+            EntryId::from_bytes([1; 16]),
+            EntryId::from_bytes([2; 16]),
+            EntryId::from_bytes([3; 16]),
+        );
+        let mut mine: HashMap<EntryId, _> =
+            [(taken, own(1)), (kept, own(2)), (waiting, own(3))].into();
+        let mut pending: HashSet<EntryId> = [taken, waiting].into();
+        let ops = [
+            Sequenced {
+                seq: 1,
+                op: Op::EntryRemoved { entry: taken },
+            },
+            Sequenced {
+                seq: 2,
+                op: Op::Transport {
+                    cursor: 0,
+                    anchor: Anchor {
+                        entry: Some(kept),
+                        position_ms: 0,
+                        at_ms: 0,
+                        playing: true,
+                    },
+                },
+            },
+        ];
+        assert_eq!(removed(&ops), vec![taken]);
+        revoke(&mut mine, &mut pending, removed(&ops));
+        assert!(!mine.contains_key(&taken));
+        assert!(!pending.contains(&taken));
+        assert!(mine.contains_key(&kept) && mine.contains_key(&waiting));
+        assert!(pending.contains(&waiting));
+    }
+}

@@ -118,7 +118,15 @@ impl HwndCarrier {
 
 /// Update message sent to the controls thread.
 enum Msg {
-    Metadata(CachedMetadata),
+    /// The card's new track, numbered in the order it was sent.
+    Metadata(u64, CachedMetadata),
+    /// A cover that came late for the track sent as `after`: applied only
+    /// while the card still shows that one, never another with the same
+    /// title.
+    Cover {
+        after: u64,
+        meta: CachedMetadata,
+    },
     Playback {
         state: PlayerState,
         position_ms: u64,
@@ -137,6 +145,9 @@ type ArtworkRegistry = Arc<std::sync::RwLock<HashMap<String, PathBuf>>>;
 /// Handle exposed via `tauri::State`. Cheap to clone.
 pub struct MediaControlsHandle {
     tx: Sender<Msg>,
+    /// The number of the last metadata sent, taken and sent under this
+    /// lock so that the numbers reach the thread in order.
+    sent: Arc<std::sync::Mutex<u64>>,
     /// Port + registry of the local artwork server. `None` when the
     /// server failed to bind (then covers fall back to `file://` on
     /// non-Windows or to no cover on Windows).
@@ -162,15 +173,49 @@ impl MediaControlsHandle {
         album: Option<String>,
         cover_path: Option<String>,
         duration_ms: i64,
+    ) -> u64 {
+        let cover_url = build_cover_url(cover_path.as_deref(), self.artwork.as_ref());
+        let mut sent = self
+            .sent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *sent += 1;
+        let _ = self.tx.send(Msg::Metadata(
+            *sent,
+            CachedMetadata {
+                title,
+                artist,
+                album,
+                cover_url,
+                duration_ms,
+            },
+        ));
+        *sent
+    }
+
+    /// The cover of the track whose metadata was sent as `after` (what
+    /// [`Self::update_metadata`] returned), which came after it: shown only
+    /// if the card still shows that very one, never over the next.
+    pub fn update_cover(
+        &self,
+        after: u64,
+        title: String,
+        artist: Option<String>,
+        album: Option<String>,
+        cover_path: Option<String>,
+        duration_ms: i64,
     ) {
         let cover_url = build_cover_url(cover_path.as_deref(), self.artwork.as_ref());
-        let _ = self.tx.send(Msg::Metadata(CachedMetadata {
-            title,
-            artist,
-            album,
-            cover_url,
-            duration_ms,
-        }));
+        let _ = self.tx.send(Msg::Cover {
+            after,
+            meta: CachedMetadata {
+                title,
+                artist,
+                album,
+                cover_url,
+                duration_ms,
+            },
+        });
     }
 
     pub fn update_playback(&self, state: PlayerState, position_ms: u64) {
@@ -604,6 +649,9 @@ pub fn init(app: AppHandle) -> Option<MediaControlsHandle> {
             // Whether the last state handed over was Playing: a paused or
             // stopped position does not move, so it needs no refresh.
             let mut playing = false;
+            // The number of the metadata the card shows, for a cover that
+            // comes late.
+            let mut shown: u64 = 0;
             loop {
                 let msg = match rx.recv_timeout(POSITION_REFRESH) {
                     Ok(msg) => msg,
@@ -616,7 +664,15 @@ pub fn init(app: AppHandle) -> Option<MediaControlsHandle> {
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
                 match msg {
-                    Msg::Metadata(meta) => controls.set_metadata(&meta),
+                    Msg::Metadata(number, meta) => {
+                        controls.set_metadata(&meta);
+                        shown = number;
+                    }
+                    Msg::Cover { after, meta } => {
+                        if after == shown {
+                            controls.set_metadata(&meta);
+                        }
+                    }
                     Msg::Playback { state, position_ms } => {
                         playing = state == PlayerState::Playing;
                         if let Err(err) = controls.set_playback(state, position_ms) {
@@ -629,7 +685,11 @@ pub fn init(app: AppHandle) -> Option<MediaControlsHandle> {
         });
 
     match spawn {
-        Ok(_join) => Some(MediaControlsHandle { tx, artwork }),
+        Ok(_join) => Some(MediaControlsHandle {
+            tx,
+            sent: Arc::default(),
+            artwork,
+        }),
         Err(err) => {
             tracing::warn!(%err, "media_controls: failed to spawn thread");
             None
@@ -655,10 +715,7 @@ fn handle_event(event: ControlEvent, app: AppHandle) {
         ControlEvent::Stop => crate::player_actions::stop(&app),
         ControlEvent::Next => spawn_next(app),
         ControlEvent::Previous => spawn_previous(app),
-        ControlEvent::SetPosition(d) => {
-            let engine = app.state::<Arc<AudioEngine>>();
-            let _ = engine.seek(d.as_millis() as u64);
-        }
+        ControlEvent::SetPosition(d) => spawn_seek(app, d.as_millis() as u64),
         ControlEvent::SeekBy(delta_ms) => seek_relative(&app, delta_ms),
         // Saved first, then published back to the overlay by
         // `emit_options_changed`, the way a click in the player is: the
@@ -688,7 +745,17 @@ fn seek_relative(app: &AppHandle, delta_ms: i64) {
     } else {
         cur.saturating_sub(delta_ms.unsigned_abs())
     };
-    let _ = engine.seek(new_ms);
+    spawn_seek(app.clone(), new_ms);
+}
+
+/// A seek from the overlay, through [`crate::player_actions::seek`]: on a
+/// WaveSync guest it goes to the host like the player's own.
+fn spawn_seek(app: AppHandle, ms: u64) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = crate::player_actions::seek(&app, ms).await {
+            tracing::debug!(%err, "media_controls: seek not carried out");
+        }
+    });
 }
 
 /// Queue advance for the OS overlay.
