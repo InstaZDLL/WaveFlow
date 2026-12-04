@@ -155,12 +155,18 @@ function PanelBody({ view }: { view: WaveSyncView | null }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {view.role === "host" ? (
-        <HostBox view={view} />
-      ) : (
-        <GuestBox view={view} />
-      )}
-      <Participants view={view} />
+      {/* The code, the requests to let in and the participants scroll on
+        their own past half the panel, so that at the smallest window the
+        queue keeps a part of it and the leave button stays in reach. The
+        queue, virtualized, keeps its own scroll. */}
+      <div className="flex max-h-[55%] min-h-0 shrink-0 flex-col gap-4 overflow-y-auto scrollbar-hide">
+        {view.role === "host" ? (
+          <HostBox view={view} />
+        ) : (
+          <GuestBox view={view} />
+        )}
+        <Participants view={view} />
+      </div>
       <Queue view={view} />
       <LeaveButton view={view} />
     </div>

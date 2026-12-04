@@ -59,7 +59,12 @@ export function WaveSyncDialog() {
   // The session it may have made shows in the menu and the panel anyway.
   const opening = useRef(0);
 
-  // Fresh fields each time the dialog opens.
+  // Each look around has its own number, so that a slower earlier one
+  // cannot overwrite the sessions, the error or the spinner of the last.
+  const lookingFor = useRef(0);
+
+  // Fresh fields each time the dialog opens; closing it outdates whatever
+  // is still on its way, so a start that succeeds after Cancel opens nothing.
   useEffect(() => {
     if (!dialogOpen) return;
     opening.current += 1;
@@ -72,19 +77,26 @@ export function WaveSyncDialog() {
     setCode("");
     setTarget("");
     setPicked(null);
+    return () => {
+      opening.current += 1;
+    };
   }, [dialogOpen, profileName, t]);
 
   const lookAround = useCallback(async () => {
     const mine = opening.current;
+    lookingFor.current += 1;
+    const search = lookingFor.current;
+    const current = () =>
+      opening.current === mine && lookingFor.current === search;
     setLooking(true);
     setError(null);
     try {
       const sessions = await wavesyncDiscover();
-      if (opening.current === mine) setFound(sessions);
+      if (current()) setFound(sessions);
     } catch (err) {
-      if (opening.current === mine) setError(backendErrorText(err, t));
+      if (current()) setError(backendErrorText(err, t));
     } finally {
-      if (opening.current === mine) setLooking(false);
+      if (current()) setLooking(false);
     }
   }, [t]);
 

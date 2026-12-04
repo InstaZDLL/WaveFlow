@@ -39,14 +39,20 @@ function set(next: Partial<Store>) {
   listeners.forEach((l) => l());
 }
 
+/** Take `view` unless one of a later state is already shown: two events,
+ * or the first read and an event, may arrive in either order. */
+function take(view: WaveSyncView) {
+  if (store.view && store.view.revision >= view.revision) return;
+  set({ view });
+}
+
 function start() {
   if (started) return;
   started = true;
-  // The first read is older than any event that arrives before it answers.
-  let heard = false;
-  void listen<WaveSyncView>(WAVESYNC_CHANGED_EVENT, (event) => {
-    heard = true;
-    set({ view: event.payload });
+  // Listening before the first read: an event sent between the two would
+  // otherwise be lost, `listen` replaying nothing from before it was set.
+  const listening = listen<WaveSyncView>(WAVESYNC_CHANGED_EVENT, (event) => {
+    take(event.payload);
   });
   // Said by the backend, since a media key or the tray has nowhere to show
   // why a guest's control was turned down.
@@ -65,10 +71,10 @@ function start() {
       i18n.t(`errors.${kind}`, { ...params, defaultValue: message }),
     );
   });
-  wavesyncGetView()
-    .then((view) => {
-      if (!heard) set({ view });
-    })
+  listening
+    .catch((err) => console.error("[wavesync] listen", err))
+    .then(() => wavesyncGetView())
+    .then(take)
     .catch((err) => console.error("[wavesync] view", err));
 }
 

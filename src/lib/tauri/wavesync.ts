@@ -46,6 +46,8 @@ export interface WaveSyncEntry {
 
 /** What the backend says about the session (`wavesync:changed`). */
 export interface WaveSyncView {
+  /** Higher for a later state: the store keeps the highest it saw. */
+  revision: number;
   status: "idle" | "waiting" | "active";
   role: "host" | "guest" | null;
   endedReason: WaveSyncEndReason | null;
