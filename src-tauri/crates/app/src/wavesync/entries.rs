@@ -295,6 +295,9 @@ impl WaveSync {
             self.emit(app);
             return Ok(());
         }
+        // Taken out by this machine: whatever the host answers, it reads the
+        // file no more.
+        self.with_guest(generation, |side| side.revoke_own([entry]));
         let answered = self.request(generation, Action::Remove { entry }).await?;
         self.emit(app);
         if !answered {

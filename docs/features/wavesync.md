@@ -191,7 +191,9 @@ The path and its reasons are in [RFC-010](../rfcs/RFC-010-wavesync.md#lot-4--a-g
   scrobble. The owner's own history of it is not written yet either.
 - **Taking out.** The trash button: a guest's on its own tracks, the host's
   on any guest's (its own rows go through its queue, as ever). Taking out
-  the one that plays moves everyone on.
+  the one that plays moves everyone on. A track taken out, by anyone, is
+  no longer served by its owner; one only outside the part of the queue
+  the session shows still is, up to the most the host can hold.
 - **When its owner goes.** Dropped connection: its tracks stay, marked
   _owner away_, and are skipped. Left, or removed by the host: its tracks
   still to play go with it. Either way the one already playing goes on from

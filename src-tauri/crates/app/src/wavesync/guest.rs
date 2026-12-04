@@ -17,7 +17,9 @@ use waveflow_core::lan::code::Code;
 use waveflow_core::lan::mdns::{Browser, Event};
 use waveflow_core::wavesync::frame::{Frame, ReadFailure, ReadRequest};
 use waveflow_core::wavesync::wire::{decode_host, GuestMessage, HostMessage, Outcome, WireError};
-use waveflow_core::wavesync::{Action, EntryId, ParticipantId, Refusal, Replica, PROTOCOL_VERSION};
+use waveflow_core::wavesync::{
+    Action, EntryId, Op, ParticipantId, Refusal, Replica, Sequenced, PROTOCOL_VERSION,
+};
 
 use tokio_tungstenite::tungstenite::Message;
 
@@ -89,10 +91,38 @@ pub(super) struct GuestSide {
     pub covers: super::covers::CoverStore,
 }
 
+/// The entries `ops` take out of the queue.
+fn removed(ops: &[Sequenced]) -> Vec<EntryId> {
+    ops.iter()
+        .filter_map(|s| match &s.op {
+            Op::EntryRemoved { entry } => Some(*entry),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Forget `entries` of this machine's tracks: a read of one is refused.
+fn revoke(
+    own: &mut HashMap<EntryId, super::entries::OwnTrack>,
+    pending: &mut HashSet<EntryId>,
+    entries: impl IntoIterator<Item = EntryId>,
+) {
+    for entry in entries {
+        own.remove(&entry);
+        pending.remove(&entry);
+    }
+}
+
 impl GuestSide {
     /// Queue `message` for the host.
     pub fn send(&self, message: tokio_tungstenite::tungstenite::Message) {
         let _ = self.tx.send(message);
+    }
+
+    /// Stop serving `entries`: they were taken out of the queue, which is
+    /// not the same as being outside the part of it the session shows.
+    pub(super) fn revoke_own(&mut self, entries: impl IntoIterator<Item = EntryId>) {
+        revoke(&mut self.own, &mut self.pending_own, entries);
     }
 
     /// Forget the own tracks that left the queue, but not those still on
@@ -687,6 +717,8 @@ fn on_message(side: &mut GuestSide, message: HostMessage) -> Next {
             if side.me.is_some_and(|me| state.participant(me).is_none()) {
                 return Next::End(EndReason::Removed);
             }
+            // Taken out of the queue, by anyone: the host reads them no more.
+            side.revoke_own(removed(&ops));
             side.prune_own();
             Next::Changed
         }
@@ -709,5 +741,60 @@ fn on_message(side: &mut GuestSide, message: HostMessage) -> Next {
             Next::Quiet
         }
         HostMessage::Unsupported { .. } => Next::Quiet,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use waveflow_core::wavesync::{Anchor, Op};
+
+    fn own(track_id: i64) -> super::super::entries::OwnTrack {
+        super::super::entries::OwnTrack {
+            track_id,
+            path: PathBuf::from(format!("{track_id}.flac")),
+            size: 10,
+            modified: None,
+            cover: None,
+        }
+    }
+
+    /// A track taken out of the queue is served no more, whoever took it
+    /// out; one only gone from the part the session shows still is.
+    #[test]
+    fn an_entry_taken_out_is_no_longer_served() {
+        let (taken, kept, waiting) = (
+            EntryId::from_bytes([1; 16]),
+            EntryId::from_bytes([2; 16]),
+            EntryId::from_bytes([3; 16]),
+        );
+        let mut mine: HashMap<EntryId, _> =
+            [(taken, own(1)), (kept, own(2)), (waiting, own(3))].into();
+        let mut pending: HashSet<EntryId> = [taken, waiting].into();
+        let ops = [
+            Sequenced {
+                seq: 1,
+                op: Op::EntryRemoved { entry: taken },
+            },
+            Sequenced {
+                seq: 2,
+                op: Op::Transport {
+                    cursor: 0,
+                    anchor: Anchor {
+                        entry: Some(kept),
+                        position_ms: 0,
+                        at_ms: 0,
+                        playing: true,
+                    },
+                },
+            },
+        ];
+        assert_eq!(removed(&ops), vec![taken]);
+        revoke(&mut mine, &mut pending, removed(&ops));
+        assert!(!mine.contains_key(&taken));
+        assert!(!pending.contains(&taken));
+        assert!(mine.contains_key(&kept) && mine.contains_key(&waiting));
+        assert!(pending.contains(&waiting));
     }
 }
