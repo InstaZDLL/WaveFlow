@@ -574,11 +574,20 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
             // it (which restarts from 0) — only switch tracks when the target
             // differs from the current cursor. Scrubbing the progress bar is
             // exactly this case.
-            if !is_current_track(ctx, &pool, pos as i64).await {
-                player_actions::play_at_index_with(
+            // A track that could not be played (a guest's own playback is
+            // refused) is not sought in: the seek would move another track.
+            if !is_current_track(ctx, &pool, pos as i64).await
+                && player_actions::play_at_index_with(
                     &ctx.app, &pool, profile_id, pos as i64, SURFACE,
                 )
-                .await;
+                .await
+                    == player_actions::Moved::Nothing
+            {
+                return Err(Ack::new(
+                    super::protocol::ACK_ERROR_SYSTEM,
+                    "seek",
+                    "Cannot play that song",
+                ));
             }
             let _ = player_actions::seek(&ctx.app, seconds_to_ms(seconds)).await;
             ctx.idle.notify(Subsystem::Player);
@@ -593,11 +602,18 @@ pub async fn dispatch(ctx: &Ctx, session: &mut Session, cmd: Command) -> Result<
                 .map_err(|_| Ack::new(ACK_ERROR_NO_EXIST, "seekid", "no active profile"))?;
             match queue::position_of_queue_id(&pool, id as i64).await {
                 Ok(Some(position)) => {
-                    if !is_current_track(ctx, &pool, position).await {
-                        player_actions::play_at_index_with(
+                    if !is_current_track(ctx, &pool, position).await
+                        && player_actions::play_at_index_with(
                             &ctx.app, &pool, profile_id, position, SURFACE,
                         )
-                        .await;
+                        .await
+                            == player_actions::Moved::Nothing
+                    {
+                        return Err(Ack::new(
+                            super::protocol::ACK_ERROR_SYSTEM,
+                            "seekid",
+                            "Cannot play that song",
+                        ));
                     }
                     let _ = player_actions::seek(&ctx.app, seconds_to_ms(seconds)).await;
                     ctx.idle.notify(Subsystem::Player);

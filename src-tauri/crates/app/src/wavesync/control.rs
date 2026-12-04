@@ -169,7 +169,8 @@ pub(super) async fn carry_out(app: &AppHandle, action: Action) -> AppResult<()> 
             crate::player_actions::pause(app);
             Ok(())
         }
-        Action::Seek { position_ms } => app.state::<Arc<AudioEngine>>().seek(position_ms),
+        // The host's own seek: its media card and its presence follow.
+        Action::Seek { position_ms } => crate::player_actions::seek(app, position_ms).await,
         Action::Next => moved(crate::player_actions::next(app, LABEL).await),
         Action::Previous => moved(crate::player_actions::previous(app, LABEL).await),
         _ => Ok(()),

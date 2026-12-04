@@ -22,6 +22,8 @@ pub const ACK_ERROR_PASSWORD: u32 = 3;
 pub const ACK_ERROR_PERMISSION: u32 = 4;
 pub const ACK_ERROR_UNKNOWN: u32 = 5;
 pub const ACK_ERROR_NO_EXIST: u32 = 50;
+/// A command understood that could not be carried out (MPD's `ACK_ERROR_SYSTEM`).
+pub const ACK_ERROR_SYSTEM: u32 = 52;
 
 /// A position argument, which MPD spells either as a bare index
 /// (`delete 3`) or a half-open range (`delete 3:7`). An open-ended
