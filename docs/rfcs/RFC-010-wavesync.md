@@ -768,8 +768,11 @@ maintainer decided it on 2026-12-04 (option A: the old host leaves).
   filter's rule (`100.64.0.0/10` only while this machine has an address
   there) was built in lot 0 and is now given the setting instead of `false`.
   The invitation link names the host's best address and up to three others
-  (`alt=`), which the guest tries in turn: multicast does not cross most
-  overlays, so there the link is the way in.
+  (`alt=`), which the guest tries in turn past one that does not answer,
+  not in time (a LAN address seen from another network is dropped, not
+  refused), or as another machine (another certificate, no TLS), never past
+  a refusal or a code not taken: multicast does not cross most overlays, so
+  there the link is the way in.
 - **Nothing of it is stored or logged**: the tokens are kept as hashes in
   the host's memory and dropped with the session;
   the link, the token and the addresses never reach the log.
@@ -811,7 +814,12 @@ each listener already received.
 - **The others come back by the reconnection path**, re-pinned to the new
   fingerprint: `resume` with their token and `seq`. They are away on the
   new host until then. Their follower drops the old host's clock samples:
-  an anchor's `at_ms` is in its host's clock.
+  an anchor's `at_ms` is in its host's clock. So the new host, before it
+  lets anyone back, writes one `transport` anchoring what its own player
+  does on its own clock (`Host::restart_clock`; its cursor moves to the
+  entry its player went on to, nothing plays when it holds none of the
+  queue): the old anchor read on the new clock would put the playback back
+  where it was taken.
 - **The new host's queue is the session's**: its own entries still to come
   become its library queue (replacing its own), the others' are placed
   among them, and the entry its player holds plays on as the first of them

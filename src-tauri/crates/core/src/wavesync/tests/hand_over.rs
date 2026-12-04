@@ -214,3 +214,88 @@ fn a_session_with_too_many_revoked_ids_is_not_handed_over() {
     assert!(host.hand_over(x).is_ok());
     assert_eq!(host.revoked().len(), MAX_REVOKED_HANDED);
 }
+
+/// A session hosted by `me` for an hour, its first entry playing, handed
+/// to `x`: the new host and the other guest's replica, as of the hand-over.
+fn handed_after_an_hour() -> (Host, Replica, ParticipantId) {
+    let (mut host, me, x, g) = three();
+    add(&mut host, x, &[1, 2, 3]);
+    host.handle(me, Action::Play { entry: None }, 3_600_000)
+        .unwrap();
+    let mut g_replica = Replica::from_snapshot(host.snapshot()).unwrap();
+    let mut x_replica = Replica::from_snapshot(host.snapshot()).unwrap();
+    for op in &host.hand_over(x).unwrap() {
+        x_replica.apply(op).unwrap();
+        g_replica.apply(op).unwrap();
+    }
+    let snapshot = Snapshot {
+        seq: x_replica.seq(),
+        state: x_replica.state().clone(),
+    };
+    let new = Host::take_over(snapshot, x, host.next_participant(), host.revoked()).unwrap();
+    (new, g_replica, g)
+}
+
+#[test]
+fn the_new_host_restarts_the_clock_before_a_guest_comes_back() {
+    let (mut new, mut g_replica, g) = handed_after_an_hour();
+    assert_eq!(
+        new.state().anchor().at_ms,
+        3_600_000,
+        "the old host's clock, which the new one does not share"
+    );
+    // The new host's player is 42 s into the entry, its clock just started.
+    let ops = new.restart_clock(Anchor {
+        entry: Some(id(1)),
+        position_ms: 42_000,
+        at_ms: 5,
+        playing: true,
+    });
+    assert_eq!(ops.len(), 1);
+
+    // The guest coming back finds it first, in the new clock.
+    let (catch_up, back) = new.resume(g, g_replica.seq()).unwrap();
+    let CatchUp::Ops(missed) = catch_up else {
+        panic!("the restart is in the log: {catch_up:?}");
+    };
+    for op in missed.iter().chain(&back) {
+        g_replica.apply(op).unwrap();
+    }
+    assert_eq!(g_replica.state(), new.state());
+    let anchor = g_replica.state().anchor();
+    assert_eq!(anchor.entry, Some(id(1)));
+    assert_eq!(anchor.position_at(1_005), 43_000, "it plays on from there");
+}
+
+#[test]
+fn the_clock_restarts_on_the_entry_the_new_hosts_player_went_on_to() {
+    let (mut new, _, _) = handed_after_an_hour();
+    new.restart_clock(Anchor {
+        entry: Some(id(2)),
+        position_ms: 999_999,
+        at_ms: 5,
+        playing: true,
+    });
+    assert_eq!(new.state().current().map(|e| e.id), Some(id(2)));
+    assert_eq!(
+        new.state().anchor().position_ms,
+        180_000,
+        "never past the entry's end"
+    );
+}
+
+#[test]
+fn the_clock_restarts_on_nothing_when_the_player_holds_nothing_of_the_queue() {
+    let (mut new, _, _) = handed_after_an_hour();
+    let cursor = new.state().cursor();
+    for held in [None, Some(id(9))] {
+        new.restart_clock(Anchor {
+            entry: held,
+            position_ms: 1_000,
+            at_ms: 5,
+            playing: true,
+        });
+        assert_eq!(new.state().cursor(), cursor, "{held:?}");
+        assert_eq!(new.state().anchor(), Anchor::idle(5), "{held:?}");
+    }
+}

@@ -44,8 +44,12 @@ skin's side panel while a session runs).
   (`wavesync://192.168.1.20:43399/?fp=<fingerprint>&code=<CODE>&alt=<address:port>`),
   which the host's panel copies. The link names the host's best address
   first and up to three others (`alt=`, a VPN's among them when the switch
-  below lets it in), which the guest tries in turn when the first does not
-  answer: multicast does not cross most overlays, so over one the link is
+  below lets it in), which the guest tries in turn when the first is not
+  the host's answer: nothing answers there, or not in 20 s (a LAN address
+  seen from another network is dropped, not refused), or another machine
+  does (another certificate, no TLS); never after the host refused or did
+  not take the code. When none answers, the first failure that says more
+  than silence is the one shown. Multicast does not cross most overlays, so over one the link is
   the way in. Only IP literals: a host name would be a DNS lookup nobody
   asked for. A host advertises every address it has, a VPN's and a
   virtual adapter's included; discovery keeps the one on the subnet of the
@@ -160,7 +164,13 @@ on from its replica.
   placed among them as on any host (the others coming back wait until
   this is done), and the track its player holds goes on
   as the first of them, from what it has already received (a whole file
-  when it is under 512 MiB). It republishes the anchor in its own clock.
+  when it is under 512 MiB). Before any guest is let back in, it anchors
+  what its player does on its own clock (`Host::restart_clock`, one
+  `transport` op that each guest finds first in what it missed): the
+  anchor the old host left counts on the old host's clock, and read on the
+  new one it would put everyone back where it was taken. A player that
+  holds nothing of the queue anchors nothing playing until the mirror's
+  first look.
 - **The other guests come back** as after a dropped connection: pinned to
   the new certificate, at the addresses `handed_over` gave, with their own
   token and their `seq` (`resume`). Until then they are _away_ on the new

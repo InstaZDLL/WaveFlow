@@ -24,7 +24,9 @@ use std::time::Instant;
 use tauri::{AppHandle, Manager};
 use waveflow_core::lan::cert::Fingerprint;
 use waveflow_core::wavesync::wire::{GuestMessage, HandedToken, Place};
-use waveflow_core::wavesync::{Entry, EntryId, Host, ParticipantId, SessionState, Snapshot};
+use waveflow_core::wavesync::{
+    Anchor, Entry, EntryId, Host, ParticipantId, SessionState, Snapshot,
+};
 
 use super::guest::GuestSide;
 use super::guests::{GuestItem, OwnFile, Playing};
@@ -138,6 +140,16 @@ pub(super) fn layout(
     layout
 }
 
+/// This machine's player when the session is handed to it.
+#[derive(Clone, Copy)]
+struct Player {
+    track: i64,
+    /// It holds a track (neither idle nor at the end of one).
+    holds: bool,
+    position_ms: u64,
+    playing: bool,
+}
+
 /// What the new host still has to do once the lock is released.
 struct Taken {
     generation: u64,
@@ -163,8 +175,15 @@ pub(super) async fn take_over(app: &AppHandle, generation: u64, handed: Handed) 
     let ws = app.state::<WaveSync>();
     let engine = app.state::<Arc<AudioEngine>>();
     let shared = engine.shared();
-    let player_track = shared.current_track_id.load(Ordering::Acquire);
-    let holds = !matches!(shared.state(), PlayerState::Idle | PlayerState::Ended);
+    let player_state = shared.state();
+    // Where the player is, for the session's clock restarted here: loading
+    // counts as playing, as the mirror counts it.
+    let player = Player {
+        track: shared.current_track_id.load(Ordering::Acquire),
+        holds: !matches!(player_state, PlayerState::Idle | PlayerState::Ended),
+        position_ms: shared.current_position_ms(),
+        playing: matches!(player_state, PlayerState::Playing | PlayerState::Loading),
+    };
     let taken = {
         let mut inner = ws.lock();
         if inner.generation != generation {
@@ -176,7 +195,7 @@ pub(super) async fn take_over(app: &AppHandle, generation: u64, handed: Handed) 
         let Some(Session::Guest(guest)) = inner.session.take() else {
             return;
         };
-        let taken = install(app, &mut inner, *guest, handed, player_track, holds);
+        let taken = install(app, &mut inner, *guest, handed, player);
         if taken.is_none() {
             inner.generation += 1;
             inner.last_end = Some(EndReason::Diverged);
@@ -262,8 +281,7 @@ fn install(
     inner: &mut Inner,
     mut guest: GuestSide,
     handed: Handed,
-    player_track: i64,
-    holds: bool,
+    player: Player,
 ) -> Option<Taken> {
     let Some((mut opened, mut host, me)) = host_from(&mut guest, &handed) else {
         super::follow::stop(app, &guest.follow);
@@ -274,16 +292,16 @@ fn install(
     let follow = &guest.follow;
     let playing = follow
         .loaded
-        .filter(|l| l.track_id == player_track)
+        .filter(|l| l.track_id == player.track)
         .map(|l| l.entry)
         .or_else(|| {
             follow
                 .handed
                 .iter()
-                .find(|(id, _, _)| *id == player_track)
+                .find(|(id, _, _)| *id == player.track)
                 .map(|(_, entry, _)| *entry)
         })
-        .filter(|_| holds && player_track != 0);
+        .filter(|_| player.holds && player.track != 0);
     let layout = layout(host.state(), me, playing, |e| guest.own.contains_key(&e));
     // Everyone else is away until they come back here.
     let others: Vec<ParticipantId> = host
@@ -310,6 +328,17 @@ fn install(
         .unwrap_or_default();
     opened.advertise(host.state().name(), &my_name);
     let (mut side, incoming) = HostSide::new(host, *opened, handed.approval, covers);
+    // The anchor the old host left counts on its clock, and this side's
+    // starts now: what plays is anchored again on it before any guest comes
+    // back (each finds it first in what it missed), so none of them reads
+    // the old anchor on the new clock and goes back to where it was taken.
+    let now_ms = side.now_ms();
+    side.host.restart_clock(Anchor {
+        entry: playing,
+        position_ms: player.position_ms,
+        at_ms: now_ms,
+        playing: player.playing,
+    });
     side.keep_tokens(&handed.tokens);
     side.ever_joined = true;
     if let Some(entry) = layout.playing {
@@ -325,7 +354,7 @@ fn install(
         }
         side.guests.playing = Some(Playing {
             entry: entry.id,
-            track_id: player_track,
+            track_id: player.track,
             after_row: 0,
             started: Instant::now(),
         });

@@ -187,6 +187,36 @@ impl Host {
         })
     }
 
+    /// Restart the session's clock on this host's, after [`Self::take_over`]:
+    /// the anchor the old host left counts in its clock, which this host
+    /// does not share, so a guest reading it on this one would put the
+    /// playback back where it was when that anchor was taken. `anchor` is
+    /// what this host's player does now, on its own clock; the cursor moves
+    /// to its entry when that one is the anchor's or comes after it, and
+    /// otherwise (its player holds none of the queue) nothing plays as of
+    /// `anchor.at_ms` until its player is read again. Written as one
+    /// `Transport`, before any guest comes back, so each finds it first.
+    pub fn restart_clock(&mut self, anchor: Anchor) -> Vec<Sequenced> {
+        if self.live().is_err() {
+            return Vec::new();
+        }
+        let current = self.state.cursor();
+        let (cursor, anchor) = match anchor.entry.and_then(|e| self.state.index_of(e)) {
+            Some(at) if at >= current => {
+                let duration_ms = self.state.queue()[at].duration_ms;
+                (
+                    at,
+                    Anchor {
+                        position_ms: anchor.position_ms.min(duration_ms),
+                        ..anchor
+                    },
+                )
+            }
+            _ => (current, Anchor::idle(anchor.at_ms)),
+        };
+        self.commit(vec![Op::Transport { cursor, anchor }])
+    }
+
     pub fn state(&self) -> &SessionState {
         &self.state
     }
