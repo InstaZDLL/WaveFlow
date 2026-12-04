@@ -243,9 +243,31 @@ pub fn profile_changing(app: &AppHandle) {
 /// session never starts on a profile that is going and runs on the one that
 /// comes, and a switch that starts later ends it. Held only while the
 /// generation is read, never over the network.
-async fn after_profile_switch(app: &AppHandle) -> Option<tokio::sync::OwnedMutexGuard<()>> {
-    let state = app.try_state::<crate::state::AppState>()?;
-    Some(state.profile_switch_lock.clone().lock_owned().await)
+///
+/// Refused when no profile is active once the switch is waited out: a
+/// session asked for before the profile was closed would otherwise start
+/// with no queue to mirror and no tracks to offer.
+async fn after_profile_switch(
+    app: &AppHandle,
+) -> AppResult<Option<tokio::sync::OwnedMutexGuard<()>>> {
+    let Some(state) = app.try_state::<crate::state::AppState>() else {
+        return Ok(None);
+    };
+    with_a_profile(state.profile_switch_lock.clone(), &state.profile)
+        .await
+        .map(Some)
+}
+
+/// The switch lock, once a profile is active under it.
+async fn with_a_profile<P>(
+    switch: std::sync::Arc<tokio::sync::Mutex<()>>,
+    profile: &tokio::sync::RwLock<Option<P>>,
+) -> AppResult<tokio::sync::OwnedMutexGuard<()>> {
+    let held = switch.lock_owned().await;
+    if profile.read().await.is_none() {
+        return Err(AppError::NoActiveProfile);
+    }
+    Ok(held)
 }
 
 fn refuse_offline() -> AppResult<()> {

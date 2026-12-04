@@ -335,7 +335,7 @@ impl WaveSync {
     ) -> AppResult<super::View> {
         refuse_offline()?;
         let name = display_name(name)?;
-        let switching = super::after_profile_switch(app).await;
+        let switching = super::after_profile_switch(app).await?;
         let asked = {
             let inner = self.lock();
             if inner.session.is_some() {

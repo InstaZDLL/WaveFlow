@@ -36,3 +36,41 @@ fn a_target_is_an_address_with_its_port_or_an_invitation() {
         assert!(parse_target(bad).is_err(), "{bad:?}");
     }
 }
+
+/// A session asked for while the profile is being closed waits for the close,
+/// then is refused: no profile is active any more. With one active, the
+/// switch lock is handed over and held.
+#[tokio::test]
+async fn a_session_asked_for_during_a_profile_close_is_refused() {
+    use std::sync::Arc;
+    use tokio::sync::{Mutex, RwLock};
+
+    let switch = Arc::new(Mutex::new(()));
+    let profile = Arc::new(RwLock::new(Some(1_i64)));
+
+    // The close holds the switch lock while it takes the profile away.
+    let closing = switch.clone().lock_owned().await;
+    let asked = {
+        let (switch, profile) = (switch.clone(), profile.clone());
+        tokio::spawn(async move { super::with_a_profile(switch, &profile).await.map(drop) })
+    };
+    tokio::task::yield_now().await;
+    assert!(
+        !asked.is_finished(),
+        "the request did not wait for the close"
+    );
+    *profile.write().await = None;
+    drop(closing);
+    assert!(matches!(
+        asked.await.unwrap(),
+        Err(crate::error::AppError::NoActiveProfile)
+    ));
+
+    *profile.write().await = Some(2);
+    let held = super::with_a_profile(switch.clone(), &profile)
+        .await
+        .unwrap();
+    assert!(switch.try_lock().is_err(), "the switch lock is not held");
+    drop(held);
+    assert!(switch.try_lock().is_ok());
+}
