@@ -444,8 +444,8 @@ impl WaveSync {
         // A session found on the network may answer on another of the
         // addresses it advertised (a stale IPv4 in the cache, a live IPv6),
         // and an invitation names every address its host has (its LAN's, a
-        // private VPN's): those are tried in turn when one cannot be reached
-        // at all, never after a refusal, and only under the certificate the
+        // private VPN's): those are tried in turn ([`client::in_turn`]) when
+        // one is not the host's answer, and only under the certificate the
         // advertisement or the invitation named, so no other machine can
         // stand in.
         let mut candidates = vec![target.addr];
@@ -460,19 +460,13 @@ impl WaveSync {
                 candidates.extend(more.iter().copied());
             }
         }
-        let mut joined = Err(client::JoinError::Unreachable);
-        let mut reached = target.addr;
-        let tried = candidates.clone();
-        for addr in candidates {
-            reached = addr;
-            joined = client::join(addr, pin, &code, CONTEXT, filter).await;
-            if !matches!(joined, Err(client::JoinError::Unreachable)) {
-                break;
-            }
-        }
+        let (joined, reached) = client::in_turn(&candidates, |addr| {
+            client::join(addr, pin, &code, CONTEXT, filter)
+        })
+        .await;
         let joined = joined.map_err(join_error)?;
         let mut others: Vec<SocketAddr> = Vec::new();
-        for addr in tried {
+        for addr in candidates {
             if addr != reached && !others.contains(&addr) {
                 others.push(addr);
             }
