@@ -13,6 +13,10 @@ use super::{EndReason, Inner, Session};
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
+    /// Counted for the whole process, taken under the lock the view is read
+    /// under: of two views, the higher is the later state, however the two
+    /// events arrive. The interface keeps the highest.
+    pub revision: u64,
     pub status: Status,
     /// `host` or `guest` while a session runs.
     pub role: Option<&'static str>,

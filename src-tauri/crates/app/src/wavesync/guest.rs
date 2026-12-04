@@ -16,7 +16,7 @@ use waveflow_core::lan::client;
 use waveflow_core::lan::code::Code;
 use waveflow_core::lan::mdns::{Browser, Event};
 use waveflow_core::wavesync::frame::{Frame, ReadFailure, ReadRequest};
-use waveflow_core::wavesync::wire::{decode_host, GuestMessage, HostMessage, Outcome};
+use waveflow_core::wavesync::wire::{decode_host, GuestMessage, HostMessage, Outcome, WireError};
 use waveflow_core::wavesync::{Action, EntryId, ParticipantId, Refusal, Replica, PROTOCOL_VERSION};
 
 use tokio_tungstenite::tungstenite::Message;
@@ -26,6 +26,11 @@ use super::{
     Tx, WaveSync, ANSWER_TIMEOUT, CONTEXT, SERVICE,
 };
 use crate::error::{AppError, AppResult, ShownKind};
+
+/// The most own tracks remembered: every one the host can hold of a guest's
+/// (its cap on them) and the played part the session shows.
+const MAX_OWN_KEPT: usize =
+    waveflow_core::wavesync::MAX_UPCOMING + waveflow_core::wavesync::MAX_PLAYED_KEPT;
 
 /// Reads of this machine's tracks the host may have in flight here.
 const MAX_SERVING: usize = 8;
@@ -73,6 +78,9 @@ pub(super) struct GuestSide {
     /// Those this machine asked to add and the host has not confirmed yet:
     /// kept while ops for other changes arrive before theirs.
     pub pending_own: HashSet<EntryId>,
+    /// The own tracks in the order they were added, the oldest first: which
+    /// to forget first once there are more than the host can hold.
+    pub own_order: std::collections::VecDeque<EntryId>,
     /// The host's reads of them still being served.
     serving: Arc<AtomicUsize>,
     /// The covers of them the host asked for still being served.
@@ -89,6 +97,12 @@ impl GuestSide {
 
     /// Forget the own tracks that left the queue, but not those still on
     /// their way into it.
+    ///
+    /// One missing from the replica may only be outside the part of the
+    /// host's queue the session shows: the host keeps a guest's tracks
+    /// beyond it, and asks for their bytes when their turn comes. Nothing
+    /// says when one is gone for good, so they are forgotten only past the
+    /// most the host can hold of them, the oldest first.
     fn prune_own(&mut self) {
         let Some(replica) = self.replica.as_ref() else {
             return;
@@ -98,9 +112,20 @@ impl GuestSide {
         // the op that adds it, and the host may read it in between.
         self.pending_own
             .retain(|entry| state.index_of(*entry).is_none());
-        let pending = &self.pending_own;
-        self.own
-            .retain(|entry, _| pending.contains(entry) || state.index_of(*entry).is_some());
+        let mut excess = self.own.len().saturating_sub(MAX_OWN_KEPT);
+        let mut kept = std::collections::VecDeque::with_capacity(self.own_order.len());
+        while let Some(entry) = self.own_order.pop_front() {
+            if !self.own.contains_key(&entry) {
+                continue;
+            }
+            if excess > 0 && !self.pending_own.contains(&entry) && state.index_of(entry).is_none() {
+                self.own.remove(&entry);
+                excess -= 1;
+                continue;
+            }
+            kept.push_back(entry);
+        }
+        self.own_order = kept;
     }
 
     /// The host asks for bytes of one of this machine's tracks: read them off
@@ -203,17 +228,20 @@ impl WaveSync {
                 "Sessions cannot be looked for on this network.",
             )
         })?;
-        let mut found: BTreeMap<String, Discovered> = BTreeMap::new();
+        let mut found: BTreeMap<String, (Discovered, Vec<SocketAddr>)> = BTreeMap::new();
         let _ = tokio::time::timeout(DISCOVERY, async {
             while let Some(event) = browser.next().await {
                 match event {
                     Event::Found(service) => {
-                        let Some(addr) = service
+                        let mut addresses: Vec<SocketAddr> = service
                             .addresses
                             .iter()
+                            .copied()
                             .filter(|a| filter.admits(a.ip()))
-                            .min_by_key(|a| (rank(a.ip()), a.ip().is_loopback(), a.is_ipv6()))
-                        else {
+                            .collect();
+                        addresses
+                            .sort_by_key(|a| (rank(a.ip()), a.ip().is_loopback(), a.is_ipv6()));
+                        let Some(&addr) = addresses.first() else {
                             continue;
                         };
                         let fingerprint = service.txt.get("fp").cloned();
@@ -248,7 +276,21 @@ impl WaveSync {
             }
         })
         .await;
-        Ok(found.into_values().collect())
+        let mut alternatives = self
+            .alternatives
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        alternatives.clear();
+        Ok(found
+            .into_values()
+            .map(|(discovered, mut addresses)| {
+                let shown = addresses.remove(0);
+                if !addresses.is_empty() {
+                    alternatives.insert(shown, addresses);
+                }
+                discovered
+            })
+            .collect())
     }
 
     /// Join the session at `target` (an address with its port, or an
@@ -263,6 +305,7 @@ impl WaveSync {
     ) -> AppResult<super::View> {
         refuse_offline()?;
         let name = display_name(name)?;
+        super::after_profile_switch(app).await;
         let asked = {
             let inner = self.lock();
             if inner.session.is_some() {
@@ -286,9 +329,30 @@ impl WaveSync {
                 )
             })?;
         let filter = PeerFilter::for_this_machine(false);
-        let joined = client::join(target.addr, pin, &code, CONTEXT, filter)
-            .await
-            .map_err(join_error)?;
+        // A session found on the network may answer on another of the
+        // addresses it advertised (a stale IPv4 in the cache, a live IPv6):
+        // those are tried in turn when one cannot be reached at all, never
+        // after a refusal, and only under the certificate the advertisement
+        // named, so no other machine can stand in.
+        let mut candidates = vec![target.addr];
+        if pin.is_some() {
+            if let Some(more) = self
+                .alternatives
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&target.addr)
+            {
+                candidates.extend(more.iter().copied());
+            }
+        }
+        let mut joined = Err(client::JoinError::Unreachable);
+        for addr in candidates {
+            joined = client::join(addr, pin, &code, CONTEXT, filter).await;
+            if !matches!(joined, Err(client::JoinError::Unreachable)) {
+                break;
+            }
+        }
+        let joined = joined.map_err(join_error)?;
 
         let (sink, stream) = joined.socket.split();
         let (tx, rx) = super::outbox::channel();
@@ -323,6 +387,7 @@ impl WaveSync {
                     follow
                 },
                 own: HashMap::new(),
+                own_order: std::collections::VecDeque::new(),
                 pending_own: HashSet::new(),
                 serving: Arc::default(),
                 serving_covers: Arc::default(),
@@ -547,8 +612,17 @@ where
             }
             Some(Ok(_)) => continue,
         };
-        let Ok(message) = decode_host(frame.as_str()) else {
-            continue;
+        let message = match decode_host(frame.as_str()) {
+            Ok(message) => message,
+            // A host of the same protocol sends nothing this side cannot
+            // read: a type it does not know, or a frame past the cap, is a
+            // part of the session missed, and following on would show a
+            // queue that is not the host's (wire.rs's rule).
+            Err(WireError::Unsupported(_) | WireError::TooLarge) => {
+                ws.guest_ended(&app, generation, EndReason::Diverged);
+                return;
+            }
+            Err(WireError::Malformed) => continue,
         };
         let next = ws.with_guest(generation, |side| on_message(side, message));
         match next {

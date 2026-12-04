@@ -89,8 +89,11 @@ pub fn guest_prepare_next(app: &AppHandle) -> bool {
     let shared = engine.shared();
     let playing = shared.current_track_id.load(Ordering::Acquire);
     let wanted = shared.next_wanted.load(Ordering::Acquire);
+    // Held until the command is sent: two calls send in the order they
+    // decided, so a clear decided first never lands after a newer offer
+    // that the cache then keeps from being sent again. `send` only queues.
+    let mut inner = ws.lock();
     let plan = {
-        let mut inner = ws.lock();
         let Some(Session::Guest(side)) = inner.session.as_mut() else {
             return false;
         };
@@ -218,5 +221,6 @@ pub fn guest_prepare_next(app: &AppHandle) -> bool {
             });
         }
     }
+    drop(inner);
     true
 }

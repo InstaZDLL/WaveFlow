@@ -235,7 +235,9 @@ impl WaveSync {
         // soon as it has them, before its answer arrives.
         self.with_guest(generation, |side| {
             for (entry, own) in &built {
-                side.own.insert(entry.id, own.clone());
+                if side.own.insert(entry.id, own.clone()).is_none() {
+                    side.own_order.push_back(entry.id);
+                }
             }
             side.pending_own.extend(ids.iter().copied());
         })

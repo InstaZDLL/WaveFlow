@@ -17,9 +17,9 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use symphonia::core::io::MediaSource;
 use tokio_tungstenite::tungstenite::Message;
@@ -49,13 +49,21 @@ const BLOCK: u32 = 512 * 1024;
 /// same line a track on a share gets.
 const MAX_READ_AHEAD_BYTES: u64 = 512 * 1024 * 1024;
 
+/// A read waiting this long when a command replaces what plays is let go:
+/// on a LAN an answer takes milliseconds. The line a share's read gets.
+const STALLED_AFTER: Duration = Duration::from_secs(1);
+
 type Answer = Result<Vec<u8>, ReadFailure>;
+
+/// Bumped each time stalled reads are let go, so that a read asked again
+/// for want of room stops asking.
+static RELEASES: AtomicU64 = AtomicU64::new(0);
 
 /// The reads of one joined session.
 pub(super) struct ReadPort {
     tx: Tx,
     next: AtomicU32,
-    waiting: Mutex<HashMap<u32, mpsc::SyncSender<Answer>>>,
+    waiting: Mutex<HashMap<u32, (mpsc::SyncSender<Answer>, Instant)>>,
     closed: AtomicBool,
 }
 
@@ -69,7 +77,10 @@ impl ReadPort {
         })
     }
 
-    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<u32, mpsc::SyncSender<Answer>>> {
+    #[allow(clippy::type_complexity)]
+    fn waiting(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<u32, (mpsc::SyncSender<Answer>, Instant)>> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -79,7 +90,8 @@ impl ReadPort {
     /// that is asked again for a while ([`BUSY_RETRY_FOR`]), since the reads
     /// behind playback must not fail because others were in flight.
     pub(super) fn read(&self, entry: EntryId, offset: u64, len: u32) -> io::Result<Vec<u8>> {
-        let started = std::time::Instant::now();
+        let started = Instant::now();
+        let releases = RELEASES.load(Ordering::Acquire);
         let mut wait = BUSY_FIRST_WAIT;
         loop {
             let answer = self.ask(|req| {
@@ -91,8 +103,16 @@ impl ReadPort {
                 })
             });
             match answer {
-                Err(err) if is_busy(&err) && started.elapsed() + wait < BUSY_RETRY_FOR => {
+                Err(err)
+                    if is_busy(&err)
+                        && started.elapsed() + wait < BUSY_RETRY_FOR
+                        && RELEASES.load(Ordering::Acquire) == releases =>
+                {
                     std::thread::sleep(wait);
+                    // Let go while it waited: not asked again.
+                    if RELEASES.load(Ordering::Acquire) != releases {
+                        return Err(err);
+                    }
                     wait = (wait * 2).min(Duration::from_millis(400));
                 }
                 answer => return answer,
@@ -118,7 +138,7 @@ impl ReadPort {
             if self.closed.load(Ordering::Acquire) {
                 return Err(ended());
             }
-            waiting.insert(req, send);
+            waiting.insert(req, (send, Instant::now()));
         }
         if self.tx.send(Message::binary(frame(req).encode())).is_err() {
             self.waiting().remove(&req);
@@ -133,6 +153,13 @@ impl ReadPort {
                 io::ErrorKind::TimedOut,
                 "the host did not send the bytes",
             )),
+            // Let go for a newer load, or the session is over.
+            Err(mpsc::RecvTimeoutError::Disconnected) if !self.closed.load(Ordering::Acquire) => {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the read was let go for another track",
+                ))
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(ended()),
         }
     }
@@ -144,9 +171,16 @@ impl ReadPort {
             Ok(Frame::Fail { req, failure }) => (req, Err(failure)),
             _ => return,
         };
-        if let Some(waiting) = self.waiting().remove(&req) {
+        if let Some((waiting, _)) = self.waiting().remove(&req) {
             let _ = waiting.try_send(answer);
         }
+    }
+
+    /// Fail every read that has waited [`STALLED_AFTER`]: the port and the
+    /// reads still answered in time stay.
+    fn release_stalled(&self) {
+        self.waiting()
+            .retain(|_, (_, since)| since.elapsed() < STALLED_AFTER);
     }
 
     /// The session is over: every read waiting fails now, and every later one
@@ -201,6 +235,25 @@ pub(super) fn route(entry: EntryId, port: Arc<ReadPort>) {
 /// On the host: `entry` left the queue; nothing reads it any more.
 pub(super) fn unroute(entry: EntryId) {
     routes().by_entry.remove(&entry);
+}
+
+/// A command replaces what plays: the decoder may be held in a read the
+/// owner does not answer, which would hold the command until the read's own
+/// timeout. Every read stalled that long fails now, the session's port stays.
+pub fn release_stalled_reads() {
+    RELEASES.fetch_add(1, Ordering::AcqRel);
+    let ports: Vec<Arc<ReadPort>> = {
+        let routes = routes();
+        routes
+            .default
+            .iter()
+            .chain(routes.by_entry.values())
+            .cloned()
+            .collect()
+    };
+    for port in ports {
+        port.release_stalled();
+    }
 }
 
 /// Stop every read of `port`, and forget every route through it.
@@ -451,6 +504,31 @@ mod tests {
         assert!(port.read(entry().id, 0, 10).is_err());
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(open(&format!("{}-10.flac", "ab".repeat(16))).is_err());
+    }
+
+    /// A read the owner does not answer is let go when a command replaces
+    /// what plays, once it has stalled; one still in time is not, and the
+    /// session's port stays open.
+    #[test]
+    fn a_stalled_read_is_let_go_and_the_port_stays() {
+        let (tx, _rx) = super::super::outbox::channel();
+        let port = ReadPort::new(tx);
+        let reader = Arc::clone(&port);
+        let reading = std::thread::spawn(move || {
+            let started = Instant::now();
+            let read = reader.read(entry().id, 0, 10);
+            (read, started.elapsed())
+        });
+        // Let go too early: the read is still in time and keeps waiting.
+        std::thread::sleep(Duration::from_millis(200));
+        port.release_stalled();
+        assert_eq!(port.waiting().len(), 1);
+        std::thread::sleep(STALLED_AFTER);
+        port.release_stalled();
+        let (read, waited) = reading.join().unwrap();
+        assert_eq!(read.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(waited < READ_TIMEOUT / 2, "{waited:?}");
+        assert!(!port.closed.load(Ordering::Acquire));
     }
 
     #[test]

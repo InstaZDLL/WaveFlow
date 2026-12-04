@@ -129,7 +129,8 @@ impl CutWatch {
 }
 
 /// Write `rx` to `sink` until every sender is gone, then close it; drop it at
-/// once if the connection is cut, or when a write stalls past [`WRITE_STALL`].
+/// once if the connection is cut, or when a write (the close included)
+/// stalls past [`WRITE_STALL`].
 pub(super) async fn write_loop<S>(mut sink: S, mut rx: Rx)
 where
     S: futures::Sink<Message> + Unpin,
@@ -162,7 +163,8 @@ where
             }
         }
     }
-    let _ = sink.close().await;
+    // The close frame waits for room like any other: bounded the same way.
+    let _ = tokio::time::timeout(WRITE_STALL, sink.close()).await;
 }
 
 #[cfg(test)]

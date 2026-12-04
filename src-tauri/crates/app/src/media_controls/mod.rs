@@ -93,13 +93,23 @@ const POSITION_REFRESH: Duration = Duration::from_secs(1);
 /// Cached metadata held inside the controls thread so we can re-emit on
 /// every state transition (souvlaki forgets metadata between some
 /// playback updates on Windows otherwise).
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct CachedMetadata {
     title: String,
     artist: Option<String>,
     album: Option<String>,
     cover_url: Option<String>,
     duration_ms: i64,
+}
+
+impl CachedMetadata {
+    /// Whether `other` describes the same track, whatever its cover.
+    fn same_track(&self, other: &Self) -> bool {
+        self.title == other.title
+            && self.artist == other.artist
+            && self.album == other.album
+            && self.duration_ms == other.duration_ms
+    }
 }
 
 /// `*mut c_void` (the Win32 HWND we hand to souvlaki) is `!Send`. The
@@ -119,6 +129,9 @@ impl HwndCarrier {
 /// Update message sent to the controls thread.
 enum Msg {
     Metadata(CachedMetadata),
+    /// A cover that came late: applied only while the card still shows the
+    /// track it is the cover of.
+    Cover(CachedMetadata),
     Playback {
         state: PlayerState,
         position_ms: u64,
@@ -165,6 +178,26 @@ impl MediaControlsHandle {
     ) {
         let cover_url = build_cover_url(cover_path.as_deref(), self.artwork.as_ref());
         let _ = self.tx.send(Msg::Metadata(CachedMetadata {
+            title,
+            artist,
+            album,
+            cover_url,
+            duration_ms,
+        }));
+    }
+
+    /// The cover of a track already announced, which came after it: shown
+    /// only if the card still shows that track, never over the next one.
+    pub fn update_cover(
+        &self,
+        title: String,
+        artist: Option<String>,
+        album: Option<String>,
+        cover_path: Option<String>,
+        duration_ms: i64,
+    ) {
+        let cover_url = build_cover_url(cover_path.as_deref(), self.artwork.as_ref());
+        let _ = self.tx.send(Msg::Cover(CachedMetadata {
             title,
             artist,
             album,
@@ -604,6 +637,8 @@ pub fn init(app: AppHandle) -> Option<MediaControlsHandle> {
             // Whether the last state handed over was Playing: a paused or
             // stopped position does not move, so it needs no refresh.
             let mut playing = false;
+            // What the card shows, for a cover that comes late.
+            let mut shown: Option<CachedMetadata> = None;
             loop {
                 let msg = match rx.recv_timeout(POSITION_REFRESH) {
                     Ok(msg) => msg,
@@ -616,7 +651,16 @@ pub fn init(app: AppHandle) -> Option<MediaControlsHandle> {
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
                 match msg {
-                    Msg::Metadata(meta) => controls.set_metadata(&meta),
+                    Msg::Metadata(meta) => {
+                        controls.set_metadata(&meta);
+                        shown = Some(meta);
+                    }
+                    Msg::Cover(meta) => {
+                        if shown.as_ref().is_some_and(|s| s.same_track(&meta)) {
+                            controls.set_metadata(&meta);
+                            shown = Some(meta);
+                        }
+                    }
                     Msg::Playback { state, position_ms } => {
                         playing = state == PlayerState::Playing;
                         if let Err(err) = controls.set_playback(state, position_ms) {

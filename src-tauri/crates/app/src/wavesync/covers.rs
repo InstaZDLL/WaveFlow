@@ -333,13 +333,16 @@ pub(super) fn fetch(
             // same session: its end (which removes the folder) waits for it,
             // and a task that outlived it writes and allows nothing.
             let came = ws.with_covers(generation, |covers| {
-                let got = match taken {
+                let mut got = match taken {
                     Ok(jpeg) => write(&dir, &jpeg).map_or(Got::Failed, Got::Cover),
                     Err(got) => got,
                 };
+                // A picture the webview may not read is not shown: it counts
+                // as failed, to be asked again, not as one that came.
                 if let Some(path) = got.path() {
                     if let Err(err) = app.asset_protocol_scope().allow_file(path) {
                         tracing::warn!(%err, "wavesync: a cover could not be shown");
+                        got = Got::Failed;
                     }
                 }
                 let came = got.path().is_some();

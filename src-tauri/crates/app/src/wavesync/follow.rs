@@ -27,7 +27,7 @@ use waveflow_core::wavesync::wire::GuestMessage;
 use waveflow_core::wavesync::{Anchor, Entry, EntryId};
 
 use super::{stream, text, WaveSync};
-use crate::audio::engine::{AudioCmd, DetachedOrigin};
+use crate::audio::engine::{AudioCmd, DetachedOrigin, LoadIntent};
 use crate::audio::state::PlayerState;
 use crate::audio::AudioEngine;
 use crate::state::AppState;
@@ -82,6 +82,10 @@ pub(super) struct FollowState {
     /// entry: the decoder may go on with an earlier one than the last sent
     /// (a replacement it did not take), and that one is ours too.
     pub handed: Vec<(i64, EntryId, u64)>,
+    /// The intent of the session's last load: while no newer one is claimed,
+    /// what the decoder plays or is about to play is the session's, even
+    /// before it publishes the track's id.
+    intent: Option<LoadIntent>,
 }
 
 impl FollowState {
@@ -96,6 +100,7 @@ impl FollowState {
             port: None,
             prepared: None,
             handed: Vec::new(),
+            intent: None,
         }
     }
 
@@ -454,6 +459,10 @@ fn settle(ws: &WaveSync, generation: u64) {
 /// was written just before, so leaving brings it back.
 fn take_over(app: &AppHandle) {
     let engine = app.state::<Arc<AudioEngine>>();
+    // A load of this machine's own still on its way (a ticket awaited)
+    // starts nothing once the session has taken the player: the decoder
+    // drops a load older than the newest claimed.
+    engine.claim_dispatch(engine.next_load_intent());
     if !matches!(
         engine.shared().state(),
         PlayerState::Idle | PlayerState::Ended
@@ -491,6 +500,7 @@ async fn load(
             duration_ms: entry.duration_ms,
         });
         side.follow.last_load = Some((entry.id, Instant::now()));
+        side.follow.intent = Some(intent);
         side.follow.settle_until = Some(Instant::now() + SETTLE);
         super::announce::guest_cover(side, &entry)
     });
@@ -557,14 +567,22 @@ pub(super) fn stop(app: &AppHandle, follow: &FollowState) {
     };
     // The session's track playing, whichever it is: the one loaded, or one
     // the decoder went on to (a gapless or faded change) before a tick
-    // noticed it.
+    // noticed it, or the one its last load is bringing, or none since the
+    // host stopped, while nothing of this machine's own has been claimed.
     let playing = engine.shared().current_track_id.load(Ordering::Acquire);
-    if !plays_the_sessions(follow, playing) {
+    let last_is_ours = follow
+        .intent
+        .is_some_and(|intent| !engine.load_intent_superseded(intent));
+    if !last_is_ours && !plays_the_sessions(follow, playing) {
         return;
     }
+    // A load of the session's still on its way is dropped by the decoder,
+    // and one that may still be sent is refused its claim: the session is
+    // over for both.
+    let cut = engine.next_load_intent();
+    engine.claim_dispatch(cut);
     let _ = engine.send(AudioCmd::Stop);
     let app = app.clone();
-    let stopped = playing;
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let Ok((pool, profile_id)) = state.require_profile_snapshot().await else {
@@ -574,8 +592,7 @@ pub(super) fn stop(app: &AppHandle, follow: &FollowState) {
         // Something else may have started meanwhile: then it is what the
         // player bar shows, not the queue's track.
         let engine = app.state::<Arc<AudioEngine>>();
-        let now = engine.shared().current_track_id.load(Ordering::Acquire);
-        if now != stopped && now != 0 {
+        if engine.load_intent_superseded(cut) {
             return;
         }
         if let Ok(Some(track)) = track {

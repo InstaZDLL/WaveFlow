@@ -55,7 +55,7 @@ pub use guests::{
     Turn,
 };
 pub use next::guest_prepare_next;
-pub use stream::{open as open_stream, LOCATOR_SOURCE};
+pub use stream::{open as open_stream, release_stalled_reads, LOCATOR_SOURCE};
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -115,6 +115,10 @@ pub enum EndReason {
 #[derive(Default)]
 pub struct WaveSync {
     inner: Mutex<Inner>,
+    /// The other addresses each session found by the last look around
+    /// advertised, keyed by the one shown: a join that cannot reach that one
+    /// tries them in turn ([`WaveSync::join`]).
+    alternatives: Mutex<std::collections::HashMap<std::net::SocketAddr, Vec<std::net::SocketAddr>>>,
 }
 
 #[derive(Default)]
@@ -140,7 +144,11 @@ impl WaveSync {
 
     /// What the interface draws.
     pub fn view(&self) -> View {
-        view::build(&self.lock())
+        static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let inner = self.lock();
+        let mut view = view::build(&inner);
+        view.revision = REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        view
     }
 
     fn emit(&self, app: &AppHandle) {
@@ -227,6 +235,15 @@ pub fn offline_changed(app: &AppHandle) {
 pub fn profile_changing(app: &AppHandle) {
     if let Some(ws) = app.try_state::<WaveSync>() {
         ws.end(app, EndReason::ProfileChanged);
+    }
+}
+
+/// Wait out a profile switch under way: the session's generation is read
+/// after it, so a session never starts on a profile that is going and runs
+/// on the one that comes, and a switch that starts later ends it.
+async fn after_profile_switch(app: &AppHandle) {
+    if let Some(state) = app.try_state::<crate::state::AppState>() {
+        drop(state.profile_switch_lock.clone().lock_owned().await);
     }
 }
 

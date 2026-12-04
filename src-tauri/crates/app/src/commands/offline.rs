@@ -28,6 +28,11 @@ pub async fn set_offline_mode(
     enabled: bool,
 ) -> AppResult<()> {
     crate::offline::set(enabled);
+    // What the switch stops follows it at once, before the write that can
+    // fail: a session that connects out must not outlive offline mode
+    // because the setting could not be saved (RFC-010).
+    crate::netlib::offline_changed();
+    crate::wavesync::offline_changed(&app);
     sqlx::query(
         "INSERT INTO app_setting (key, value, value_type, updated_at)
          VALUES (?, ?, 'bool', ?)
@@ -39,8 +44,5 @@ pub async fn set_offline_mode(
     .bind(Utc::now().timestamp_millis())
     .execute(&state.app_db)
     .await?;
-    crate::netlib::offline_changed();
-    // A WaveSync session connects out: offline mode ends it (RFC-010).
-    crate::wavesync::offline_changed(&app);
     Ok(())
 }

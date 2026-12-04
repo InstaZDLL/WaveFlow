@@ -53,6 +53,20 @@ pub(super) fn media_card(app: &AppHandle, entry: &Entry, cover: Option<&Path>) {
     }
 }
 
+/// `entry`'s cover, come after the card was given the entry: shown only
+/// while the card still shows it.
+fn card_cover(app: &AppHandle, entry: &Entry, cover: &Path) {
+    if let Some(controls) = app.try_state::<crate::media_controls::MediaControlsHandle>() {
+        controls.update_cover(
+            entry.title.clone(),
+            artists(entry),
+            entry.album.clone(),
+            Some(cover.display().to_string()),
+            i64::try_from(entry.duration_ms).unwrap_or(i64::MAX),
+        );
+    }
+}
+
 /// `entry` plays as `track_id`, from `path`, since the decoder went on to it
 /// by itself.
 pub(super) fn went_on(
@@ -141,5 +155,5 @@ pub(super) fn cover_came(app: &AppHandle, generation: u64, came: &Entry) {
         return;
     };
     emit_artwork_changed(app, playing, Some(cover.display().to_string()));
-    media_card(app, &entry, Some(&cover));
+    card_cover(app, &entry, &cover);
 }
