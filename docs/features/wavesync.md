@@ -105,10 +105,14 @@ A guest follows the host (`follow.rs`, level 1 of RFC-010 decision 4):
   (`netlib::media::open`) hands that source to `wavesync::stream`. A
   read-ahead pulls the file in 512 KiB blocks while a second reader serves
   the seeks; a file past 512 MiB is read by range only. A read waits at most
-  15 s, and every read fails at once when the session ends. The host serves
+  15 s; one waiting a second when a command replaces what plays is let go
+  (`release_stalled_reads`, beside a share's), the session's port staying
+  open; and every read fails at once when the session ends. The host serves
   only an entry the cursor has not passed, from the file it announced (same
   size and same modification time, or `changed`: a tag edit that keeps the
-  size is another file), off the session's lock. An owner allows 4 reads of
+  size is another file, which the mirror then lists as a new entry once it
+  has described it again, so no stream mixes two versions), off the
+  session's lock. An owner allows 4 reads of
   a guest's at once (16 in all); past them the read is refused and asked
   again for up to 3 s, and covers are counted apart (3 at once), so they
   never take the room playback reads need.
@@ -190,8 +194,10 @@ The path and its reasons are in [RFC-010](../rfcs/RFC-010-wavesync.md#lot-4--a-g
   the one that plays moves everyone on.
 - **When its owner goes.** Dropped connection: its tracks stay, marked
   _owner away_, and are skipped. Left, or removed by the host: its tracks
-  still to play go with it, and one already playing finishes (RFC-010
-  decision 13).
+  still to play go with it. Either way the one already playing goes on from
+  what the host holds: to its end when the file was read whole, and for a
+  file past 512 MiB, read by range, up to the first part not received, the
+  queue moving on from there (RFC-010 decision 13).
 
 ### The change of track
 
@@ -289,10 +295,15 @@ of step with the host.
   discovery (decision 8): `set_offline_mode` calls
   `wavesync::offline_changed`.
 - **A profile switch ends it** before the pool changes
-  (`switch_profile`, `deactivate_profile`).
+  (`switch_profile`, `deactivate_profile`), and a start or a join waits out a
+  switch under way before it reads the session's generation.
 - **Loads are ordered like any other** (decision 8 of the RFC): a guest's
   load claims its intent, then the dispatch under `lock_publish`, and clears
-  the other detached queues there.
+  the other detached queues there. Joining and leaving each claim a fresh
+  one: a load of this machine's own still on its way when the session takes
+  the player, or one of the session's when it ends, is dropped by the
+  decoder. A jump to an entry of the shared queue finds its row again under
+  `lock_publish` and checks it still holds that track.
 - **Nothing secret reaches the log**: lines name a participant by its number
   and never print the code, a token, an invitation, a name, a title or a
   path.
