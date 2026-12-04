@@ -258,8 +258,17 @@ async fn run(app: &AppHandle, generation: u64) {
         }
 
         let shared = engine.shared();
-        // The host's way of changing tracks, and the next entry ready.
-        super::next::apply(shared, &look.transition);
+        // The host's way of changing tracks, under the lock `stop` releases
+        // it under and only for this session: a tick still on its way when
+        // the session ends must not put it back after.
+        if ws
+            .with_guest(generation, |_| super::next::apply(shared, &look.transition))
+            .is_none()
+        {
+            return;
+        }
+        // The next entry ready. Handed after the lock, but keyed to the
+        // entry playing, so a late one finds nothing to follow.
         super::next::guest_prepare_next(app);
         // The covers around the entry playing, asked of the host.
         super::covers::want(app, generation);
@@ -523,6 +532,14 @@ async fn load(
     }
 }
 
+/// Whether the decoder's `playing` track is one of the session's: the entry
+/// loaded, or one handed to the decoder to go on to.
+fn plays_the_sessions(follow: &FollowState, playing: i64) -> bool {
+    playing != 0
+        && (follow.loaded.is_some_and(|l| l.track_id == playing)
+            || follow.handed.iter().any(|(id, _, _)| *id == playing))
+}
+
 /// The joined session is over: the host's track stops, and the player bar
 /// shows this library's own track again.
 pub(super) fn stop(app: &AppHandle, follow: &FollowState) {
@@ -535,18 +552,19 @@ pub(super) fn stop(app: &AppHandle, follow: &FollowState) {
         super::next::release(engine.shared());
     }
     super::release_time(app);
-    let Some(loaded) = follow.loaded else {
-        return;
-    };
     let Some(engine) = app.try_state::<Arc<AudioEngine>>() else {
         return;
     };
-    if engine.shared().current_track_id.load(Ordering::Acquire) != loaded.track_id {
+    // The session's track playing, whichever it is: the one loaded, or one
+    // the decoder went on to (a gapless or faded change) before a tick
+    // noticed it.
+    let playing = engine.shared().current_track_id.load(Ordering::Acquire);
+    if !plays_the_sessions(follow, playing) {
         return;
     }
     let _ = engine.send(AudioCmd::Stop);
     let app = app.clone();
-    let stopped = loaded.track_id;
+    let stopped = playing;
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let Ok((pool, profile_id)) = state.require_profile_snapshot().await else {
@@ -569,4 +587,29 @@ pub(super) fn stop(app: &AppHandle, follow: &FollowState) {
             );
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Leaving just after a gapless or faded change: the decoder plays the
+    /// entry it was handed, which no tick has made the loaded one yet. It is
+    /// still the session's, and it is stopped.
+    #[test]
+    fn a_track_the_decoder_went_on_to_is_the_sessions() {
+        let mut follow = FollowState::new();
+        assert!(!plays_the_sessions(&follow, 0));
+        follow.loaded = Some(Loaded {
+            entry: EntryId::from_bytes([1; 16]),
+            track_id: -10,
+            duration_ms: 1_000,
+        });
+        follow
+            .handed
+            .push((-11, EntryId::from_bytes([2; 16]), 1_000));
+        assert!(plays_the_sessions(&follow, -10), "the entry loaded");
+        assert!(plays_the_sessions(&follow, -11), "the entry handed");
+        assert!(!plays_the_sessions(&follow, 42), "this library's own track");
+    }
 }
