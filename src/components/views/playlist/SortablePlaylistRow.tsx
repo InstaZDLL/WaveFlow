@@ -33,11 +33,7 @@ interface SortablePlaylistRowProps {
   showRating: boolean;
   /** The stars shown: the table's in-place value, else the stored one. */
   rating: number | null;
-  onRate: (
-    trackId: number,
-    stored: number | null,
-    rating: number | null,
-  ) => void;
+  onRate: (trackId: number, rating: number | null) => void;
   isCurrent: boolean;
   isPlaying: boolean;
   isLiked: boolean;
@@ -309,7 +305,7 @@ export const SortablePlaylistRow = memo(function SortablePlaylistRow({
           <StarRating
             value={rating}
             size="sm"
-            onChange={(next) => onRate(track.id, track.rating, next)}
+            onChange={(next) => onRate(track.id, next)}
           />
         </div>
       )}

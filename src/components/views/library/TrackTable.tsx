@@ -674,9 +674,7 @@ export function TrackTable({
                         <StarRating
                           value={ratingOf(localId, track.rating)}
                           size="sm"
-                          onChange={(rating) =>
-                            rate(localId, track.rating, rating)
-                          }
+                          onChange={(rating) => rate(localId, rating)}
                         />
                       )}
                     </div>

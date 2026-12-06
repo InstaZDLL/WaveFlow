@@ -908,7 +908,7 @@ function AlbumTrackTable({
               <StarRating
                 value={ratingOf(track.id, track.rating)}
                 size="sm"
-                onChange={(rating) => rate(track.id, track.rating, rating)}
+                onChange={(rating) => rate(track.id, rating)}
               />
             )}
           </div>
