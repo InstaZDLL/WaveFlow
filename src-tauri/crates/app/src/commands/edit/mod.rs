@@ -66,3 +66,8 @@ pub(crate) mod flac_rewrite_files;
 
 #[cfg(test)]
 mod sync_db_tests;
+
+/// A rating written into the file of the track that is playing, while the
+/// decoder reads it (#1202).
+#[cfg(test)]
+mod rating_while_playing_files;
