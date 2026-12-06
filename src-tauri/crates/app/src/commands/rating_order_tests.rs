@@ -2,7 +2,7 @@
 //! when, and what it refuses. The registry is shared by every test of the
 //! process, so each test rates a profile of its own.
 
-use super::{forget_idle_at, is_idle, RatingTurn, LINGER_FOR_TESTS};
+use super::{applied_at, forget_idle_at, is_idle, RatingTurn, LINGER_FOR_TESTS};
 use crate::error::AppError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -157,12 +157,16 @@ async fn a_track_keeps_its_last_stamp_for_a_while_after_its_turns() {
     drop(waiting);
     assert_eq!(is_idle(9_007, 1), Some(true));
 
+    let applied_when = applied_at(9_007, 1).expect("a rating was applied");
     let late = RatingTurn::claim(9_007, 1, 1.0);
     assert_eq!(
         late.take(|| async { Ok::<_, AppError>(()) }).await.unwrap(),
         None,
         "the stamp outlived the turns"
     );
+    // The time it is kept runs from the rating applied, not from the last
+    // turn: refusing ratings does not keep a stamp alive.
+    assert_eq!(applied_at(9_007, 1), Some(applied_when));
 
     forget_idle_at(9_007, 1, Instant::now());
     assert_eq!(is_idle(9_007, 1), Some(true), "not before its time");
@@ -174,11 +178,24 @@ async fn a_track_keeps_its_last_stamp_for_a_while_after_its_turns() {
     assert_eq!(is_idle(9_007, 1), None);
 }
 
+/// A track with nothing applied is forgotten with its last turn.
+#[tokio::test]
+async fn a_track_with_nothing_applied_is_forgotten_with_its_last_turn() {
+    let refused = RatingTurn::claim(9_008, 1, 1.0);
+    let failed = RatingTurn::claim(9_008, 1, 2.0);
+    let _ = failed
+        .take(|| async { Err::<(), _>(AppError::Other("disk".into())) })
+        .await;
+    assert_eq!(is_idle(9_008, 1), Some(false));
+    drop(refused);
+    assert_eq!(is_idle(9_008, 1), None);
+}
+
 /// The last two turns of a track dropped at the same moment on two threads
-/// still leave the track idle: each used to count the other's reference
-/// under the lock.
+/// still leave nothing behind: each used to count the other's reference
+/// under the lock, and neither removed the track.
 #[test]
-fn two_last_turns_dropped_at_once_leave_the_track_idle() {
+fn two_last_turns_dropped_at_once_leave_nothing_behind() {
     for track in 0..200 {
         let first = RatingTurn::claim(9_009, track, 1.0);
         let second = RatingTurn::claim(9_009, track, 2.0);
@@ -193,6 +210,6 @@ fn two_last_turns_dropped_at_once_leave_the_track_idle() {
         for thread in threads {
             thread.join().unwrap();
         }
-        assert_eq!(is_idle(9_009, track), Some(true), "track {track}");
+        assert_eq!(is_idle(9_009, track), None, "track {track}");
     }
 }

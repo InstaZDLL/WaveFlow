@@ -28,43 +28,57 @@ use crate::error::AppResult;
 /// One track of one profile: track ids are per-profile database rows.
 type Key = (i64, i64);
 
-/// How long a track keeps the stamp of its last applied rating once no turn
-/// of it is left. A rating older than that stamp can still be on its way —
-/// through the IPC and the profile lookup, which waits for a profile switch
-/// at most — and must find the stamp to be refused. Far beyond either.
-const LINGER: Duration = Duration::from_secs(60);
+/// How long a track keeps the stamp of its last applied rating, counted
+/// from when it was applied on this process's monotonic clock, once no turn
+/// of it is held. An older rating can still be on its way — through the IPC
+/// and the profile lookup — and must find the stamp to be refused: that is
+/// milliseconds, a profile switch at most, and a switch hands it the other
+/// profile's key.
+///
+/// Kept short because a stamp is wall-clock time. If the system clock moves
+/// back, a rating stamped in another window after the move can read as older
+/// than one applied before it, and is refused until this runs out; a refused
+/// rating does not push it back. Within one window the stamps cannot go
+/// back: `performance.now()` is monotonic.
+const LINGER: Duration = Duration::from_secs(10);
 
 /// The turns of one track. Holding the lock is having the turn; it guards
 /// the stamp of the last rating that was applied.
 #[derive(Default)]
 struct Slot {
     applied: tokio::sync::Mutex<Option<f64>>,
+    /// When that rating was applied, for [`LINGER`].
+    applied_at: Mutex<Option<Instant>>,
 }
 
-struct Entry {
-    slot: Arc<Slot>,
-    /// When the last turn of this track was let go of; `None` while one is
-    /// held.
-    idle_since: Option<Instant>,
+impl Slot {
+    fn applied_at(&self) -> Option<Instant> {
+        *self
+            .applied_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 #[derive(Default)]
 struct Registry {
-    entries: HashMap<Key, Entry>,
+    slots: HashMap<Key, Arc<Slot>>,
 }
 
-impl Entry {
-    /// No turn has held it for [`LINGER`].
-    fn is_stale(&self, now: Instant) -> bool {
-        self.idle_since
-            .is_some_and(|since| now.saturating_duration_since(since) >= LINGER)
-    }
+/// No turn holds the slot, and it has no stamp worth keeping: none was ever
+/// applied, or the last was applied [`LINGER`] ago. Asked under the
+/// registry's lock, where no turn can take or let go of the slot.
+fn is_stale(slot: &Arc<Slot>, now: Instant) -> bool {
+    Arc::strong_count(slot) == 1
+        && match slot.applied_at() {
+            Some(at) => now.saturating_duration_since(at) >= LINGER,
+            None => true,
+        }
 }
 
 impl Registry {
-    /// Forget the tracks no turn has held for [`LINGER`].
-    fn forget_idle(&mut self, now: Instant) {
-        self.entries.retain(|_, entry| !entry.is_stale(now));
+    fn forget_stale(&mut self, now: Instant) {
+        self.slots.retain(|_, slot| !is_stale(slot, now));
     }
 }
 
@@ -104,16 +118,12 @@ impl RatingTurn {
     pub(crate) fn claim(profile_id: i64, track_id: i64, requested_at: f64) -> Self {
         let key = (profile_id, track_id);
         let mut registry = registry();
-        registry.forget_idle(Instant::now());
-        let entry = registry.entries.entry(key).or_insert_with(|| Entry {
-            slot: Arc::default(),
-            idle_since: None,
-        });
-        entry.idle_since = None;
+        registry.forget_stale(Instant::now());
+        let slot = Arc::clone(registry.slots.entry(key).or_default());
         Self {
             key,
             requested_at,
-            slot: Some(Arc::clone(&entry.slot)),
+            slot: Some(slot),
         }
     }
 
@@ -139,6 +149,10 @@ impl RatingTurn {
         }
         let out = write().await?;
         *applied = Some(self.requested_at);
+        *slot
+            .applied_at
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
         Ok(Some(out))
     }
 }
@@ -148,17 +162,16 @@ impl Drop for RatingTurn {
         let mut registry = registry();
         // Let go of this turn's reference under the lock, not after `drop`
         // returns: two last turns dropped at once on two threads would each
-        // count the other's, and neither would mark the track idle.
+        // count the other's, and neither would forget the track.
         drop(self.slot.take());
-        // Only the registry's reference is left: no turn holds the slot,
-        // and none can take it while the registry is locked here. The stamp
-        // stays for [`LINGER`], for a rating still on its way.
-        if let Some(entry) = registry
-            .entries
-            .get_mut(&self.key)
-            .filter(|entry| Arc::strong_count(&entry.slot) == 1)
+        // A track with no stamp to keep goes now; one with a stamp stays for
+        // [`LINGER`], for a rating still on its way.
+        if registry
+            .slots
+            .get(&self.key)
+            .is_some_and(|slot| is_stale(slot, Instant::now()))
         {
-            entry.idle_since = Some(Instant::now());
+            registry.slots.remove(&self.key);
         }
     }
 }
@@ -168,9 +181,18 @@ impl Drop for RatingTurn {
 #[cfg(test)]
 pub(crate) fn is_idle(profile_id: i64, track_id: i64) -> Option<bool> {
     registry()
-        .entries
+        .slots
         .get(&(profile_id, track_id))
-        .map(|entry| entry.idle_since.is_some())
+        .map(|slot| Arc::strong_count(slot) == 1)
+}
+
+/// When the track's last rating was applied, on the monotonic clock.
+#[cfg(test)]
+pub(crate) fn applied_at(profile_id: i64, track_id: i64) -> Option<Instant> {
+    registry()
+        .slots
+        .get(&(profile_id, track_id))
+        .and_then(|slot| slot.applied_at())
 }
 
 /// Forget this track if [`RatingTurn::claim`] would at `now`. One track
@@ -180,11 +202,11 @@ pub(crate) fn forget_idle_at(profile_id: i64, track_id: i64, now: Instant) {
     let mut registry = registry();
     let key = (profile_id, track_id);
     if registry
-        .entries
+        .slots
         .get(&key)
-        .is_some_and(|entry| entry.is_stale(now))
+        .is_some_and(|slot| is_stale(slot, now))
     {
-        registry.entries.remove(&key);
+        registry.slots.remove(&key);
     }
 }
 
