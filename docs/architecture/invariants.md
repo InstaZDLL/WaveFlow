@@ -179,7 +179,22 @@ Deep dive: [library § album grouping](../features/library.md#album-grouping).
 
 ### File-write safety on Windows
 
-Any command that rewrites an audio file (`edit::update_track_tags`, `save_lyrics`, `set_track_rating`) MUST pause playback first when the engine reports the edited track as `current_track_id` — lofty's `save_to_path` needs an exclusive handle on Windows. Re-hash with blake3 and update `track.file_hash` after the write so the scanner's `(mtime, size)` fast path stays addressable.
+Any command that rewrites an audio file (`edit::update_track_tags`, `save_lyrics`, the cover, the tag workshop), a rating excepted, MUST pause playback first when the engine reports the edited track as `current_track_id`. Re-hash with blake3 and update `track.file_hash` after the write so the scanner's `(mtime, size)` fast path stays addressable.
+
+**A rating does not pause at all (#1202).** `set_track_rating` writes the file of the track that is playing as it would any other, and the track plays on. Both ways the writer has were measured with the real decoder (`ActiveStream`) reading the file while a rating was written a third and two thirds of the way through: on Linux over every container a rating reaches ([`edit/rating_while_playing_files.rs`](../../src-tauri/crates/app/src/commands/edit/rating_while_playing_files.rs), and 40-second files of each container through its ignored twin), and on Linux and Windows 11 (NTFS) for each way of writing beside the open handle ([`tagio::rating_while_playing`](../../src-tauri/crates/core/src/tagio/rating_while_playing.rs)):
+
+| Write                           | Containers                                                                                                                              | The file                                   | The decoder                                              |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------- |
+| In place (`with_writable_file`) | ID3v2 within its padding (MP3, AAC), FLAC comments within its padding, DSF (tag behind the audio, `set_len`)                            | same file, same length except the DSF tail | to the end, bit for bit the samples of an untouched copy |
+| Replaced (`rewrite_via_temp`)   | ID3v2 that outgrows its padding, MP4 (AAC, ALAC), Ogg Vorbis, Opus, WAV, AIFF, WavPack, Monkey's Audio, FLAC that outgrows its padding | a new file renamed over the old one        | the same: it reads the old file through its handle       |
+
+Why it holds on Windows: the decoder opens a local file with `std::fs::File::open`, whose share mode is read, write and delete, so the file can be opened again for writing beside it, and replaced by a rename (`MoveFileExW`, then `FileRenameInfoEx` with Unix semantics where the file system has it), the open handle reading the old file to its end. A file system that refuses the rename (one without those semantics) refuses it with the track paused just the same, see below, and the write comes back as `fileWriteFailed` with the rating kept in the library. To measure a platform or a file system again:
+
+```text
+cargo test --manifest-path src-tauri/Cargo.toml -p waveflow-core --features playback --lib tagio::rating_while_playing -- --ignored --nocapture
+```
+
+**A pause does not release the file.** The paused decoder waits in its command loop with its stream, and so its handle, still open; nothing closes it until the track changes. The other commands above keep their pause as it is, but it is not what makes their writes possible: what it buys is a decoder reading nothing while the file changes, and for the tag editor a save that does not restart the music behind the user.
 
 ### Tag writes go through the concrete tag
 

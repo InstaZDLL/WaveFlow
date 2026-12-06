@@ -558,15 +558,17 @@ pub async fn search_tracks_advanced(
 ///
 /// The database takes the rating whatever becomes of the file: a `.dff` has
 /// no writable tag block, and a star is not lost over a file that could not
-/// be written. That outcome is the answer, for the app to say so. The
-/// pause-if-playing handshake mirrors
-/// [`crate::commands::edit::update_track_tags`] so a Windows rename doesn't
-/// fight the audio engine's open handle. Emits `track:updated` so every
-/// open view refreshes without polling.
+/// be written. That outcome is the answer, for the app to say so. Emits
+/// `track:updated` so every open view refreshes without polling.
+///
+/// The track that is playing keeps playing (#1202). The decoder holds its
+/// file open, and a rating written in place or through a copy renamed over
+/// it was measured, on Linux and on Windows (NTFS), to leave the stream
+/// playing to its end with the same samples, so there is nothing to pause
+/// for: `docs/architecture/invariants.md`, file-write safety.
 #[tauri::command]
 pub async fn set_track_rating(
     state: tauri::State<'_, AppState>,
-    engine: tauri::State<'_, std::sync::Arc<crate::audio::AudioEngine>>,
     app: tauri::AppHandle,
     track_id: i64,
     rating: Option<u8>,
@@ -587,23 +589,13 @@ pub async fn set_track_rating(
         // the database, like one a container has no room for.
         .filter(|path| !waveflow_core::network_locator::is_locator(path));
 
-    // 2. Pause playback if the engine has this track open — required on
-    //    Windows so lofty's atomic rename can take an exclusive handle.
+    // 2. Write the tag and rehash, the track playing or not.
     if let Some(ref path_str) = file_path {
-        let active = engine
-            .shared()
-            .current_track_id
-            .load(std::sync::atomic::Ordering::Acquire);
-        if active == track_id {
-            let _ = engine.send(crate::audio::AudioCmd::Pause);
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        // 3. Write the tag and rehash.
         let path = std::path::PathBuf::from(path_str);
         file_write_failed = !write_rating_and_rehash(&pool, track_id, &path, rating).await?;
     }
 
-    // 4. DB update + outbox enqueue in a single tx so a peer device
+    // 3. DB update + outbox enqueue in a single tx so a peer device
     //    sees the rating change at the same cross-device key
     //    (file_hash). The set_rating call above used the repo pool;
     //    we drop down to raw SQL for the tx so the enqueue is
