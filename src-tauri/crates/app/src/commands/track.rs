@@ -558,11 +558,14 @@ pub async fn search_tracks_advanced(
 ///
 /// The database takes the rating whatever becomes of the file: a `.dff` has
 /// no writable tag block, and a star is not lost over a file that could not
-/// be written. That outcome is the answer, for the app to say so. The
-/// pause-if-playing handshake mirrors
-/// [`crate::commands::edit::update_track_tags`] so a Windows rename doesn't
-/// fight the audio engine's open handle. Emits `track:updated` so every
-/// open view refreshes without polling.
+/// be written. That outcome is the answer, for the app to say so. Emits
+/// `track:updated` so every open view refreshes without polling.
+///
+/// The track that is playing keeps playing (#1202). The decoder holds its
+/// file open, and a rating written in place or through a copy renamed over
+/// it was measured, on Linux and on Windows (NTFS), to leave the stream
+/// playing to its end with the same samples, so there is nothing to pause
+/// for: `docs/architecture/invariants.md`, file-write safety.
 ///
 /// Two ratings of one track run one after the other, in the order they were
 /// asked for, and one asked for before a rating already applied is dropped
@@ -573,7 +576,6 @@ pub async fn search_tracks_advanced(
 #[tauri::command]
 pub async fn set_track_rating(
     state: tauri::State<'_, AppState>,
-    engine: tauri::State<'_, std::sync::Arc<crate::audio::AudioEngine>>,
     app: tauri::AppHandle,
     track_id: i64,
     rating: Option<u8>,
@@ -598,21 +600,7 @@ pub async fn set_track_rating(
                 .filter(|path| !waveflow_core::network_locator::is_locator(path))
                 .map(std::path::PathBuf::from);
 
-            // 2. Pause playback if the engine has this track open —
-            //    required on Windows so lofty's atomic rename can take an
-            //    exclusive handle.
-            if file_path.is_some() {
-                let active = engine
-                    .shared()
-                    .current_track_id
-                    .load(std::sync::atomic::Ordering::Acquire);
-                if active == track_id {
-                    let _ = engine.send(crate::audio::AudioCmd::Pause);
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                }
-            }
-
-            // 3. The file, then the row.
+            // 2. The file, then the row, the track playing or not.
             store_rating(&pool, track_id, file_path.as_deref(), rating).await
         })
         .await?;

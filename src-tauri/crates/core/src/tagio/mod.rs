@@ -277,3 +277,8 @@ pub fn file_stamp(path: &Path) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests;
+
+/// A tag written into a file the decoder holds open, run by hand on
+/// Windows (#1202).
+#[cfg(all(test, feature = "playback"))]
+mod rating_while_playing;
