@@ -709,9 +709,29 @@ impl HostSide {
         }
         // Suspended first, for a connection whose drop the host never saw:
         // a read in flight on it is asked again on this one.
+        if let Some(port) = self.guest_ports.get(&participant) {
+            port.suspend();
+        }
+        // In this order, under the session's lock: the catch-up before any
+        // op broadcast after it, so the guest's replica meets them in turn.
+        // And before any read goes out on the new connection: the guest
+        // reads nothing but text until it has `resumed`, and a read woken by
+        // the port joined to it, which takes no lock of the session's, would
+        // be dropped there and wait out its time.
+        let _ = tx.send(text(&HostMessage::Resumed {
+            protocol: PROTOCOL_VERSION,
+        }));
+        match catch_up {
+            CatchUp::UpToDate => {}
+            CatchUp::Ops(ops) => {
+                let _ = tx.send(text(&HostMessage::Ops { ops }));
+            }
+            CatchUp::Snapshot(snapshot) => {
+                let _ = tx.send(text(&HostMessage::Snapshot { snapshot }));
+            }
+        }
         let port = match self.guest_ports.get(&participant) {
             Some(port) => {
-                port.suspend();
                 port.relink(tx.clone());
                 Arc::clone(port)
             }
@@ -738,20 +758,6 @@ impl HostSide {
                 port: Some(port),
             },
         );
-        // In this order, under the session's lock: the catch-up before any
-        // op broadcast after it, so the guest's replica meets them in turn.
-        let _ = tx.send(text(&HostMessage::Resumed {
-            protocol: PROTOCOL_VERSION,
-        }));
-        match catch_up {
-            CatchUp::UpToDate => {}
-            CatchUp::Ops(ops) => {
-                let _ = tx.send(text(&HostMessage::Ops { ops }));
-            }
-            CatchUp::Snapshot(snapshot) => {
-                let _ = tx.send(text(&HostMessage::Snapshot { snapshot }));
-            }
-        }
         self.broadcast(&ops, None);
         self.wake_mirror();
         tracing::info!(%participant, "wavesync: a guest came back");
