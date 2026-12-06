@@ -120,6 +120,12 @@ impl FollowState {
         }
     }
 
+    /// The session has a new host (lot 7): its clock is another, estimated
+    /// again from the first round trips to it.
+    pub(super) fn new_clock(&mut self) {
+        self.samples.clear();
+    }
+
     fn offset(&self) -> Option<i64> {
         clock::estimate_offset(&self.samples)
     }

@@ -3654,6 +3654,10 @@
       "stripShown": "De kwaliteitsbalk onder de speler past deze woorden toe op het huidige nummer: beweeg erover om te zien wat WaveFlow ermee doet.",
       "stripHidden": "De kwaliteitsbalk past deze woorden toe op het huidige nummer. Toon hem onder de speler en beweeg erover om te zien wat WaveFlow ermee doet.",
       "showStrip": "Kwaliteitsbalk tonen"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync: adressen van privé-VPN toestaan",
+      "subtitle": "Accepteert ook de adressen 100.64.0.0/10 van een mesh-VPN (Tailscale…), alleen zolang dit apparaat er zelf een heeft. Mobiele providers gebruiken hetzelfde blok: zet het alleen aan op een privé-VPN. Geldt vanaf de volgende sessie."
     }
   },
   "scanProgress": {
@@ -4985,7 +4989,9 @@
     "wavesync_listening": "Je luistert naar de sessie van de host: verlaat die om je eigen muziek af te spelen.",
     "wavesync_host_controls": "Alleen de host bedient het afspelen in deze sessie.",
     "wavesync_owner_unreachable": "De eigenaar van dit nummer reageert niet.",
-    "wavesync_time_held": "Een WaveSync-sessie speelt op normale snelheid en toonhoogte: verlaat haar om ze te wijzigen."
+    "wavesync_time_held": "Een WaveSync-sessie speelt op normale snelheid en toonhoogte: verlaat haar om ze te wijzigen.",
+    "wavesync_reconnecting": "De verbinding met de host wordt hersteld.",
+    "wavesync_hand_over_ended": "Het voorstel om de sessie te leiden geldt niet meer."
   },
   "wavesync": {
     "menu": {
@@ -5049,7 +5055,17 @@
       "addedByYou": "toegevoegd door jou",
       "addedBy": "toegevoegd door {{name}}",
       "ownerAway": "De eigenaar is afwezig: voorlopig overgeslagen",
-      "remove": "{{title}} uit de wachtrij verwijderen"
+      "remove": "{{title}} uit de wachtrij verwijderen",
+      "reconnecting": "Verbinding met de host verbroken: opnieuw verbinden… Wat al binnen is, blijft spelen.",
+      "handOver": "Hostrol overdragen aan {{name}}",
+      "handOverConfirm": "De sessie aan {{name}} overdragen? Je verlaat haar dan.",
+      "handOverConfirmYes": "Overdragen",
+      "handOverWaiting": "Wachten op een antwoord…",
+      "handOverFailed": "{{name}} kon de sessie niet overnemen.",
+      "handOverOffered": "{{name}} stelt voor dat jij de sessie leidt.",
+      "handOverAccept": "Accepteren",
+      "handOverDecline": "Weigeren",
+      "handOverPreparing": "Dit apparaat wordt klaargemaakt om de sessie te leiden…"
     },
     "ended": {
       "ended": "Je hebt de sessie beëindigd.",
@@ -5062,7 +5078,8 @@
       "profileChanged": "Er is een ander profiel actief: de sessie is beëindigd.",
       "diverged": "De sessie raakte uit de pas met de host en is beëindigd.",
       "incompatible": "De host gebruikt een andere versie van WaveSync.",
-      "full": "De sessie is vol."
+      "full": "De sessie is vol.",
+      "handedOver": "Je hebt de sessie overgedragen en verlaten."
     },
     "notice": {
       "addedSkipped": "Toegevoegd aan WaveSync: {{count}} · niet te delen: {{skipped}}"

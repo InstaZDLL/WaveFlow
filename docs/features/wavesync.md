@@ -16,13 +16,13 @@ says why the model changed after lot 2).
 
 ## Where it lives
 
-| Part                                         | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `waveflow_core::wavesync`                    | The protocol, pure: the host as the only writer (`Host`, `Host::mirror`), the replica each guest holds (`Replica`), the ops and their log, the snapshot, the rights, the control messages and the ranged-read frames, the covers' renditions and their checks (`cover`), the clock.                                                                                                                                                                                                                                                                     |
-| `waveflow_core::lan` (feature `lan`)         | The LAN listener shared with RFC-008's phone link: the address filter, TLS with a certificate made on the machine, the code exchange, the tokens, mDNS.                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `crates/app/src/wavesync/`                   | The app's half: hosting (`host.rs`), the host's queue mirrored (`mirror.rs`), joining (`guest.rs`), following the host (`follow.rs`), the host's file read by range (`stream.rs`), the guests' tracks in the host's queue (`guests.rs`, `entries.rs`), a guest's next entry and the host's transition (`next.rs`), the entries' covers (`covers.rs`) and what plays told to the player bar and the media card (`announce.rs`), the transport during a session (`control.rs`), what waits for a connection's socket (`outbox.rs`), the view (`view.rs`). |
-| `commands/wavesync.rs`                       | Thin commands; the view is also pushed as `wavesync:changed` after every change, and a guest's refused control as `wavesync:notice`.                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `src/components/wavesync/`, `useWaveSync.ts` | The dialog, the panel, the notice; one subscription shared by every component.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Part                                         | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `waveflow_core::wavesync`                    | The protocol, pure: the host as the only writer (`Host`, `Host::mirror`), the replica each guest holds (`Replica`), the ops and their log, the snapshot, the rights, the control messages and the ranged-read frames, the covers' renditions and their checks (`cover`), the clock.                                                                                                                                                                                                                                                                                                                     |
+| `waveflow_core::lan` (feature `lan`)         | The LAN listener shared with RFC-008's phone link: the address filter, TLS with a certificate made on the machine, the code exchange, the tokens, mDNS.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `crates/app/src/wavesync/`                   | The app's half: hosting (`host.rs`), the host's queue mirrored (`mirror.rs`), joining (`guest.rs`), following the host (`follow.rs`), the host's file read by range (`stream.rs`), the guests' tracks in the host's queue (`guests.rs`, `entries.rs`), a guest's next entry and the host's transition (`next.rs`), the entries' covers (`covers.rs`), handing the session to a guest (`handover.rs`) and what plays told to the player bar and the media card (`announce.rs`), the transport during a session (`control.rs`), what waits for a connection's socket (`outbox.rs`), the view (`view.rs`). |
+| `commands/wavesync.rs`                       | Thin commands; the view is also pushed as `wavesync:changed` after every change, and a guest's refused control as `wavesync:notice`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `src/components/wavesync/`, `useWaveSync.ts` | The dialog, the panel, the notice; one subscription shared by every component.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ## Starting and joining
 
@@ -41,9 +41,18 @@ skin's side panel while a session runs).
 - **Join a session.** The dialog lists the sessions mDNS finds for 2.5 s
   (_Look again_ repeats it), or takes an address with its port
   (`192.168.1.20:43399`) or an invitation link
-  (`wavesync://192.168.1.20:43399/?fp=<fingerprint>&code=<CODE>`), which the
-  host's panel copies. Only an IP literal: a host name would be a DNS lookup
-  nobody asked for. A host advertises every address it has, a VPN's and a
+  (`wavesync://192.168.1.20:43399/?fp=<fingerprint>&code=<CODE>&alt=<address:port>`),
+  which the host's panel copies. The link names the host's best address
+  first and up to three others (`alt=`, a VPN's among them when the switch
+  below lets it in), which the guest tries in turn when the first is not
+  the host's answer: nothing answers there, or not in 20 s (a LAN address
+  seen from another network is dropped, not refused), or another machine
+  does (another certificate, no TLS); never after the host refused or did
+  not take the code, nor once offline mode is on (the join then says so).
+  When none answers, the first failure that says more than silence is the
+  one shown. Multicast does not cross most overlays, so over one the link is
+  the way in. Only IP literals: a host name would be a DNS lookup nobody
+  asked for. A host advertises every address it has, a VPN's and a
   virtual adapter's included; discovery keeps the one on the subnet of the
   guest's best interface, in the order DLNA ranks interfaces (measured: a
   host with a Hyper-V adapter at `10.0.2.1` and its Ethernet at
@@ -60,6 +69,125 @@ yet (those still to say it and those awaiting approval): a fifth is told the
 session is full. The listener's own cap ends with the code, so this one is
 what bounds the sockets and the approval panel someone who knows the code
 can take.
+
+### Private VPN addresses
+
+_WaveSync: allow private VPN addresses_ (Settings → Integrations →
+Connectivity, off by default, `wavesync.allow_private_vpn` in
+`profile_setting`) lets the address filter accept `100.64.0.0/10`, the
+range a mesh VPN such as Tailscale hands out, but only while this machine
+has an address of its own in that range (`PeerFilter::for_this_machine`,
+which tests for an address in the block, not for a VPN): the same block is a
+mobile carrier's NAT, the address space of its other
+customers, and the switch says so. It is read when a session starts or is
+joined, and when the join dialog looks for sessions: a change applies to
+the next session. A host with it on also names its VPN address in the
+invitation link; one with it off leaves that address out.
+
+## When the connection drops
+
+A guest's connection can drop without a word (a Wi-Fi gone, a laptop
+asleep): the host answers a ping every 2 s, so a guest that hears nothing
+for 10 s takes the connection for lost, and a host that hears nothing from
+a guest for 20 s does the same. On the host the guest is then _away_: its
+entries stay in the queue marked _owner away_ and are skipped when reached.
+
+The guest comes back by itself, with no code and no approval:
+
+- **It presents what it was given.** The 32-byte token of its `welcome`,
+  its participant number and the `seq` its replica stands at, in a
+  `resume` on a new connection to the same certificate (`client::reconnect`,
+  pinned by fingerprint, no code exchange). The host compares the token's
+  SHA-256 in constant time; a guest that left or was removed while away is
+  refused and its session ends with that reason (the host keeps the hashes
+  of guests no longer in the session for that, until it ends). A token
+  nobody was given is refused without saying whether the participant
+  exists. A session the host ended meanwhile no longer listens: the guest
+  finds nobody and, once its time to come back is over, ends as
+  _connection lost_.
+- **The host replays, or resets.** It answers `resumed`, then the ops after
+  that `seq`, or a snapshot when they are no longer in its log (it keeps the
+  last 512) or would not fit one frame, then tells everyone the guest is
+  listening again: its entries play again, and the host reads them through
+  the new connection. Any older connection of the same guest is cut first.
+  While the guest is away, the host's port to it is kept, suspended: a read
+  of its track already playing waits for it (within the read's 15 s), and
+  the same port, joined to the new connection, answers it; nothing else is
+  asked of a guest away (its covers wait for it to come back).
+- **Where it looks.** The address it joined at first, then the host's other
+  addresses the join knew (an invitation's `alt`, which is all there is over
+  a VPN that multicast does not cross); when none answers, it looks again
+  over mDNS for a session with the same fingerprint
+  (the host's address may have changed with the network) and tries each
+  address it advertises in turn, the one that just failed last. It tries
+  again after 1 s, then twice as long each time up to 10 s, for 5 minutes in
+  all; then the session is lost (_connection lost_). It does not look while
+  offline.
+- **What plays meanwhile.** The guest's panel says it is reconnecting and
+  that what was already received goes on playing. A read of the host's file
+  waits for the new connection (within its usual 15 s, however many tries)
+  instead of failing the track, and a request (a control, an addition) is refused with a sentence
+  (`wavesync_reconnecting`). Once back, the follower takes the host's anchor
+  again, as after a seek.
+
+Nothing of this is stored: the tokens live in the host's memory, a hash
+each, and die with the session; neither they, nor the link, nor an address
+reach the log.
+
+## Handing the session over
+
+The host can hand the session to a guest and leave, instead of ending it
+for everyone. The old host leaves as it would on purpose; the new one goes
+on from its replica.
+
+- **Offered, then accepted.** The host's _Hand hosting to X_ on a guest's
+  line asks once more (_Hand the session to X? You will leave it._), then
+  offers it (`hand_over_offer`). One offer at a time, to a guest that is
+  not away, each with its number, which every answer and withdrawal names:
+  an answer to an offer that ended is ignored. The guest's panel asks _X
+  asks you to host the session_, with Accept and Decline, for 30 s.
+- **Accepted, the guest gets ready first.** It opens a listener of its own,
+  as a host starting a session does (a certificate made for it, a new code;
+  advertised over mDNS only once it hosts the session), and tells the host
+  where it listens
+  (`hand_over_ready`: the fingerprint, the port, at most four private
+  addresses). Offline, or with no address a guest could reach, it declines.
+- **The host hands it over and leaves.** It sends everyone the session's
+  last ops (`host_changed`: the guest becomes the host and the host a
+  guest; then the old host's departure: its tracks still to come removed,
+  then `participant_left`), hands the new host the next participant number,
+  the approval switch, the hashes of the tokens it kept and the entry ids
+  no longer in the queue, which are never taken again (`hand_over_to`),
+  tells every other guest where the new host listens
+  (`handed_over`) and refuses those not let in yet. Its own session ends
+  (_You handed the session over and left it_); its player and its queue
+  stay as they were, now its own again.
+- **The new host goes on from its replica** (`Host::take_over`): the same
+  `seq`, so the others' catch-up is the ops after theirs. It refuses more
+  revoked ids than a host sends (16,384), rather than keep a part of them,
+  and never gives a participant number twice, nor past the last one. Its play queue
+  becomes the session's: its own tracks still to come are written as its
+  library queue (what was there is replaced), the other guests' tracks are
+  placed among them as on any host (the others coming back wait until
+  this is done), and the track its player holds goes on
+  as the first of them, from what it has already received (a whole file
+  when it is under 512 MiB). Before any guest is let back in, it anchors
+  what its player does on its own clock (`Host::restart_clock`, one
+  `transport` op that each guest finds first in what it missed): the
+  anchor the old host left counts on the old host's clock, and read on the
+  new one it would put everyone back where it was taken. A player that
+  holds nothing of the queue anchors nothing playing until the mirror's
+  first look.
+- **The other guests come back** as after a dropped connection: pinned to
+  the new certificate, at the addresses `handed_over` gave, with their own
+  token and their `seq` (`resume`). Until then they are _away_ on the new
+  host and their tracks are skipped. Their follower forgets the old host's
+  clock samples.
+- **Declined, unanswered for 30 s, or the guest gone** (away, left, its
+  connection lost) before it was ready: nothing changes, and the host's
+  panel says _X could not take over the session_ until it is dismissed. An
+  answer that comes after the offer was withdrawn is told so
+  (`wavesync_hand_over_ended`), and the listener it opened is closed.
 
 ## One playback, the host's
 
@@ -290,8 +418,15 @@ The design is in [RFC-010](../rfcs/RFC-010-wavesync.md#lot-6--covers).
   join? Check that this network is set as private and that WaveFlow is
   allowed through the firewall_).
 - **Guest:** _You are hearing the host's playback_, and who controls it.
+- **Guest, while it reconnects:** _Connection to the host lost:
+  reconnecting…_, with what was already received still playing.
+- **Guest, when the host offers the session:** _X asks you to host the
+  session_, Accept / Decline; once accepted, _Getting this device ready to
+  host…_.
 - **Participants:** names, the host marked, _away_ for a guest whose
-  connection dropped; the host can remove a guest.
+  connection dropped until it comes back; the host can remove a guest, or
+  hand it the session (asked once more, then _Waiting for an answer…_ on
+  its line; _X could not take over the session_ when it did not).
 - **Queue:** the host's play queue as the session shows it, what plays
   marked, who added a guest's track, _owner away_, a play button on each
   entry for the host and, with the switch on, for the guests, and a trash
@@ -300,8 +435,8 @@ The design is in [RFC-010](../rfcs/RFC-010-wavesync.md#lot-6--covers).
 - **Leave** / **End the session**.
 
 When a session ends, the panel says why: ended, left, ended by the host,
-connection lost, removed, not let in, offline mode, another profile, or out
-of step with the host.
+connection lost, removed, not let in, offline mode, another profile, out
+of step with the host, or handed over.
 
 ## Rules that hold
 
@@ -345,10 +480,10 @@ of step with the host.
 - **A peer's image is hostile input**: its length and format are checked,
   it is decoded under limits, and only this machine's own encoding of it is
   written or shown.
-- **The protocol is version 5**: lot 3 added the `mirror` op, lot 4 the
-  host's reads of a guest's tracks, lot 5 the host's transition and lot 6
-  the covers, so a
-  build of an earlier lot is refused as _another version of WaveSync_.
+- **The protocol is version 7**: lot 3 added the `mirror` op, lot 4 the
+  host's reads of a guest's tracks, lot 5 the host's transition, lot 6
+  the covers, lot 7 the host's `resumed` answer to a guest coming back and
+  then the hand-over's messages and its `host_changed` op, so a build of an earlier lot is refused as _another version of WaveSync_.
 - **Windows** asks, the first time a session is started, whether WaveFlow may
   accept connections. Closing that prompt without allowing leaves an inbound
   _Block_ rule for the executable (measured in lot 2: a guest on another
@@ -369,8 +504,15 @@ of step with the host.
 - **The guest's own views of the queue** (the queue panel, Home's _Up next_)
   still show its own queue during a session; the WaveSync panel shows the
   host's.
-- **Reconnection** with the token, hand-over of hosting and the private-VPN
-  switch (lot 7). A guest whose connection drops is _away_ and has to join
-  again.
+- **After a hand-over**: a guest that was away when the session was handed
+  over does not find it (it looks for the old host, which is gone, and its
+  session ends as _connection lost_); the new host's own queue is replaced
+  by the session's; the entries already played are not kept; and when the
+  new host's player did not hold the track playing, the others' tracks
+  placed first wait after the new host's first track. The old host's track
+  playing goes on only on the listeners that hold it.
+- **A guest's Leave while it reconnects** ends its session at once, but the
+  host never hears it: the guest stays _away_, with its entries marked
+  _owner away_, until the session ends or the host removes it.
 - **A guest's Stop** stops its own player only; the host's next anchor
   starts it again.

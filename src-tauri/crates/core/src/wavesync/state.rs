@@ -153,6 +153,12 @@ pub enum Op {
         participant: ParticipantId,
         state: ParticipantState,
     },
+    /// The host handed the session to `participant`, a guest, who hosts it
+    /// from now on; the old host becomes a guest, and the ops that follow
+    /// see it leave (lot 7).
+    HostChanged {
+        participant: ParticipantId,
+    },
     EntriesAdded {
         entries: Vec<Entry>,
         position: Position,
@@ -228,8 +234,9 @@ pub enum ApplyError {
     BadCursor,
     #[error("the session has ended")]
     Ended,
-    /// The session has one host from start to end: none joins, the host never
-    /// leaves (it ends the session instead).
+    /// The session has exactly one host: none joins, and the host never
+    /// leaves as the host (it ends the session, or hands it to a guest
+    /// first).
     #[error("the session must have exactly one host")]
     HostCannotChange,
 }
@@ -424,6 +431,22 @@ impl SessionState {
                     .find(|p| p.id == *participant)
                     .ok_or(ApplyError::UnknownParticipant)?;
                 p.state = *state;
+            }
+            Op::HostChanged { participant } => {
+                let to = self
+                    .participants
+                    .iter()
+                    .position(|p| p.id == *participant)
+                    .ok_or(ApplyError::UnknownParticipant)?;
+                if self.participants[to].role == Role::Host {
+                    return Err(ApplyError::HostCannotChange);
+                }
+                for p in &mut self.participants {
+                    if p.role == Role::Host {
+                        p.role = Role::Guest;
+                    }
+                }
+                self.participants[to].role = Role::Host;
             }
             Op::EntriesAdded { entries, position } => {
                 let mut seen: HashSet<EntryId> = self.queue.iter().map(|e| e.id).collect();

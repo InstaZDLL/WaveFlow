@@ -422,16 +422,16 @@ pub(super) fn want(app: &AppHandle, generation: u64) {
                 let wanted = side.covers.wanted(side.host.state(), me);
                 let mut by_owner: HashMap<ParticipantId, Vec<Entry>> = HashMap::new();
                 for entry in wanted {
-                    match side.guest_ports.get(&entry.owner) {
+                    match side.present_port(entry.owner) {
                         Some(_) => by_owner.entry(entry.owner).or_default().push(entry),
-                        // Its owner gone: asked again later.
+                        // Its owner gone or away: asked again later.
                         None => side.covers.finished(&entry, Got::Failed),
                     }
                 }
                 by_owner
                     .into_iter()
                     .filter_map(|(owner, entries)| {
-                        let port = side.guest_ports.get(&owner)?.clone();
+                        let port = side.present_port(owner)?.clone();
                         Some((port, side.covers.dir.clone(), entries))
                     })
                     .collect()

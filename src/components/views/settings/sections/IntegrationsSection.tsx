@@ -13,6 +13,7 @@ import { SettingsCategoryHeader } from "../SettingsCategoryHeader";
 import { SettingsGroup } from "../SettingsGroup";
 import { ToggleSwitch } from "../ToggleSwitch";
 import { UploadToServerCard } from "../UploadToServerCard";
+import { useWaveSyncVpn } from "../../../../hooks/useWaveSyncVpn";
 import {
   Check as CheckIcon,
   Copy,
@@ -171,6 +172,7 @@ export function IntegrationsSection({
             label={t("settings.offlineMode.title")}
           />
         </div>
+        <WaveSyncVpnRow />
       </SettingsGroup>
       <SettingsGroup id="services" reveal={targetGroup === "services"}>
         <div className="settings-block">
@@ -775,5 +777,34 @@ export function IntegrationsSection({
         </div>
       </SettingsGroup>
     </section>
+  );
+}
+
+/** WaveSync's _Allow private VPN addresses_ (RFC-010 decision 1), off by
+ *  default; read by the backend when a session starts, joins or looks
+ *  around. */
+function WaveSyncVpnRow() {
+  const { t } = useTranslation();
+  const { enabled, resolved, setEnabled } = useWaveSyncVpn();
+  return (
+    <div className="settings-row flex items-center justify-between">
+      <div className="flex items-center space-x-4">
+        <Network size={16} className="settings-row-icon" aria-hidden="true" />
+        <div>
+          <div className="text-sm font-medium text-zinc-900 dark:text-white">
+            {t("settings.wavesyncVpn.title")}
+          </div>
+          <div className="text-xs settings-description">
+            {t("settings.wavesyncVpn.subtitle")}
+          </div>
+        </div>
+      </div>
+      <ToggleSwitch
+        enabled={enabled}
+        disabled={!resolved}
+        onToggle={() => void setEnabled(!enabled)}
+        label={t("settings.wavesyncVpn.title")}
+      />
+    </div>
   );
 }

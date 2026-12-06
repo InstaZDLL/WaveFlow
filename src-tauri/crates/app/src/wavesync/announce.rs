@@ -33,9 +33,13 @@ pub(super) fn guest_cover(side: &GuestSide, entry: &Entry) -> Option<PathBuf> {
     }
 }
 
-/// The cover the host shows for a guest's `entry` it plays.
+/// The cover the host shows for a guest's `entry` it plays, or for one of
+/// its own among them (a session handed over to it, lot 7).
 pub(super) fn host_cover(side: &HostSide, entry: &Entry) -> Option<PathBuf> {
-    side.covers.path(entry).map(Path::to_path_buf)
+    match side.guests.own_files.get(&entry.id) {
+        Some(own) => own.cover.clone(),
+        None => side.covers.path(entry).map(Path::to_path_buf),
+    }
 }
 
 /// The session's track the media card was last given, and the number its

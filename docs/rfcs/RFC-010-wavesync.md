@@ -5,7 +5,7 @@
 - **Authors**: @InstaZDLL
 - **Depends on**: [RFC-008](RFC-008-phone-link.md) (the LAN listener, its TLS, its private-address filter and its advertiser, none of them built yet), [RFC-006](RFC-006-deduplicating-the-two-catalogues.md) (content proof is the only proof).
 - **Builds on**: `DetachedSession` ([`remote_playback`](../../src-tauri/crates/app/src/remote_playback.rs)), the share reader ([`netlib::reader`](../../src-tauri/crates/app/src/netlib/reader.rs), [`netlib::cache`](../../src-tauri/crates/app/src/netlib/cache.rs)), [`player_actions`](../../src-tauri/crates/app/src/player_actions.rs), the load ordering of [#622](../architecture/invariants.md#every-load-command-carries-its-intent).
-- **Implementation**: in progress, in the order of [the lots](#lots): lots 0, 1, 2, 3, 4, 5 and 6 are built ([`wavesync.md`](../features/wavesync.md) says what a build does). The product decisions were taken by the maintainer on 2026-11-27 and are listed in [Decisions taken](#decisions-taken).
+- **Implementation**: in progress, in the order of [the lots](#lots): lots 0 to 7 are built ([lot 7](#lot-7--resilience): the reconnection, the overlay option and the hand-over of hosting) ([`wavesync.md`](../features/wavesync.md) says what a build does). The product decisions were taken by the maintainer on 2026-11-27 and are listed in [Decisions taken](#decisions-taken).
 - **Name**: **WaveSync**, a brand name kept as it is in all 17 locales, like WaveFlow. In the code the module is `wavesync` (`waveflow_core::wavesync`, the app's `wavesync/`), never `sync`, which names the server's sync v2 (`remote::`, `sync_v2`) and the removed v1 stub.
 
 ---
@@ -133,11 +133,14 @@ address before the TLS handshake:
 `100.64.0.0/10` is not accepted by default because it is not only a VPN's:
 carriers use the same block for carrier-grade NAT, so on a machine connected
 through such a carrier it is the address space of the carrier's other
-customers. The switch, in the WaveSync section of Settings and off by default,
-says so, and the condition on the host's own address keeps it from applying on
-a machine that is not on an overlay at all. Rust's `Ipv4Addr::is_private` does
-not cover this block, and `is_shared` is not stable, so the filter tests the
-ranges itself, with a unit test per row of this table.
+customers. The switch, in Settings → Integrations → Connectivity (there is no
+WaveSync section) and off by default, says so, and the condition on the host's
+own address keeps it from applying on most machines that are not on an
+overlay. It tests for an address in the block, not for a VPN: a machine its
+carrier gives such an address directly passes it too, hence the warning.
+Rust's `Ipv4Addr::is_private` does not cover this block, and `is_shared` is not
+stable, so the filter tests the ranges itself, with a unit test per row of this
+table.
 
 ## Decision 2 — the host is the single writer, and its log is the order
 
@@ -718,6 +721,119 @@ does the host for a guest's track it plays.
   itself (lot 5) is announced with its title, artists and cover, which it
   was not before this lot: the player bar kept the previous title.
 
+## Lot 7 — resilience
+
+Built: reconnection, the overlay option, and _Hand over hosting_ as the
+maintainer decided it on 2026-12-04 (option A: the old host leaves).
+
+- **The drop is noticed by silence too.** A socket closed is a drop at once;
+  a Wi-Fi gone closes nothing, so a guest that hears nothing from the host
+  for 10 s (the host answers a ping every 2 s), and a host that hears nothing
+  from a guest for 20 s, take the connection for lost. On the host the guest
+  is then _away_ (`connection_lost`), as before.
+- **The guest comes back with what it was given** (`Host::resume`): a new
+  connection to the same certificate, pinned by fingerprint with no code
+  exchange (`client::reconnect`, a connection the listener admits as
+  `Unverified`), whose first message is `resume` with the participant
+  number, the token and the replica's `seq`. The host checks the token
+  against the SHA-256 it kept, in constant time, and refuses a guest no
+  longer in the session (left, removed). A session that ended no longer
+  listens, so its guests find nobody and end as _connection lost_ once
+  their time is over. It
+  answers `resumed` (new in protocol version 6), then the ops after that
+  `seq` or a snapshot when the log no longer holds them or they would not
+  fit one frame, and only then tells
+  everyone the guest is listening again (`reconnected`), so the guest
+  applies its catch-up before the broadcast that follows it. The guest's
+  older connection, if the host still holds one, is cut, and its entries are
+  read through the new one: the host's port to it, suspended while it was
+  away so that a read of its track already playing waits for it, is joined
+  to the new connection.
+- **Where the guest looks**: the address it joined at, then the host's
+  other addresses the join knew (an invitation's `alt`, the advertisement's),
+  then every address the session's mDNS record carrying the same fingerprint
+  gives, one after the other, the one just tried last; then again after 1 s, doubling up to
+  10 s, for 5 minutes in all, after which the session is lost. Offline, or
+  once the session ended, it looks no more.
+- **A guest removed while away** is told so when it comes back with its own
+  token (the host keeps the hashes of those no longer in the session until
+  it ends), and its session ends as _removed_; a token nobody was given is
+  refused without saying whether that participant exists.
+- **Meanwhile the guest keeps playing what it has.** Its read port is
+  suspended rather than closed: a read waits for the new connection within
+  its usual 15 s (one deadline for every try) and is asked again on it, so a
+  drop shorter than what the read-ahead holds is not heard. A request is refused with
+  `wavesync_reconnecting`, and the panel says the connection is being
+  restored.
+- **The overlay option** of [Decision 1](#decision-1--the-network-reach-the-lan-and-a-private-overlay-if-the-user-has-one):
+  the profile setting `wavesync.allow_private_vpn`, off by default, read
+  when a session starts or is joined and when the join dialog looks; the
+  filter's rule (`100.64.0.0/10` only while this machine has an address
+  there) was built in lot 0 and is now given the setting instead of `false`.
+  The invitation link names the host's best address and up to three others
+  (`alt=`), which the guest tries in turn past one that does not answer,
+  not in time (a LAN address seen from another network is dropped, not
+  refused), or as another machine (another certificate, no TLS), never past
+  a refusal or a code not taken: multicast does not cross most overlays, so
+  there the link is the way in.
+- **Nothing of it is stored or logged**: the tokens are kept as hashes in
+  the host's memory and dropped with the session;
+  the link, the token and the addresses never reach the log.
+
+### Hand over hosting
+
+The question was who serves which bytes once the host is gone. The answer
+taken: **the old host leaves, as it would on purpose.** The new host serves
+its own tracks and relays the others' as any host does; the old host's
+tracks still to come are removed with it, and the one playing ends on what
+each listener already received.
+
+- **Two steps, so a refusal changes nothing.** The host offers
+  (`hand_over_offer`, one at a time, to a guest present, numbered: the
+  answers and the withdrawal name the offer, and one naming an offer that
+  ended is ignored); the guest has 30 s to answer. Accepting, it opens its
+  own listener first (a certificate of its own, a new code; advertised only
+  once it hosts, so discovery never shows it before) and answers where
+  (`hand_over_ready`: fingerprint, port, up to four addresses). Declining
+  (`hand_over_declined`), no answer, or the guest away or gone: the offer
+  lapses (`hand_over_withdrawn` to the guest), the host stays, and its panel
+  says the guest could not take over.
+- **The hand-over is ops, like the rest.** `Host::hand_over` writes
+  `host_changed` (the guest becomes the host, the host a guest), then the
+  old host's departure as `Host::depart` writes it (its entries still to
+  come removed except the one playing, then `participant_left`), and from
+  then the old `Host` refuses everything: `end()` writes nothing, since the
+  session goes on elsewhere. A replica applies `host_changed` like any op;
+  naming the host or a stranger is refused.
+- **The new host starts from its replica** (`Host::take_over`): same `seq`,
+  an empty log (a guest whose `seq` it does not hold gets a snapshot), and a
+  next participant number at least the old host's, so a number is never
+  given twice. The old host hands it that number, the approval switch, the
+  SHA-256 of every token it kept and the entry ids it saw that are no longer
+  in the queue (`Host::revoked`; a session with more than 16 384 is not handed over, rather than lose one), so a revoked id stays
+  revoked (`hand_over_to`), and tells the other
+  guests where the new host listens (`handed_over`); those not let in yet
+  are refused as _session ended_.
+- **The others come back by the reconnection path**, re-pinned to the new
+  fingerprint: `resume` with their token and `seq`. They are away on the
+  new host until then. Their follower drops the old host's clock samples:
+  an anchor's `at_ms` is in its host's clock. So the new host, before it
+  lets anyone back, writes one `transport` anchoring what its own player
+  does on its own clock (`Host::restart_clock`; its cursor moves to the
+  entry its player went on to, nothing plays when it holds none of the
+  queue): the old anchor read on the new clock would put the playback back
+  where it was taken.
+- **The new host's queue is the session's**: its own entries still to come
+  become its library queue (replacing its own), the others' are placed
+  among them, and the entry its player holds plays on as the first of them
+  (from the bytes it has: the read-ahead holds a whole file under 512 MiB).
+- **Protocol version 7**: the six messages above and the `host_changed` op.
+
+What it does not do: a guest away at the hand-over does not find the new
+host (the advertisement carries no session identity it could recognise
+without exposing one); the history of entries already played is not
+carried over.
+
 ## Review of 2026-12-03
 
 A review of the branch found five defects, all real, fixed together.
@@ -853,7 +969,8 @@ recommendation except the name.
 4. **Admission**: the code and the host's approval; approval is on by default
    and can be turned off per session.
 5. **When the host leaves**: the session ends; an explicit _Hand over hosting_
-   comes in lot 7. No automatic hand-over.
+   comes in lot 7 (built: the old host leaves, decided 2026-12-04). No
+   automatic hand-over.
 6. **Guests' rights**: add, and remove what they added; a per-session switch
    _Everyone controls playback_, off by default, for skip, pause and seek;
    reordering and removing others' entries stay the host's.

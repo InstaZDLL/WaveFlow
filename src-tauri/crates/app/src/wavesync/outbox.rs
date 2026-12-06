@@ -111,6 +111,19 @@ impl Tx {
         })
     }
 
+    /// Cut the connection now: its writer stops and the task reading it
+    /// ends. For a connection known dead (one the peer came back on another
+    /// way, one that went silent), whose writer would otherwise wait out
+    /// [`WRITE_STALL`].
+    pub(super) fn cut(&self) {
+        self.queued.cut();
+    }
+
+    /// Whether `other` sends on the same connection as this one.
+    pub(super) fn same(&self, other: &Tx) -> bool {
+        Arc::ptr_eq(&self.queued, &other.queued)
+    }
+
     /// What the task reading the connection waits on: unlike a `Tx`, it
     /// does not keep the connection's writer going.
     pub(super) fn cut_watch(&self) -> CutWatch {

@@ -65,6 +65,59 @@ pub enum JoinError {
     TimedOut,
 }
 
+/// Join at each of `candidates` in turn until one is the
+/// host's answer: what came of it and the address it came from. Past an
+/// address that does not answer, or not in time, or answers as another
+/// machine would ([`another_address_may_answer`]); never past a refusal or a
+/// code the host did not take. When none answered, the first failure that
+/// says more than "nothing answered" is the one returned, with the address
+/// that said it.
+pub async fn in_turn<T, F, Fut>(
+    candidates: &[SocketAddr],
+    mut join: F,
+) -> (Result<T, JoinError>, SocketAddr)
+where
+    F: FnMut(SocketAddr) -> Fut,
+    Fut: std::future::Future<Output = Result<T, JoinError>>,
+{
+    let mut told: Option<(JoinError, SocketAddr)> = None;
+    let mut last = (
+        Err(JoinError::Unreachable),
+        candidates
+            .first()
+            .copied()
+            .unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], 0))),
+    );
+    for &addr in candidates {
+        match join(addr).await {
+            Err(e) if another_address_may_answer(&e) => {
+                let answered = !matches!(e, JoinError::Unreachable | JoinError::TimedOut);
+                if told.is_none() && answered {
+                    told = Some((e.clone(), addr));
+                }
+                last = (Err(e), addr);
+            }
+            done => return (done, addr),
+        }
+    }
+    match told {
+        Some((first, at)) => (Err(first), at),
+        None => last,
+    }
+}
+
+/// Whether another of the host's addresses may still answer after `error`:
+/// nothing answered here, or not in time (a LAN address seen from another
+/// network is dropped, not refused), or what answered is not the host (not
+/// an address this machine may reach, another certificate, no TLS).
+pub fn another_address_may_answer(error: &JoinError) -> bool {
+    use JoinError as E;
+    matches!(
+        error,
+        E::Unreachable | E::TimedOut | E::NotPrivate | E::Tls | E::FingerprintMismatch
+    )
+}
+
 /// Join the listener at `addr` with `code`. `pin`, when known (an invitation
 /// link), is checked before anything else is sent; without it, the exchange
 /// is what proves the listener is the host.

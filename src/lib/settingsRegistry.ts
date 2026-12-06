@@ -728,6 +728,16 @@ export const SETTINGS = {
     false,
     "settings.offlineMode.title",
   ),
+  /** Off: the block a mesh VPN numbers its devices from is also a
+   *  carrier's (RFC-010 decision 1). Read by the backend in
+   *  `wavesync::allow_private_vpn`. */
+  "wavesync.allow_private_vpn": setting(
+    "integrations",
+    "profile",
+    "bool",
+    false,
+    "settings.wavesyncVpn.title",
+  ),
   /** On: the backend treats a missing row as on, which is the choice the
    *  presence worker makes at boot. */
   "integrations.discord_rpc": setting(

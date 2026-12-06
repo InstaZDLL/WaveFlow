@@ -22,8 +22,11 @@ pub async fn wavesync_start(
 }
 
 #[tauri::command]
-pub async fn wavesync_discover(ws: tauri::State<'_, WaveSync>) -> AppResult<Vec<Discovered>> {
-    ws.discover().await
+pub async fn wavesync_discover(
+    app: AppHandle,
+    ws: tauri::State<'_, WaveSync>,
+) -> AppResult<Vec<Discovered>> {
+    ws.discover(&app).await
 }
 
 #[tauri::command]
@@ -114,4 +117,31 @@ pub async fn wavesync_play_entry(
     entry: String,
 ) -> AppResult<()> {
     ws.play_entry(&app, &entry).await
+}
+
+/// The host offers the session to the guest `participant`, who has 30 s to
+/// take it (lot 7).
+#[tauri::command]
+pub fn wavesync_offer_hand_over(
+    app: AppHandle,
+    ws: tauri::State<'_, WaveSync>,
+    participant: u32,
+) -> AppResult<()> {
+    ws.offer_hand_over(&app, participant)
+}
+
+/// A guest's answer to the host's offer to host the session.
+#[tauri::command]
+pub async fn wavesync_answer_hand_over(
+    app: AppHandle,
+    ws: tauri::State<'_, WaveSync>,
+    accept: bool,
+) -> AppResult<()> {
+    ws.answer_hand_over(&app, accept).await
+}
+
+/// Forget, on the host, that the last offer was not taken.
+#[tauri::command]
+pub fn wavesync_dismiss_hand_over(app: AppHandle, ws: tauri::State<'_, WaveSync>) {
+    ws.dismiss_hand_over(&app);
 }

@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use super::wire::{encode, HostMessage, MAX_TEXT_FRAME};
 use super::{
     Anchor, Entry, EntryId, Op, Participant, ParticipantId, ParticipantState, Position, Refusal,
     Rights, Role, Sequenced, SessionState, Snapshot, Transition, LOG_KEPT, MAX_PARTICIPANTS,
@@ -87,6 +88,11 @@ pub enum CatchUp {
     Snapshot(Snapshot),
 }
 
+/// Most revoked entry ids a host hands over with the session: about
+/// 640 KiB of a hand-over message, far more than a session of a few days
+/// adds.
+pub const MAX_REVOKED_HANDED: usize = 16_384;
+
 /// A session, as its host holds it.
 #[derive(Debug, Clone)]
 pub struct Host {
@@ -98,6 +104,9 @@ pub struct Host {
     /// Every entry id the session has seen, removed ones included: an id is
     /// never readable again once it has been revoked.
     seen: HashSet<EntryId>,
+    /// Set once this host handed the session to a guest: it takes nothing
+    /// more (lot 7).
+    handed_over: bool,
 }
 
 impl Host {
@@ -127,7 +136,87 @@ impl Host {
             host,
             next_participant: 2,
             seen: HashSet::new(),
+            handed_over: false,
         })
+    }
+
+    /// Host the session `snapshot` holds, which its host handed to `me`
+    /// (lot 7): the state and its sequence go on from there, so a guest
+    /// coming back with the last op it applied is up to date. The log
+    /// starts empty, and a guest further behind starts again from a
+    /// snapshot. `next_participant` is the old host's next number, so no
+    /// number of someone who left is given again (an entry of theirs may
+    /// still play); `revoked` are the ids the old host saw that are no
+    /// longer in the queue ([`Self::revoked`]), so none is taken again.
+    ///
+    /// Refused unless the state names `me` its host, once it has ended, and
+    /// with more than [`MAX_REVOKED_HANDED`] revoked ids, which no host
+    /// sends: one it kept a part of could take an id of the rest again.
+    pub fn take_over(
+        snapshot: Snapshot,
+        me: ParticipantId,
+        next_participant: u32,
+        revoked: impl IntoIterator<Item = EntryId>,
+    ) -> Result<Self, Refusal> {
+        let Snapshot { seq, state } = snapshot;
+        if state.has_ended() {
+            return Err(Refusal::SessionEnded);
+        }
+        match state.participant(me) {
+            Some(p) if p.role == Role::Host => {}
+            Some(_) => return Err(Refusal::NotAllowed),
+            None => return Err(Refusal::UnknownParticipant),
+        }
+        let highest = state
+            .participants()
+            .iter()
+            .map(|p| p.id.0)
+            .max()
+            .unwrap_or(0);
+        let revoked: Vec<EntryId> = revoked.into_iter().take(MAX_REVOKED_HANDED + 1).collect();
+        if revoked.len() > MAX_REVOKED_HANDED {
+            return Err(Refusal::NotAllowed);
+        }
+        let seen = state.queue().iter().map(|e| e.id).chain(revoked).collect();
+        Ok(Self {
+            state,
+            seq,
+            log: VecDeque::new(),
+            host: me,
+            next_participant: next_participant.max(highest.saturating_add(1)),
+            seen,
+            handed_over: false,
+        })
+    }
+
+    /// Restart the session's clock on this host's, after [`Self::take_over`]:
+    /// the anchor the old host left counts in its clock, which this host
+    /// does not share, so a guest reading it on this one would put the
+    /// playback back where it was when that anchor was taken. `anchor` is
+    /// what this host's player does now, on its own clock; the cursor moves
+    /// to its entry when that one is the anchor's or comes after it, and
+    /// otherwise (its player holds none of the queue) nothing plays as of
+    /// `anchor.at_ms` until its player is read again. Written as one
+    /// `Transport`, before any guest comes back, so each finds it first.
+    pub fn restart_clock(&mut self, anchor: Anchor) -> Vec<Sequenced> {
+        if self.live().is_err() {
+            return Vec::new();
+        }
+        let current = self.state.cursor();
+        let (cursor, anchor) = match anchor.entry.and_then(|e| self.state.index_of(e)) {
+            Some(at) if at >= current => {
+                let duration_ms = self.state.queue()[at].duration_ms;
+                (
+                    at,
+                    Anchor {
+                        position_ms: anchor.position_ms.min(duration_ms),
+                        ..anchor
+                    },
+                )
+            }
+            _ => (current, Anchor::idle(anchor.at_ms)),
+        };
+        self.commit(vec![Op::Transport { cursor, anchor }])
     }
 
     pub fn state(&self) -> &SessionState {
@@ -142,6 +231,34 @@ impl Host {
     /// The host's own participant id.
     pub fn host_id(&self) -> ParticipantId {
         self.host
+    }
+
+    /// The number the next participant let in would get.
+    pub fn next_participant(&self) -> u32 {
+        self.next_participant
+    }
+
+    /// The entry ids this session saw that are no longer in its queue
+    /// (removed, or played and trimmed): what a host handing the session
+    /// over passes on, so the next one never takes them again either. A
+    /// session with more than [`MAX_REVOKED_HANDED`] is not handed over.
+    pub fn revoked(&self) -> Vec<EntryId> {
+        let queued: HashSet<EntryId> = self.state.queue().iter().map(|e| e.id).collect();
+        self.seen
+            .iter()
+            .filter(|id| !queued.contains(id))
+            .copied()
+            .collect()
+    }
+
+    fn revoked_count(&self) -> usize {
+        let queued = self
+            .state
+            .queue()
+            .iter()
+            .filter(|e| self.seen.contains(&e.id))
+            .count();
+        self.seen.len() - queued
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -162,8 +279,14 @@ impl Host {
         if self.state.participants().len() >= MAX_PARTICIPANTS {
             return Err(Refusal::SessionFull);
         }
+        // A number taken over from another host may be the last there is,
+        // or one already given: never wrapped round, never given twice.
         let id = ParticipantId(self.next_participant);
-        self.next_participant += 1;
+        let next = self.next_participant.checked_add(1);
+        let Some(next) = next.filter(|_| self.state.participant(id).is_none()) else {
+            return Err(Refusal::SessionFull);
+        };
+        self.next_participant = next;
         let ops = self.commit(vec![Op::ParticipantJoined {
             participant: Participant {
                 id,
@@ -187,9 +310,36 @@ impl Host {
         self.set_state(who, ParticipantState::Listening)
     }
 
+    /// A guest coming back on a new connection with the token the app has
+    /// checked (lot 7): what it missed since `after`, the last op it
+    /// applied, then the ops that mark it present again. The caller sends
+    /// the catch-up to that connection first and broadcasts the ops after
+    /// it, to everyone, the returning guest included, so its replica meets
+    /// them in order.
+    ///
+    /// Refused when the session ended, when `who` is not in it any more (it
+    /// left on purpose or was removed: decision 13, it does not come back as
+    /// the same participant), and for the host, who has no connection.
+    pub fn resume(
+        &mut self,
+        who: ParticipantId,
+        after: u64,
+    ) -> Result<(CatchUp, Vec<Sequenced>), Refusal> {
+        self.live()?;
+        let participant = self
+            .state
+            .participant(who)
+            .ok_or(Refusal::UnknownParticipant)?;
+        if participant.role != Role::Guest {
+            return Err(Refusal::NotAllowed);
+        }
+        let catch_up = self.catch_up(after);
+        Ok((catch_up, self.reconnected(who)))
+    }
+
     fn set_state(&mut self, who: ParticipantId, state: ParticipantState) -> Vec<Sequenced> {
         match self.state.participant(who) {
-            Some(p) if p.role == Role::Guest && p.state != state && !self.state.has_ended() => self
+            Some(p) if p.role == Role::Guest && p.state != state && self.live().is_ok() => self
                 .commit(vec![Op::ParticipantStateChanged {
                     participant: who,
                     state,
@@ -200,6 +350,14 @@ impl Host {
 
     /// What a participant that has applied every op up to `after` is missing.
     pub fn catch_up(&self, after: u64) -> CatchUp {
+        self.catch_up_within(after, MAX_TEXT_FRAME)
+    }
+
+    /// [`Self::catch_up`], with ops that come to more than `limit` bytes of
+    /// one message sent as a snapshot instead: each op fits a frame, not
+    /// every run of them, and a frame past the limit ends the connection,
+    /// while a snapshot is bounded to fit one.
+    pub(crate) fn catch_up_within(&self, after: u64, limit: usize) -> CatchUp {
         if after == self.seq {
             return CatchUp::UpToDate;
         }
@@ -209,7 +367,13 @@ impl Host {
         if after > self.seq || after + 1 < oldest {
             return CatchUp::Snapshot(self.snapshot());
         }
-        CatchUp::Ops(self.log.iter().filter(|s| s.seq > after).cloned().collect())
+        let ops: Vec<Sequenced> = self.log.iter().filter(|s| s.seq > after).cloned().collect();
+        // Measured as the message that carries them; a resumption is rare
+        // and the log short, so the copy costs little.
+        if encode(&HostMessage::Ops { ops: ops.clone() }).len() > limit {
+            return CatchUp::Snapshot(self.snapshot());
+        }
+        CatchUp::Ops(ops)
     }
 
     /// Answer a request from `from` at `now_ms` of the host's clock: the ops
@@ -398,7 +562,7 @@ impl Host {
     /// row from one call to the next, so that a guest reading it carries on
     /// through a reorder.
     pub fn mirror(&mut self, entries: Vec<Entry>, cursor: usize, anchor: Anchor) -> Vec<Sequenced> {
-        if self.state.has_ended() {
+        if self.live().is_err() {
             return Vec::new();
         }
         let me = self.host;
@@ -469,7 +633,7 @@ impl Host {
     /// nothing when it did not change. A transition prepared after an entry
     /// the queue no longer has is dropped.
     pub fn set_transition(&mut self, mut transition: Transition) -> Vec<Sequenced> {
-        if self.state.has_ended() {
+        if self.live().is_err() {
             return Vec::new();
         }
         if transition
@@ -562,16 +726,55 @@ impl Host {
     }
 
     /// End the session from the host's side, whatever the reason (the host
-    /// quit, offline mode came on).
+    /// quit, offline mode came on). Nothing once it was handed over: the
+    /// session goes on with its new host.
     pub fn end(&mut self) -> Vec<Sequenced> {
-        if self.state.has_ended() {
+        if self.state.has_ended() || self.handed_over {
             return Vec::new();
         }
         self.commit(vec![Op::Ended])
     }
 
+    /// Hand the session to the guest `to` (lot 7): it hosts from now on,
+    /// and this host leaves as a guest leaving on purpose does (decision
+    /// 13), the entries it still had to play going with it and the one
+    /// playing finishing from what the listeners hold. `to` must be a guest
+    /// whose connection is up. Every op is sent before the old host lets
+    /// go, so a replica meets them in order; afterwards nothing is taken
+    /// here.
+    pub fn hand_over(&mut self, to: ParticipantId) -> Result<Vec<Sequenced>, Refusal> {
+        self.live()?;
+        let participant = self
+            .state
+            .participant(to)
+            .ok_or(Refusal::UnknownParticipant)?;
+        if participant.role != Role::Guest || participant.state == ParticipantState::Away {
+            return Err(Refusal::NotAllowed);
+        }
+        let old = self.host;
+        // Built before the change of host: the old host's entries are read
+        // from the state they are in.
+        let leaving = self.depart(old, false);
+        // More revoked ids than the next host is handed, counting those the
+        // departure removes: refused rather than let one of them be taken
+        // again there.
+        let removed = leaving
+            .iter()
+            .filter(|op| matches!(op, Op::EntryRemoved { .. }))
+            .count();
+        if self.revoked_count() + removed > MAX_REVOKED_HANDED {
+            return Err(Refusal::NotAllowed);
+        }
+        let mut ops = vec![Op::HostChanged { participant: to }];
+        ops.extend(leaving);
+        let out = self.commit(ops);
+        self.host = to;
+        self.handed_over = true;
+        Ok(out)
+    }
+
     fn live(&self) -> Result<(), Refusal> {
-        if self.state.has_ended() {
+        if self.state.has_ended() || self.handed_over {
             Err(Refusal::SessionEnded)
         } else {
             Ok(())

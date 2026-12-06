@@ -3651,6 +3651,10 @@
       "stripShown": "プレーヤーの下にある品質バーが、再生中の曲にこれらの用語を当てはめます。マウスを重ねると、WaveFlow が何をしているかがわかります。",
       "stripHidden": "品質バーは、再生中の曲にこれらの用語を当てはめます。プレーヤーの下に表示して、マウスを重ねると WaveFlow が何をしているかがわかります。",
       "showStrip": "品質バーを表示"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync: プライベート VPN のアドレスを許可",
+      "subtitle": "メッシュ VPN（Tailscale など）の 100.64.0.0/10 アドレスも受け入れます。このデバイス自身がそのアドレスを持つ場合のみです。同じ範囲はモバイル回線事業者も使うため、プライベート VPN でのみオンにしてください。次のセッションから適用されます。"
     }
   },
   "scanProgress": {
@@ -4979,7 +4983,9 @@
     "wavesync_listening": "ホストのセッションを聴いています。自分の音楽を再生するにはセッションを退出してください。",
     "wavesync_host_controls": "このセッションでは、再生を操作できるのはホストだけです。",
     "wavesync_owner_unreachable": "この曲の持ち主が応答しません。",
-    "wavesync_time_held": "WaveSync セッションは通常の速度とピッチで再生されます。変更するにはセッションを退出してください。"
+    "wavesync_time_held": "WaveSync セッションは通常の速度とピッチで再生されます。変更するにはセッションを退出してください。",
+    "wavesync_reconnecting": "ホストへの接続を復旧しています。",
+    "wavesync_hand_over_ended": "ホストの依頼はもう有効ではありません。"
   },
   "wavesync": {
     "menu": {
@@ -5043,7 +5049,17 @@
       "addedByYou": "あなたが追加",
       "addedBy": "{{name}} が追加",
       "ownerAway": "持ち主が不在：いまはスキップ",
-      "remove": "{{title}} をキューから削除"
+      "remove": "{{title}} をキューから削除",
+      "reconnecting": "ホストとの接続が切れました。再接続しています… 受信済みの部分は再生が続きます。",
+      "handOver": "{{name}} さんにホストを渡す",
+      "handOverConfirm": "{{name}} さんにセッションを任せますか？ あなたはセッションから退出します。",
+      "handOverConfirmYes": "任せる",
+      "handOverWaiting": "返答を待っています…",
+      "handOverFailed": "{{name}} さんはセッションを引き継げませんでした。",
+      "handOverOffered": "{{name}} さんがあなたにセッションのホストを依頼しています。",
+      "handOverAccept": "承諾",
+      "handOverDecline": "辞退",
+      "handOverPreparing": "このデバイスでホストする準備をしています…"
     },
     "ended": {
       "ended": "セッションを終了しました。",
@@ -5056,7 +5072,8 @@
       "profileChanged": "別のプロファイルが有効になったため、セッションは終了しました。",
       "diverged": "セッションがホストと食い違ったため終了しました。",
       "incompatible": "ホストは別のバージョンの WaveSync を使っています。",
-      "full": "セッションは満員です。"
+      "full": "セッションは満員です。",
+      "handedOver": "セッションを任せて退出しました。"
     },
     "notice": {
       "addedSkipped": "WaveSync に追加：{{count}} · 共有できない：{{skipped}}"

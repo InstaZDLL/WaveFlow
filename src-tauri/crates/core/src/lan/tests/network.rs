@@ -459,3 +459,77 @@ async fn a_dropped_listener_lets_nobody_in() {
     assert!(closed, "the port still takes connections");
     drop(incoming);
 }
+
+/// `in_turn` over the addresses `127.0.0.n`, each answering as `answers`
+/// says: what came back, where from, and the addresses asked.
+async fn join_in_turn(
+    answers: &[Result<u8, JoinError>],
+) -> (Result<u8, JoinError>, SocketAddr, Vec<SocketAddr>) {
+    let candidates: Vec<SocketAddr> = (1..=answers.len())
+        .map(|n| SocketAddr::from(([127, 0, 0, n as u8], 1)))
+        .collect();
+    let mut asked = Vec::new();
+    let (result, from) = client::in_turn(&candidates, |addr| {
+        asked.push(addr);
+        let answer = answers[asked.len() - 1].clone();
+        async move { answer }
+    })
+    .await;
+    (result, from, asked)
+}
+
+#[tokio::test]
+async fn an_address_that_does_not_answer_in_time_is_passed_for_the_next() {
+    use JoinError as E;
+    // The LAN address, dropped from another network; the VPN's answers.
+    let (result, from, asked) = join_in_turn(&[Err(E::TimedOut), Ok(7)]).await;
+    assert_eq!(result, Ok(7));
+    assert_eq!(from, SocketAddr::from(([127, 0, 0, 2], 1)));
+    assert_eq!(asked.len(), 2);
+    // Another machine at an address, then nothing, then the host.
+    let (result, _, asked) = join_in_turn(&[
+        Err(E::FingerprintMismatch),
+        Err(E::Unreachable),
+        Err(E::NotPrivate),
+        Err(E::Tls),
+        Ok(1),
+    ])
+    .await;
+    assert_eq!((result, asked.len()), (Ok(1), 5));
+}
+
+#[tokio::test]
+async fn the_host_refusing_stops_the_addresses_in_turn() {
+    use JoinError as E;
+    for stop in [
+        E::CodeRejected,
+        E::Refused(HandshakeRefusal::RetryLater, Some(1_000)),
+        E::Protocol,
+        E::Closed,
+    ] {
+        let (result, from, asked) = join_in_turn(&[Err(stop.clone()), Ok(1)]).await;
+        assert_eq!(result, Err(stop.clone()));
+        assert_eq!(from, SocketAddr::from(([127, 0, 0, 1], 1)));
+        assert_eq!(asked.len(), 1, "{stop:?}");
+    }
+}
+
+#[tokio::test]
+async fn none_answering_tells_the_first_failure_that_says_more() {
+    use JoinError as E;
+    let (result, from, _) = join_in_turn(&[
+        Err(E::TimedOut),
+        Err(E::FingerprintMismatch),
+        Err(E::NotPrivate),
+        Err(E::Unreachable),
+    ])
+    .await;
+    assert_eq!(result, Err(E::FingerprintMismatch));
+    assert_eq!(
+        from,
+        SocketAddr::from(([127, 0, 0, 2], 1)),
+        "where it was said"
+    );
+    let (result, _, asked) = join_in_turn(&[Err(E::Unreachable), Err(E::TimedOut)]).await;
+    assert_eq!((result, asked.len()), (Err(E::TimedOut), 2));
+}

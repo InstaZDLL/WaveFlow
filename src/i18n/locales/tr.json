@@ -3654,6 +3654,10 @@
       "stripShown": "Oynatıcının altındaki ses kalitesi şeridi bu kavramları çalan parçaya uygular: WaveFlow'un onunla ne yaptığını görmek için üzerine gel.",
       "stripHidden": "Ses kalitesi şeridi bu kavramları çalan parçaya uygular. Onu oynatıcının altında göster, ardından WaveFlow'un ne yaptığını görmek için üzerine gel.",
       "showStrip": "Ses kalitesi şeridini göster"
+    },
+    "wavesyncVpn": {
+      "title": "WaveSync: özel VPN adreslerine izin ver",
+      "subtitle": "Bir mesh VPN'in (Tailscale…) 100.64.0.0/10 adreslerini de kabul eder; yalnızca bu cihazın da böyle bir adresi varken. Mobil operatörler aynı bloğu kullanır: yalnızca özel bir VPN'de açın. Bir sonraki oturumdan itibaren geçerlidir."
     }
   },
   "scanProgress": {
@@ -4985,7 +4989,9 @@
     "wavesync_listening": "Ev sahibinin oturumunu dinliyorsunuz: kendi müziğinizi çalmak için oturumdan çıkın.",
     "wavesync_host_controls": "Bu oturumda çalmayı yalnızca ev sahibi kontrol eder.",
     "wavesync_owner_unreachable": "Bu parçanın sahibi yanıt vermiyor.",
-    "wavesync_time_held": "WaveSync oturumu normal hız ve perdede çalar: değiştirmek için oturumdan çıkın."
+    "wavesync_time_held": "WaveSync oturumu normal hız ve perdede çalar: değiştirmek için oturumdan çıkın.",
+    "wavesync_reconnecting": "Sunucuyla bağlantı yeniden kuruluyor.",
+    "wavesync_hand_over_ended": "Oturumu yönetme önerisi artık geçerli değil."
   },
   "wavesync": {
     "menu": {
@@ -5049,7 +5055,17 @@
       "addedByYou": "sizin eklediğiniz",
       "addedBy": "{{name}} ekledi",
       "ownerAway": "Sahibi uzakta: şimdilik atlanıyor",
-      "remove": "{{title}} kuyruktan kaldır"
+      "remove": "{{title}} kuyruktan kaldır",
+      "reconnecting": "Sunucuyla bağlantı koptu: yeniden bağlanılıyor… Önceden gelen kısım çalmaya devam ediyor.",
+      "handOver": "Ev sahipliğini {{name}} adlı kişiye devret",
+      "handOverConfirm": "Oturum {{name}} adlı kişiye devredilsin mi? Oturumdan ayrılacaksınız.",
+      "handOverConfirmYes": "Devret",
+      "handOverWaiting": "Yanıt bekleniyor…",
+      "handOverFailed": "{{name}} oturumu devralamadı.",
+      "handOverOffered": "{{name}} oturumu sizin yönetmenizi öneriyor.",
+      "handOverAccept": "Kabul et",
+      "handOverDecline": "Reddet",
+      "handOverPreparing": "Bu cihaz oturumu yönetmeye hazırlanıyor…"
     },
     "ended": {
       "ended": "Oturumu bitirdiniz.",
@@ -5062,7 +5078,8 @@
       "profileChanged": "Başka bir profil etkin: oturum sona erdi.",
       "diverged": "Oturum sunucuyla uyumunu yitirdi ve sona erdi.",
       "incompatible": "Sunucu başka bir WaveSync sürümü kullanıyor.",
-      "full": "Oturum dolu."
+      "full": "Oturum dolu.",
+      "handedOver": "Oturumu devrettiniz ve oturumdan ayrıldınız."
     },
     "notice": {
       "addedSkipped": "WaveSync'e eklendi: {{count}} · paylaşılamıyor: {{skipped}}"
