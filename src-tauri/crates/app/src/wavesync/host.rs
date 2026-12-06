@@ -461,10 +461,21 @@ impl HostSide {
             Some(path) => Some(super::covers::Source::Own(path.clone())),
             None if self.mirrored.paths.contains_key(&entry) => None,
             None => self
-                .guest_ports
-                .get(&shown.owner)
+                .present_port(shown.owner)
                 .map(|port| super::covers::Source::Relay(Arc::clone(port), entry)),
         }
+    }
+
+    /// The port to a guest that is here: none for one away, whose port is
+    /// kept suspended for when it comes back and would hold a read until
+    /// then. What plays is read through `guest_ports` itself, to wait for it.
+    pub(super) fn present_port(&self, owner: ParticipantId) -> Option<&Arc<ReadPort>> {
+        let here = self
+            .host
+            .state()
+            .participant(owner)
+            .is_some_and(|p| p.state != ParticipantState::Away);
+        here.then(|| self.guest_ports.get(&owner)).flatten()
     }
 
     /// The invitation link: every address a guest may join at, the
@@ -526,8 +537,9 @@ impl HostSide {
             }
         }
         // A guest gone for good takes along the tracks it had still to play:
-        // nobody can read them any more. Its port may be gone already, with
-        // its connection: its tracks name it all the same.
+        // nobody can read them any more. Its port, kept while it was away,
+        // is closed, so a read still waiting for it fails now; its tracks
+        // name it all the same if it has none.
         let gone: std::collections::BTreeSet<ParticipantId> = self
             .guest_ports
             .keys()
@@ -666,9 +678,10 @@ impl HostSide {
     /// A guest coming back on `tx` with the token it was given (lot 7): no
     /// code, no approval. The token is checked against the one kept for
     /// that participant; then the guest is sent what it missed, takes its
-    /// place again, and its tracks are read through the new connection.
-    /// The connection the host still held for it, if it never saw that one
-    /// drop, is cut.
+    /// place again, and its tracks are read through the new connection, by
+    /// the port they were read through before (a source of one of them that
+    /// is open holds it). The connection the host still held for it, if it
+    /// never saw that one drop, is cut.
     fn resume(
         &mut self,
         tx: &Tx,
@@ -694,10 +707,16 @@ impl HostSide {
         if self.offer.as_ref().is_some_and(|o| o.to == participant) {
             self.offer_failed(false);
         }
-        if let Some(port) = self.guest_ports.remove(&participant) {
-            super::stream::close(&port);
-        }
-        let port = ReadPort::new(tx.clone());
+        // Suspended first, for a connection whose drop the host never saw:
+        // a read in flight on it is asked again on this one.
+        let port = match self.guest_ports.get(&participant) {
+            Some(port) => {
+                port.suspend();
+                port.relink(tx.clone());
+                Arc::clone(port)
+            }
+            None => ReadPort::new(tx.clone()),
+        };
         for item in self
             .guests
             .items
@@ -1195,12 +1214,13 @@ async fn serve(app: AppHandle, generation: u64, accepted: Accepted) {
         if let ConnState::Admitted { participant, .. } = entry.state {
             let ops = side.host.connection_lost(participant);
             side.broadcast(&ops, None);
-            // Its tracks stay, marked away, but nothing reads them through a
-            // connection that is gone: a read waiting on it is woken now
-            // rather than at its timeout, and the port's sender no longer
-            // keeps the socket's writer going.
-            if let Some(port) = side.guest_ports.remove(&participant) {
-                super::stream::close(&port);
+            // Its tracks stay, marked away, and so does its port, which the
+            // decoder's source of one of them may hold: suspended, so it lets
+            // go of the connection that is gone (whose writer it no longer
+            // keeps going), a read in flight on it is asked again, and one
+            // waits for the guest to come back within its own timeout.
+            if let Some(port) = side.guest_ports.get(&participant) {
+                port.suspend();
             }
             tracing::info!(%participant, "wavesync: a guest's connection dropped");
         }

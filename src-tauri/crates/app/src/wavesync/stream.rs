@@ -209,11 +209,14 @@ impl ReadPort {
         }
         if tx.send(Message::binary(frame(req).encode())).is_err() {
             self.waiting().remove(&req);
-            return Err(if self.drops.load(Ordering::Acquire) != drops {
-                dropped()
-            } else {
-                ended()
-            });
+            if self.closed.load(Ordering::Acquire) {
+                return Err(ended());
+            }
+            // The connection was cut before anything suspended the port (its
+            // writer stopped first): the port lets go of it here, so the
+            // read is asked again on the next one rather than on this one.
+            self.drop_link(&tx);
+            return Err(dropped());
         }
         // Waited for in slices: a command that replaces what plays while
         // this read is still in time lets it go too, once it has stalled,
@@ -299,6 +302,17 @@ impl ReadPort {
         *link = None;
         self.drops.fetch_add(1, Ordering::AcqRel);
         self.waiting().clear();
+    }
+
+    /// [`Self::suspend`], if the port still sends on `tx`: a link put in
+    /// its place meanwhile is kept.
+    fn drop_link(&self, tx: &Tx) {
+        let mut link = self.link();
+        if link.as_ref().is_some_and(|t| t.same(tx)) {
+            *link = None;
+            self.drops.fetch_add(1, Ordering::AcqRel);
+            self.waiting().clear();
+        }
     }
 
     /// The guest is back on a new connection: reads go out on `tx`.
@@ -843,6 +857,50 @@ mod tests {
         });
         assert_eq!(port.read(entry().id, 9, 2).unwrap(), vec![4, 5]);
         answering.join().unwrap();
+    }
+
+    /// The connection is cut before the port is suspended: the read is not
+    /// failed for it, nor sent again on the cut one, but waits for the next
+    /// connection and is asked there.
+    #[test]
+    fn a_read_on_a_connection_cut_before_the_suspension_waits_for_the_next() {
+        let (tx, _rx) = super::super::outbox::channel();
+        let (again, mut rx_again) = super::super::outbox::channel();
+        tx.cut();
+        let port = ReadPort::new(tx);
+        let host = Arc::clone(&port);
+        let answering = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            host.relink(again);
+            let Some(Message::Binary(frame)) = rx_again.blocking_recv() else {
+                panic!("not asked on the next connection");
+            };
+            let Ok(Frame::Read(request)) = Frame::decode(&frame) else {
+                panic!("not a read");
+            };
+            host.answer(
+                &Frame::Data {
+                    req: request.req,
+                    bytes: vec![7],
+                }
+                .encode(),
+            );
+        });
+        assert_eq!(port.read(entry().id, 0, 1).unwrap(), vec![7]);
+        answering.join().unwrap();
+    }
+
+    /// A port relinked before a read on the cut connection lets go of it
+    /// keeps the new link.
+    #[test]
+    fn letting_go_of_a_cut_connection_keeps_a_newer_link() {
+        let (old, _rx_old) = super::super::outbox::channel();
+        let (new, _rx_new) = super::super::outbox::channel();
+        let port = ReadPort::new(new.clone());
+        port.drop_link(&old);
+        assert!(port.link().as_ref().is_some_and(|t| t.same(&new)));
+        port.drop_link(&new);
+        assert!(port.link().is_none());
     }
 
     /// A session that ends while the guest is away fails the read waiting
