@@ -636,17 +636,21 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
             // A guest's track handed after this one is withdrawn from the
             // decoder, still offered or taken out of the queue since:
             // nothing replaces it.
+            // Each taken back only if it is after this very track: what
+            // was decided before the publish lock may be stale by now.
             let ours = ws.with_host(generation, |side| {
                 let guests = &mut side.guests;
-                let made_here = guests
+                let offered = guests
                     .pending_next
-                    .is_some_and(|p| p.after_track == player_track)
-                    || guests.withdrawn_after == Some(player_track);
-                if made_here {
+                    .is_some_and(|p| p.after_track == player_track);
+                if offered {
                     guests.pending_next = None;
+                }
+                let withdrawn = guests.withdrawn_after == Some(player_track);
+                if withdrawn {
                     guests.withdrawn_after = None;
                 }
-                made_here
+                offered || withdrawn
             });
             if ours == Some(true) {
                 let _ = engine.send(AudioCmd::ClearNextTrack {
