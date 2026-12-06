@@ -452,23 +452,6 @@ pub(crate) fn patch_file(
     path: &std::path::Path,
     patch: &TagPatch<'_>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    patch_file_with(path, patch, || {})
-}
-
-/// [`patch_file`], calling `before_rewrite` once if the edit cannot be
-/// written where the tag lies and the file is about to be replaced through
-/// [`waveflow_core::tagio::rewrite_via_temp`].
-///
-/// A tag rewritten in place (an ID3v2 tag or a FLAC comment block within
-/// its padding, a DSF tag behind the audio) never calls it. That is the
-/// difference a rating makes of it: written in place, it leaves the track
-/// playing; replaced, it pauses the track for the time of the rewrite and
-/// resumes it after (#1202).
-pub(crate) fn patch_file_with(
-    path: &std::path::Path,
-    patch: &TagPatch<'_>,
-    before_rewrite: impl FnOnce(),
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use lofty::config::{ParseOptions, WriteOptions};
     use lofty::file::{AudioFile, FileType};
     use lofty::prelude::*;
@@ -726,7 +709,6 @@ pub(crate) fn patch_file_with(
     if written_in_place {
         return Ok(());
     }
-    before_rewrite();
 
     match file_type {
         FileType::Mpeg => with_file!(lofty::mpeg::MpegFile, |f, handle| {

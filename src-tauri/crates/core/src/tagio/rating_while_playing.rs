@@ -1,5 +1,7 @@
 //! A tag written into a file the decoder holds open, by each of the three
-//! ways this module writes one (#1202). Run by hand, on Windows above all:
+//! ways this module writes one (#1202). It passed on Linux and on Windows
+//! (NTFS), which is why a rating no longer pauses the track; run it again
+//! by hand, on Windows above all, before relying on it elsewhere:
 //!
 //! ```text
 //! cargo test --manifest-path src-tauri/Cargo.toml -p waveflow-core --features playback --lib tagio::rating_while_playing -- --ignored --nocapture
@@ -21,8 +23,9 @@
 //! - **a DSF tag**, [`write_dsf_id3v2`] under [`with_writable_file`], which
 //!   writes behind the audio and sets the file's length.
 //!
-//! Ignored because the answer that matters is the Windows one, which CI
-//! does not ask: a red result there is a finding, not a broken build.
+//! Ignored because it is a measure of the platform, not of this code: a red
+//! result on a new platform or file system is a finding, not a broken
+//! build.
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;

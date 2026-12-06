@@ -561,14 +561,14 @@ pub async fn search_tracks_advanced(
 /// be written. That outcome is the answer, for the app to say so. Emits
 /// `track:updated` so every open view refreshes without polling.
 ///
-/// The track keeps playing while its file takes the rating (#1202). A tag
-/// written in place, within its padding, does not pause it at all; a file
-/// that has to be replaced through a copy pauses it for the rewrite and
-/// resumes it where it stopped, if it was playing: [`RewritePause`].
+/// The track that is playing keeps playing (#1202). The decoder holds its
+/// file open, and a rating written in place or through a copy renamed over
+/// it was measured, on Linux and on Windows (NTFS), to leave the stream
+/// playing to its end with the same samples, so there is nothing to pause
+/// for: `docs/architecture/invariants.md`, file-write safety.
 #[tauri::command]
 pub async fn set_track_rating(
     state: tauri::State<'_, AppState>,
-    engine: tauri::State<'_, std::sync::Arc<crate::audio::AudioEngine>>,
     app: tauri::AppHandle,
     track_id: i64,
     rating: Option<u8>,
@@ -589,13 +589,10 @@ pub async fn set_track_rating(
         // the database, like one a container has no room for.
         .filter(|path| !waveflow_core::network_locator::is_locator(path));
 
-    // 2. Write the tag and rehash. A rewrite through a copy pauses the
-    //    track if it is the one playing, and resumes it after.
+    // 2. Write the tag and rehash, the track playing or not.
     if let Some(ref path_str) = file_path {
         let path = std::path::PathBuf::from(path_str);
-        let pause = RewritePause::new(engine.inner().clone(), track_id);
-        file_write_failed =
-            !write_rating_and_rehash_with(&pool, track_id, &path, rating, Some(pause)).await?;
+        file_write_failed = !write_rating_and_rehash(&pool, track_id, &path, rating).await?;
     }
 
     // 3. DB update + outbox enqueue in a single tx so a peer device
@@ -675,51 +672,16 @@ pub struct RatingOutcome {
 /// that goes to the caller, ahead of the rating. A write that failed is
 /// `false`, because a `.dff` has no writable tag block and a star is not lost
 /// over that.
-///
-/// Without a track to pause: the command goes through
-/// [`write_rating_and_rehash_with`], which can.
-#[cfg(test)]
 pub(crate) async fn write_rating_and_rehash(
     pool: &sqlx::SqlitePool,
     track_id: i64,
     path: &std::path::Path,
     rating: Option<u8>,
 ) -> AppResult<bool> {
-    write_rating_and_rehash_with(pool, track_id, path, rating, None).await
-}
-
-/// Put the rating into the file and answer whether it is there, as above,
-/// with the track paused around the write if the file has to be replaced
-/// rather than written in place, and resumed as soon as it is: the music
-/// does not wait on the rehash and the check.
-///
-/// The write goes through the one writer that knows every container this
-/// build indexes, [`super::edit::patch_file_with`]. A rating used to reach
-/// for `lofty::read_from_path` itself, which cost it DSD, the non-standard
-/// comments of every Vorbis-family file and the rewrite safety of #598
-/// (#644). `rating = None` removes whatever rating the file carries.
-async fn write_rating_and_rehash_with(
-    pool: &sqlx::SqlitePool,
-    track_id: i64,
-    path: &std::path::Path,
-    rating: Option<u8>,
-    pause: Option<RewritePause>,
-) -> AppResult<bool> {
     let owned = path.to_path_buf();
-    let written = tokio::task::spawn_blocking(move || {
-        let patch = super::edit::TagPatch::Rating(rating);
-        let written = super::edit::patch_file_with(&owned, &patch, || {
-            if let Some(pause) = &pause {
-                pause.take();
-            }
-        });
-        if let Some(pause) = &pause {
-            pause.release();
-        }
-        written
-    })
-    .await
-    .map_err(|e| crate::error::AppError::Other(format!("rating write join: {e}")))?;
+    let written = tokio::task::spawn_blocking(move || write_rating_to_file(&owned, rating))
+        .await
+        .map_err(|e| crate::error::AppError::Other(format!("rating write join: {e}")))?;
     if let Err(err) = written {
         tracing::warn!(track_id, ?err, "rating tag write failed — DB-only");
         return Ok(false);
@@ -743,119 +705,23 @@ async fn write_rating_and_rehash_with(
     }
 }
 
-/// The pause a rating takes on the track that is playing while its file is
-/// replaced, and the resume that ends it (#1202).
+/// Write the rating into the file's tag, through the one writer that
+/// knows every container this build indexes.
 ///
-/// Only a rewrite through a copy takes it: a tag written in place leaves
-/// the track playing, which was measured, decoder and writer together, on
-/// every container a rating reaches (`docs/architecture/invariants.md`,
-/// file-write safety). The pause does not close the decoder's file, which
-/// stays open until the track changes; what it buys is a decoder reading
-/// nothing while the original is replaced, kept until the rename beside an
-/// open handle is measured on Windows.
+/// It used to reach for `lofty::read_from_path` itself, which cost it
+/// three things the properties dialog had already been given: DSD, where
+/// lofty has no `FileType` at all and a rating on a `.dsf` stayed in the
+/// database; the non-standard comments of every Vorbis-family file,
+/// which the generic tag drops on the way through; and the rewrite
+/// safety of #598. One rating is not worth its own copy of any of that
+/// (#644).
 ///
-/// Resumed only if the track was playing, is still the current one, and is
-/// still in the pause taken here: a pause or a resume the user made in
-/// between is theirs to keep. A resume from a pause goes on from the
-/// sample the decoder stopped at, so the track is where it was.
-struct RewritePause {
-    engine: std::sync::Arc<crate::audio::AudioEngine>,
-    track_id: i64,
-    /// Set by [`Self::take`] once it sent a pause.
-    taken: std::sync::Mutex<Option<PauseTaken>>,
-}
-
-/// The pause [`RewritePause::take`] sent, told apart from any other.
-#[derive(Clone, Copy)]
-struct PauseTaken {
-    /// The moment of the last pause before this one was sent.
-    before: u64,
-    /// The moment of this one, once the decoder took it.
-    moment: Option<u64>,
-}
-
-impl RewritePause {
-    /// How long each side waits for the decoder to take the pause, the
-    /// moment from which it reads nothing until it resumes.
-    const SETTLE: std::time::Duration = std::time::Duration::from_millis(250);
-
-    fn new(engine: std::sync::Arc<crate::audio::AudioEngine>, track_id: i64) -> Self {
-        Self {
-            engine,
-            track_id,
-            taken: std::sync::Mutex::new(None),
-        }
-    }
-
-    /// Pause the track if it is the one playing. Blocking: called on the
-    /// writer's thread, right before the copy.
-    fn take(&self) {
-        use crate::audio::{AudioCmd, PlayerState};
-        use std::sync::atomic::Ordering;
-
-        let shared = self.engine.shared();
-        if shared.current_track_id.load(Ordering::Acquire) != self.track_id
-            || shared.state() != PlayerState::Playing
-        {
-            return;
-        }
-        let before = shared.last_pause_moment();
-        if self.engine.send(AudioCmd::Pause).is_err() {
-            return;
-        }
-        let moment = self.landed(before);
-        *self.taken.lock().unwrap_or_else(|p| p.into_inner()) = Some(PauseTaken { before, moment });
-    }
-
-    /// The moment of the first pause taken after `before`, waited for up to
-    /// [`Self::SETTLE`]. The decoder takes its commands in order, so a
-    /// pause the user sends after ours lands after it: the first new one is
-    /// ours.
-    fn landed(&self, before: u64) -> Option<u64> {
-        use crate::audio::PlayerState;
-
-        let shared = self.engine.shared();
-        let deadline = std::time::Instant::now() + Self::SETTLE;
-        loop {
-            let moment = shared.last_pause_moment();
-            if moment != before && shared.state() == PlayerState::Paused {
-                return Some(moment);
-            }
-            if std::time::Instant::now() >= deadline {
-                return None;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
-
-    /// Resume the track if [`Self::take`] paused it and it is still in that
-    /// pause.
-    fn release(&self) {
-        use crate::audio::{AudioCmd, PlayerState};
-        use std::sync::atomic::Ordering;
-
-        let Some(taken) = self.taken.lock().unwrap_or_else(|p| p.into_inner()).take() else {
-            return;
-        };
-        let shared = self.engine.shared();
-        if shared.current_track_id.load(Ordering::Acquire) != self.track_id {
-            return;
-        }
-        let ours = match taken.moment.or_else(|| self.landed(taken.before)) {
-            // Still the pause sent here: no resume and no other pause since.
-            Some(moment) => {
-                shared.state() == PlayerState::Paused && shared.last_pause_moment() == moment
-            }
-            // Not taken yet, so still queued: the resume lands right behind
-            // it and the track never stops.
-            None => {
-                shared.state() == PlayerState::Playing && shared.last_pause_moment() == taken.before
-            }
-        };
-        if ours {
-            let _ = self.engine.send(AudioCmd::Resume);
-        }
-    }
+/// `rating = None` removes whatever rating the file carries.
+fn write_rating_to_file(
+    path: &std::path::Path,
+    rating: Option<u8>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    super::edit::patch_file(path, &super::edit::TagPatch::Rating(rating))
 }
 
 /// New liked state of a track, broadcast so every surface showing a

@@ -8,10 +8,11 @@
 //! write outgrows its room and rewrites the file usually takes its second in
 //! place. Both decodes must end without an error and give the same samples.
 //!
-//! What this answers is the platform-independent half: whether the decoder,
-//! holding the file open, survives either way of writing it. Whether Windows
-//! lets the write happen at all beside that open handle is
-//! `waveflow_core::tagio`'s `rating_while_playing` test, run there by hand.
+//! What this answers is whether the decoder, holding the file open, survives
+//! either way of writing it, through the writer the command uses. Whether
+//! the platform lets each way of writing happen beside that open handle is
+//! `waveflow_core::tagio`'s `rating_while_playing` test, which passed on
+//! Linux and on Windows (NTFS) and is kept to measure it again.
 
 use std::path::{Path, PathBuf};
 
@@ -272,11 +273,7 @@ fn fixture(relative: &str) -> PathBuf {
 
 /// Every container the rating reaches, through the writer the command uses,
 /// while the stream of the track is open and half read.
-///
-/// Not on Windows, where whether a file held open may be renamed over is the
-/// question itself, asked by `waveflow_core::tagio`'s `rating_while_playing`.
 #[test]
-#[cfg_attr(windows, ignore = "Windows is measured by tagio::rating_while_playing")]
 fn a_rating_written_while_the_track_plays_leaves_its_stream_whole() {
     let dir = tempfile::tempdir().unwrap();
     let generated = dir.path().join("generated");
