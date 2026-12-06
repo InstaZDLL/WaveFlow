@@ -10,32 +10,39 @@ export interface RatedRow {
   source?: LibrarySource;
 }
 
-/** A rating set from the table. Each click makes a new one, so a write
- *  can tell whether it is still the latest click on its track. */
-interface RatingOverride {
+/** A click whose write is still pending. Each click makes a new one, so a
+ *  write can tell whether it is still the latest click on its track. */
+interface PendingRating {
   value: number | null;
-  /** `null` until its own write settles. Once settled, the row the
-   *  table still held for the track then: the click gives way as soon as
-   *  the rows bring another row object for it, the refetch its write
-   *  brought or one after a rating set elsewhere, whatever rating that
-   *  row carries — a rating set back to the old value included. */
-  settledOver: { stale: RatedRow } | null;
+}
+
+/** A rating whose write succeeded while the rows still showed the track
+ *  as it was before: `stale` is the row the table held then. It gives way
+ *  as soon as the rows bring another row object for the track, the
+ *  refetch its write brought or one after a rating set elsewhere,
+ *  whatever rating that row carries — a rating set back to the old value
+ *  included. */
+interface ConfirmedRating {
+  value: number | null;
+  stale: RatedRow;
 }
 
 interface RatingState {
-  /** The rows the overrides were last checked against. */
+  /** The rows the ratings below were last checked against. */
   rows: readonly RatedRow[];
-  overrides: ReadonlyMap<number, RatingOverride>;
+  pending: ReadonlyMap<number, PendingRating>;
+  confirmed: ReadonlyMap<number, ConfirmedRating>;
 }
 
 export interface TrackRatings {
-  /** The stars a row shows: the rating just set from this table until
-   *  the rows have caught up with it, the stored one otherwise. */
+  /** The stars a row shows: the latest pending click, else the last
+   *  rating written that the rows do not show yet, else the stored one. */
   ratingOf: (trackId: number, stored: number | null) => number | null;
-  /** Shows `rating` at once and writes it. A write that fails puts the
-   *  stored value back, unless a later click replaced it meanwhile. A
-   *  file that could not take it is announced by `setTrackRating`
-   *  itself, for `RatingNoticeToast`. Stable across renders. */
+  /** Shows `rating` at once and writes it. A write that fails puts back
+   *  the last rating that did reach the library, unless a later click
+   *  replaced it meanwhile. A file that could not take it is announced by
+   *  `setTrackRating` itself, for `RatingNoticeToast`. Stable across
+   *  renders. */
   rate: (trackId: number, rating: number | null) => void;
 }
 
@@ -47,22 +54,33 @@ function rowIn(
   return rows.find((r) => r.source !== "remote" && Number(r.id) === trackId);
 }
 
+function without<V>(
+  map: ReadonlyMap<number, V>,
+  key: number,
+): ReadonlyMap<number, V> {
+  if (!map.has(key)) return map;
+  const next = new Map(map);
+  next.delete(key);
+  return next;
+}
+
 /**
  * The in-place star rating of a track table, shared by the library's
  * Tracks tab and the album and playlist pages.
  *
  * The value set is shown before the write lands, and kept at table level
  * rather than in a row: a virtualized row unmounts when it scrolls out.
- * It holds while its write is pending, whatever the rows say meanwhile:
- * two quick clicks each write, and the refresh the first one brings must
- * not show it over the second. Once the latest click's write has
- * settled, the click stops counting as soon as the rows bring a new row
- * for the track — the refetch after `track:updated`, or one after a
- * rating changed elsewhere (the context menu, the properties dialog) —
- * so a table that reloads always ends on the stored value, and a
- * re-render over the same stale rows does not bring the old stars back.
- * The row is told apart by identity, not by its rating: a rating set
- * back elsewhere to the one the row held before the click is still news.
+ * A click holds while its write is pending, whatever the rows say
+ * meanwhile: two quick clicks each write, and the refresh the first one
+ * brings must not show it over the second. A write that succeeds before
+ * the rows show it is kept apart as the confirmed rating, which a later
+ * click that fails falls back to; it stops counting as soon as the rows
+ * bring a new row for the track — the refetch after `track:updated`, or
+ * one after a rating changed elsewhere (the context menu, the properties
+ * dialog) — so a table that reloads always ends on the stored value, and
+ * a re-render over the same stale rows does not bring the old stars back.
+ * The row is told apart by identity, not by its rating: a rating set back
+ * elsewhere to the one the row held before the click is still news.
  *
  * `label` prefixes the console diagnostic of a failed write.
  */
@@ -72,66 +90,66 @@ export function useTrackRatings(
 ): TrackRatings {
   const [state, setState] = useState<RatingState>(() => ({
     rows,
-    overrides: new Map(),
+    pending: new Map(),
+    confirmed: new Map(),
   }));
 
-  // Fresh rows: forget the settled clicks whose row has moved on, which
+  // Fresh rows: forget the confirmed ratings whose row has moved on, which
   // the rows now speak for. Done while rendering (React's "adjust state
   // when a prop changes"), since the rows are a prop and nothing outside
   // React is involved.
   if (state.rows !== rows) {
-    let next: Map<number, RatingOverride> | null = null;
-    for (const [id, override] of state.overrides) {
-      const settled = override.settledOver;
-      if (settled && rowIn(rows, id) !== settled.stale) {
-        next ??= new Map(state.overrides);
-        next.delete(id);
+    let confirmed: Map<number, ConfirmedRating> | null = null;
+    for (const [id, rating] of state.confirmed) {
+      if (rowIn(rows, id) !== rating.stale) {
+        confirmed ??= new Map(state.confirmed);
+        confirmed.delete(id);
       }
     }
-    setState({ rows, overrides: next ?? state.overrides });
+    setState({ ...state, rows, confirmed: confirmed ?? state.confirmed });
   }
 
-  const { overrides } = state;
+  const { pending, confirmed } = state;
   const ratingOf = useCallback(
-    (trackId: number, stored: number | null) => {
-      const override = overrides.get(trackId);
-      return override ? override.value : stored;
-    },
-    [overrides],
+    (trackId: number, stored: number | null) =>
+      (pending.get(trackId) ?? confirmed.get(trackId) ?? { value: stored })
+        .value,
+    [pending, confirmed],
   );
 
   const rate = useCallback(
     (trackId: number, rating: number | null) => {
-      const override: RatingOverride = { value: rating, settledOver: null };
+      const click: PendingRating = { value: rating };
       setState((prev) => ({
         ...prev,
-        overrides: new Map(prev.overrides).set(trackId, override),
+        pending: new Map(prev.pending).set(trackId, click),
       }));
       setTrackRating(trackId, rating).then(
         () => {
           setState((prev) => {
-            // A later click owns the stars now: its own write settles them.
-            if (prev.overrides.get(trackId) !== override) return prev;
-            const next = new Map(prev.overrides);
+            // Written: the library holds this rating now, whether or not
+            // a later click is still on its way.
             const row = rowIn(prev.rows, trackId);
-            if (row === undefined || row.rating === rating) {
-              next.delete(trackId);
-            } else {
-              next.set(trackId, {
-                value: rating,
-                settledOver: { stale: row },
-              });
-            }
-            return { ...prev, overrides: next };
+            const confirmed =
+              row === undefined || row.rating === rating
+                ? without(prev.confirmed, trackId)
+                : new Map(prev.confirmed).set(trackId, {
+                    value: rating,
+                    stale: row,
+                  });
+            // A later click owns the stars until its own write settles.
+            const pending =
+              prev.pending.get(trackId) === click
+                ? without(prev.pending, trackId)
+                : prev.pending;
+            return { ...prev, pending, confirmed };
           });
         },
         (err: unknown) => {
           console.error(`[${label}] set rating failed`, err);
           setState((prev) => {
-            if (prev.overrides.get(trackId) !== override) return prev;
-            const next = new Map(prev.overrides);
-            next.delete(trackId);
-            return { ...prev, overrides: next };
+            if (prev.pending.get(trackId) !== click) return prev;
+            return { ...prev, pending: without(prev.pending, trackId) };
           });
         },
       );
