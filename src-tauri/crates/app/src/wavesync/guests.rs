@@ -633,15 +633,18 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
             });
         }
         Next::Turn => {
-            // A guest's track handed after this one and taken out since is
-            // withdrawn from the decoder: nothing replaces it.
+            // A guest's track handed after this one is withdrawn from the
+            // decoder, still offered or taken out of the queue since:
+            // nothing replaces it.
             let ours = ws.with_host(generation, |side| {
-                let made_here = side
-                    .guests
+                let guests = &mut side.guests;
+                let made_here = guests
                     .pending_next
-                    .is_some_and(|p| p.after_track == player_track);
+                    .is_some_and(|p| p.after_track == player_track)
+                    || guests.withdrawn_after == Some(player_track);
                 if made_here {
-                    side.guests.pending_next = None;
+                    guests.pending_next = None;
+                    guests.withdrawn_after = None;
                 }
                 made_here
             });
