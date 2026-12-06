@@ -179,7 +179,22 @@ Deep dive: [library § album grouping](../features/library.md#album-grouping).
 
 ### File-write safety on Windows
 
-Any command that rewrites an audio file (`edit::update_track_tags`, `save_lyrics`, `set_track_rating`) MUST pause playback first when the engine reports the edited track as `current_track_id` — lofty's `save_to_path` needs an exclusive handle on Windows. Re-hash with blake3 and update `track.file_hash` after the write so the scanner's `(mtime, size)` fast path stays addressable.
+Any command that rewrites an audio file (`edit::update_track_tags`, `save_lyrics`, the cover, the tag workshop) MUST pause playback first when the engine reports the edited track as `current_track_id`. Re-hash with blake3 and update `track.file_hash` after the write so the scanner's `(mtime, size)` fast path stays addressable.
+
+**A rating is the measured exception (#1202).** `set_track_rating` does not pause for a tag written in place, and pauses for a rewrite through a copy only, resuming the track where it stopped if it was playing ([`RewritePause`](../../src-tauri/crates/app/src/commands/track.rs), through `edit::patch_file_with`, which calls it right before the copy). What was measured, on Linux, with the real decoder (`ActiveStream`) reading the file while a rating was written a third and two thirds of the way through ([`edit/rating_while_playing_files.rs`](../../src-tauri/crates/app/src/commands/edit/rating_while_playing_files.rs), and 40-second files of each container through its ignored twin):
+
+| Write                           | Containers                                                                                                                                  | The file                                        | The decoder                                                |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------- |
+| In place (`with_writable_file`) | ID3v2 within its padding (MP3, AAC), FLAC comments within its padding, DSF (tag behind the audio, `set_len`)                                | same file, same length except the DSF tail      | to the end, bit for bit the samples of an untouched copy   |
+| Replaced (`rewrite_via_temp`)   | ID3v2 that outgrows its padding, MP4 (AAC, ALAC), Ogg Vorbis, Opus, WAV, AIFF, WavPack, Monkey's Audio, FLAC that outgrows its padding     | a new file renamed over the old one             | the same: it reads the old file through its handle         |
+
+The reasoning for Windows: the decoder opens a local file with `std::fs::File::open`, whose share mode is read, write and delete, so opening the file again for writing in place is allowed beside it, and the bytes written lie ahead of the audio (or behind it, for a DSF) and keep their length. Whether `fs::rename` may replace a file another handle holds open depends on the volume (`MoveFileExW`, then `FileRenameInfoEx`, Unix semantics where the file system has it), and is what [`tagio::rating_while_playing`](../../src-tauri/crates/core/src/tagio/rating_while_playing.rs) measures there, by hand:
+
+```text
+cargo test --manifest-path src-tauri/Cargo.toml -p waveflow-core --features playback --lib tagio::rating_while_playing -- --ignored --nocapture
+```
+
+**A pause does not release the file.** The paused decoder waits in its command loop with its stream, and so its handle, still open; nothing closes it until the track changes. Whatever Windows answers to the rename, it answers the same with the track paused or playing: the pause only keeps the decoder from reading while the original is replaced. That is why the rating keeps it on the rewrite path until the Windows measure is in, and why the other commands' pause is not what makes their writes possible either. A write the platform refuses comes back as `fileWriteFailed`, and the rating stays in the library.
 
 ### Tag writes go through the concrete tag
 
