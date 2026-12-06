@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
+use super::wire::{encode, HostMessage, MAX_TEXT_FRAME};
 use super::{
     Anchor, Entry, EntryId, Op, Participant, ParticipantId, ParticipantState, Position, Refusal,
     Rights, Role, Sequenced, SessionState, Snapshot, Transition, LOG_KEPT, MAX_PARTICIPANTS,
@@ -148,7 +149,9 @@ impl Host {
     /// still play); `revoked` are the ids the old host saw that are no
     /// longer in the queue ([`Self::revoked`]), so none is taken again.
     ///
-    /// Refused unless the state names `me` its host, and once it has ended.
+    /// Refused unless the state names `me` its host, once it has ended, and
+    /// with more than [`MAX_REVOKED_HANDED`] revoked ids, which no host
+    /// sends: one it kept a part of could take an id of the rest again.
     pub fn take_over(
         snapshot: Snapshot,
         me: ParticipantId,
@@ -170,12 +173,11 @@ impl Host {
             .map(|p| p.id.0)
             .max()
             .unwrap_or(0);
-        let seen = state
-            .queue()
-            .iter()
-            .map(|e| e.id)
-            .chain(revoked.into_iter().take(MAX_REVOKED_HANDED))
-            .collect();
+        let revoked: Vec<EntryId> = revoked.into_iter().take(MAX_REVOKED_HANDED + 1).collect();
+        if revoked.len() > MAX_REVOKED_HANDED {
+            return Err(Refusal::NotAllowed);
+        }
+        let seen = state.queue().iter().map(|e| e.id).chain(revoked).collect();
         Ok(Self {
             state,
             seq,
@@ -277,8 +279,14 @@ impl Host {
         if self.state.participants().len() >= MAX_PARTICIPANTS {
             return Err(Refusal::SessionFull);
         }
+        // A number taken over from another host may be the last there is,
+        // or one already given: never wrapped round, never given twice.
         let id = ParticipantId(self.next_participant);
-        self.next_participant += 1;
+        let next = self.next_participant.checked_add(1);
+        let Some(next) = next.filter(|_| self.state.participant(id).is_none()) else {
+            return Err(Refusal::SessionFull);
+        };
+        self.next_participant = next;
         let ops = self.commit(vec![Op::ParticipantJoined {
             participant: Participant {
                 id,
@@ -342,6 +350,14 @@ impl Host {
 
     /// What a participant that has applied every op up to `after` is missing.
     pub fn catch_up(&self, after: u64) -> CatchUp {
+        self.catch_up_within(after, MAX_TEXT_FRAME)
+    }
+
+    /// [`Self::catch_up`], with ops that come to more than `limit` bytes of
+    /// one message sent as a snapshot instead: each op fits a frame, not
+    /// every run of them, and a frame past the limit ends the connection,
+    /// while a snapshot is bounded to fit one.
+    pub(crate) fn catch_up_within(&self, after: u64, limit: usize) -> CatchUp {
         if after == self.seq {
             return CatchUp::UpToDate;
         }
@@ -351,7 +367,13 @@ impl Host {
         if after > self.seq || after + 1 < oldest {
             return CatchUp::Snapshot(self.snapshot());
         }
-        CatchUp::Ops(self.log.iter().filter(|s| s.seq > after).cloned().collect())
+        let ops: Vec<Sequenced> = self.log.iter().filter(|s| s.seq > after).cloned().collect();
+        // Measured as the message that carries them; a resumption is rare
+        // and the log short, so the copy costs little.
+        if encode(&HostMessage::Ops { ops: ops.clone() }).len() > limit {
+            return CatchUp::Snapshot(self.snapshot());
+        }
+        CatchUp::Ops(ops)
     }
 
     /// Answer a request from `from` at `now_ms` of the host's clock: the ops

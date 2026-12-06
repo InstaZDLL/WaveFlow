@@ -142,3 +142,25 @@ fn only_a_guest_still_in_the_session_comes_back() {
     host.end();
     assert_eq!(host.resume(late, 0).err(), Some(Refusal::SessionEnded));
 }
+
+/// Each op fits a frame, not every run of them: ops that would come to
+/// more than one message are sent as the snapshot, which fits.
+#[test]
+fn a_catch_up_too_long_for_one_frame_is_a_snapshot() {
+    let (mut host, me, guest) = session();
+    let replica = Replica::from_snapshot(host.snapshot()).unwrap();
+    host.connection_lost(guest);
+    add(&mut host, me, &[1, 2, 3]);
+    let after = replica.seq();
+    let CatchUp::Ops(ops) = host.catch_up(after) else {
+        panic!("a short catch-up is the ops");
+    };
+    let size =
+        crate::wavesync::wire::encode(&crate::wavesync::wire::HostMessage::Ops { ops }).len();
+    assert!(matches!(host.catch_up_within(after, size), CatchUp::Ops(_)));
+    let CatchUp::Snapshot(snapshot) = host.catch_up_within(after, size - 1) else {
+        panic!("one byte too many is the snapshot");
+    };
+    assert_eq!(snapshot.seq, host.seq());
+    assert_eq!(&snapshot.state, host.state());
+}

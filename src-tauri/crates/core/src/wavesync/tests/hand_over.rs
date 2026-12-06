@@ -299,3 +299,47 @@ fn the_clock_restarts_on_nothing_when_the_player_holds_nothing_of_the_queue() {
         assert_eq!(new.state().anchor(), Anchor::idle(5), "{held:?}");
     }
 }
+
+#[test]
+fn a_hand_over_with_more_revoked_ids_than_a_host_sends_is_refused() {
+    let (mut host, _, x, _) = three();
+    let mut replica = Replica::from_snapshot(host.snapshot()).unwrap();
+    for op in &host.hand_over(x).unwrap() {
+        replica.apply(op).unwrap();
+    }
+    let snapshot = Snapshot {
+        seq: replica.seq(),
+        state: replica.state().clone(),
+    };
+    let revoked = |n: usize| {
+        (0..n).map(|n| {
+            let [a, b, c, d, ..] = (n as u64).to_le_bytes();
+            EntryId::from_bytes([a, b, c, d, 0xee, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        })
+    };
+    let next = host.next_participant();
+    assert!(Host::take_over(snapshot.clone(), x, next, revoked(MAX_REVOKED_HANDED)).is_ok());
+    assert_eq!(
+        Host::take_over(snapshot, x, next, revoked(MAX_REVOKED_HANDED + 1)).err(),
+        Some(Refusal::NotAllowed)
+    );
+}
+
+#[test]
+fn a_host_taken_over_at_the_last_number_lets_no_one_else_in() {
+    let (mut host, _, x, _) = three();
+    let mut replica = Replica::from_snapshot(host.snapshot()).unwrap();
+    for op in &host.hand_over(x).unwrap() {
+        replica.apply(op).unwrap();
+    }
+    let snapshot = Snapshot {
+        seq: replica.seq(),
+        state: replica.state().clone(),
+    };
+    // The last number is never given: the one after it would wrap round.
+    let mut new = Host::take_over(snapshot, x, u32::MAX - 1, []).unwrap();
+    let (last, _) = new.admit("Lou").unwrap();
+    assert_eq!(last, ParticipantId(u32::MAX - 1));
+    assert_eq!(new.admit("Sam").err(), Some(Refusal::SessionFull));
+    assert_eq!(new.state().participant(last).unwrap().name, "Lou");
+}
