@@ -14,7 +14,12 @@ export interface RatedRow {
  *  write can tell whether it is still the latest click on its track. */
 interface PendingRating {
   value: number | null;
+  /** The click's place among every click on the stars, in click order. */
+  order: number;
 }
+
+/** Hands out [`PendingRating.order`]. */
+let clicks = 0;
 
 /** A rating whose write succeeded while the rows still showed the track
  *  as it was before: `stale` is the row the table held then. It gives way
@@ -32,6 +37,10 @@ interface RatingState {
   rows: readonly RatedRow[];
   pending: ReadonlyMap<number, PendingRating>;
   confirmed: ReadonlyMap<number, ConfirmedRating>;
+  /** The order of the latest click whose write succeeded, per track. A
+   *  success that comes back after a later click's is out of date: the
+   *  library keeps the rating asked for last. */
+  settled: ReadonlyMap<number, number>;
 }
 
 export interface TrackRatings {
@@ -92,6 +101,7 @@ export function useTrackRatings(
     rows,
     pending: new Map(),
     confirmed: new Map(),
+    settled: new Map(),
   }));
 
   // Fresh rows: forget the confirmed ratings whose row has moved on, which
@@ -119,7 +129,7 @@ export function useTrackRatings(
 
   const rate = useCallback(
     (trackId: number, rating: number | null) => {
-      const click: PendingRating = { value: rating };
+      const click: PendingRating = { value: rating, order: ++clicks };
       setState((prev) => ({
         ...prev,
         pending: new Map(prev.pending).set(trackId, click),
@@ -127,6 +137,8 @@ export function useTrackRatings(
       setTrackRating(trackId, rating).then(
         () => {
           setState((prev) => {
+            // A later click was written first: this one changes nothing.
+            if ((prev.settled.get(trackId) ?? 0) > click.order) return prev;
             // Written: the library holds this rating now, whether or not
             // a later click is still on its way.
             const row = rowIn(prev.rows, trackId);
@@ -142,7 +154,8 @@ export function useTrackRatings(
               prev.pending.get(trackId) === click
                 ? without(prev.pending, trackId)
                 : prev.pending;
-            return { ...prev, pending, confirmed };
+            const settled = new Map(prev.settled).set(trackId, click.order);
+            return { ...prev, pending, confirmed, settled };
           });
         },
         (err: unknown) => {
