@@ -107,9 +107,13 @@ The guest comes back by itself, with no code and no approval:
   _connection lost_.
 - **The host replays, or resets.** It answers `resumed`, then the ops after
   that `seq`, or a snapshot when they are no longer in its log (it keeps the
-  last 512), then tells everyone the guest is listening again: its entries
-  play again, and the host reads them through the new connection. Any older
-  connection of the same guest is cut first.
+  last 512) or would not fit one frame, then tells everyone the guest is
+  listening again: its entries play again, and the host reads them through
+  the new connection. Any older connection of the same guest is cut first.
+  While the guest is away, the host's port to it is kept, suspended: a read
+  of its track already playing waits for it (within the read's 15 s), and
+  the same port, joined to the new connection, answers it; nothing else is
+  asked of a guest away (its covers wait for it to come back).
 - **Where it looks.** The address it joined at first, then the host's other
   addresses the join knew (an invitation's `alt`, which is all there is over
   a VPN that multicast does not cross); when none answers, it looks again
@@ -159,7 +163,9 @@ on from its replica.
   (_You handed the session over and left it_); its player and its queue
   stay as they were, now its own again.
 - **The new host goes on from its replica** (`Host::take_over`): the same
-  `seq`, so the others' catch-up is the ops after theirs. Its play queue
+  `seq`, so the others' catch-up is the ops after theirs. It refuses more
+  revoked ids than a host sends (16,384), rather than keep a part of them,
+  and never gives a participant number twice, nor past the last one. Its play queue
   becomes the session's: its own tracks still to come are written as its
   library queue (what was there is replaced), the other guests' tracks are
   placed among them as on any host (the others coming back wait until

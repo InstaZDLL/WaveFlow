@@ -741,11 +741,14 @@ maintainer decided it on 2026-12-04 (option A: the old host leaves).
   listens, so its guests find nobody and end as _connection lost_ once
   their time is over. It
   answers `resumed` (new in protocol version 6), then the ops after that
-  `seq` or a snapshot when the log no longer holds them, and only then tells
+  `seq` or a snapshot when the log no longer holds them or they would not
+  fit one frame, and only then tells
   everyone the guest is listening again (`reconnected`), so the guest
   applies its catch-up before the broadcast that follows it. The guest's
   older connection, if the host still holds one, is cut, and its entries are
-  read through the new one.
+  read through the new one: the host's port to it, suspended while it was
+  away so that a read of its track already playing waits for it, is joined
+  to the new connection.
 - **Where the guest looks**: the address it joined at, then the host's
   other addresses the join knew (an invitation's `alt`, the advertisement's),
   then every address the session's mDNS record carrying the same fingerprint
