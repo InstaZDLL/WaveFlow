@@ -3049,6 +3049,10 @@
       "title": "Artiestbanner",
       "subtitle": "Toont een brede achtergrondafbeelding achter de kop van de artiestpagina (TheAudioDB-fanart, anders de vervaagde foto)."
     },
+    "detailRatingColumn": {
+      "title": "Beoordelingskolom bij albums en afspeellijsten",
+      "subtitle": "Toont de sterren tussen de artiest en de duur in de nummers van een album of afspeellijst, om een nummer te beoordelen zonder het rechtsklikmenu."
+    },
     "pluginStore": {
       "title": "Plug-inwinkel",
       "subtitle": "Blader door plug-ins in een sandbox uit het WaveFlow-register en installeer ze.",

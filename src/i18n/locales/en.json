@@ -3049,6 +3049,10 @@
       "title": "Artist banner",
       "subtitle": "Shows a wide image behind the artist page header (TheAudioDB fanart, otherwise the blurred photo)."
     },
+    "detailRatingColumn": {
+      "title": "Rating column on albums and playlists",
+      "subtitle": "Adds the stars between the artist and the duration in an album's or a playlist's track list, to rate a track without the right-click menu."
+    },
     "pluginStore": {
       "title": "Plugin catalogue",
       "subtitle": "Browse and install sandboxed plugins from the WaveFlow registry.",

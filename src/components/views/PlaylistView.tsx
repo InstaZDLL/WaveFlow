@@ -28,6 +28,7 @@ import { usePlayer } from "../../hooks/usePlayer";
 import { usePlaylist } from "../../hooks/usePlaylist";
 import { useTrackContextMenu } from "../../hooks/useTrackContextMenu";
 import { useTrackUpdated } from "../../hooks/useTrackUpdated";
+import { useDetailRatingColumn } from "../../hooks/useDetailRatingColumn";
 import { useMultiSelect } from "../../hooks/useMultiSelect";
 import { useSelectAllShortcut } from "../../hooks/useSelectAllShortcut";
 import { listLikedTrackIds, toggleLikeTrack } from "../../lib/tauri/track";
@@ -259,6 +260,7 @@ export function PlaylistView({
   const remote = remotePlaylistId != null;
   const { playTracks, currentTrack, toggleShuffle, isShuffled, isPlaying } =
     usePlayer();
+  const { enabled: ratingColumn } = useDetailRatingColumn();
   const {
     updatePlaylist,
     deletePlaylist,
@@ -951,6 +953,7 @@ export function PlaylistView({
       title: t("library.table.title"),
       artist: t("library.table.artist"),
       album: t("library.table.album"),
+      rating: t("library.columns.rating"),
       duration: t("library.table.duration"),
     }),
     [t],
@@ -1678,6 +1681,7 @@ export function PlaylistView({
           onRemovePlaceholder={handleRemovePlaceholder}
           isLoading={isLoading}
           remote={remote}
+          showRating={ratingColumn}
           currentTrackId={currentTrack?.id ?? null}
           currentRemoteId={currentRemoteId}
           isPlaying={isPlaying}

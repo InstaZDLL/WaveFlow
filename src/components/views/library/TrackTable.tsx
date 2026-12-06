@@ -5,11 +5,7 @@ import {
   listPlaylistsContainingTrack,
   type Playlist,
 } from "../../../lib/tauri/playlist";
-import {
-  formatDuration,
-  setTrackRating,
-  type Track,
-} from "../../../lib/tauri/track";
+import { formatDuration, type Track } from "../../../lib/tauri/track";
 import {
   MAX_COLUMN_WIDTH,
   cellText,
@@ -22,6 +18,7 @@ import {
   type ColumnLayout,
 } from "../../../lib/trackColumns";
 import { useRemoteTrackContextMenu } from "../../../hooks/useRemoteTrackContextMenu";
+import { useTrackRatings } from "../../../hooks/useTrackRatings";
 import {
   useCallback,
   useEffect,
@@ -181,9 +178,7 @@ export function TrackTable({
   const [trackMembership, setTrackMembership] = useState<
     Map<number, Set<number>>
   >(new Map());
-  const [ratingOverrides, setRatingOverrides] = useState<
-    Map<number, number | null>
-  >(new Map());
+  const { ratingOf, rate } = useTrackRatings(tracks, "LibraryView");
   const pageScrollRef = usePageScroll();
   const parentRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -677,30 +672,11 @@ export function TrackTable({
                           stars that do nothing read as "unrated". */}
                       {localId !== null && (
                         <StarRating
-                          value={
-                            ratingOverrides.has(localId)
-                              ? (ratingOverrides.get(localId) ?? null)
-                              : track.rating
-                          }
+                          value={ratingOf(localId, track.rating)}
                           size="sm"
-                          onChange={(rating) => {
-                            setRatingOverrides((prev) => {
-                              const next = new Map(prev);
-                              next.set(localId, rating);
-                              return next;
-                            });
-                            setTrackRating(localId, rating).catch((err) => {
-                              console.error(
-                                "[LibraryView] set rating failed",
-                                err,
-                              );
-                              setRatingOverrides((prev) => {
-                                const next = new Map(prev);
-                                next.delete(localId);
-                                return next;
-                              });
-                            });
-                          }}
+                          onChange={(rating) =>
+                            rate(localId, track.rating, rating)
+                          }
                         />
                       )}
                     </div>

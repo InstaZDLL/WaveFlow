@@ -3049,6 +3049,10 @@
       "title": "Sanatçı afişi",
       "subtitle": "Sanatçı sayfasının başlığının arkasında geniş bir görsel gösterir (TheAudioDB fanart'ı, yoksa bulanıklaştırılmış fotoğraf)."
     },
+    "detailRatingColumn": {
+      "title": "Albüm ve çalma listelerinde Puan sütunu",
+      "subtitle": "Bir albümün veya çalma listesinin parçalarında sanatçı ile süre arasına yıldızları ekler; böylece sağ tık menüsüne gerek kalmadan parça puanlanır."
+    },
     "pluginStore": {
       "title": "Eklenti mağazası",
       "subtitle": "WaveFlow eklenti dizinindeki yalıtılmış eklentilere göz at ve yükle.",

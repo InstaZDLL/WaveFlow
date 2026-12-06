@@ -3046,6 +3046,10 @@
       "title": "Banner artis",
       "subtitle": "Menampilkan gambar lebar di belakang header halaman artis (fanart TheAudioDB, atau foto yang diburamkan)."
     },
+    "detailRatingColumn": {
+      "title": "Kolom Penilaian di album dan playlist",
+      "subtitle": "Menampilkan bintang di antara artis dan durasi pada daftar lagu album atau playlist, untuk menilai lagu tanpa menu klik kanan."
+    },
     "pluginStore": {
       "title": "Toko plugin",
       "subtitle": "Jelajahi dan pasang plugin yang berjalan dalam sandbox dari registri WaveFlow.",

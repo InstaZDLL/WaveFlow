@@ -613,6 +613,15 @@ export const SETTINGS = {
     true,
     "settings.artistHero.title",
   ),
+  /** Off: the album and playlist lists keep their columns until someone
+   *  asks for the stars there (issue #1201). */
+  "ui.detail_rating_column": setting(
+    "appearance",
+    "profile",
+    "bool",
+    false,
+    "settings.detailRatingColumn.title",
+  ),
   "stats.hidden_kpis": setting<readonly StatsKpiId[]>(
     "appearance",
     "profile",

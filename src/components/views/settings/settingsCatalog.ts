@@ -239,6 +239,8 @@ export const SETTINGS_CATEGORIES = [
         searchKeys: [
           "settings.artistHero.title",
           "settings.artistHero.subtitle",
+          "settings.detailRatingColumn.title",
+          "settings.detailRatingColumn.subtitle",
           "settings.statsKpis.title",
           "settings.statsKpis.subtitle",
           "settings.statsKpis.legend",

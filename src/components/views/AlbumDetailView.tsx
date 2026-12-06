@@ -26,6 +26,7 @@ import { TagFetchModal } from "../common/TagFetchModal";
 import { CoverPickerModal } from "../common/CoverPickerModal";
 import { MotionCoverPickerModal } from "../common/MotionCoverPickerModal";
 import { HiResBadge } from "../common/HiResBadge";
+import { StarRating } from "../common/StarRating";
 import { PlayingIndicator } from "../common/PlayingIndicator";
 import { SelectionActionBar } from "../common/SelectionActionBar";
 import { Lightbox } from "../common/Lightbox";
@@ -37,6 +38,8 @@ import {
 } from "../../hooks/useSingleClickPlay";
 import { useTrackContextMenu } from "../../hooks/useTrackContextMenu";
 import { useTrackUpdated } from "../../hooks/useTrackUpdated";
+import { useTrackRatings } from "../../hooks/useTrackRatings";
+import { useDetailRatingColumn } from "../../hooks/useDetailRatingColumn";
 import { useMultiSelect } from "../../hooks/useMultiSelect";
 import { useSelectAllShortcut } from "../../hooks/useSelectAllShortcut";
 import { RowSelectCheckbox } from "../common/RowSelectCheckbox";
@@ -149,6 +152,7 @@ export function AlbumDetailView({
   const remote = remoteAlbumId != null;
   const { playTracks, currentTrack, toggleShuffle, isShuffled, isPlaying } =
     usePlayer();
+  const { enabled: ratingColumn } = useDetailRatingColumn();
 
   const [album, setAlbum] = useState<AlbumDetail | null>(null);
   // The server's artist identifier, kept beside the mapped album: it is a
@@ -624,6 +628,9 @@ export function AlbumDetailView({
           isLoading={isLoading}
           isMultiDisc={isMultiDisc}
           discNumbers={discNumbers}
+          // A server album's tracks have no file here to rate: the column
+          // would be empty from top to bottom, so it is not shown.
+          showRating={ratingColumn && !remote}
           currentTrackId={currentTrack?.id ?? null}
           isPlaying={isPlaying}
           likedIds={likedIds}
@@ -728,6 +735,8 @@ interface AlbumTrackTableProps {
   isLoading: boolean;
   isMultiDisc: boolean;
   discNumbers: number[];
+  /** Settings → Rating column on album and playlist pages. */
+  showRating: boolean;
   currentTrackId: number | null;
   isPlaying: boolean;
   likedIds: Set<number>;
@@ -753,6 +762,7 @@ function AlbumTrackTable({
   isLoading,
   isMultiDisc,
   discNumbers,
+  showRating,
   currentTrackId,
   isPlaying,
   likedIds,
@@ -768,7 +778,14 @@ function AlbumTrackTable({
   onRowSelect,
 }: AlbumTrackTableProps) {
   const { value: singleClickPlay } = useSingleClickPlay();
-  const gridCols = "grid-cols-[3rem_1fr_1fr_5rem_2rem]";
+  const { ratingOf, rate } = useTrackRatings(tracks, "AlbumDetailView");
+  // The Rating column sits between the artist and the duration, and only
+  // once the table is wide enough (`@3xl` on the `@container` root, not the
+  // window: the sidebar and the side panels narrow it) to leave the title
+  // its room. Below that it is dropped, header and cells alike.
+  const gridCols = showRating
+    ? "grid-cols-[3rem_1fr_1fr_5rem_2rem] @3xl:grid-cols-[3rem_1fr_1fr_6rem_5rem_2rem]"
+    : "grid-cols-[3rem_1fr_1fr_5rem_2rem]";
 
   const renderTrackRow = (track: AlbumTrack, globalIndex: number) => {
     // A server track has no local rowid: the one on the row is a negative
@@ -880,6 +897,22 @@ function AlbumTrackTable({
           fallback={t("library.table.unknown")}
           className="text-sm text-zinc-500 truncate"
         />
+        {showRating && (
+          <div
+            className="hidden @3xl:flex items-center"
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            {/* Rating writes a POPM frame into the file; a server track has
+                none here, so the stars are absent rather than inert. */}
+            {local && (
+              <StarRating
+                value={ratingOf(track.id, track.rating)}
+                size="sm"
+                onChange={(rating) => rate(track.id, track.rating, rating)}
+              />
+            )}
+          </div>
+        )}
         <span className="text-sm tabular-nums text-zinc-400 text-end">
           {formatDuration(track.duration_ms)}
         </span>
@@ -915,7 +948,11 @@ function AlbumTrackTable({
   };
 
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-800/40 overflow-hidden">
+    <div
+      className={`rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-800/40 overflow-hidden ${
+        showRating ? "@container" : ""
+      }`}
+    >
       {/* Header */}
       <div
         className={`grid ${gridCols} gap-4 px-5 py-3 text-[10px] font-bold tracking-widest text-zinc-400 uppercase border-b border-zinc-100 dark:border-zinc-800`}
@@ -923,6 +960,11 @@ function AlbumTrackTable({
         <span className="text-end">{t("library.table.number")}</span>
         <span>{t("library.table.title")}</span>
         <span>{t("library.table.artist")}</span>
+        {showRating && (
+          <span className="hidden @3xl:block">
+            {t("library.columns.rating")}
+          </span>
+        )}
         <span
           className="flex justify-end"
           aria-label={t("library.table.duration")}

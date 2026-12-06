@@ -15,6 +15,7 @@ import {
 } from "@dnd-kit/core";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePageScroll } from "../../../hooks/usePageScroll";
+import { useTrackRatings } from "../../../hooks/useTrackRatings";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { CircleDashed, Clock, GripVertical, X } from "lucide-react";
 import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
@@ -43,6 +44,10 @@ interface PlaylistTrackTableProps {
    *  other, never a mix — so the branch is decided once here rather than
    *  per row. */
   remote: boolean;
+  /** Settings → Rating column on album and playlist pages. Ignored for a
+   *  server playlist: its tracks have no file here to rate, so the column
+   *  would be empty from top to bottom. */
+  showRating: boolean;
   currentTrackId: number | null;
   /** Server id of the track playing now, read off the live remote queue.
    *  A remote row's own `id` is a negative sentinel, so matching on it
@@ -62,6 +67,7 @@ interface PlaylistTrackTableProps {
     title: string;
     artist: string;
     album: string;
+    rating: string;
     duration: string;
   };
   likeLabel: string;
@@ -109,6 +115,7 @@ export function PlaylistTrackTable({
   onRemovePlaceholder,
   isLoading,
   remote,
+  showRating,
   currentTrackId,
   currentRemoteId,
   isPlaying,
@@ -142,9 +149,18 @@ export function PlaylistTrackTable({
   // A remote table carries a trailing remove column; the local one puts
   // that in the context menu. Same template otherwise, so the two read
   // alike column for column.
+  //
+  // The Rating column sits between the album and the duration, and only
+  // once the table is wide enough (`@4xl` on the `@container` root, not the
+  // window: the sidebar and the side panels narrow it) to leave the title
+  // its room. Below that it is dropped, header and cells alike.
+  const withRating = showRating && !remote;
   const gridCols = remote
     ? "grid-cols-[1.5rem_3rem_2.75rem_1fr_1fr_1fr_5rem_2rem_2rem]"
-    : "grid-cols-[1.5rem_3rem_2.75rem_1fr_1fr_1fr_5rem_2rem]";
+    : withRating
+      ? "grid-cols-[1.5rem_3rem_2.75rem_1fr_1fr_1fr_5rem_2rem] @4xl:grid-cols-[1.5rem_3rem_2.75rem_1fr_1fr_1fr_6rem_5rem_2rem]"
+      : "grid-cols-[1.5rem_3rem_2.75rem_1fr_1fr_1fr_5rem_2rem]";
+  const { ratingOf, rate } = useTrackRatings(tracks, "PlaylistView");
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
   );
@@ -260,7 +276,7 @@ export function PlaylistTrackTable({
     // — the page-level scroller already provides the visual frame, and a
     // contained card here just shrunk every row by ~40 px on each side.
     // The column header keeps its bottom border for the visual separator.
-    <div>
+    <div className={withRating ? "@container" : undefined}>
       <div
         className={`grid ${gridCols} gap-4 px-5 py-3 text-[10px] font-bold tracking-widest text-zinc-600 dark:text-zinc-300 uppercase border-b border-zinc-200 dark:border-zinc-800`}
       >
@@ -270,6 +286,9 @@ export function PlaylistTrackTable({
         <span>{headerLabels.title}</span>
         <span>{headerLabels.artist}</span>
         <span>{headerLabels.album}</span>
+        {withRating && (
+          <span className="hidden @4xl:block">{headerLabels.rating}</span>
+        )}
         <span className="flex justify-end" aria-label={headerLabels.duration}>
           <Clock size={14} />
         </span>
@@ -309,6 +328,7 @@ export function PlaylistTrackTable({
                     top={virtualRow.start - scrollMargin}
                     rowHeight={PLAYLIST_ROW_HEIGHT}
                     gridCols={gridCols}
+                    showRating={withRating}
                     labels={placeholderLabels}
                     unknownLabel={unknownLabel}
                     onRemove={onRemovePlaceholder}
@@ -326,6 +346,9 @@ export function PlaylistTrackTable({
                   top={virtualRow.start - scrollMargin}
                   gridCols={gridCols}
                   remote={remote}
+                  showRating={withRating}
+                  rating={ratingOf(track.id, track.rating)}
+                  onRate={rate}
                   isCurrent={
                     remote
                       ? currentRemoteId != null &&
@@ -397,6 +420,7 @@ function PlaceholderRow({
   top,
   rowHeight,
   gridCols,
+  showRating,
   labels,
   unknownLabel,
   onRemove,
@@ -405,6 +429,9 @@ function PlaceholderRow({
   top: number;
   rowHeight: number;
   gridCols: string;
+  /** Keeps an empty Rating cell so the columns line up with the header:
+   *  an entry the library does not hold has nothing to rate. */
+  showRating: boolean;
   labels: { missing: string; remove: string };
   unknownLabel: string;
   onRemove: (placeholderId: number) => void;
@@ -442,6 +469,7 @@ function PlaceholderRow({
       </div>
       <span className="truncate text-sm">{artist}</span>
       <span className="truncate text-sm">{placeholder.album ?? ""}</span>
+      {showRating && <span aria-hidden="true" className="hidden @4xl:block" />}
       <span className="text-end text-sm tabular-nums">
         {placeholder.duration_ms != null && placeholder.duration_ms > 0
           ? formatDuration(placeholder.duration_ms)

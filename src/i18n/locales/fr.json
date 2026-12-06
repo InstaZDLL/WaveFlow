@@ -3119,6 +3119,10 @@
       "title": "Bannière d'artiste",
       "subtitle": "Affiche une image large en fond de l'en-tête de la page artiste (fanart TheAudioDB, sinon la photo floutée)."
     },
+    "detailRatingColumn": {
+      "title": "Colonne Note des albums et playlists",
+      "subtitle": "Ajoute les étoiles entre l'artiste et la durée dans les titres d'un album ou d'une playlist, pour noter un titre sans passer par le clic droit."
+    },
     "pluginStore": {
       "title": "Catalogue d'extensions",
       "subtitle": "Parcourez et installez des extensions exécutées dans un environnement isolé depuis le catalogue WaveFlow.",
