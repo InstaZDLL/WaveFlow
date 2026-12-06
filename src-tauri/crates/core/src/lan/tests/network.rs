@@ -517,7 +517,7 @@ async fn the_host_refusing_stops_the_addresses_in_turn() {
 #[tokio::test]
 async fn none_answering_tells_the_first_failure_that_says_more() {
     use JoinError as E;
-    let (result, _, _) = join_in_turn(&[
+    let (result, from, _) = join_in_turn(&[
         Err(E::TimedOut),
         Err(E::FingerprintMismatch),
         Err(E::NotPrivate),
@@ -525,6 +525,11 @@ async fn none_answering_tells_the_first_failure_that_says_more() {
     ])
     .await;
     assert_eq!(result, Err(E::FingerprintMismatch));
+    assert_eq!(
+        from,
+        SocketAddr::from(([127, 0, 0, 2], 1)),
+        "where it was said"
+    );
     let (result, _, asked) = join_in_turn(&[Err(E::Unreachable), Err(E::TimedOut)]).await;
     assert_eq!((result, asked.len()), (Err(E::TimedOut), 2));
 }
