@@ -7,34 +7,65 @@
 //! that sequence side by side, and finish in either order: the file, the
 //! row and the outbox could each keep the one before last.
 //!
-//! Each rating now takes a [`RatingTurn`] for its track the moment it knows
-//! which profile it writes to. The turns of one track run one at a time, and
-//! a turn taken before one that has already been applied is refused rather
-//! than run: what stays is always the rating asked for last.
+//! Each rating carries the moment it was asked for ([`requested_at_now`],
+//! or the time the view stamped on it), and takes a [`RatingTurn`] for its
+//! track the moment it knows which profile it writes to. The turns of one
+//! track run one at a time, and a rating asked for before one that has
+//! already been applied is refused rather than run: what stays is always the
+//! rating asked for last.
+//!
+//! The order is the stamp's, not the order the turns are taken in: two
+//! commands are two tasks, and the one called first can resume second, take
+//! its turn second and still be the older rating.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::error::AppResult;
 
 /// One track of one profile: track ids are per-profile database rows.
 type Key = (i64, i64);
 
+/// How long a track keeps the stamp of its last applied rating once no turn
+/// of it is left. A rating older than that stamp can still be on its way —
+/// through the IPC and the profile lookup, which waits for a profile switch
+/// at most — and must find the stamp to be refused. Far beyond either.
+const LINGER: Duration = Duration::from_secs(60);
+
 /// The turns of one track. Holding the lock is having the turn; it guards
-/// the number of the last turn that was applied.
+/// the stamp of the last rating that was applied.
 #[derive(Default)]
 struct Slot {
-    applied: tokio::sync::Mutex<u64>,
+    applied: tokio::sync::Mutex<Option<f64>>,
+}
+
+struct Entry {
+    slot: Arc<Slot>,
+    /// When the last turn of this track was let go of; `None` while one is
+    /// held.
+    idle_since: Option<Instant>,
 }
 
 #[derive(Default)]
 struct Registry {
-    /// Numbers are handed out under the same lock that creates and removes
-    /// slots, so no turn can be numbered before one that is already
-    /// registered for its track.
-    next: u64,
-    slots: HashMap<Key, Arc<Slot>>,
+    entries: HashMap<Key, Entry>,
+}
+
+impl Entry {
+    /// No turn has held it for [`LINGER`].
+    fn is_stale(&self, now: Instant) -> bool {
+        self.idle_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= LINGER)
+    }
+}
+
+impl Registry {
+    /// Forget the tracks no turn has held for [`LINGER`].
+    fn forget_idle(&mut self, now: Instant) {
+        self.entries.retain(|_, entry| !entry.is_stale(now));
+    }
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
@@ -46,40 +77,52 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Now, as a rating's stamp: milliseconds since the Unix epoch, the clock
+/// the views stamp with (`performance.timeOrigin + performance.now()`).
+pub(crate) fn requested_at_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
+}
+
 /// A rating's place in the order of its track's ratings.
 pub(crate) struct RatingTurn {
     key: Key,
-    number: u64,
+    requested_at: f64,
     /// Always held until [`Drop`] lets go of it, under the registry's lock.
     slot: Option<Arc<Slot>>,
 }
 
 impl RatingTurn {
-    /// Take the next turn for `track_id` in `profile_id`.
+    /// Take a turn for `track_id` in `profile_id`, for a rating asked for at
+    /// `requested_at` (see [`requested_at_now`]).
     ///
     /// Called right after the profile pool is resolved, with nothing awaited
-    /// in between, so the order of the turns is the order of the calls, and
-    /// a rating never waits for its turn before knowing its profile: one
-    /// that waited across a profile switch writes to the profile it was
-    /// asked in, through the pool it leased, or not at all.
-    pub(crate) fn claim(profile_id: i64, track_id: i64) -> Self {
+    /// in between: a rating never waits for its turn before knowing its
+    /// profile, so one that waited across a profile switch writes to the
+    /// profile it was asked in, through the pool it leased, or not at all.
+    pub(crate) fn claim(profile_id: i64, track_id: i64, requested_at: f64) -> Self {
         let key = (profile_id, track_id);
         let mut registry = registry();
-        registry.next += 1;
-        let number = registry.next;
-        let slot = Arc::clone(registry.slots.entry(key).or_default());
+        registry.forget_idle(Instant::now());
+        let entry = registry.entries.entry(key).or_insert_with(|| Entry {
+            slot: Arc::default(),
+            idle_since: None,
+        });
+        entry.idle_since = None;
         Self {
             key,
-            number,
-            slot: Some(slot),
+            requested_at,
+            slot: Some(Arc::clone(&entry.slot)),
         }
     }
 
-    /// Run `write` when this turn comes, unless a later turn of the same
-    /// track has already been applied: then the rating is out of date and
-    /// `None` comes back without anything written.
+    /// Run `write` when this turn comes, unless a rating of the same track
+    /// asked for later has already been applied: then this one is out of
+    /// date and `None` comes back without anything written. Two ratings with
+    /// the same stamp are both applied, in the order their turns come.
     ///
-    /// A write that fails does not count as applied, so an earlier turn
+    /// A write that fails does not count as applied, so an older rating
     /// still waiting runs after it; the error goes to the caller.
     pub(crate) async fn take<F, Fut, T>(self, write: F) -> AppResult<Option<T>>
     where
@@ -91,11 +134,11 @@ impl RatingTurn {
             .as_deref()
             .expect("a turn holds its slot until dropped");
         let mut applied = slot.applied.lock().await;
-        if *applied > self.number {
+        if applied.is_some_and(|stamp| stamp > self.requested_at) {
             return Ok(None);
         }
         let out = write().await?;
-        *applied = self.number;
+        *applied = Some(self.requested_at);
         Ok(Some(out))
     }
 }
@@ -105,25 +148,48 @@ impl Drop for RatingTurn {
         let mut registry = registry();
         // Let go of this turn's reference under the lock, not after `drop`
         // returns: two last turns dropped at once on two threads would each
-        // count the other's, and neither would remove the slot.
+        // count the other's, and neither would mark the track idle.
         drop(self.slot.take());
         // Only the registry's reference is left: no turn holds the slot,
-        // and none can take it while the registry is locked here.
-        if registry
-            .slots
-            .get(&self.key)
-            .is_some_and(|slot| Arc::strong_count(slot) == 1)
+        // and none can take it while the registry is locked here. The stamp
+        // stays for [`LINGER`], for a rating still on its way.
+        if let Some(entry) = registry
+            .entries
+            .get_mut(&self.key)
+            .filter(|entry| Arc::strong_count(&entry.slot) == 1)
         {
-            registry.slots.remove(&self.key);
+            entry.idle_since = Some(Instant::now());
         }
     }
 }
 
-/// Whether a turn of this track is still registered.
+/// Whether a track is still known: `Some(true)` with no turn held,
+/// `Some(false)` while one is.
 #[cfg(test)]
-pub(crate) fn is_registered(profile_id: i64, track_id: i64) -> bool {
-    registry().slots.contains_key(&(profile_id, track_id))
+pub(crate) fn is_idle(profile_id: i64, track_id: i64) -> Option<bool> {
+    registry()
+        .entries
+        .get(&(profile_id, track_id))
+        .map(|entry| entry.idle_since.is_some())
 }
+
+/// Forget this track if [`RatingTurn::claim`] would at `now`. One track
+/// only: the registry is shared with the tests running beside this one.
+#[cfg(test)]
+pub(crate) fn forget_idle_at(profile_id: i64, track_id: i64, now: Instant) {
+    let mut registry = registry();
+    let key = (profile_id, track_id);
+    if registry
+        .entries
+        .get(&key)
+        .is_some_and(|entry| entry.is_stale(now))
+    {
+        registry.entries.remove(&key);
+    }
+}
+
+#[cfg(test)]
+pub(crate) const LINGER_FOR_TESTS: Duration = LINGER;
 
 #[cfg(test)]
 #[path = "rating_order_tests.rs"]

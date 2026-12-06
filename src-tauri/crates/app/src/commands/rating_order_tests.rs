@@ -2,10 +2,11 @@
 //! when, and what it refuses. The registry is shared by every test of the
 //! process, so each test rates a profile of its own.
 
-use super::{is_registered, RatingTurn};
+use super::{forget_idle_at, is_idle, RatingTurn, LINGER_FOR_TESTS};
 use crate::error::AppError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 async fn write(stored: &Mutex<Vec<u8>>, value: u8) -> Result<u8, AppError> {
     stored.lock().unwrap().push(value);
@@ -13,10 +14,10 @@ async fn write(stored: &Mutex<Vec<u8>>, value: u8) -> Result<u8, AppError> {
 }
 
 #[tokio::test]
-async fn turns_taken_in_order_both_run() {
+async fn ratings_applied_in_the_order_asked_both_run() {
     let stored = Mutex::new(Vec::new());
-    let first = RatingTurn::claim(9_001, 1);
-    let second = RatingTurn::claim(9_001, 1);
+    let first = RatingTurn::claim(9_001, 1, 1.0);
+    let second = RatingTurn::claim(9_001, 1, 2.0);
     assert_eq!(first.take(|| write(&stored, 1)).await.unwrap(), Some(1));
     assert_eq!(second.take(|| write(&stored, 2)).await.unwrap(), Some(2));
     assert_eq!(*stored.lock().unwrap(), [1, 2]);
@@ -25,20 +26,51 @@ async fn turns_taken_in_order_both_run() {
 /// The defect: the rating asked for first finishing last. Its turn sees the
 /// later one applied and writes nothing.
 #[tokio::test]
-async fn an_earlier_turn_after_a_later_one_is_refused() {
+async fn a_rating_asked_before_one_applied_is_refused() {
     let stored = Mutex::new(Vec::new());
-    let first = RatingTurn::claim(9_002, 1);
-    let second = RatingTurn::claim(9_002, 1);
+    let first = RatingTurn::claim(9_002, 1, 1.0);
+    let second = RatingTurn::claim(9_002, 1, 2.0);
     assert_eq!(second.take(|| write(&stored, 2)).await.unwrap(), Some(2));
     assert_eq!(first.take(|| write(&stored, 1)).await.unwrap(), None);
     assert_eq!(*stored.lock().unwrap(), [2]);
 }
 
+/// What the review found in the first version, which ordered ratings by
+/// their turns: the command called first can resume second and take its
+/// turn second. Its stamp still says it is the older rating.
+#[tokio::test]
+async fn the_stamp_orders_ratings_not_the_turns() {
+    let stored = Mutex::new(Vec::new());
+    let later = RatingTurn::claim(9_010, 1, 2.0);
+    assert_eq!(later.take(|| write(&stored, 2)).await.unwrap(), Some(2));
+    let earlier = RatingTurn::claim(9_010, 1, 1.0);
+    assert_eq!(earlier.take(|| write(&stored, 1)).await.unwrap(), None);
+    assert_eq!(*stored.lock().unwrap(), [2]);
+
+    // Both turns taken, the newer one taken first and run first.
+    let later = RatingTurn::claim(9_011, 1, 2.0);
+    let earlier = RatingTurn::claim(9_011, 1, 1.0);
+    assert_eq!(later.take(|| write(&stored, 4)).await.unwrap(), Some(4));
+    assert_eq!(earlier.take(|| write(&stored, 3)).await.unwrap(), None);
+    assert_eq!(*stored.lock().unwrap(), [2, 4]);
+}
+
+/// Two ratings with the same stamp cannot be told apart: both are applied,
+/// rather than one dropped for a tie.
+#[tokio::test]
+async fn ratings_with_the_same_stamp_are_both_applied() {
+    let stored = Mutex::new(Vec::new());
+    let one = RatingTurn::claim(9_012, 1, 5.0);
+    let other = RatingTurn::claim(9_012, 1, 5.0);
+    assert_eq!(other.take(|| write(&stored, 2)).await.unwrap(), Some(2));
+    assert_eq!(one.take(|| write(&stored, 1)).await.unwrap(), Some(1));
+}
+
 /// A turn waits for the one running, rather than writing beside it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn turns_of_one_track_run_one_at_a_time() {
-    let first = RatingTurn::claim(9_003, 1);
-    let second = RatingTurn::claim(9_003, 1);
+    let first = RatingTurn::claim(9_003, 1, 1.0);
+    let second = RatingTurn::claim(9_003, 1, 2.0);
     let (release, released) = tokio::sync::oneshot::channel::<()>();
     let (started, has_started) = tokio::sync::oneshot::channel::<()>();
     let first_done = Arc::new(AtomicBool::new(false));
@@ -62,7 +94,7 @@ async fn turns_of_one_track_run_one_at_a_time() {
             .take(|| async move { Ok::<_, AppError>(done.load(Ordering::SeqCst)) })
             .await
     });
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
         !waiting.is_finished(),
         "the second turn ran beside the first"
@@ -77,12 +109,12 @@ async fn turns_of_one_track_run_one_at_a_time() {
     );
 }
 
-/// A write that failed was not applied: an earlier turn still runs.
+/// A write that failed was not applied: an older rating still runs.
 #[tokio::test]
-async fn a_failed_turn_does_not_refuse_an_earlier_one() {
+async fn a_failed_rating_does_not_refuse_an_older_one() {
     let stored = Mutex::new(Vec::new());
-    let first = RatingTurn::claim(9_004, 1);
-    let second = RatingTurn::claim(9_004, 1);
+    let first = RatingTurn::claim(9_004, 1, 1.0);
+    let second = RatingTurn::claim(9_004, 1, 2.0);
     let failed = second
         .take(|| async { Err::<u8, _>(AppError::Other("disk".into())) })
         .await;
@@ -96,9 +128,9 @@ async fn a_failed_turn_does_not_refuse_an_earlier_one() {
 #[tokio::test]
 async fn other_tracks_and_other_profiles_keep_their_own_order() {
     let stored = Mutex::new(Vec::new());
-    let here = RatingTurn::claim(9_005, 1);
-    let other_track = RatingTurn::claim(9_005, 2);
-    let other_profile = RatingTurn::claim(9_006, 1);
+    let here = RatingTurn::claim(9_005, 1, 1.0);
+    let other_track = RatingTurn::claim(9_005, 2, 2.0);
+    let other_profile = RatingTurn::claim(9_006, 1, 3.0);
     assert_eq!(
         other_track.take(|| write(&stored, 2)).await.unwrap(),
         Some(2)
@@ -110,43 +142,46 @@ async fn other_tracks_and_other_profiles_keep_their_own_order() {
     assert_eq!(here.take(|| write(&stored, 1)).await.unwrap(), Some(1));
 }
 
-/// Nothing is kept for a track once its last turn is over.
+/// Once its last turn is over, a track keeps the stamp of its last rating
+/// for a while, so an older rating that arrives only then is refused; then
+/// it is forgotten.
 #[tokio::test]
-async fn the_track_is_forgotten_after_its_last_turn() {
-    let first = RatingTurn::claim(9_007, 1);
-    let second = RatingTurn::claim(9_007, 1);
-    first
-        .take(|| async { Ok::<_, AppError>(()) })
-        .await
-        .unwrap();
-    assert!(is_registered(9_007, 1), "a turn is still waiting");
-    drop(second);
-    assert!(!is_registered(9_007, 1));
-
-    let refused = RatingTurn::claim(9_008, 1);
-    let applied = RatingTurn::claim(9_008, 1);
+async fn a_track_keeps_its_last_stamp_for_a_while_after_its_turns() {
+    let applied = RatingTurn::claim(9_007, 1, 2.0);
+    let waiting = RatingTurn::claim(9_007, 1, 3.0);
     applied
         .take(|| async { Ok::<_, AppError>(()) })
         .await
         .unwrap();
+    assert_eq!(is_idle(9_007, 1), Some(false), "a turn is still held");
+    drop(waiting);
+    assert_eq!(is_idle(9_007, 1), Some(true));
+
+    let late = RatingTurn::claim(9_007, 1, 1.0);
     assert_eq!(
-        refused
-            .take(|| async { Ok::<_, AppError>(()) })
-            .await
-            .unwrap(),
-        None
+        late.take(|| async { Ok::<_, AppError>(()) }).await.unwrap(),
+        None,
+        "the stamp outlived the turns"
     );
-    assert!(!is_registered(9_008, 1));
+
+    forget_idle_at(9_007, 1, Instant::now());
+    assert_eq!(is_idle(9_007, 1), Some(true), "not before its time");
+    forget_idle_at(
+        9_007,
+        1,
+        Instant::now() + LINGER_FOR_TESTS + Duration::from_secs(1),
+    );
+    assert_eq!(is_idle(9_007, 1), None);
 }
 
 /// The last two turns of a track dropped at the same moment on two threads
-/// still leave nothing behind: each used to count the other's reference
-/// under the lock, and neither removed the slot.
+/// still leave the track idle: each used to count the other's reference
+/// under the lock.
 #[test]
-fn two_last_turns_dropped_at_once_leave_nothing_behind() {
+fn two_last_turns_dropped_at_once_leave_the_track_idle() {
     for track in 0..200 {
-        let first = RatingTurn::claim(9_009, track);
-        let second = RatingTurn::claim(9_009, track);
+        let first = RatingTurn::claim(9_009, track, 1.0);
+        let second = RatingTurn::claim(9_009, track, 2.0);
         let barrier = Arc::new(std::sync::Barrier::new(2));
         let threads = [first, second].map(|turn| {
             let barrier = Arc::clone(&barrier);
@@ -158,6 +193,6 @@ fn two_last_turns_dropped_at_once_leave_nothing_behind() {
         for thread in threads {
             thread.join().unwrap();
         }
-        assert!(!is_registered(9_009, track), "track {track}");
+        assert_eq!(is_idle(9_009, track), Some(true), "track {track}");
     }
 }

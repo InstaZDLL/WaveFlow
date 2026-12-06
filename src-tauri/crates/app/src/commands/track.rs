@@ -567,25 +567,34 @@ pub async fn search_tracks_advanced(
 /// playing to its end with the same samples, so there is nothing to pause
 /// for: `docs/architecture/invariants.md`, file-write safety.
 ///
-/// Two ratings of one track run one after the other, in the order they were
-/// asked for, and one asked for before a rating already applied is dropped
-/// ([`super::rating_order`]): two quick clicks on the stars used to leave
-/// the one before last in the file or the row, whichever write finished
-/// last. The turn is taken once the profile is known, never before, so a
-/// rating cannot wait its way into the next profile.
+/// Two ratings of one track run one after the other, and one asked for
+/// before a rating already applied is dropped ([`super::rating_order`]): two
+/// quick clicks on the stars used to leave the one before last in the file
+/// or the row, whichever write finished last. "Asked for" is
+/// `requested_at`, which the view stamps when the user clicks
+/// (milliseconds since the Unix epoch); a caller that sends none gets the
+/// time the command was entered, before anything is awaited. The order of
+/// two commands' turns says nothing: two tasks can resume in either order.
+/// The turn is taken once the profile is known, never before, so a rating
+/// cannot wait its way into the next profile.
 #[tauri::command]
 pub async fn set_track_rating(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
     track_id: i64,
     rating: Option<u8>,
+    requested_at: Option<f64>,
 ) -> AppResult<RatingOutcome> {
+    use super::rating_order::{requested_at_now, RatingTurn};
     use tauri::Emitter;
 
+    let requested_at = requested_at
+        .filter(|stamp| stamp.is_finite())
+        .unwrap_or_else(requested_at_now);
     // A zero is no rating, in the file and here alike.
     let rating = rating.filter(|byte| *byte > 0);
     let (pool, profile_id) = state.require_profile_snapshot().await?;
-    let turn = super::rating_order::RatingTurn::claim(profile_id, track_id);
+    let turn = RatingTurn::claim(profile_id, track_id, requested_at);
 
     let written = turn
         .take(|| async {
@@ -605,8 +614,8 @@ pub async fn set_track_rating(
         })
         .await?;
 
-    // A later rating of this track has landed: this one is out of date, and
-    // wrote nothing for the views to refresh.
+    // A rating of this track asked for later has landed: this one is out of
+    // date, and wrote nothing for the views to refresh.
     let Some(file_write_failed) = written else {
         return Ok(RatingOutcome {
             file_write_failed: false,
