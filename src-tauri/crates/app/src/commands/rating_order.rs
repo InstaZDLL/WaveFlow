@@ -50,7 +50,8 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
 pub(crate) struct RatingTurn {
     key: Key,
     number: u64,
-    slot: Arc<Slot>,
+    /// Always held until [`Drop`] lets go of it, under the registry's lock.
+    slot: Option<Arc<Slot>>,
 }
 
 impl RatingTurn {
@@ -67,7 +68,11 @@ impl RatingTurn {
         registry.next += 1;
         let number = registry.next;
         let slot = Arc::clone(registry.slots.entry(key).or_default());
-        Self { key, number, slot }
+        Self {
+            key,
+            number,
+            slot: Some(slot),
+        }
     }
 
     /// Run `write` when this turn comes, unless a later turn of the same
@@ -81,7 +86,11 @@ impl RatingTurn {
         F: FnOnce() -> Fut,
         Fut: Future<Output = AppResult<T>>,
     {
-        let mut applied = self.slot.applied.lock().await;
+        let slot = self
+            .slot
+            .as_deref()
+            .expect("a turn holds its slot until dropped");
+        let mut applied = slot.applied.lock().await;
         if *applied > self.number {
             return Ok(None);
         }
@@ -94,9 +103,17 @@ impl RatingTurn {
 impl Drop for RatingTurn {
     fn drop(&mut self) {
         let mut registry = registry();
-        // The registry's reference and this one: no other turn holds the
-        // slot, and none can take it while the registry is locked here.
-        if Arc::strong_count(&self.slot) == 2 {
+        // Let go of this turn's reference under the lock, not after `drop`
+        // returns: two last turns dropped at once on two threads would each
+        // count the other's, and neither would remove the slot.
+        drop(self.slot.take());
+        // Only the registry's reference is left: no turn holds the slot,
+        // and none can take it while the registry is locked here.
+        if registry
+            .slots
+            .get(&self.key)
+            .is_some_and(|slot| Arc::strong_count(slot) == 1)
+        {
             registry.slots.remove(&self.key);
         }
     }

@@ -138,3 +138,26 @@ async fn the_track_is_forgotten_after_its_last_turn() {
     );
     assert!(!is_registered(9_008, 1));
 }
+
+/// The last two turns of a track dropped at the same moment on two threads
+/// still leave nothing behind: each used to count the other's reference
+/// under the lock, and neither removed the slot.
+#[test]
+fn two_last_turns_dropped_at_once_leave_nothing_behind() {
+    for track in 0..200 {
+        let first = RatingTurn::claim(9_009, track);
+        let second = RatingTurn::claim(9_009, track);
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let threads = [first, second].map(|turn| {
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                drop(turn);
+            })
+        });
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert!(!is_registered(9_009, track), "track {track}");
+    }
+}
