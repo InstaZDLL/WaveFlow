@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import type { LibrarySource } from "../lib/tauri/browse";
 import { setTrackRating } from "../lib/tauri/track";
 
@@ -64,10 +64,6 @@ function rowIn(
  * The row is told apart by identity, not by its rating: a rating set
  * back elsewhere to the one the row held before the click is still news.
  *
- * The writes of one track go one after the other, in click order, so the
- * last click is the one the library, the file and the sync queue keep:
- * two quick clicks sent side by side could land in either order.
- *
  * `label` prefixes the console diagnostic of a failed write.
  */
 export function useTrackRatings(
@@ -95,9 +91,6 @@ export function useTrackRatings(
     setState({ rows, overrides: next ?? state.overrides });
   }
 
-  // The last write sent for each track, which the next one waits for.
-  const writes = useRef(new Map<number, Promise<unknown>>());
-
   const { overrides } = state;
   const ratingOf = useCallback(
     (trackId: number, stored: number | null) => {
@@ -114,19 +107,7 @@ export function useTrackRatings(
         ...prev,
         overrides: new Map(prev.overrides).set(trackId, override),
       }));
-      const before = writes.current.get(trackId) ?? Promise.resolve();
-      const write = before
-        .catch(() => undefined)
-        .then(() => setTrackRating(trackId, rating));
-      writes.current.set(trackId, write);
-      void write
-        .finally(() => {
-          if (writes.current.get(trackId) === write) {
-            writes.current.delete(trackId);
-          }
-        })
-        .catch(() => undefined);
-      write.then(
+      setTrackRating(trackId, rating).then(
         () => {
           setState((prev) => {
             // A later click owns the stars now: its own write settles them.
