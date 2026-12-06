@@ -5,8 +5,9 @@
 
 use super::scan_folder_inner;
 use crate::commands::edit::{patch_file, rehash_track_file, TagPatch, TrackEdit};
+use crate::commands::rating_order::RatingTurn;
 use crate::commands::scan::read_file_rating;
-use crate::commands::track::write_rating_and_rehash;
+use crate::commands::track::{store_rating, write_rating_and_rehash};
 use lofty::config::WriteOptions;
 use lofty::ogg::tag::VorbisComments;
 use lofty::tag::{Accessor, TagExt};
@@ -761,4 +762,65 @@ async fn a_byte_under_half_a_star_stays_a_small_rating() {
         rate_in_the_app(&library, &path, Some(byte)).await;
         assert_eq!(read_file_rating(&path).unwrap(), Some(15), "{byte}");
     }
+}
+
+/// The profile the ratings below take their turns in, apart from every
+/// other test's.
+const ORDER_PROFILE: i64 = 9_100;
+
+/// A rating run the way `set_track_rating` runs it once it knows its
+/// profile: the turn taken there and then, in the order of the calls, the
+/// file and the row written when it comes.
+fn rate_as_the_command(
+    pool: &SqlitePool,
+    track_id: i64,
+    path: &Path,
+    rating: u8,
+) -> tokio::task::JoinHandle<crate::error::AppResult<Option<bool>>> {
+    let turn = RatingTurn::claim(ORDER_PROFILE, track_id);
+    let (pool, path) = (pool.clone(), path.to_path_buf());
+    tokio::spawn(async move {
+        turn.take(|| store_rating(&pool, track_id, Some(&path), Some(rating)))
+            .await
+    })
+}
+
+/// Two ratings of one track asked for one after the other, as two quick
+/// clicks on the stars ask for them, both under way at once. The row and the
+/// file keep the second, whichever write finishes first: they used to keep
+/// either, and not always the same one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_rating_asked_for_last_is_the_one_kept() {
+    let library = Library::new().await;
+    let flac = add_file(&library, "a.flac");
+    let mp3 = add_file(&library, "a.mp3");
+    library.scan().await;
+
+    let mut wrong = Vec::new();
+    for round in 0..40 {
+        for path in [&flac, &mp3] {
+            let id = library.id(path).await;
+            let (first, last) = (EVERY_STAR[round % 10], EVERY_STAR[(round + 3) % 10]);
+            let earlier = rate_as_the_command(&library.pool, id, path, first);
+            let later = rate_as_the_command(&library.pool, id, path, last);
+            let (earlier, later) = (earlier.await.unwrap(), later.await.unwrap());
+            assert_eq!(later.unwrap(), Some(false), "the later rating is written");
+            earlier.unwrap();
+
+            let row = library.rating(path).await;
+            let file = read_file_rating(path).unwrap();
+            if row != Some(i64::from(last)) || file != Some(last) {
+                wrong.push((path.extension().unwrap().to_owned(), last, row, file));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of 80 pairs kept another rating than the last: {wrong:?}",
+        wrong.len()
+    );
+    assert!(!crate::commands::rating_order::is_registered(
+        ORDER_PROFILE,
+        library.id(&flac).await
+    ));
 }

@@ -57,6 +57,7 @@ pub mod profile;
 pub mod profile_avatar;
 pub mod profile_io;
 pub mod radio;
+pub(crate) mod rating_order;
 pub mod ready;
 pub mod release_radar;
 pub mod renderer;

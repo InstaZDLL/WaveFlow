@@ -563,6 +563,13 @@ pub async fn search_tracks_advanced(
 /// [`crate::commands::edit::update_track_tags`] so a Windows rename doesn't
 /// fight the audio engine's open handle. Emits `track:updated` so every
 /// open view refreshes without polling.
+///
+/// Two ratings of one track run one after the other, in the order they were
+/// asked for, and one asked for before a rating already applied is dropped
+/// ([`super::rating_order`]): two quick clicks on the stars used to leave
+/// the one before last in the file or the row, whichever write finished
+/// last. The turn is taken once the profile is known, never before, so a
+/// rating cannot wait its way into the next profile.
 #[tauri::command]
 pub async fn set_track_rating(
     state: tauri::State<'_, AppState>,
@@ -575,40 +582,74 @@ pub async fn set_track_rating(
 
     // A zero is no rating, in the file and here alike.
     let rating = rating.filter(|byte| *byte > 0);
+    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    let turn = super::rating_order::RatingTurn::claim(profile_id, track_id);
+
+    let written = turn
+        .take(|| async {
+            let repo = SqliteTrackRepository::new((*pool).clone());
+            // 1. Resolve the file path so we can write the POPM frame back.
+            let file_path = repo
+                .get_file_path(track_id)
+                .await?
+                // A share is only read: a rating set on one of its tracks
+                // stays in the database, like one a container has no room
+                // for.
+                .filter(|path| !waveflow_core::network_locator::is_locator(path))
+                .map(std::path::PathBuf::from);
+
+            // 2. Pause playback if the engine has this track open —
+            //    required on Windows so lofty's atomic rename can take an
+            //    exclusive handle.
+            if file_path.is_some() {
+                let active = engine
+                    .shared()
+                    .current_track_id
+                    .load(std::sync::atomic::Ordering::Acquire);
+                if active == track_id {
+                    let _ = engine.send(crate::audio::AudioCmd::Pause);
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
+
+            // 3. The file, then the row.
+            store_rating(&pool, track_id, file_path.as_deref(), rating).await
+        })
+        .await?;
+
+    // A later rating of this track has landed: this one is out of date, and
+    // wrote nothing for the views to refresh.
+    let Some(file_write_failed) = written else {
+        return Ok(RatingOutcome {
+            file_write_failed: false,
+        });
+    };
+    state.drain.notify();
+
+    let _ = app.emit("track:updated", track_id);
+    Ok(RatingOutcome { file_write_failed })
+}
+
+/// Write a track's rating into its file, when it has one the app may write,
+/// then into its row; answers whether the file write failed.
+///
+/// The row update and the outbox enqueue share a single transaction, so a
+/// peer device sees the rating change at the same cross-device key
+/// (`file_hash`). It holds the profile database's write lock from its start,
+/// as every write through the leased pool does
+/// ([`crate::db::lock_waiters::begin_write`]).
+pub(crate) async fn store_rating(
+    pool: &sqlx::SqlitePool,
+    track_id: i64,
+    file: Option<&std::path::Path>,
+    rating: Option<u8>,
+) -> AppResult<bool> {
     let mut file_write_failed = false;
-    let pool = state.require_profile_pool().await?;
-    let repo = SqliteTrackRepository::new(pool.clone());
-
-    // 1. Resolve the file path so we can write the POPM frame back.
-    let file_path = repo
-        .get_file_path(track_id)
-        .await?
-        // A share is only read: a rating set on one of its tracks stays in
-        // the database, like one a container has no room for.
-        .filter(|path| !waveflow_core::network_locator::is_locator(path));
-
-    // 2. Pause playback if the engine has this track open — required on
-    //    Windows so lofty's atomic rename can take an exclusive handle.
-    if let Some(ref path_str) = file_path {
-        let active = engine
-            .shared()
-            .current_track_id
-            .load(std::sync::atomic::Ordering::Acquire);
-        if active == track_id {
-            let _ = engine.send(crate::audio::AudioCmd::Pause);
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        // 3. Write the tag and rehash.
-        let path = std::path::PathBuf::from(path_str);
-        file_write_failed = !write_rating_and_rehash(&pool, track_id, &path, rating).await?;
+    if let Some(path) = file {
+        file_write_failed = !write_rating_and_rehash(pool, track_id, path, rating).await?;
     }
 
-    // 4. DB update + outbox enqueue in a single tx so a peer device
-    //    sees the rating change at the same cross-device key
-    //    (file_hash). The set_rating call above used the repo pool;
-    //    we drop down to raw SQL for the tx so the enqueue is
-    //    atomic with the rating write.
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     sqlx::query("UPDATE track SET rating = ? WHERE id = ?")
         .bind(rating.map(i64::from))
         .bind(track_id)
@@ -649,14 +690,7 @@ pub async fn set_track_rating(
         }
     }
     tx.commit().await?;
-    state.drain.notify();
-
-    // Drop the legacy repo call now that the tx above wrote the row
-    // — kept the binding alive only for its other call sites.
-    let _ = repo;
-
-    let _ = app.emit("track:updated", track_id);
-    Ok(RatingOutcome { file_write_failed })
+    Ok(file_write_failed)
 }
 
 /// What [`set_track_rating`] did beyond the database.
