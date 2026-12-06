@@ -931,6 +931,14 @@ impl SharedPlayback {
         false
     }
 
+    /// The moment of the last pause, `0` before the first. Read twice and
+    /// equal, it is the same pause, with no resume and new pause between the
+    /// reads: what a rating's rewrite checks to resume only the pause it
+    /// made itself (#1202).
+    pub fn last_pause_moment(&self) -> u64 {
+        self.paused_at.load(Ordering::Acquire)
+    }
+
     pub fn set_state(&self, state: PlayerState) {
         // Before the state, so a reader that sees `Ended` sees the track
         // as finished too.
