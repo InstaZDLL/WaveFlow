@@ -267,10 +267,18 @@ impl GuestTracks {
             .find(|i| i.after_row == row && present(i.entry.owner))
     }
 
-    /// The guest's track before `entry`, in the same place.
-    pub fn before_entry(&self, entry: EntryId, row: i64) -> Option<&GuestItem> {
+    /// The guest's track before `entry`, in the same place, that can play.
+    pub fn before_entry(
+        &self,
+        entry: EntryId,
+        row: i64,
+        present: impl Fn(ParticipantId) -> bool,
+    ) -> Option<&GuestItem> {
         let to = self.items.iter().position(|i| i.entry.id == entry)?;
-        self.items[..to].iter().rev().find(|i| i.after_row == row)
+        self.items[..to]
+            .iter()
+            .rev()
+            .find(|i| i.after_row == row && present(i.entry.owner))
     }
 
     /// Take `entry` out; whether it was there.
@@ -415,7 +423,7 @@ async fn host_turn_on(
                     None => Plan::Library,
                 }
             }
-            (Turn::Previous, Some(p)) => match guests.before_entry(p.entry, p.after_row) {
+            (Turn::Previous, Some(p)) => match guests.before_entry(p.entry, p.after_row, present) {
                 Some(prev) => Plan::Play {
                     entry: Box::new(prev.entry.clone()),
                     row: p.after_row,
@@ -1092,6 +1100,12 @@ mod tests {
         assert_eq!(next, EntryId::from_bytes([3; 16]));
         assert!(t.after_entry(next, 20, present).is_none());
         assert!(t.first_after_row(10, present).is_none());
+        // Previous steps back over the absent owner's track too.
+        let prev = t.before_entry(next, 20, present).unwrap().entry.id;
+        assert_eq!(prev, first);
+        assert!(t.before_entry(first, 20, present).is_none());
+        let back = t.before_entry(next, 20, |_| true).unwrap().entry.id;
+        assert_eq!(back, EntryId::from_bytes([2; 16]));
 
         // An owner who leaves takes along what it had still to play.
         t.drop_owner(ParticipantId(2));
