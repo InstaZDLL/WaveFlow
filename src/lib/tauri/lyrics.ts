@@ -502,6 +502,13 @@ export interface LyricsLine {
    */
   side?: "end";
   /**
+   * The singer an LRC line is marked with (`v1:`, `v2:`, `v1000:`), when
+   * the file marks them. Lines on one stamp join a group only with the
+   * same singer or none ({@link groupSharedStamps}): another singer on
+   * the stamp is a duet, not a translation.
+   */
+  agent?: string;
+  /**
    * Lines the LRC stamped at the same time as this one, in file order:
    * an original's translation, a romanization, a third language (#821).
    * Musixmatch translations arrive the same way, each under its original.
@@ -902,6 +909,7 @@ function voicedLrcLines(
   const shiftOf: number[] = [];
   let last: number[] = [];
   let lastStamps: number[] = [];
+  let lastAgent: string | null = null;
   const pending: string[] = [];
   // Every copy of the first line with text, where backing vocals read
   // before any line go.
@@ -913,22 +921,26 @@ function voicedLrcLines(
       for (const i of last) partsOf[i].push(...row.background);
       return;
     }
-    // An empty stamp ends the line before, and a translation follows it:
-    // backing vocals after either are still that line's.
+    // An empty stamp ends the line before, and a translation follows it
+    // (no other singer, no word stamp, on its stamps: what
+    // `groupSharedStamps` folds into it): backing vocals after either
+    // are still that line's.
     LRC_WORD_STAMP_RE.lastIndex = 0;
     const translation =
-      agent === null &&
+      (agent === null || agent === lastAgent) &&
       !LRC_WORD_STAMP_RE.test(body) &&
       row.stamps.every((stamp) => lastStamps.includes(stamp));
     const owns = body.trim() !== "" && !translation;
     if (owns) {
       last = [];
       lastStamps = row.stamps;
+      lastAgent = agent;
     }
     const opens = firstSung.length === 0 && body.trim() !== "";
     for (const line of build(body, row.stamps)) {
       if (owns) last.push(lines.length);
       if (opens) firstSung.push(lines.length);
+      if (agent !== null && body.trim() !== "") line.agent = agent;
       lines.push(line);
       agentOf.push(body.trim() === "" ? null : agent);
       partsOf.push([...row.background]);
@@ -1724,7 +1736,11 @@ export function parseLyrics(
  * line ends where the group did.
  *
  * Only a line with no word timing joins a group: two karaoke lines on one
- * stamp (a duet) keep their own words and stay apart, as before. Applied
+ * stamp (a duet) keep their own words and stay apart, as before. Nor does
+ * a line marked with another singer than the group's (`agent`): it is a
+ * duet too, and the line before runs on with it rather than ending at its
+ * start, so the two voices light together. A line that joins brings its
+ * backing vocals to the group's. Applied
  * to the displayed lines only — the lyrics editor and the untimed check
  * read the lines as the file has them.
  */
@@ -1735,23 +1751,16 @@ export function groupSharedStamps(lines: LyricsLine[]): LyricsLine[] {
     const joins =
       head !== undefined &&
       line.timeMs === head.timeMs &&
+      (line.agent === undefined || line.agent === head.agent) &&
       (line.words?.length ?? 0) === 0;
     if (!joins) {
       out.push(line);
       continue;
     }
-    const lastWord = head.words?.[head.words.length - 1];
-    // `fillEndTimestamps` ended the head's last word with the head, at
-    // this companion's stamp: carry it to the group's end with the line.
-    const words =
-      lastWord && lastWord.endMs === head.endMs
-        ? [...head.words!.slice(0, -1), { ...lastWord, endMs: line.endMs }]
-        : head.words;
-    const merged: LyricsLine = {
-      ...head,
-      endMs: line.endMs,
-      ...(words ? { words } : {}),
-    };
+    const merged = runOnTo(head, line.endMs);
+    if (line.background) {
+      merged.background = mergeReadings(head.background, line.background);
+    }
     // A blank line on the stamp says nothing, but it still joins: left on
     // its own it would end the head at its own start, 0 ms again. And a
     // blank head gives its place to the first line with text.
@@ -1764,7 +1773,61 @@ export function groupSharedStamps(lines: LyricsLine[]): LyricsLine[] {
     }
     out[out.length - 1] = merged;
   }
+  // Singers kept apart on one stamp end with the last of them, rather
+  // than each at the next one's start, 0 ms after it began.
+  for (let i = out.length - 2; i >= 0; i -= 1) {
+    const next = out[i + 1];
+    if (out[i].timeMs === next.timeMs && out[i].endMs === next.timeMs) {
+      out[i] = runOnTo(out[i], next.endMs);
+    }
+  }
   return out;
+}
+
+/**
+ * `line` ending at `endMs` instead. `fillEndTimestamps` ended its last
+ * word with the line: that word is carried along.
+ */
+function runOnTo(line: LyricsLine, endMs: number): LyricsLine {
+  const lastWord = line.words?.[line.words.length - 1];
+  const words =
+    lastWord && lastWord.endMs === line.endMs
+      ? [...line.words!.slice(0, -1), { ...lastWord, endMs }]
+      : line.words;
+  return { ...line, endMs, ...(words ? { words } : {}) };
+}
+
+/**
+ * Two readings sung over one line, as one: the words of both in the order
+ * sung when both are timed, the text alone otherwise.
+ */
+function mergeReadings(
+  one: LyricsReading | undefined,
+  other: LyricsReading,
+): LyricsReading {
+  if (!one) return other;
+  if (!one.words || !other.words) return { text: `${one.text} ${other.text}` };
+  // Two readings are never one word: the last of each takes a trailing
+  // space, as in `lrcBackground`, and the text follows the words' order.
+  const spaced = (words: LyricsWord[]) =>
+    words.map((word, i) =>
+      i === words.length - 1 && !/\s$/.test(word.text)
+        ? { ...word, text: word.text + " " }
+        : word,
+    );
+  const words = [...spaced(one.words), ...spaced(other.words)].sort(
+    (a, b) => a.timeMs - b.timeMs,
+  );
+  return { text: joinWords(words), words };
+}
+
+/**
+ * A line as plain text: its words, then on a line of their own the
+ * backing vocals sung over it, where a view without timing has nowhere
+ * else to show them.
+ */
+export function lineAsPlainText(line: LyricsLine): string {
+  return line.background ? `${line.text}\n${line.background.text}` : line.text;
 }
 
 /**

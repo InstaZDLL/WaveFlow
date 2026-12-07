@@ -807,6 +807,27 @@ mod tests {
     }
 
     #[test]
+    fn a_line_ends_where_its_last_backing_vocals_stop() {
+        // Inside the line, 4 to 5 s; on their own line after it, 2 to 3 s:
+        // the line ends with the later, not with the one written last.
+        let src = "[00:01.00]v1:<00:01.00>la <00:02.00> [bg:<00:04.00>ooh <00:05.00>]
+[bg:<00:02.00>ah <00:03.00>]
+[00:06.00]v1:<00:06.00>da <00:06.50>
+";
+        let options = WriteOptions {
+            enhanced: true,
+            metadata: false,
+            ..WriteOptions::default()
+        };
+        assert_eq!(
+            write(&parse(src), &options).unwrap(),
+            "[00:01.00]<00:01.00>la <00:05.00>
+[00:06.00]<00:06.00>da <00:06.50>
+"
+        );
+    }
+
+    #[test]
     fn singers_and_backing_vocals_are_not_written() {
         // What LRC has no standard for is left out on export: the lines
         // come back without their markers and without the backing vocals.

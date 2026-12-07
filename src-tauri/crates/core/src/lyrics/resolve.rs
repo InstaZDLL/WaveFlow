@@ -74,7 +74,9 @@ pub fn resolve(doc: &Document, units: Units) -> Result<Vec<ResolvedLine<'_>>, Ex
             .end_ms
             .or_else(|| line.words.last().and_then(|w| w.end_ms))
             .into_iter()
-            .chain(line.background.last().and_then(|w| w.end_ms))
+            // Backing vocals end where the last of them to stop does, which
+            // need not be the last written: parts come in file order.
+            .chain(line.background.iter().filter_map(|w| w.end_ms))
             .max();
         let mut end = explicit_end.or(next_begin);
 
@@ -105,7 +107,7 @@ pub fn resolve(doc: &Document, units: Units) -> Result<Vec<ResolvedLine<'_>>, Ex
             .filter(|_| units != Units::Lines && !line.background.is_empty())
             .map(|starts| spans(&line.background, &starts, end));
         if let (Some(e), Some(bg)) = (end, &background) {
-            end = Some(e.max(bg.last().map_or(e, |s| s.end)));
+            end = Some(bg.iter().map(|s| s.end).fold(e, u64::max));
         }
 
         out.push(ResolvedLine {
