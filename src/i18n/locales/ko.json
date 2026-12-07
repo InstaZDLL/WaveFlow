@@ -1091,7 +1091,8 @@
     "volume": {
       "label": "볼륨",
       "mute": "음소거",
-      "unmute": "음소거 해제"
+      "unmute": "음소거 해제",
+      "adjust": "볼륨 조절 ({{value}}%)"
     },
     "speed": {
       "label": "재생 속도({{value}})",

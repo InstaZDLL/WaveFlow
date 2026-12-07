@@ -329,7 +329,9 @@
 :root[data-skin="editorial"] footer img,
 :root[data-skin="editorial"] footer :where(button),
 :root[data-skin="editorial"] footer [role="slider"],
+:root[data-skin="editorial"] [data-volume-popover] [role="slider"],
 :root[data-skin="editorial"] footer [role="slider"] > div,
+:root[data-skin="editorial"] [data-volume-popover] [role="slider"] > div,
 :root[data-skin="editorial"] [role="dialog"]:not([data-immersive]),
 :root[data-skin="editorial"]
   [role="dialog"]:not([data-immersive])
@@ -905,8 +907,11 @@
    5 %, major ticks every 25 %, drawn behind the played part, which is
    the rubric colour; the thumb a square of ink. The structure's
    `inline` progress is the classic row, so this is the slider the
-   other skins round into a line. */
-:root[data-skin="editorial"] footer [role="slider"] {
+   other skins round into a line. The volume popover a narrow bar folds
+   the volume into carries the bar's slider, portalled out of the
+   footer, so every rule here names it too. */
+:root[data-skin="editorial"] footer [role="slider"],
+:root[data-skin="editorial"] [data-volume-popover] [role="slider"] {
   height: 0.875rem !important;
   background-color: transparent !important;
   background-image:
@@ -925,7 +930,11 @@
      below lifts its first child out of the flow. */
   position: relative;
 }
-:root[data-skin="editorial"] footer [role="slider"] > div:first-child {
+:root[data-skin="editorial"] footer [role="slider"] > div:first-child,
+:root[data-skin="editorial"]
+  [data-volume-popover]
+  [role="slider"]
+  > div:first-child {
   position: absolute;
   left: 0;
   bottom: 0;
@@ -934,7 +943,11 @@
   background-image: none !important;
   opacity: 0.85;
 }
-:root[data-skin="editorial"] footer [role="slider"] > div[class*="bg-white"] {
+:root[data-skin="editorial"] footer [role="slider"] > div[class*="bg-white"],
+:root[data-skin="editorial"]
+  [data-volume-popover]
+  [role="slider"]
+  > div[class*="bg-white"] {
   width: 0.5rem !important;
   height: 1.125rem !important;
   border: 0 !important;
@@ -950,13 +963,22 @@
 :root[data-skin="editorial"]
   footer
   [role="slider"]
+  > div:first-child:has(> div),
+:root[data-skin="editorial"]
+  [data-volume-popover]
+  [role="slider"]
   > div:first-child:has(> div) {
   inset: 0;
   height: auto !important;
   background-color: transparent !important;
   opacity: 1;
 }
-:root[data-skin="editorial"] footer [role="slider"] > div > div:first-child {
+:root[data-skin="editorial"] footer [role="slider"] > div > div:first-child,
+:root[data-skin="editorial"]
+  [data-volume-popover]
+  [role="slider"]
+  > div
+  > div:first-child {
   position: absolute;
   left: 0;
   bottom: 0;
@@ -967,6 +989,11 @@
 }
 :root[data-skin="editorial"]
   footer
+  [role="slider"]
+  > div
+  > div[class*="bg-white"],
+:root[data-skin="editorial"]
+  [data-volume-popover]
   [role="slider"]
   > div
   > div[class*="bg-white"] {

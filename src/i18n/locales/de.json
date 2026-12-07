@@ -1093,7 +1093,8 @@
     "volume": {
       "label": "Lautstärke",
       "mute": "Stummschalten",
-      "unmute": "Stummschaltung aufheben"
+      "unmute": "Stummschaltung aufheben",
+      "adjust": "Lautstärke einstellen ({{value}} %)"
     },
     "speed": {
       "label": "Wiedergabegeschwindigkeit ({{value}})",

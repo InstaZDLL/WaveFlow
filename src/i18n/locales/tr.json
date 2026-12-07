@@ -1093,7 +1093,8 @@
     "volume": {
       "label": "Ses düzeyi",
       "mute": "Sustur",
-      "unmute": "Sesi aç"
+      "unmute": "Sesi aç",
+      "adjust": "Ses düzeyini ayarla (%{{value}})"
     },
     "speed": {
       "label": "Oynatma hızı ({{value}})",

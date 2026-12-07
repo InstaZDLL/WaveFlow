@@ -1091,7 +1091,8 @@
     "volume": {
       "label": "音量",
       "mute": "靜音",
-      "unmute": "開啟聲音"
+      "unmute": "開啟聲音",
+      "adjust": "調整音量（{{value}}%）"
     },
     "speed": {
       "label": "播放速度（{{value}}）",

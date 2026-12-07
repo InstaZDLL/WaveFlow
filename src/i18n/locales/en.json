@@ -1093,7 +1093,8 @@
     "volume": {
       "label": "Volume",
       "mute": "Mute",
-      "unmute": "Unmute"
+      "unmute": "Unmute",
+      "adjust": "Adjust volume ({{value}}%)"
     },
     "speed": {
       "label": "Playback speed ({{value}})",
