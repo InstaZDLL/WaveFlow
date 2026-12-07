@@ -5,8 +5,9 @@
 
 use super::scan_folder_inner;
 use crate::commands::edit::{patch_file, rehash_track_file, TagPatch, TrackEdit};
+use crate::commands::rating_order::RatingTurn;
 use crate::commands::scan::read_file_rating;
-use crate::commands::track::write_rating_and_rehash;
+use crate::commands::track::{store_rating, write_rating_and_rehash};
 use lofty::config::WriteOptions;
 use lofty::ogg::tag::VorbisComments;
 use lofty::tag::{Accessor, TagExt};
@@ -760,5 +761,131 @@ async fn a_byte_under_half_a_star_stays_a_small_rating() {
         library.scan().await;
         rate_in_the_app(&library, &path, Some(byte)).await;
         assert_eq!(read_file_rating(&path).unwrap(), Some(15), "{byte}");
+    }
+}
+
+/// A rating run the way `set_track_rating` runs it: stamped when it is
+/// asked for (`requested_at`), its turn taken inside its own task, where two
+/// commands take theirs in either order, then the file and the row written
+/// when the turn comes. `profile` keeps each test's turns apart from the
+/// others': the registry is shared, and the track ids of two test libraries
+/// are the same numbers.
+fn rate_as_the_command(
+    profile: i64,
+    pool: &SqlitePool,
+    track_id: i64,
+    path: &Path,
+    rating: u8,
+    requested_at: f64,
+) -> tokio::task::JoinHandle<crate::error::AppResult<Option<bool>>> {
+    let (pool, path) = (pool.clone(), path.to_path_buf());
+    tokio::spawn(async move {
+        RatingTurn::claim(profile, track_id, requested_at)
+            .take(|| store_rating(&pool, track_id, Some(&path), Some(rating)))
+            .await
+    })
+}
+
+/// Two ratings of one track asked for one after the other, as two quick
+/// clicks on the stars ask for them, both under way at once. The row and the
+/// file keep the second, whichever task takes its turn first and whichever
+/// write finishes first: they used to keep either, and not always the same
+/// one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_rating_asked_for_last_is_the_one_kept() {
+    const PROFILE: i64 = 9_100;
+    let library = Library::new().await;
+    let flac = add_file(&library, "a.flac");
+    let mp3 = add_file(&library, "a.mp3");
+    library.scan().await;
+
+    let mut wrong = Vec::new();
+    for round in 0..40 {
+        for path in [&flac, &mp3] {
+            let id = library.id(path).await;
+            let (first, last) = (EVERY_STAR[round % 10], EVERY_STAR[(round + 3) % 10]);
+            let stamp = round as f64 * 10.0;
+            let earlier = rate_as_the_command(PROFILE, &library.pool, id, path, first, stamp);
+            let later = rate_as_the_command(PROFILE, &library.pool, id, path, last, stamp + 1.0);
+            let (earlier, later) = (earlier.await.unwrap(), later.await.unwrap());
+            assert_eq!(later.unwrap(), Some(false), "the later rating is written");
+            earlier.unwrap();
+
+            let row = library.rating(path).await;
+            let file = read_file_rating(path).unwrap();
+            if row != Some(i64::from(last)) || file != Some(last) {
+                wrong.push((path.extension().unwrap().to_owned(), last, row, file));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of 80 pairs kept another rating than the last: {wrong:?}",
+        wrong.len()
+    );
+    let id = library.id(&flac).await;
+    assert_eq!(
+        crate::commands::rating_order::is_idle(PROFILE, id),
+        Some(true)
+    );
+}
+
+/// The command called first reaching its turn after the second one has been
+/// applied, as two tasks can: it is refused, and the file and the row keep
+/// the rating asked for last. The first version ordered ratings by their
+/// turns, and this one went through, over the newer rating.
+#[tokio::test]
+async fn a_rating_asked_first_that_arrives_last_is_refused() {
+    const PROFILE: i64 = 9_101;
+    let library = Library::new().await;
+    let flac = add_file(&library, "a.flac");
+    let mp3 = add_file(&library, "a.mp3");
+    library.scan().await;
+
+    for path in [&flac, &mp3] {
+        let id = library.id(path).await;
+        let later = rate_as_the_command(PROFILE, &library.pool, id, path, 204, 2.0);
+        assert_eq!(later.await.unwrap().unwrap(), Some(false));
+        let earlier = rate_as_the_command(PROFILE, &library.pool, id, path, 102, 1.0);
+        assert_eq!(
+            earlier.await.unwrap().unwrap(),
+            None,
+            "{} took the older rating",
+            path.display()
+        );
+        assert_eq!(library.rating(path).await, Some(204), "{}", path.display());
+        assert_eq!(
+            read_file_rating(path).unwrap(),
+            Some(204),
+            "{}",
+            path.display()
+        );
+    }
+}
+
+/// The other way round, the two arriving in the order they were asked for:
+/// both are written, and the second is the one kept.
+#[tokio::test]
+async fn ratings_arriving_in_the_order_asked_are_both_written() {
+    const PROFILE: i64 = 9_102;
+    let library = Library::new().await;
+    let flac = add_file(&library, "a.flac");
+    let mp3 = add_file(&library, "a.mp3");
+    library.scan().await;
+
+    for path in [&flac, &mp3] {
+        let id = library.id(path).await;
+        let earlier = rate_as_the_command(PROFILE, &library.pool, id, path, 102, 1.0);
+        assert_eq!(earlier.await.unwrap().unwrap(), Some(false));
+        assert_eq!(library.rating(path).await, Some(102));
+        let later = rate_as_the_command(PROFILE, &library.pool, id, path, 204, 2.0);
+        assert_eq!(later.await.unwrap().unwrap(), Some(false));
+        assert_eq!(library.rating(path).await, Some(204), "{}", path.display());
+        assert_eq!(
+            read_file_rating(path).unwrap(),
+            Some(204),
+            "{}",
+            path.display()
+        );
     }
 }
