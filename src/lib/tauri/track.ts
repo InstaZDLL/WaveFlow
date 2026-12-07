@@ -288,7 +288,8 @@ export const RATING_NOT_IN_FILE_EVENT = "waveflow:rating-not-in-file";
  * epoch: the backend keeps the rating asked for last, and two commands can
  * reach it in either order. `timeOrigin + now()` is the wall clock in every
  * webview, so a rating from the mini-player and one from the main window
- * compare. A rating that a later one overtook resolves like any other.
+ * compare. Resolves to whether the rating was applied: `false` when a later
+ * one had already landed, which the library keeps instead.
  *
  * A file that could not take it is announced here rather than by each
  * caller, for `RatingNoticeToast`: the rating is saved all the same.
@@ -296,15 +297,16 @@ export const RATING_NOT_IN_FILE_EVENT = "waveflow:rating-not-in-file";
 export async function setTrackRating(
   trackId: number,
   rating: number | null,
-): Promise<void> {
+): Promise<boolean> {
   const requestedAt = performance.timeOrigin + performance.now();
-  const outcome = await invoke<{ fileWriteFailed: boolean }>(
+  const outcome = await invoke<{ applied: boolean; fileWriteFailed: boolean }>(
     "set_track_rating",
     { trackId, rating, requestedAt },
   );
   if (outcome.fileWriteFailed) {
     window.dispatchEvent(new Event(RATING_NOT_IN_FILE_EVENT));
   }
+  return outcome.applied;
 }
 
 /** All liked track IDs (cheap — no full rows, just IDs). */

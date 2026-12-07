@@ -618,13 +618,17 @@ pub async fn set_track_rating(
     // date, and wrote nothing for the views to refresh.
     let Some(file_write_failed) = written else {
         return Ok(RatingOutcome {
+            applied: false,
             file_write_failed: false,
         });
     };
     state.drain.notify();
 
     let _ = app.emit("track:updated", track_id);
-    Ok(RatingOutcome { file_write_failed })
+    Ok(RatingOutcome {
+        applied: true,
+        file_write_failed,
+    })
 }
 
 /// Write a track's rating into its file, when it has one the app may write,
@@ -694,6 +698,10 @@ pub(crate) async fn store_rating(
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RatingOutcome {
+    /// The rating was written. `false` when a rating of the track asked for
+    /// later had already landed: this one was dropped, and the library
+    /// still holds the later one, which a view must not cover with it.
+    pub applied: bool,
     /// The file could not take the rating, which the app tells the user:
     /// it stays in the library, and does not travel with the file.
     pub file_write_failed: bool,

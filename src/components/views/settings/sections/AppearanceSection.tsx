@@ -6,6 +6,7 @@ import {
 } from "../../../../lib/tauri/preferences";
 import { AccentCard } from "../AccentCard";
 import { ArtistHeroCard } from "../ArtistHeroCard";
+import { DetailRatingColumnCard } from "../DetailRatingColumnCard";
 import { ContrastCard } from "../ContrastCard";
 import { CoverSlideshowCard } from "../CoverSlideshowCard";
 import { EffectsCard } from "../EffectsCard";
@@ -151,6 +152,7 @@ export function AppearanceSection({
       </SettingsGroup>
       <SettingsGroup id="pages" reveal={targetGroup === "pages"}>
         <ArtistHeroCard />
+        <DetailRatingColumnCard />
         <StatsKpiVisibilityCard />
         <WrappedBannerCard />
       </SettingsGroup>

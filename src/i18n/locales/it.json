@@ -3122,6 +3122,10 @@
       "title": "Banner artista",
       "subtitle": "Mostra un'immagine panoramica dietro l'intestazione della pagina dell'artista (fanart di TheAudioDB, altrimenti la foto sfocata)."
     },
+    "detailRatingColumn": {
+      "title": "Colonna Valutazione in album e playlist",
+      "subtitle": "Aggiunge le stelle tra l'artista e la durata nei brani di un album o di una playlist, per valutare un brano senza il menu del clic destro."
+    },
     "pluginStore": {
       "title": "Store delle estensioni",
       "subtitle": "Sfoglia e installa plugin isolati dal registro di WaveFlow.",

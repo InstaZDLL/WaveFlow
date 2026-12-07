@@ -11,6 +11,7 @@ import { PlayingIndicator } from "../../common/PlayingIndicator";
 import { RemoteArtwork } from "../../common/RemoteArtwork";
 import { Artwork } from "../../common/Artwork";
 import { HiResBadge } from "../../common/HiResBadge";
+import { StarRating } from "../../common/StarRating";
 import { ArtistLink } from "../../common/ArtistLink";
 import { AlbumLink } from "../../common/AlbumLink";
 
@@ -27,6 +28,12 @@ interface SortablePlaylistRowProps {
    *  the artist / album links, what the heart writes, and the local-only
    *  selection and context menu. */
   remote: boolean;
+  /** Settings → Rating column on album and playlist pages; never set on a
+   *  server row, which has no file here to rate. */
+  showRating: boolean;
+  /** The stars shown: the table's in-place value, else the stored one. */
+  rating: number | null;
+  onRate: (trackId: number, rating: number | null) => void;
   isCurrent: boolean;
   isPlaying: boolean;
   isLiked: boolean;
@@ -71,6 +78,9 @@ export const SortablePlaylistRow = memo(function SortablePlaylistRow({
   rowHeight,
   gridCols,
   remote,
+  showRating,
+  rating,
+  onRate,
   isCurrent,
   isPlaying,
   isLiked,
@@ -286,6 +296,18 @@ export const SortablePlaylistRow = memo(function SortablePlaylistRow({
           fallback={unknownLabel}
           className="text-sm text-zinc-500 truncate"
         />
+      )}
+      {showRating && (
+        <div
+          className="hidden @4xl:flex items-center"
+          onDoubleClick={(e) => e.stopPropagation()}
+        >
+          <StarRating
+            value={rating}
+            size="sm"
+            onChange={(next) => onRate(track.id, next)}
+          />
+        </div>
       )}
       <span className="text-sm tabular-nums text-zinc-400 text-end">
         {formatDuration(track.duration_ms)}

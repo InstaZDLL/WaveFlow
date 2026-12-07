@@ -3046,6 +3046,10 @@
       "title": "艺人横幅",
       "subtitle": "在艺人页面标题后显示宽幅背景图（TheAudioDB 艺人背景图，没有时使用模糊照片）。"
     },
+    "detailRatingColumn": {
+      "title": "专辑和歌单中的评分列",
+      "subtitle": "在专辑或歌单的曲目列表中，于艺人与时长之间显示星级，无需右键菜单即可为曲目评分。"
+    },
     "pluginStore": {
       "title": "插件商店",
       "subtitle": "从 WaveFlow 插件目录浏览并安装沙盒化插件。",

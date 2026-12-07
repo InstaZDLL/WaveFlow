@@ -180,6 +180,7 @@ import {
   type DesktopLyricsStyle,
 } from "../../../hooks/useDesktopLyricsStyle";
 import { ARTIST_HERO_EVENT } from "../../../hooks/useArtistHero";
+import { DETAIL_RATING_COLUMN_EVENT } from "../../../hooks/useDetailRatingColumn";
 import { HIDDEN_KPIS_EVENT, parseHidden } from "../../../hooks/useHiddenKpis";
 import {
   parseMode as parseWrappedBannerMode,
@@ -969,6 +970,10 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
   ),
   "ui.motion_covers": profileBool("ui.motion_covers", MOTION_COVERS_EVENT),
   "ui.artist_hero": profileBool("ui.artist_hero", ARTIST_HERO_EVENT),
+  "ui.detail_rating_column": profileBool(
+    "ui.detail_rating_column",
+    DETAIL_RATING_COLUMN_EVENT,
+  ),
   "ui.whats_new_auto_open": profileBool(
     "ui.whats_new_auto_open",
     WHATS_NEW_AUTO_OPEN_EVENT,

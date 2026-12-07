@@ -3046,6 +3046,10 @@
       "title": "藝人橫幅",
       "subtitle": "在藝人頁面標題後方顯示寬幅背景圖（TheAudioDB 藝人背景圖，若無則使用模糊照片）。"
     },
+    "detailRatingColumn": {
+      "title": "專輯與播放清單中的評分欄",
+      "subtitle": "在專輯或播放清單的曲目列表中，於演出者與時長之間顯示星級，無需右鍵選單即可為曲目評分。"
+    },
     "pluginStore": {
       "title": "外掛商店",
       "subtitle": "從 WaveFlow 外掛庫瀏覽並安裝在沙盒中執行的外掛。",

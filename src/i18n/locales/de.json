@@ -3049,6 +3049,10 @@
       "title": "Künstler-Banner",
       "subtitle": "Zeigt ein breites Hintergrundbild hinter dem Kopfbereich der Künstlerseite (TheAudioDB-Fanart, sonst das unscharfe Foto)."
     },
+    "detailRatingColumn": {
+      "title": "Bewertungsspalte in Alben und Playlists",
+      "subtitle": "Zeigt die Sterne zwischen Künstler und Dauer in der Titelliste eines Albums oder einer Playlist, um einen Titel ohne Rechtsklickmenü zu bewerten."
+    },
     "pluginStore": {
       "title": "Plugin-Store",
       "subtitle": "Durchsuche und installiere isolierte Plugins aus dem WaveFlow-Verzeichnis.",
