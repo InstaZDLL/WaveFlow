@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -259,6 +260,11 @@ export function VolumeControl() {
   // it changed form. The control it was on is gone with the old form, so
   // it is handed to the new one's: the inline slider, or the button.
   const refocusRef = useRef(false);
+  // Names this control's popover among every `VolumeControl`'s: the
+  // player bar's stays mounted under the immersive view, whose own
+  // control can have its popover open, and only this one's says the
+  // focus is in this control.
+  const popoverId = useId();
 
   useWheelVolume(hostRef);
 
@@ -293,7 +299,7 @@ export function VolumeControl() {
         refocusRef.current =
           focused != null &&
           (host.contains(focused) ||
-            focused.closest("[data-volume-popover]") != null);
+            focused.closest(`[data-volume-popover="${popoverId}"]`) != null);
         foldedRef.current = next;
         setFolded(next);
         // Unfolded under an open popover (the window widened): the
@@ -324,7 +330,7 @@ export function VolumeControl() {
       resizes.disconnect();
       children.disconnect();
     };
-  }, []);
+  }, [popoverId]);
 
   // Runs before the popover's own clean-up, which then finds the focus
   // on a control outside it and leaves it there.
@@ -380,12 +386,14 @@ export function VolumeControl() {
           <VolumePercent />
         </>
       )}
-      {folded && open && <VolumePopover anchor={trigger} onClose={close} />}
+      {folded && open && <VolumePopover id={popoverId} anchor={trigger} onClose={close} />}
     </div>
   );
 }
 
 interface VolumePopoverProps {
+  /** Its control's `useId`, written into `data-volume-popover`. */
+  id: string;
   /** The folded control's button. The popover opens above it, lined up
    *  with its end edge. */
   anchor: HTMLElement | null;
@@ -401,7 +409,7 @@ interface VolumePopoverProps {
  * immersive view. A click outside it or focus moving outside it closes
  * it too.
  */
-function VolumePopover({ anchor, onClose }: VolumePopoverProps) {
+function VolumePopover({ id, anchor, onClose }: VolumePopoverProps) {
   const { t } = useTranslation();
   const containerRef = useModalA11y<HTMLDivElement>(true, onClose);
   const sliderRef = useRef<HTMLDivElement>(null);
@@ -467,7 +475,7 @@ function VolumePopover({ anchor, onClose }: VolumePopoverProps) {
       ref={containerRef}
       role="dialog"
       aria-label={t("player.volume.label")}
-      data-volume-popover
+      data-volume-popover={id}
       tabIndex={-1}
       onBlur={handleBlur}
       style={{
