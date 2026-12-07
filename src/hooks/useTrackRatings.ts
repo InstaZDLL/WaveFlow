@@ -30,6 +30,8 @@ let clicks = 0;
 interface ConfirmedRating {
   value: number | null;
   stale: RatedRow;
+  /** The order of the click it came from. */
+  order: number;
 }
 
 interface RatingState {
@@ -37,9 +39,9 @@ interface RatingState {
   rows: readonly RatedRow[];
   pending: ReadonlyMap<number, PendingRating>;
   confirmed: ReadonlyMap<number, ConfirmedRating>;
-  /** The order of the latest click whose write succeeded, per track. A
-   *  success that comes back after a later click's is out of date: the
-   *  library keeps the rating asked for last. */
+  /** The order of the latest click whose write succeeded or was dropped,
+   *  per track. A success that comes back after a later click's answer is
+   *  out of date: the library keeps the rating asked for last. */
   settled: ReadonlyMap<number, number>;
 }
 
@@ -47,9 +49,10 @@ export interface TrackRatings {
   /** The stars a row shows: the latest pending click, else the last
    *  rating written that the rows do not show yet, else the stored one. */
   ratingOf: (trackId: number, stored: number | null) => number | null;
-  /** Shows `rating` at once and writes it. A write that fails puts back
-   *  the last rating that did reach the library, unless a later click
-   *  replaced it meanwhile. A file that could not take it is announced by
+  /** Shows `rating` at once and writes it. A write that fails, or that
+   *  the library drops because a rating asked for later was already in,
+   *  puts back the last rating that did reach the library, unless a later
+   *  click replaced it meanwhile. A file that could not take it is announced by
    *  `setTrackRating` itself, for `RatingNoticeToast`. Stable across
    *  renders. */
   rate: (trackId: number, rating: number | null) => void;
@@ -135,8 +138,31 @@ export function useTrackRatings(
         pending: new Map(prev.pending).set(trackId, click),
       }));
       setTrackRating(trackId, rating).then(
-        () => {
+        (applied) => {
           setState((prev) => {
+            // Dropped: a rating asked for later, from anywhere (the context
+            // menu, the properties dialog), was already in the library.
+            // This click wrote nothing and must not cover it, nor may an
+            // earlier click whose success is still on its way: the rating
+            // in the library is newer than both.
+            if (!applied) {
+              const pending =
+                prev.pending.get(trackId) === click
+                  ? without(prev.pending, trackId)
+                  : prev.pending;
+              // A rating confirmed from an earlier click is older than the
+              // one in the library too, even if the rows already show it.
+              const earlier = prev.confirmed.get(trackId);
+              const confirmed =
+                earlier !== undefined && earlier.order < click.order
+                  ? without(prev.confirmed, trackId)
+                  : prev.confirmed;
+              const settled = new Map(prev.settled).set(
+                trackId,
+                Math.max(prev.settled.get(trackId) ?? 0, click.order),
+              );
+              return { ...prev, pending, confirmed, settled };
+            }
             // A later click was written first: this one changes nothing.
             if ((prev.settled.get(trackId) ?? 0) > click.order) return prev;
             // Written: the library holds this rating now, whether or not
@@ -148,6 +174,7 @@ export function useTrackRatings(
                 : new Map(prev.confirmed).set(trackId, {
                     value: rating,
                     stale: row,
+                    order: click.order,
                   });
             // A later click owns the stars until its own write settles.
             const pending =
