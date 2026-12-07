@@ -14,6 +14,19 @@ updates:
       - bun
     commit-message:
       prefix: chore
+    # The Tauri CLI refuses to build when a JS package's minor differs
+    # from its crate's. Tauri 2.13's crates move to gtk-rs 0.19, which
+    # rfd 0.17 and the app's own `gtk = "0.18"` cannot share a binary
+    # with, so the crates stay on 2.12 until that move is made, and these
+    # three stay with them. Drop these rules in the commit that bumps the
+    # crates.
+    ignore:
+      - dependency-name: "@tauri-apps/api"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "@tauri-apps/cli"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "@tauri-apps/plugin-dialog"
+        update-types: ["version-update:semver-minor"]
     groups:
       bun-patch-and-minor:
         update-types:
