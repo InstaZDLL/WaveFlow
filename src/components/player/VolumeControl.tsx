@@ -474,6 +474,7 @@ function VolumePopover({ id, anchor, onClose }: VolumePopoverProps) {
     <div
       ref={containerRef}
       role="dialog"
+      aria-modal="true"
       aria-label={t("player.volume.label")}
       data-volume-popover={id}
       tabIndex={-1}
