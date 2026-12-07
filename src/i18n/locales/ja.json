@@ -1091,7 +1091,8 @@
     "volume": {
       "label": "音量",
       "mute": "ミュート",
-      "unmute": "ミュート解除"
+      "unmute": "ミュート解除",
+      "adjust": "音量を調整（{{value}}%）"
     },
     "speed": {
       "label": "再生速度（{{value}}）",

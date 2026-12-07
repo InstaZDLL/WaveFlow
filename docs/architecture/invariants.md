@@ -390,6 +390,8 @@ The **sidebar** is the deliberate exception on the other side: it is a fixed col
 
 Every modal calls [`useModalA11y(isOpen, onClose)`](../../src/hooks/useModalA11y.ts) — Escape-close, Tab focus trap, focus restoration. The container gets `role="dialog"` + `aria-modal="true"` + `aria-labelledby` (stable heading id) or `aria-label` (conditional heading). Don't roll bespoke `useEffect` Escape handlers.
 
+Focus goes back on close to the control that had it when the dialog opened, unless it has already moved to another control outside the dialog: the folded volume's popover closes when the focus leaves it, and taking the focus back then would undo the move that closed it. A dialog removed with its focused control leaves the focus on `body`, which still restores.
+
 Modals nest — the immersive view is one, and the Canvas picker or the lyrics excerpt dialog opens over it. Every instance listens on `document`, where `stopPropagation` cannot keep the others from hearing the same key, so the hook keeps a stack of the open ones and only the top one answers Escape and traps Tab: Escape closes the dialog on top, not everything beneath it.
 
 ### Overlays must be portalled, not just given a big `z-index`

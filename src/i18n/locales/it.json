@@ -1136,7 +1136,8 @@
     "volume": {
       "label": "Volume",
       "mute": "Silenzia",
-      "unmute": "Riattiva audio"
+      "unmute": "Riattiva audio",
+      "adjust": "Regola il volume ({{value}}%)"
     },
     "speed": {
       "label": "Velocità di riproduzione ({{value}})",

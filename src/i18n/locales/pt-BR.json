@@ -1138,7 +1138,8 @@
     "volume": {
       "label": "Volume",
       "mute": "Silenciar",
-      "unmute": "Ativar o som"
+      "unmute": "Ativar o som",
+      "adjust": "Ajustar o volume ({{value}}%)"
     },
     "speed": {
       "label": "Velocidade de reprodução ({{value}})",

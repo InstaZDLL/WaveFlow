@@ -1091,7 +1091,8 @@
     "volume": {
       "label": "Volume",
       "mute": "Bisukan",
-      "unmute": "Aktifkan suara"
+      "unmute": "Aktifkan suara",
+      "adjust": "Atur volume ({{value}}%)"
     },
     "speed": {
       "label": "Kecepatan pemutaran ({{value}})",

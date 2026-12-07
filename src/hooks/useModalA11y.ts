@@ -118,9 +118,19 @@ export function useModalA11y<T extends HTMLElement>(
       openModalListeners.forEach((listener) => listener());
       // Restore focus on close. Guarded against the previous element
       // being detached (e.g. a context menu that spawned the modal
-      // and then re-rendered).
+      // and then re-rendered), and left alone when the focus has
+      // already gone to another control outside the modal: a popover
+      // that closes because the focus left it (the folded volume's)
+      // would otherwise take the focus back from where it went. A
+      // modal removed with its focused control leaves the focus on
+      // `body`, which still restores.
       const prev = lastFocusedRef.current;
-      if (prev && document.contains(prev)) prev.focus();
+      const active = document.activeElement;
+      const focusMovedOn =
+        active != null &&
+        active !== document.body &&
+        !(container?.contains(active) ?? false);
+      if (prev && document.contains(prev) && !focusMovedOn) prev.focus();
     };
   }, [isOpen]);
 

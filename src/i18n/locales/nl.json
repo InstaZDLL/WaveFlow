@@ -1093,7 +1093,8 @@
     "volume": {
       "label": "Volume",
       "mute": "Dempen",
-      "unmute": "Dempen opheffen"
+      "unmute": "Dempen opheffen",
+      "adjust": "Volume aanpassen ({{value}}%)"
     },
     "speed": {
       "label": "Afspeelsnelheid ({{value}})",

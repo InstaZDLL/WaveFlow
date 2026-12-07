@@ -1136,7 +1136,8 @@
     "volume": {
       "label": "Volume",
       "mute": "Couper le son",
-      "unmute": "Activer le son"
+      "unmute": "Activer le son",
+      "adjust": "Régler le volume ({{value}} %)"
     },
     "speed": {
       "label": "Vitesse de lecture ({{value}})",
