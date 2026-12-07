@@ -38,6 +38,8 @@ It returns a **leased** [`ProfilePool`](../../src-tauri/crates/app/src/state.rs)
 
 Same reasoning applies to re-resolving the pool inside a loop: a batch that reads its work list from one pool must keep using **that** pool for the whole run (see `enrich_artist_deezer_with_pool`), otherwise a mid-batch profile switch writes the remainder into the other profile. A batch that runs for hours and spends them on the network does the other half of the same rule: the enrichment pass ([`engine::ProfileDb`](../../src-tauri/crates/app/src/commands/enrichment/engine.rs)) keeps the profile **id** and takes a lease per step through `require_profile_pool_for(Some(id))`, which refuses once that profile is closed — a step can never land in the next profile, and a switch waits for the step in flight rather than for the drain timeout. Holding one lease across the network made every switch during a pass take the full five seconds.
 
+**A command that waits its turn resolves its pool before it waits.** A write ordered behind another one — a rating behind the previous rating of the same track ([`rating_order`](../../src-tauri/crates/app/src/commands/rating_order.rs)) — calls `require_profile_snapshot` first and takes its turn right after, with nothing awaited in between. Resolved after the wait, the pool would be whatever profile is active when the turn comes: a rating queued just before a switch would land on the same track id in the next profile's database, another track or none. And the turn is keyed by the profile as well as the row, since an id is only a row of one profile's database. What decides which of two writes is the newer is when each was asked for, stamped by the caller (the view, at the click) or at the command's entry, never the order the turns are taken in: two commands are two tasks, and the one called first can resume second.
+
 ### Persistence of settings
 
 Per-profile settings live in `profile_setting` (typed key-value); app-wide settings live in `app_setting` with the same shape. Write pattern is `INSERT ... ON CONFLICT DO UPDATE`, naming all four columns: `value_type` and `updated_at` are `NOT NULL` with no default, and SQLite checks them on the row the upsert _would_ insert before it looks for the conflict — so a write that leaves them out fails every time, for a key that already exists as much as for a new one. That is how the DLNA settings went unsaved.
@@ -179,7 +181,24 @@ Deep dive: [library § album grouping](../features/library.md#album-grouping).
 
 ### File-write safety on Windows
 
-Any command that rewrites an audio file (`edit::update_track_tags`, `save_lyrics`, `set_track_rating`) MUST pause playback first when the engine reports the edited track as `current_track_id` — lofty's `save_to_path` needs an exclusive handle on Windows. Re-hash with blake3 and update `track.file_hash` after the write so the scanner's `(mtime, size)` fast path stays addressable.
+Any command that rewrites an audio file (`edit::update_track_tags`, `save_lyrics`, the cover, the tag workshop), a rating excepted, MUST pause playback first when the engine reports the edited track as `current_track_id`. Re-hash with blake3 and update `track.file_hash` after the write so the scanner's `(mtime, size)` fast path stays addressable.
+
+**A rating does not pause at all (#1202).** `set_track_rating` writes the file of the track that is playing as it would any other, and the track plays on. Both ways the writer has were measured with the real decoder (`ActiveStream`) reading the file while a rating was written a third and two thirds of the way through: on Linux over every container a rating reaches ([`edit/rating_while_playing_files.rs`](../../src-tauri/crates/app/src/commands/edit/rating_while_playing_files.rs), and 40-second files of each container through its ignored twin), and on Linux and Windows 11 (NTFS) for each way of writing beside the open handle ([`tagio::rating_while_playing`](../../src-tauri/crates/core/src/tagio/rating_while_playing.rs)):
+
+| Write                           | Containers                                                                                                                              | The file                                   | The decoder                                              |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------- |
+| In place (`with_writable_file`) | ID3v2 within its padding (MP3, AAC), FLAC comments within its padding, DSF (tag behind the audio, `set_len`)                            | same file, same length except the DSF tail | to the end, bit for bit the samples of an untouched copy |
+| Replaced (`rewrite_via_temp`)   | ID3v2 that outgrows its padding, MP4 (AAC, ALAC), Ogg Vorbis, Opus, WAV, AIFF, WavPack, Monkey's Audio, FLAC that outgrows its padding | a new file renamed over the old one        | the same: it reads the old file through its handle       |
+
+Why it holds on Windows: the decoder opens a local file with `std::fs::File::open`, whose share mode is read, write and delete, so the file can be opened again for writing beside it, and replaced by a rename (`MoveFileExW`, then `FileRenameInfoEx` with Unix semantics where the file system has it), the open handle reading the old file to its end. A file system that refuses the rename (one without those semantics) refuses it with the track paused just the same, see below, and the write comes back as `fileWriteFailed` with the rating kept in the library. To measure a platform or a file system again:
+
+```text
+cargo test --manifest-path src-tauri/Cargo.toml -p waveflow-core --features playback --lib tagio::rating_while_playing -- --ignored --nocapture
+```
+
+**What orders two ratings is a turn, not a pause.** Nothing about the playing track decides which of two ratings of one track lands last: each takes a turn for its track ([`rating_order`](../../src-tauri/crates/app/src/commands/rating_order.rs)) and the one asked for last, by the time the view stamped on it, is the one the file and the row keep — see [profile-scoped pool](#profile-scoped-pool) for why the turn comes after the pool.
+
+**A pause does not release the file.** The paused decoder waits in its command loop with its stream, and so its handle, still open; nothing closes it until the track changes. The other commands above keep their pause as it is, but it is not what makes their writes possible: what it buys is a decoder reading nothing while the file changes, and for the tag editor a save that does not restart the music behind the user.
 
 ### Tag writes go through the concrete tag
 
