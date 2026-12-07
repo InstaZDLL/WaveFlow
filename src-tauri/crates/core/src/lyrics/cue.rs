@@ -15,7 +15,7 @@ pub(crate) const MAX_CUES: usize = 50_000;
 pub(crate) const MAX_CUE_CHARS: usize = 2_000;
 
 /// How many distinct voices one document names.
-const MAX_SPEAKERS: usize = 200;
+pub(crate) const MAX_SPEAKERS: usize = 200;
 
 /// The longest speaker's name kept, in characters.
 const MAX_SPEAKER_CHARS: usize = 100;

@@ -502,6 +502,13 @@ export interface LyricsLine {
    */
   side?: "end";
   /**
+   * The singer an LRC line is marked with (`v1:`, `v2:`, `v1000:`), when
+   * the file marks them. Lines on one stamp join a group only with the
+   * same singer or none ({@link groupSharedStamps}): another singer on
+   * the stamp is a duet, not a translation.
+   */
+  agent?: string;
+  /**
    * Lines the LRC stamped at the same time as this one, in file order:
    * an original's translation, a romanization, a third language (#821).
    * Musixmatch translations arrive the same way, each under its original.
@@ -715,29 +722,264 @@ function lrcStampToMs(
 }
 
 /**
+ * One line of an LRC file as first read: a stamped line, its text with
+ * the `[bg: … ]` parts taken out, and those parts; or `[bg: … ]` on a
+ * line of its own, which has no stamp.
+ */
+type LrcRow =
+  | { stamps: number[]; body: string; background: string[] }
+  | { stamps: null; background: string[] };
+
+/**
+ * Backing vocals the way files converted from a TTML write them:
+ * `[bg:<00:13.10>ooh <00:13.90>]`, on a line of their own after the line
+ * they are sung over, or inside it. One left open is text.
+ */
+function takeLrcBackground(text: string): { text: string; parts: string[] } {
+  const parts: string[] = [];
+  let kept = "";
+  let rest = text;
+  for (;;) {
+    const open = rest.indexOf("[bg:");
+    if (open < 0) break;
+    const close = rest.indexOf("]", open);
+    if (close < 0) break;
+    kept += rest.slice(0, open);
+    parts.push(rest.slice(open + 4, close).trim());
+    rest = rest.slice(close + 1);
+  }
+  // The space that set a part off from the words is not one of theirs.
+  return { text: parts.length > 0 ? (kept + rest).trimEnd() : text, parts };
+}
+
+function readLrcRows(content: string): LrcRow[] {
+  const rows: LrcRow[] = [];
+  for (const raw of content.split(/\r?\n/)) {
+    LRC_LINE_STAMP_RE.lastIndex = 0;
+    const stamps: number[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = LRC_LINE_STAMP_RE.exec(raw)) !== null) {
+      stamps.push(lrcStampToMs(m[1], m[2], m[3]));
+    }
+    const { text, parts } = takeLrcBackground(
+      raw.replace(LRC_LINE_STAMP_RE, ""),
+    );
+    if (stamps.length > 0) {
+      rows.push({ stamps, body: text, background: parts });
+    } else if (parts.length > 0 && text.trim() === "") {
+      rows.push({ stamps: null, background: parts });
+    }
+  }
+  return rows;
+}
+
+/**
+ * A singer's marker opening a line's text, as files converted from a
+ * TTML write its `ttm:agent`: `v` and one to four digits and a colon
+ * (`v1:`, `v1000:`), before the first word stamp.
+ */
+const LRC_VOICE_RE = /^\s*(v\d{1,4}):\s*/;
+
+/**
+ * The singer of each stamped row, and its text without the marker.
+ *
+ * A marker right before a word stamp is one wherever it is — no lyric is
+ * written that way. Otherwise only when the file marks its singers
+ * throughout, at least half of its lines with text (a translation on its
+ * original's stamp carries none): a plain lyric may open on `v2:` once,
+ * a file does not on every other line by chance. The core reader
+ * (`lyrics::lrc`) follows the same rule.
+ */
+function readLrcVoices(
+  rows: LrcRow[],
+): Array<{ agent: string | null; body: string }> {
+  let sung = 0;
+  let marked = 0;
+  for (const row of rows) {
+    if (row.stamps === null || row.body.trim() === "") continue;
+    sung += 1;
+    if (LRC_VOICE_RE.test(row.body)) marked += 1;
+  }
+  const throughout = marked > 0 && marked * 2 >= sung;
+  return rows.map((row) => {
+    if (row.stamps === null) return { agent: null, body: "" };
+    const match = LRC_VOICE_RE.exec(row.body);
+    if (!match) return { agent: null, body: row.body };
+    const rest = row.body.slice(match[0].length);
+    LRC_WORD_STAMP_RE.lastIndex = 0;
+    const stamp = LRC_WORD_STAMP_RE.exec(rest);
+    return throughout || stamp?.index === 0
+      ? { agent: match[1], body: rest }
+      : { agent: null, body: row.body };
+  });
+}
+
+/**
+ * A word stamp moved to a copy of its line, never before the song starts:
+ * a line can be stamped earlier than the time its words were written for.
+ */
+function shiftedStamp(ms: number, shift: number): number {
+  return Math.max(0, ms + shift);
+}
+
+/**
+ * The backing vocals of `[bg: … ]` parts. Word-stamped like a line, each
+ * word ends where the next stamp is, the last at its own start when no
+ * stamp closes it; a part with text outside its stamps leaves the whole
+ * as text only, as {@link ttmlBackground} does with an untimed span.
+ * `shift` moves the words to a copy of a line stamped at several times,
+ * as its own words are.
+ */
+function lrcBackground(
+  parts: string[],
+  shift: number,
+): LyricsReading | undefined {
+  const timed = parts.map((part) => {
+    const stamps = Array.from(part.matchAll(LRC_WORD_STAMP_RE));
+    if (stamps.length === 0 || part.slice(0, stamps[0].index).trim() !== "") {
+      return undefined;
+    }
+    const words: LyricsWord[] = [];
+    stamps.forEach((stamp, i) => {
+      const next = stamps[i + 1];
+      const text = part.slice(
+        stamp.index + stamp[0].length,
+        next ? next.index : part.length,
+      );
+      if (text.trim() === "") return;
+      const timeMs = shiftedStamp(
+        lrcStampToMs(stamp[1], stamp[2], stamp[3]),
+        shift,
+      );
+      words.push({
+        timeMs,
+        endMs: next
+          ? shiftedStamp(lrcStampToMs(next[1], next[2], next[3]), shift)
+          : timeMs,
+        text,
+      });
+    });
+    return words.length > 0 ? words : undefined;
+  });
+  if (timed.every((words) => words !== undefined)) {
+    // Sorted, since two parts can overlap. Two parts are never one word:
+    // where one hands over to another, the word before takes a trailing
+    // space, as in `ttmlBackground`.
+    const tagged = timed
+      .flatMap((part, from) => part!.map((word) => ({ word, from })))
+      .sort((a, b) => a.word.timeMs - b.word.timeMs);
+    tagged.forEach((entry, i) => {
+      const next = tagged[i + 1];
+      if (next && next.from !== entry.from && !/\s$/.test(entry.word.text)) {
+        entry.word.text += " ";
+      }
+    });
+    const words = tagged.map((entry) => entry.word);
+    const text = joinWords(words);
+    return text ? { text, words } : undefined;
+  }
+  const text = parts
+    .map((part) => part.replace(LRC_WORD_STAMP_RE, "").replace(/\s+/g, " "))
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" ");
+  return text ? { text } : undefined;
+}
+
+/**
+ * Lay the singers and the backing vocals of an LRC file on its lines,
+ * which `build` made from each stamped row with text (one per stamp, in
+ * row order). Backing vocals alone — on a line of their own, or stamped
+ * with nothing else — are sung over the line before, or the first line
+ * when none came before; a translation on that line's stamp (no singer,
+ * no word stamp) is not the line before, as it is folded into the line
+ * it translates. The voices take their sides as a TTML duet's
+ * do: from `v1000` an ensemble, as TTML numbers them, which keeps the
+ * usual side.
+ */
+function voicedLrcLines(
+  content: string,
+  build: (body: string, stamps: number[]) => LyricsLine[],
+): LyricsLine[] {
+  const rows = readLrcRows(content);
+  const voices = readLrcVoices(rows);
+  const lines: LyricsLine[] = [];
+  const agentOf: Array<string | null> = [];
+  const partsOf: string[][] = [];
+  const shiftOf: number[] = [];
+  let last: number[] = [];
+  let lastStamps: number[] = [];
+  let lastAgent: string | null = null;
+  const pending: string[] = [];
+  // Every copy of the first line with text, where backing vocals read
+  // before any line go.
+  const firstSung: number[] = [];
+  rows.forEach((row, r) => {
+    const { agent, body } = voices[r];
+    if (row.stamps === null || (body.trim() === "" && row.background.length)) {
+      if (last.length === 0) pending.push(...row.background);
+      for (const i of last) partsOf[i].push(...row.background);
+      return;
+    }
+    // An empty stamp ends the line before, and a translation follows it
+    // (no other singer, no word stamp, on its stamps: what
+    // `groupSharedStamps` folds into it): backing vocals after either
+    // are still that line's.
+    LRC_WORD_STAMP_RE.lastIndex = 0;
+    const translation =
+      (agent === null || agent === lastAgent) &&
+      !LRC_WORD_STAMP_RE.test(body) &&
+      row.stamps.every((stamp) => lastStamps.includes(stamp));
+    const owns = body.trim() !== "" && !translation;
+    if (owns) {
+      last = [];
+      lastStamps = row.stamps;
+      lastAgent = agent;
+    }
+    const opens = firstSung.length === 0 && body.trim() !== "";
+    for (const line of build(body, row.stamps)) {
+      if (owns) last.push(lines.length);
+      if (opens) firstSung.push(lines.length);
+      if (agent !== null && body.trim() !== "") line.agent = agent;
+      lines.push(line);
+      agentOf.push(body.trim() === "" ? null : agent);
+      partsOf.push([...row.background]);
+      shiftOf.push(line.timeMs - row.stamps[0]);
+    }
+  });
+  for (const i of firstSung) partsOf[i].unshift(...pending);
+  lines.forEach((line, i) => {
+    const background = lrcBackground(partsOf[i], shiftOf[i]);
+    if (background) line.background = background;
+  });
+  const persons = new Set(
+    agentOf.filter(
+      (agent): agent is string => !!agent && Number(agent.slice(1)) < 1000,
+    ),
+  );
+  assignDuetSides(
+    lines,
+    agentOf,
+    lines.map((line) => line.timeMs),
+    persons,
+  );
+  lines.sort((a, b) => a.timeMs - b.timeMs);
+  return fillEndTimestamps(lines).map(overBackground);
+}
+
+/**
  * Parse a plain LRC string (line-level timestamps only) into a sorted
  * list of `LyricsLine`. Lines without a timestamp are dropped; a
  * single text line carrying multiple timestamps yields multiple
  * entries. Returns an empty array when no stamps are found — the
- * caller should fall back to plain rendering.
+ * caller should fall back to plain rendering. Singers' markers and
+ * backing vocals are read as in {@link parseEnhancedLrc}.
  */
 export function parseLrc(content: string): LyricsLine[] {
-  const out: LyricsLine[] = [];
-  for (const raw of content.split(/\r?\n/)) {
-    LRC_LINE_STAMP_RE.lastIndex = 0;
-    const stamps: number[] = [];
-    let match: RegExpExecArray | null;
-    while ((match = LRC_LINE_STAMP_RE.exec(raw)) !== null) {
-      stamps.push(lrcStampToMs(match[1], match[2], match[3]));
-    }
-    if (stamps.length === 0) continue;
-    const text = raw.replace(LRC_LINE_STAMP_RE, "").trim();
-    for (const timeMs of stamps) {
-      out.push({ timeMs, endMs: -1, text });
-    }
-  }
-  out.sort((a, b) => a.timeMs - b.timeMs);
-  return fillEndTimestamps(out);
+  return voicedLrcLines(content, (body, stamps) => {
+    const text = body.trim();
+    return stamps.map((timeMs) => ({ timeMs, endMs: -1, text }));
+  });
 }
 
 /**
@@ -746,19 +988,16 @@ export function parseLrc(content: string): LyricsLine[] {
  * with one entry per `<mm:ss.xx>word` token. A line with stamps but
  * no inline word stamps gracefully degrades to the plain LRC layout
  * (no `words` field).
+ *
+ * A file converted from a TTML marks who sings each line and the backing
+ * vocals sung over it (`[00:12.34]v2:<00:12.34>la …`, then
+ * `[bg:<00:13.10>ooh <00:13.90>]`): the second singer's lines take the
+ * other side, `side: "end"`, and the backing vocals become the line's
+ * `background`, as a TTML document's do. Neither stays in the text.
  */
 export function parseEnhancedLrc(content: string): LyricsLine[] {
-  const lines: LyricsLine[] = [];
-  for (const raw of content.split(/\r?\n/)) {
-    LRC_LINE_STAMP_RE.lastIndex = 0;
-    const lineStamps: number[] = [];
-    let m: RegExpExecArray | null;
-    while ((m = LRC_LINE_STAMP_RE.exec(raw)) !== null) {
-      lineStamps.push(lrcStampToMs(m[1], m[2], m[3]));
-    }
-    if (lineStamps.length === 0) continue;
-    const body = raw.replace(LRC_LINE_STAMP_RE, "");
-
+  return voicedLrcLines(content, (body, lineStamps) => {
+    const lines: LyricsLine[] = [];
     LRC_WORD_STAMP_RE.lastIndex = 0;
     const wordStamps: Array<{ at: number; timeMs: number }> = [];
     let wm: RegExpExecArray | null;
@@ -775,7 +1014,7 @@ export function parseEnhancedLrc(content: string): LyricsLine[] {
       for (const timeMs of lineStamps) {
         lines.push({ timeMs, endMs: -1, text });
       }
-      continue;
+      return lines;
     }
 
     // Slice the body between consecutive word stamps to recover the
@@ -818,19 +1057,21 @@ export function parseEnhancedLrc(content: string): LyricsLine[] {
     const text = joinWords(words);
 
     // Deep-clone the words array per line entry so `fillEndTimestamps`
-    // can mutate each independently. For prefix-bearing lines, the
-    // virtual first word inherits the current line stamp instead of a
-    // shared placeholder.
+    // can mutate each independently. A line stamped at several times
+    // repeats its word stamps relative to the first, as the core reader
+    // takes them; for prefix-bearing lines, the virtual first word
+    // inherits the current line stamp instead of a shared placeholder.
     for (const timeMs of lineStamps) {
+      const shift = timeMs - lineStamps[0];
       const clonedWords = words.map((w, idx) => ({
         ...w,
-        timeMs: hasPrefix && idx === 0 ? timeMs : w.timeMs,
+        timeMs: hasPrefix && idx === 0 ? timeMs : shiftedStamp(w.timeMs, shift),
+        endMs: w.endMs >= 0 ? shiftedStamp(w.endMs, shift) : w.endMs,
       }));
       lines.push({ timeMs, endMs: -1, text, words: clonedWords });
     }
-  }
-  lines.sort((a, b) => a.timeMs - b.timeMs);
-  return fillEndTimestamps(lines);
+    return lines;
+  });
 }
 
 /** Length of the `<mm:ss(.xx)?>` token starting at `at` in `body`. */
@@ -1495,7 +1736,11 @@ export function parseLyrics(
  * line ends where the group did.
  *
  * Only a line with no word timing joins a group: two karaoke lines on one
- * stamp (a duet) keep their own words and stay apart, as before. Applied
+ * stamp (a duet) keep their own words and stay apart, as before. Nor does
+ * a line marked with another singer than the group's (`agent`): it is a
+ * duet too, and the line before runs on with it rather than ending at its
+ * start, so the two voices light together. A line that joins brings its
+ * backing vocals to the group's. Applied
  * to the displayed lines only — the lyrics editor and the untimed check
  * read the lines as the file has them.
  */
@@ -1506,23 +1751,19 @@ export function groupSharedStamps(lines: LyricsLine[]): LyricsLine[] {
     const joins =
       head !== undefined &&
       line.timeMs === head.timeMs &&
+      (line.agent === undefined || line.agent === head.agent) &&
       (line.words?.length ?? 0) === 0;
     if (!joins) {
       out.push(line);
       continue;
     }
-    const lastWord = head.words?.[head.words.length - 1];
-    // `fillEndTimestamps` ended the head's last word with the head, at
-    // this companion's stamp: carry it to the group's end with the line.
-    const words =
-      lastWord && lastWord.endMs === head.endMs
-        ? [...head.words!.slice(0, -1), { ...lastWord, endMs: line.endMs }]
-        : head.words;
-    const merged: LyricsLine = {
-      ...head,
-      endMs: line.endMs,
-      ...(words ? { words } : {}),
-    };
+    let merged = runOnTo(head, line.leadEndMs ?? line.endMs);
+    if (line.background) {
+      merged = overBackground({
+        ...merged,
+        background: mergeReadings(head.background, line.background),
+      });
+    }
     // A blank line on the stamp says nothing, but it still joins: left on
     // its own it would end the head at its own start, 0 ms again. And a
     // blank head gives its place to the first line with text.
@@ -1535,7 +1776,105 @@ export function groupSharedStamps(lines: LyricsLine[]): LyricsLine[] {
     }
     out[out.length - 1] = merged;
   }
+  // Singers kept apart on one stamp end with the last of them, rather
+  // than each at the next one's start, 0 ms after it began: where that
+  // last one ends, taken before any of them changes. The last line of
+  // the song has no end to share: a voice beside it closes on its own
+  // word stamps, and one with none keeps what it had.
+  for (let i = 0; i < out.length;) {
+    let j = i;
+    while (j + 1 < out.length && out[j + 1].timeMs === out[i].timeMs) j += 1;
+    const shared = out[j].leadEndMs ?? out[j].endMs;
+    for (let k = i; k < j; k += 1) {
+      const line = out[k];
+      if ((line.leadEndMs ?? line.endMs) !== line.timeMs) continue;
+      const end = shared >= 0 ? shared : lastWordStamp(line);
+      if (end > line.timeMs) out[k] = runOnTo(line, end);
+    }
+    i = j + 1;
+  }
   return out;
+}
+
+/** The latest time a line's own word stamps give, or `-1`. */
+function lastWordStamp(line: LyricsLine): number {
+  return Math.max(
+    -1,
+    ...(line.words ?? []).map((word) => Math.max(word.timeMs, word.endMs)),
+  );
+}
+
+/**
+ * `line` with its lead ending at `endMs` instead. `fillEndTimestamps`
+ * ended its last word with the lead: that word is carried along. Backing
+ * vocals still singing after it keep the line lit, as {@link overBackground}
+ * has it.
+ */
+function runOnTo(line: LyricsLine, endMs: number): LyricsLine {
+  const lead = line.leadEndMs ?? line.endMs;
+  const lastWord = line.words?.[line.words.length - 1];
+  const words =
+    lastWord && lastWord.endMs === lead
+      ? [...line.words!.slice(0, -1), { ...lastWord, endMs }]
+      : line.words;
+  return overBackground({
+    ...line,
+    endMs,
+    leadEndMs: endMs,
+    ...(words ? { words } : {}),
+  });
+}
+
+/**
+ * A line whose timed backing vocals sing on past its lead lasts until
+ * they stop, as a TTML line does and as the core reader resolves it, so a
+ * duet's overlap keeps it lit while they sing: `endMs` then includes
+ * them, and `leadEndMs` keeps where the lead stops, for its own words.
+ * The last line, which runs until the song does, stays open.
+ */
+function overBackground(line: LyricsLine): LyricsLine {
+  const { leadEndMs, ...rest } = line;
+  const lead = leadEndMs ?? line.endMs;
+  const sung = Math.max(
+    -1,
+    ...(line.background?.words ?? []).map((word) => word.endMs),
+  );
+  return lead >= 0 && sung > lead
+    ? { ...rest, endMs: sung, leadEndMs: lead }
+    : { ...rest, endMs: lead };
+}
+
+/**
+ * Two readings sung over one line, as one: the words of both in the order
+ * sung when both are timed, the text alone otherwise.
+ */
+function mergeReadings(
+  one: LyricsReading | undefined,
+  other: LyricsReading,
+): LyricsReading {
+  if (!one) return other;
+  if (!one.words || !other.words) return { text: `${one.text} ${other.text}` };
+  // Two readings are never one word: the last of each takes a trailing
+  // space, as in `lrcBackground`, and the text follows the words' order.
+  const spaced = (words: LyricsWord[]) =>
+    words.map((word, i) =>
+      i === words.length - 1 && !/\s$/.test(word.text)
+        ? { ...word, text: word.text + " " }
+        : word,
+    );
+  const words = [...spaced(one.words), ...spaced(other.words)].sort(
+    (a, b) => a.timeMs - b.timeMs,
+  );
+  return { text: joinWords(words), words };
+}
+
+/**
+ * A line as plain text: its words, then on a line of their own the
+ * backing vocals sung over it, where a view without timing has nowhere
+ * else to show them.
+ */
+export function lineAsPlainText(line: LyricsLine): string {
+  return line.background ? `${line.text}\n${line.background.text}` : line.text;
 }
 
 /**

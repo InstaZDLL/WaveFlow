@@ -66,15 +66,22 @@ pub fn resolve(doc: &Document, units: Units) -> Result<Vec<ResolvedLine<'_>>, Ex
         );
     }
 
+    // Lines sharing a start are sung together (a duet's two voices on one
+    // stamp): each runs on to the next line that starts later, not to its
+    // partner's start, which would leave it no time.
+    let later = next_later_begins(&begins);
+
     let mut out = Vec::with_capacity(lines.len());
     for (k, (index, line)) in lines.iter().enumerate() {
         let begin = begins[k];
-        let next_begin = begins.get(k + 1).copied();
+        let next_begin = later[k];
         let explicit_end = line
             .end_ms
             .or_else(|| line.words.last().and_then(|w| w.end_ms))
             .into_iter()
-            .chain(line.background.last().and_then(|w| w.end_ms))
+            // Backing vocals end where the last of them to stop does, which
+            // need not be the last written: parts come in file order.
+            .chain(line.background.iter().filter_map(|w| w.end_ms))
             .max();
         let mut end = explicit_end.or(next_begin);
 
@@ -105,7 +112,7 @@ pub fn resolve(doc: &Document, units: Units) -> Result<Vec<ResolvedLine<'_>>, Ex
             .filter(|_| units != Units::Lines && !line.background.is_empty())
             .map(|starts| spans(&line.background, &starts, end));
         if let (Some(e), Some(bg)) = (end, &background) {
-            end = Some(e.max(bg.last().map_or(e, |s| s.end)));
+            end = Some(bg.iter().map(|s| s.end).fold(e, u64::max));
         }
 
         out.push(ResolvedLine {
@@ -118,6 +125,23 @@ pub fn resolve(doc: &Document, units: Units) -> Result<Vec<ResolvedLine<'_>>, Ex
         });
     }
     Ok(out)
+}
+
+/// For each line, the start of the first line after it that starts later,
+/// in one pass from the end: a stack keeps the starts still in reach, each
+/// pushed and dropped once, so a long run sharing one start costs no more
+/// than as many distinct ones.
+fn next_later_begins(begins: &[u64]) -> Vec<Option<u64>> {
+    let mut later = vec![None; begins.len()];
+    let mut reach: Vec<u64> = Vec::new();
+    for (k, &begin) in begins.iter().enumerate().rev() {
+        while reach.last().is_some_and(|&b| b <= begin) {
+            reach.pop();
+        }
+        later[k] = reach.last().copied();
+        reach.push(begin);
+    }
+    later
 }
 
 fn word_starts(words: &[Word], first_fallback: Option<u64>) -> Option<Vec<u64>> {
@@ -196,6 +220,30 @@ mod tests {
         );
         assert_eq!(r[0].end, Some(3000));
         assert_eq!(r[1].end, Some(3400));
+    }
+
+    #[test]
+    fn voices_sharing_a_start_run_on_to_the_next_line() {
+        let voice = |text: &str, at: u64| {
+            let mut l = line(vec![Word::new(text)]);
+            l.begin_ms = Some(at);
+            l
+        };
+        let doc = Document {
+            lines: vec![voice("one", 1000), voice("two", 1000), voice("three", 3000)],
+            ..Document::default()
+        };
+        let r = resolve(&doc, Units::Lines).unwrap();
+        let ends: Vec<_> = r.iter().map(|l| l.end).collect();
+        assert_eq!(ends, vec![Some(3000), Some(3000), None]);
+    }
+
+    #[test]
+    fn the_next_later_start_is_the_first_one_after_that_is_later() {
+        assert_eq!(
+            next_later_begins(&[1000, 1000, 500, 1000, 3000, 2000]),
+            vec![Some(3000), Some(3000), Some(1000), Some(3000), None, None]
+        );
     }
 
     #[test]

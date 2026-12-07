@@ -10,6 +10,7 @@ import {
   findOverlappingLineIndex,
   findInterludes,
   groupSharedStamps,
+  lineAsPlainText,
   splitCaretTranslations,
   isUntimedLrc,
   parseLyrics,
@@ -78,7 +79,7 @@ export function useLyricsTimeline(
       untimed && payload
         ? {
             ...payload,
-            content: rawLines.map((line) => line.text).join("\n"),
+            content: rawLines.map(lineAsPlainText).join("\n"),
             format: "plain",
           }
         : payload,
@@ -96,7 +97,7 @@ export function useLyricsTimeline(
   // already plain.
   const radioPlainText = useMemo<string | null>(() => {
     if (!isRadio || !payload) return null;
-    if (rawLines.length > 0) return rawLines.map((l) => l.text).join("\n");
+    if (rawLines.length > 0) return rawLines.map(lineAsPlainText).join("\n");
     return payload.content;
   }, [isRadio, payload, rawLines]);
 
