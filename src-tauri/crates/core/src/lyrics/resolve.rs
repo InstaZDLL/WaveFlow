@@ -66,13 +66,15 @@ pub fn resolve(doc: &Document, units: Units) -> Result<Vec<ResolvedLine<'_>>, Ex
         );
     }
 
+    // Lines sharing a start are sung together (a duet's two voices on one
+    // stamp): each runs on to the next line that starts later, not to its
+    // partner's start, which would leave it no time.
+    let later = next_later_begins(&begins);
+
     let mut out = Vec::with_capacity(lines.len());
     for (k, (index, line)) in lines.iter().enumerate() {
         let begin = begins[k];
-        // Lines sharing a start are sung together (a duet's two voices on
-        // one stamp): each runs on to the next line that starts later,
-        // not to its partner's start, which would leave it no time.
-        let next_begin = begins[k + 1..].iter().copied().find(|&b| b > begin);
+        let next_begin = later[k];
         let explicit_end = line
             .end_ms
             .or_else(|| line.words.last().and_then(|w| w.end_ms))
@@ -123,6 +125,23 @@ pub fn resolve(doc: &Document, units: Units) -> Result<Vec<ResolvedLine<'_>>, Ex
         });
     }
     Ok(out)
+}
+
+/// For each line, the start of the first line after it that starts later,
+/// in one pass from the end: a stack keeps the starts still in reach, each
+/// pushed and dropped once, so a long run sharing one start costs no more
+/// than as many distinct ones.
+fn next_later_begins(begins: &[u64]) -> Vec<Option<u64>> {
+    let mut later = vec![None; begins.len()];
+    let mut reach: Vec<u64> = Vec::new();
+    for (k, &begin) in begins.iter().enumerate().rev() {
+        while reach.last().is_some_and(|&b| b <= begin) {
+            reach.pop();
+        }
+        later[k] = reach.last().copied();
+        reach.push(begin);
+    }
+    later
 }
 
 fn word_starts(words: &[Word], first_fallback: Option<u64>) -> Option<Vec<u64>> {
@@ -217,6 +236,14 @@ mod tests {
         let r = resolve(&doc, Units::Lines).unwrap();
         let ends: Vec<_> = r.iter().map(|l| l.end).collect();
         assert_eq!(ends, vec![Some(3000), Some(3000), None]);
+    }
+
+    #[test]
+    fn the_next_later_start_is_the_first_one_after_that_is_later() {
+        assert_eq!(
+            next_later_begins(&[1000, 1000, 500, 1000, 3000, 2000]),
+            vec![Some(3000), Some(3000), Some(1000), Some(3000), None, None]
+        );
     }
 
     #[test]
