@@ -69,7 +69,10 @@ pub fn resolve(doc: &Document, units: Units) -> Result<Vec<ResolvedLine<'_>>, Ex
     let mut out = Vec::with_capacity(lines.len());
     for (k, (index, line)) in lines.iter().enumerate() {
         let begin = begins[k];
-        let next_begin = begins.get(k + 1).copied();
+        // Lines sharing a start are sung together (a duet's two voices on
+        // one stamp): each runs on to the next line that starts later,
+        // not to its partner's start, which would leave it no time.
+        let next_begin = begins[k + 1..].iter().copied().find(|&b| b > begin);
         let explicit_end = line
             .end_ms
             .or_else(|| line.words.last().and_then(|w| w.end_ms))
@@ -198,6 +201,22 @@ mod tests {
         );
         assert_eq!(r[0].end, Some(3000));
         assert_eq!(r[1].end, Some(3400));
+    }
+
+    #[test]
+    fn voices_sharing_a_start_run_on_to_the_next_line() {
+        let voice = |text: &str, at: u64| {
+            let mut l = line(vec![Word::new(text)]);
+            l.begin_ms = Some(at);
+            l
+        };
+        let doc = Document {
+            lines: vec![voice("one", 1000), voice("two", 1000), voice("three", 3000)],
+            ..Document::default()
+        };
+        let r = resolve(&doc, Units::Lines).unwrap();
+        let ends: Vec<_> = r.iter().map(|l| l.end).collect();
+        assert_eq!(ends, vec![Some(3000), Some(3000), None]);
     }
 
     #[test]

@@ -964,7 +964,7 @@ function voicedLrcLines(
     persons,
   );
   lines.sort((a, b) => a.timeMs - b.timeMs);
-  return fillEndTimestamps(lines);
+  return fillEndTimestamps(lines).map(overBackground);
 }
 
 /**
@@ -1757,9 +1757,12 @@ export function groupSharedStamps(lines: LyricsLine[]): LyricsLine[] {
       out.push(line);
       continue;
     }
-    const merged = runOnTo(head, line.endMs);
+    let merged = runOnTo(head, line.leadEndMs ?? line.endMs);
     if (line.background) {
-      merged.background = mergeReadings(head.background, line.background);
+      merged = overBackground({
+        ...merged,
+        background: mergeReadings(head.background, line.background),
+      });
     }
     // A blank line on the stamp says nothing, but it still joins: left on
     // its own it would end the head at its own start, 0 ms again. And a
@@ -1774,27 +1777,71 @@ export function groupSharedStamps(lines: LyricsLine[]): LyricsLine[] {
     out[out.length - 1] = merged;
   }
   // Singers kept apart on one stamp end with the last of them, rather
-  // than each at the next one's start, 0 ms after it began.
-  for (let i = out.length - 2; i >= 0; i -= 1) {
-    const next = out[i + 1];
-    if (out[i].timeMs === next.timeMs && out[i].endMs === next.timeMs) {
-      out[i] = runOnTo(out[i], next.endMs);
+  // than each at the next one's start, 0 ms after it began: where that
+  // last one ends, taken before any of them changes. The last line of
+  // the song has no end to share: a voice beside it closes on its own
+  // word stamps, and one with none keeps what it had.
+  for (let i = 0; i < out.length;) {
+    let j = i;
+    while (j + 1 < out.length && out[j + 1].timeMs === out[i].timeMs) j += 1;
+    const shared = out[j].leadEndMs ?? out[j].endMs;
+    for (let k = i; k < j; k += 1) {
+      const line = out[k];
+      if ((line.leadEndMs ?? line.endMs) !== line.timeMs) continue;
+      const end = shared >= 0 ? shared : lastWordStamp(line);
+      if (end > line.timeMs) out[k] = runOnTo(line, end);
     }
+    i = j + 1;
   }
   return out;
 }
 
+/** The latest time a line's own word stamps give, or `-1`. */
+function lastWordStamp(line: LyricsLine): number {
+  return Math.max(
+    -1,
+    ...(line.words ?? []).map((word) => Math.max(word.timeMs, word.endMs)),
+  );
+}
+
 /**
- * `line` ending at `endMs` instead. `fillEndTimestamps` ended its last
- * word with the line: that word is carried along.
+ * `line` with its lead ending at `endMs` instead. `fillEndTimestamps`
+ * ended its last word with the lead: that word is carried along. Backing
+ * vocals still singing after it keep the line lit, as {@link overBackground}
+ * has it.
  */
 function runOnTo(line: LyricsLine, endMs: number): LyricsLine {
+  const lead = line.leadEndMs ?? line.endMs;
   const lastWord = line.words?.[line.words.length - 1];
   const words =
-    lastWord && lastWord.endMs === line.endMs
+    lastWord && lastWord.endMs === lead
       ? [...line.words!.slice(0, -1), { ...lastWord, endMs }]
       : line.words;
-  return { ...line, endMs, ...(words ? { words } : {}) };
+  return overBackground({
+    ...line,
+    endMs,
+    leadEndMs: endMs,
+    ...(words ? { words } : {}),
+  });
+}
+
+/**
+ * A line whose timed backing vocals sing on past its lead lasts until
+ * they stop, as a TTML line does and as the core reader resolves it, so a
+ * duet's overlap keeps it lit while they sing: `endMs` then includes
+ * them, and `leadEndMs` keeps where the lead stops, for its own words.
+ * The last line, which runs until the song does, stays open.
+ */
+function overBackground(line: LyricsLine): LyricsLine {
+  const { leadEndMs, ...rest } = line;
+  const lead = leadEndMs ?? line.endMs;
+  const sung = Math.max(
+    -1,
+    ...(line.background?.words ?? []).map((word) => word.endMs),
+  );
+  return lead >= 0 && sung > lead
+    ? { ...rest, endMs: sung, leadEndMs: lead }
+    : { ...rest, endMs: lead };
 }
 
 /**
