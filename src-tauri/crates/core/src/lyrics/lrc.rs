@@ -1,32 +1,62 @@
 //! LRC and Enhanced LRC.
 //!
 //! `[mm:ss.xx]line` stamps a line; Enhanced LRC adds `<mm:ss.xx>` before
-//! each word and one after the last, where the line ends. Neither has a
-//! standard for singers or backing vocals, so those are left out on
-//! export. Two conventions the wild uses are honoured both ways:
+//! each word and one after the last, where the line ends. Two conventions
+//! the wild uses are honoured both ways:
 //!
 //! - a timestamped **empty** line marks where the line before it ends,
 //!   which is how plain LRC says "silence from here";
 //! - a second line with the **same** timestamp is that line's
 //!   translation, the way most LRC sites ship bilingual lyrics.
+//!
+//! LRC has no standard for singers or backing vocals. Files converted from
+//! a music service's TTML carry them in one convention, which is read:
+//!
+//! - `v1:`, `v2:`, `v1000:` opening a line's text, after its stamps and
+//!   before its first word stamp (`[00:12.34]v2:<00:12.34>la <00:12.80>la`),
+//!   is the TTML `ttm:agent` singing it: the line's [`Line::agent`], with
+//!   the [`Agent`] declared in order of appearance;
+//! - `[bg: … ]` holds the backing vocals sung over a line, word-stamped
+//!   like the line (`[bg:<00:13.10>ooh <00:13.90>]`): on a line of its own
+//!   without a stamp, after the line it accompanies, or inside the line
+//!   itself. Either way it becomes that line's [`Line::background`].
+//!
+//! Neither is written back on export.
 
-use crate::lyrics::model::{Document, Line, Translation, Word};
+use std::borrow::Cow;
+
+use crate::lyrics::cue::MAX_SPEAKERS;
+use crate::lyrics::model::{Agent, AgentKind, Document, Line, Translation, Word};
 use crate::lyrics::resolve::{resolve, Units};
 use crate::lyrics::time::{format_lrc_time, parse_lrc_time};
 use crate::lyrics::ExportError;
 
+/// A line of the file as first read, before the singers are decided on.
+enum Raw<'a> {
+    /// Stamped at `times`: its text, and the `[bg: … ]` parts taken out of
+    /// it.
+    Stamped {
+        times: Vec<u64>,
+        text: Cow<'a, str>,
+        background: Vec<&'a str>,
+    },
+    /// `[bg: … ]` on a line of its own: sung over the line before.
+    Background(Vec<&'a str>),
+}
+
 /// Read LRC or Enhanced LRC. Lines without a timestamp are ignored, as
-/// every player does; `[offset:]` is applied to every time and dropped.
+/// every player does, but for backing vocals on a line of their own;
+/// `[offset:]` is applied to every time and dropped.
 pub fn parse(content: &str) -> Document {
     let mut doc = Document::default();
     let mut offset: i64 = 0;
-    // (time, sequence) keeps lines with equal times in file order.
-    let mut entries: Vec<(u64, usize, Line)> = Vec::new();
-    let mut ends: Vec<u64> = Vec::new();
+    let mut raws: Vec<Raw> = Vec::new();
 
     for raw in content.trim_start_matches('\u{feff}').lines() {
         let mut rest = raw.trim();
         let mut times = Vec::new();
+        // `[bg: … ]` among the stamps, or as the whole line.
+        let mut lead = Vec::new();
         while let Some(after) = rest.strip_prefix('[') {
             let Some((tag, tail)) = after.split_once(']') else {
                 break;
@@ -34,6 +64,11 @@ pub fn parse(content: &str) -> Document {
             if let Some(t) = parse_lrc_time(tag) {
                 times.push(t);
                 rest = tail;
+                continue;
+            }
+            if let Some(inner) = tag.strip_prefix(BACKGROUND_TAG) {
+                lead.push(inner.trim());
+                rest = tail.trim_start();
                 continue;
             }
             if times.is_empty() {
@@ -46,17 +81,84 @@ pub fn parse(content: &str) -> Document {
             break;
         }
         if times.is_empty() {
+            if !lead.is_empty() && rest.trim().is_empty() {
+                raws.push(Raw::Background(lead));
+            }
             continue;
         }
-        let text = rest.trim();
+        let (text, mut background) = take_background(rest);
+        background.splice(0..0, lead);
+        raws.push(Raw::Stamped {
+            times,
+            text,
+            background,
+        });
+    }
+
+    let voiced = marks_voices(&raws);
+    // (time, sequence) keeps lines with equal times in file order.
+    let mut entries: Vec<(u64, usize, Line)> = Vec::new();
+    let mut ends: Vec<u64> = Vec::new();
+    // The copies of the last line read, by index in `entries`, with the
+    // shift from the times its stamps were written for: backing vocals
+    // after it join each copy. A translation on its stamps is not that
+    // line, as it is folded into the line it translates.
+    let mut last: Vec<(usize, u64, u64)> = Vec::new();
+    let mut last_times: Vec<u64> = Vec::new();
+    let mut last_agent: Option<String> = None;
+    // Backing vocals read before any line: they join the first one.
+    let mut pending: Vec<Word> = Vec::new();
+
+    for raw in raws {
+        let (times, text, background) = match raw {
+            Raw::Background(parts) => {
+                let words = background_words(&parts);
+                attach_background(&mut entries, &last, &mut pending, words);
+                continue;
+            }
+            Raw::Stamped {
+                times,
+                text,
+                background,
+            } => (times, text, background),
+        };
+        let (agent, text) = match voice_marker(&text) {
+            Some((id, tail)) if voiced || starts_with_word_stamp(tail) => {
+                (agent_id(&mut doc.agents, id), tail)
+            }
+            _ => (None, text.trim()),
+        };
+        let mut background = background_words(&background);
         if text.is_empty() {
-            ends.extend(times);
+            if background.is_empty() {
+                ends.extend(times);
+            } else {
+                // Backing vocals stamped with nothing else are sung over
+                // the line before: no format writes a line without words.
+                attach_background(&mut entries, &last, &mut pending, background);
+            }
             continue;
         }
+        background.splice(0..0, std::mem::take(&mut pending));
         let parsed = parse_word_stamps(text);
+        // Read as the fold below reads a translation: no other singer, no word
+        // stamped anywhere but where the line starts.
+        let translation = (agent.is_none() || agent == last_agent)
+            && times.iter().all(|t| last_times.contains(t))
+            && parsed.as_ref().map_or(true, |(words, _)| {
+                words
+                    .iter()
+                    .all(|w| w.begin_ms.is_none() || w.begin_ms == Some(times[0]))
+            });
+        let owns = !translation;
+        if owns {
+            last.clear();
+        }
         for &t in &times {
             let mut line = Line {
                 begin_ms: Some(t),
+                agent: agent.clone(),
+                background: shift_words(&background, t, times[0]),
                 ..Line::default()
             };
             match &parsed {
@@ -64,20 +166,19 @@ pub fn parse(content: &str) -> Document {
                     // A line stamped at several times repeats its word
                     // stamps relative to the first. One that cannot be
                     // held is no time.
-                    let shift = |v: u64| v.checked_add(t).map(|s| s.saturating_sub(times[0]));
-                    line.words = words
-                        .iter()
-                        .map(|w| Word {
-                            begin_ms: w.begin_ms.and_then(shift),
-                            end_ms: w.end_ms.and_then(shift),
-                            ..w.clone()
-                        })
-                        .collect();
-                    line.end_ms = end.and_then(shift);
+                    line.words = shift_words(words, t, times[0]);
+                    line.end_ms = end.and_then(|v| shift(v, t, times[0]));
                 }
                 None => line.words = crate::lyrics::model::split_words(text),
             }
+            if owns {
+                last.push((entries.len(), t, times[0]));
+            }
             entries.push((t, entries.len(), line));
+        }
+        if owns {
+            last_times = times;
+            last_agent = agent;
         }
     }
 
@@ -89,13 +190,28 @@ pub fn parse(content: &str) -> Document {
         entries.sort_by_key(|(_, seq, _)| *seq);
         doc.lines = entries
             .into_iter()
-            .map(|(_, _, line)| Line::from_text(&line.text()))
+            .map(|(_, _, line)| Line {
+                agent: line.agent.clone(),
+                background: line
+                    .background
+                    .iter()
+                    .map(|w| Word {
+                        begin_ms: None,
+                        end_ms: None,
+                        ..w.clone()
+                    })
+                    .collect(),
+                ..Line::from_text(&line.text())
+            })
             .collect();
         return doc;
     }
     for (t, _, line) in entries {
         if let Some(prev) = doc.lines.last_mut() {
+            // Another singer on the same stamp is a duet, not a
+            // translation: those carry no singer of their own.
             if prev.begin_ms == Some(t)
+                && (line.agent.is_none() || line.agent == prev.agent)
                 && line
                     .words
                     .iter()
@@ -105,6 +221,7 @@ pub fn parse(content: &str) -> Document {
                     lang: None,
                     text: line.text(),
                 });
+                prev.background.extend(line.background);
                 continue;
             }
         }
@@ -128,6 +245,152 @@ pub fn parse(content: &str) -> Document {
         apply_offset(&mut doc, offset);
     }
     doc
+}
+
+/// `v` written for a line stamped at `t0`, moved to its copy at `t`. One
+/// that cannot be held is no time.
+fn shift(v: u64, t: u64, t0: u64) -> Option<u64> {
+    v.checked_add(t).map(|s| s.saturating_sub(t0))
+}
+
+fn shift_words(words: &[Word], t: u64, t0: u64) -> Vec<Word> {
+    words
+        .iter()
+        .map(|w| Word {
+            begin_ms: w.begin_ms.and_then(|v| shift(v, t, t0)),
+            end_ms: w.end_ms.and_then(|v| shift(v, t, t0)),
+            ..w.clone()
+        })
+        .collect()
+}
+
+/// Backing vocals sung over the line before: every copy of it, at that
+/// copy's time. Before any line, they wait for the first.
+fn attach_background(
+    entries: &mut [(u64, usize, Line)],
+    last: &[(usize, u64, u64)],
+    pending: &mut Vec<Word>,
+    words: Vec<Word>,
+) {
+    if last.is_empty() {
+        pending.extend(words);
+        return;
+    }
+    for &(index, t, t0) in last {
+        let shifted = shift_words(&words, t, t0);
+        entries[index].2.background.extend(shifted);
+    }
+}
+
+/// What opens a `[bg: … ]` part, inside its bracket.
+const BACKGROUND_TAG: &str = "bg:";
+
+/// Take the `[bg: … ]` parts out of a line's text: the text without them,
+/// and what each held. One left open is text.
+fn take_background(text: &str) -> (Cow<'_, str>, Vec<&str>) {
+    const OPEN: &str = "[bg:";
+    if !text.contains(OPEN) {
+        return (Cow::Borrowed(text), Vec::new());
+    }
+    let mut kept = String::new();
+    let mut parts = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find(OPEN) {
+        let inner = &rest[open + OPEN.len()..];
+        let Some(close) = inner.find(']') else {
+            break;
+        };
+        kept.push_str(&rest[..open]);
+        parts.push(inner[..close].trim());
+        rest = &inner[close + 1..];
+    }
+    kept.push_str(rest);
+    (Cow::Owned(kept), parts)
+}
+
+/// The words of `[bg: … ]` parts, stamped where they are.
+fn background_words(parts: &[&str]) -> Vec<Word> {
+    let mut words = Vec::new();
+    for part in parts {
+        match parse_word_stamps(part) {
+            Some((mut stamped, end)) => {
+                if let (Some(end), Some(w)) = (end, stamped.last_mut()) {
+                    w.end_ms.get_or_insert(end);
+                }
+                words.append(&mut stamped);
+            }
+            None => words.extend(crate::lyrics::model::split_words(part)),
+        }
+    }
+    words
+}
+
+/// A singer's marker opening a line's text, `v` and one to four digits
+/// and a colon (`v1:`, `v1000:`): the id, and the text after it.
+fn voice_marker(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    let digits = text
+        .strip_prefix('v')?
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .count();
+    if !(1..=4).contains(&digits) {
+        return None;
+    }
+    let tail = text[1 + digits..].strip_prefix(':')?;
+    Some((&text[..1 + digits], tail.trim()))
+}
+
+fn starts_with_word_stamp(text: &str) -> bool {
+    text.strip_prefix('<')
+        .and_then(|inner| inner.split_once('>'))
+        .is_some_and(|(stamp, _)| parse_lrc_time(stamp).is_some())
+}
+
+/// Whether the file marks its singers throughout: at least half of its
+/// stamped lines with text open on a marker. A line whose marker sits
+/// right before a word stamp is one wherever it is — no lyric is written
+/// that way — but a plain lyric may open on `v2:` once; a file does not
+/// do it on every other line by chance. Half rather than all, because a
+/// translation on its original's stamp carries no marker.
+fn marks_voices(raws: &[Raw]) -> bool {
+    let mut sung = 0usize;
+    let mut marked = 0usize;
+    for raw in raws {
+        let Raw::Stamped { text, .. } = raw else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        sung += 1;
+        if voice_marker(text).is_some() {
+            marked += 1;
+        }
+    }
+    marked > 0 && marked * 2 >= sung
+}
+
+/// The id of the singer marked `id`, declared when it is new: from
+/// `v1000` an ensemble, as TTML numbers them, below it one person. Past
+/// [`MAX_SPEAKERS`] a new voice stays unattributed.
+fn agent_id(agents: &mut Vec<Agent>, id: &str) -> Option<String> {
+    if !agents.iter().any(|a| a.id == id) {
+        if agents.len() >= MAX_SPEAKERS {
+            return None;
+        }
+        let number: u32 = id[1..].parse().unwrap_or(0);
+        agents.push(Agent {
+            id: id.to_string(),
+            kind: if number >= 1000 {
+                AgentKind::Group
+            } else {
+                AgentKind::Person
+            },
+            name: None,
+        });
+    }
+    Some(id.to_string())
 }
 
 /// Stamped text that is not timed: two lines or more, every one on the
@@ -176,7 +439,7 @@ fn apply_offset(doc: &mut Document, offset: i64) {
     for line in &mut doc.lines {
         shift(&mut line.begin_ms);
         shift(&mut line.end_ms);
-        for word in &mut line.words {
+        for word in line.words.iter_mut().chain(&mut line.background) {
             shift(&mut word.begin_ms);
             shift(&mut word.end_ms);
         }
@@ -347,6 +610,224 @@ fn one_line(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn texts(doc: &Document) -> Vec<String> {
+        doc.lines.iter().map(Line::text).collect()
+    }
+
+    #[test]
+    fn reads_singers_and_backing_vocals_as_converters_write_them() {
+        let doc = parse(
+            "[00:01.00]v1:<00:01.00>la <00:01.50>la <00:02.00>
+[bg:<00:02.10>ooh <00:02.60>ah <00:03.00>]
+[00:03.00]v2:<00:03.00>da <00:03.40>da <00:04.00>
+[00:05.00]v1000:<00:05.00>all <00:05.60>
+",
+        );
+        assert_eq!(texts(&doc), ["la la", "da da", "all"]);
+        let ids: Vec<_> = doc.agents.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["v1", "v2", "v1000"]);
+        assert_eq!(doc.agents[0].kind, AgentKind::Person);
+        assert_eq!(doc.agents[2].kind, AgentKind::Group);
+        let agents: Vec<_> = doc.lines.iter().map(|l| l.agent.as_deref()).collect();
+        assert_eq!(agents, [Some("v1"), Some("v2"), Some("v1000")]);
+        let bg = &doc.lines[0].background;
+        assert_eq!(crate::lyrics::model::join_words(bg), "ooh ah");
+        assert_eq!(bg[0].begin_ms, Some(2100));
+        assert_eq!(bg[1].begin_ms, Some(2600));
+        assert_eq!(bg[1].end_ms, Some(3000));
+        assert!(doc.lines[1].background.is_empty());
+        // The lead keeps its own words and end.
+        assert_eq!(doc.lines[0].words.len(), 2);
+        assert_eq!(doc.lines[0].end_ms, Some(2000));
+    }
+
+    #[test]
+    fn reads_backing_vocals_inside_the_line_and_spaced_markers() {
+        let doc = parse(
+            "[00:01.00]v2: <00:01.00>la <00:01.50>la <00:02.00> [bg: <00:01.20>ooh <00:01.80>]
+[00:03.00][bg:<00:02.90>ah <00:03.20>]v1:<00:03.00>da <00:03.50>
+",
+        );
+        assert_eq!(texts(&doc), ["la la", "da"]);
+        assert_eq!(doc.lines[0].agent.as_deref(), Some("v2"));
+        assert_eq!(doc.lines[0].background[0].text, "ooh");
+        assert_eq!(doc.lines[0].background[0].end_ms, Some(1800));
+        assert_eq!(doc.lines[1].agent.as_deref(), Some("v1"));
+        assert_eq!(doc.lines[1].background[0].begin_ms, Some(2900));
+    }
+
+    #[test]
+    fn backing_vocals_alone_join_a_line() {
+        // Before any line: the first one. Stamped with nothing else: the
+        // line before, as TTML backing vocals alone in a `<p>` do.
+        let doc = parse(
+            "[bg:<00:00.50>hey <00:00.90>]
+[00:01.00]v1:<00:01.00>la <00:01.50>
+[00:02.00][bg:<00:02.00>ooh <00:02.40>]
+[00:03.00]v1:<00:03.00>da <00:03.50>
+",
+        );
+        assert_eq!(texts(&doc), ["la", "da"]);
+        let bg: Vec<_> = doc.lines[0]
+            .background
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect();
+        assert_eq!(bg, ["hey", "ooh"]);
+        assert!(doc.lines[1].background.is_empty());
+    }
+
+    #[test]
+    fn backing_vocals_follow_every_copy_of_their_line() {
+        let doc = parse(
+            "[00:01.00][00:10.00]v1:<00:01.00>la <00:01.50>
+[bg:<00:01.20>ooh <00:01.40>]
+",
+        );
+        assert_eq!(doc.lines.len(), 2);
+        assert_eq!(doc.lines[0].background[0].begin_ms, Some(1200));
+        assert_eq!(doc.lines[1].background[0].begin_ms, Some(10_200));
+        assert_eq!(doc.lines[1].background[0].end_ms, Some(10_400));
+    }
+
+    #[test]
+    fn a_line_timed_file_marked_throughout_has_singers() {
+        let doc = parse(
+            "[00:01.00]v1:one
+[00:01.00]uno
+[00:03.00]v2:two
+[00:03.00]v1:three
+[00:05.00]v1:four
+",
+        );
+        // A translation carries no marker; another singer on the stamp
+        // is a duet.
+        assert_eq!(texts(&doc), ["one", "two", "three", "four"]);
+        assert_eq!(doc.lines[0].translations[0].text, "uno");
+        assert_eq!(doc.lines[1].agent.as_deref(), Some("v2"));
+        assert_eq!(doc.lines[2].agent.as_deref(), Some("v1"));
+        assert!(doc.lines[1].translations.is_empty());
+    }
+
+    #[test]
+    fn backing_vocals_after_a_translation_are_the_line_s() {
+        // Original, its translation on the stamp, then the backing vocals:
+        // the order a converter writes them in.
+        let doc = parse(
+            "[00:01.00]v1:<00:01.00>la <00:01.50>la <00:02.00>
+[00:01.00]uno
+[bg:<00:01.20>ooh <00:01.80>]
+[00:03.00]v1:<00:03.00>da <00:03.50>
+",
+        );
+        assert_eq!(texts(&doc), ["la la", "da"]);
+        assert_eq!(doc.lines[0].translations[0].text, "uno");
+        assert_eq!(doc.lines[0].background[0].text, "ooh");
+        // A translation of one copy of a line stamped twice: the backing
+        // vocals are still the line's, on both copies.
+        let doc = parse(
+            "[00:01.00][00:10.00]v1:one
+[00:01.00]uno
+[bg:<00:01.20>ah <00:01.40>]
+[00:20.00]v1:two
+",
+        );
+        assert_eq!(texts(&doc), ["one", "one", "two"]);
+        assert_eq!(doc.lines[1].background[0].begin_ms, Some(10_200));
+        // Backing vocals inside the translation's own line follow it into
+        // the line it translates.
+        let doc = parse(
+            "[00:01.00]v1:one
+[00:01.00]uno [bg:ah]
+[00:03.00]v1:two
+",
+        );
+        assert_eq!(doc.lines[0].translations[0].text, "uno");
+        assert_eq!(doc.lines[0].background[0].text, "ah");
+    }
+
+    #[test]
+    fn text_that_only_looks_like_a_marker_stays_text() {
+        // One line of a plain lyric opening on `v2:` is a lyric.
+        let doc = parse(
+            "[00:01.00]v2: the second one
+[00:03.00]first line
+[00:05.00]next line
+",
+        );
+        assert_eq!(texts(&doc)[0], "v2: the second one");
+        assert!(doc.agents.is_empty());
+        // Nor are these markers, word-stamped or not: five digits, a
+        // capital, no colon. A `[bg:` left open is text too.
+        for line in [
+            "[00:01.00]v12345:<00:01.00>la <00:01.50>",
+            "[00:01.00]V1:<00:01.00>la <00:01.50>",
+            "[00:01.00]v1 <00:01.00>la <00:01.50>",
+            "[00:01.00]vv1:<00:01.00>la <00:01.50>",
+        ] {
+            let doc = parse(&format!("{line}\n[00:03.00]<00:03.00>da <00:03.50>\n"));
+            assert!(doc.agents.is_empty(), "{line}");
+            assert!(doc.lines[0].agent.is_none(), "{line}");
+            assert_ne!(doc.lines[0].text(), "la", "{line}");
+        }
+        let doc = parse("[00:01.00]la [bg: la\n[00:03.00]da\n");
+        assert_eq!(texts(&doc)[0], "la [bg: la");
+        assert!(doc.lines[0].background.is_empty());
+    }
+
+    #[test]
+    fn singers_are_bounded() {
+        let mut src = String::new();
+        for n in 1..=(MAX_SPEAKERS + 5) {
+            src.push_str(&format!(
+                "[00:{:02}.{:02}]v{n}:<00:00.00>la\n",
+                n / 100,
+                n % 100
+            ));
+        }
+        let doc = parse(&src);
+        assert_eq!(doc.agents.len(), MAX_SPEAKERS);
+        let last = doc.lines.last().unwrap();
+        assert!(last.agent.is_none());
+        assert_eq!(last.text(), "la");
+    }
+
+    #[test]
+    fn the_offset_moves_backing_vocals_too() {
+        let doc = parse(
+            "[offset:+500]
+[00:02.00]v1:<00:02.00>la <00:02.50>
+[bg:<00:02.20>ooh <00:02.40>]
+",
+        );
+        assert_eq!(doc.lines[0].begin_ms, Some(1500));
+        assert_eq!(doc.lines[0].background[0].begin_ms, Some(1700));
+        assert_eq!(doc.lines[0].background[0].end_ms, Some(1900));
+    }
+
+    #[test]
+    fn singers_and_backing_vocals_are_not_written() {
+        // What LRC has no standard for is left out on export: the lines
+        // come back without their markers and without the backing vocals.
+        let src = "[00:01.00]v1:<00:01.00>la <00:01.50>la <00:02.00>
+[bg:<00:02.10>ooh <00:02.60>]
+[00:03.00]v2:<00:03.00>da <00:03.50>
+";
+        let options = WriteOptions {
+            enhanced: true,
+            metadata: false,
+            ..WriteOptions::default()
+        };
+        // The closing stamp is the line's end, which `resolve` carries to
+        // where its backing vocals stop.
+        assert_eq!(
+            write(&parse(src), &options).unwrap(),
+            "[00:01.00]<00:01.00>la <00:01.50>la <00:02.60>
+[00:03.00]<00:03.00>da <00:03.50>
+"
+        );
+    }
 
     #[test]
     fn reads_plain_lrc_with_tags_and_offset() {

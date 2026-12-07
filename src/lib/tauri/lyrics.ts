@@ -715,29 +715,259 @@ function lrcStampToMs(
 }
 
 /**
+ * One line of an LRC file as first read: a stamped line, its text with
+ * the `[bg: … ]` parts taken out, and those parts; or `[bg: … ]` on a
+ * line of its own, which has no stamp.
+ */
+type LrcRow =
+  | { stamps: number[]; body: string; background: string[] }
+  | { stamps: null; background: string[] };
+
+/**
+ * Backing vocals the way files converted from a TTML write them:
+ * `[bg:<00:13.10>ooh <00:13.90>]`, on a line of their own after the line
+ * they are sung over, or inside it. One left open is text.
+ */
+function takeLrcBackground(text: string): { text: string; parts: string[] } {
+  const parts: string[] = [];
+  let kept = "";
+  let rest = text;
+  for (;;) {
+    const open = rest.indexOf("[bg:");
+    if (open < 0) break;
+    const close = rest.indexOf("]", open);
+    if (close < 0) break;
+    kept += rest.slice(0, open);
+    parts.push(rest.slice(open + 4, close).trim());
+    rest = rest.slice(close + 1);
+  }
+  // The space that set a part off from the words is not one of theirs.
+  return { text: parts.length > 0 ? (kept + rest).trimEnd() : text, parts };
+}
+
+function readLrcRows(content: string): LrcRow[] {
+  const rows: LrcRow[] = [];
+  for (const raw of content.split(/\r?\n/)) {
+    LRC_LINE_STAMP_RE.lastIndex = 0;
+    const stamps: number[] = [];
+    let m: RegExpExecArray | null;
+    while ((m = LRC_LINE_STAMP_RE.exec(raw)) !== null) {
+      stamps.push(lrcStampToMs(m[1], m[2], m[3]));
+    }
+    const { text, parts } = takeLrcBackground(
+      raw.replace(LRC_LINE_STAMP_RE, ""),
+    );
+    if (stamps.length > 0) {
+      rows.push({ stamps, body: text, background: parts });
+    } else if (parts.length > 0 && text.trim() === "") {
+      rows.push({ stamps: null, background: parts });
+    }
+  }
+  return rows;
+}
+
+/**
+ * A singer's marker opening a line's text, as files converted from a
+ * TTML write its `ttm:agent`: `v` and one to four digits and a colon
+ * (`v1:`, `v1000:`), before the first word stamp.
+ */
+const LRC_VOICE_RE = /^\s*(v\d{1,4}):\s*/;
+
+/**
+ * The singer of each stamped row, and its text without the marker.
+ *
+ * A marker right before a word stamp is one wherever it is — no lyric is
+ * written that way. Otherwise only when the file marks its singers
+ * throughout, at least half of its lines with text (a translation on its
+ * original's stamp carries none): a plain lyric may open on `v2:` once,
+ * a file does not on every other line by chance. The core reader
+ * (`lyrics::lrc`) follows the same rule.
+ */
+function readLrcVoices(
+  rows: LrcRow[],
+): Array<{ agent: string | null; body: string }> {
+  let sung = 0;
+  let marked = 0;
+  for (const row of rows) {
+    if (row.stamps === null || row.body.trim() === "") continue;
+    sung += 1;
+    if (LRC_VOICE_RE.test(row.body)) marked += 1;
+  }
+  const throughout = marked > 0 && marked * 2 >= sung;
+  return rows.map((row) => {
+    if (row.stamps === null) return { agent: null, body: "" };
+    const match = LRC_VOICE_RE.exec(row.body);
+    if (!match) return { agent: null, body: row.body };
+    const rest = row.body.slice(match[0].length);
+    LRC_WORD_STAMP_RE.lastIndex = 0;
+    const stamp = LRC_WORD_STAMP_RE.exec(rest);
+    return throughout || stamp?.index === 0
+      ? { agent: match[1], body: rest }
+      : { agent: null, body: row.body };
+  });
+}
+
+/**
+ * A word stamp moved to a copy of its line, never before the song starts:
+ * a line can be stamped earlier than the time its words were written for.
+ */
+function shiftedStamp(ms: number, shift: number): number {
+  return Math.max(0, ms + shift);
+}
+
+/**
+ * The backing vocals of `[bg: … ]` parts. Word-stamped like a line, each
+ * word ends where the next stamp is, the last at its own start when no
+ * stamp closes it; a part with text outside its stamps leaves the whole
+ * as text only, as {@link ttmlBackground} does with an untimed span.
+ * `shift` moves the words to a copy of a line stamped at several times,
+ * as its own words are.
+ */
+function lrcBackground(
+  parts: string[],
+  shift: number,
+): LyricsReading | undefined {
+  const timed = parts.map((part) => {
+    const stamps = Array.from(part.matchAll(LRC_WORD_STAMP_RE));
+    if (stamps.length === 0 || part.slice(0, stamps[0].index).trim() !== "") {
+      return undefined;
+    }
+    const words: LyricsWord[] = [];
+    stamps.forEach((stamp, i) => {
+      const next = stamps[i + 1];
+      const text = part.slice(
+        stamp.index + stamp[0].length,
+        next ? next.index : part.length,
+      );
+      if (text.trim() === "") return;
+      const timeMs = shiftedStamp(
+        lrcStampToMs(stamp[1], stamp[2], stamp[3]),
+        shift,
+      );
+      words.push({
+        timeMs,
+        endMs: next
+          ? shiftedStamp(lrcStampToMs(next[1], next[2], next[3]), shift)
+          : timeMs,
+        text,
+      });
+    });
+    return words.length > 0 ? words : undefined;
+  });
+  if (timed.every((words) => words !== undefined)) {
+    // Sorted, since two parts can overlap. Two parts are never one word:
+    // where one hands over to another, the word before takes a trailing
+    // space, as in `ttmlBackground`.
+    const tagged = timed
+      .flatMap((part, from) => part!.map((word) => ({ word, from })))
+      .sort((a, b) => a.word.timeMs - b.word.timeMs);
+    tagged.forEach((entry, i) => {
+      const next = tagged[i + 1];
+      if (next && next.from !== entry.from && !/\s$/.test(entry.word.text)) {
+        entry.word.text += " ";
+      }
+    });
+    const words = tagged.map((entry) => entry.word);
+    const text = joinWords(words);
+    return text ? { text, words } : undefined;
+  }
+  const text = parts
+    .map((part) => part.replace(LRC_WORD_STAMP_RE, "").replace(/\s+/g, " "))
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" ");
+  return text ? { text } : undefined;
+}
+
+/**
+ * Lay the singers and the backing vocals of an LRC file on its lines,
+ * which `build` made from each stamped row with text (one per stamp, in
+ * row order). Backing vocals alone — on a line of their own, or stamped
+ * with nothing else — are sung over the line before, or the first line
+ * when none came before; a translation on that line's stamp (no singer,
+ * no word stamp) is not the line before, as it is folded into the line
+ * it translates. The voices take their sides as a TTML duet's
+ * do: from `v1000` an ensemble, as TTML numbers them, which keeps the
+ * usual side.
+ */
+function voicedLrcLines(
+  content: string,
+  build: (body: string, stamps: number[]) => LyricsLine[],
+): LyricsLine[] {
+  const rows = readLrcRows(content);
+  const voices = readLrcVoices(rows);
+  const lines: LyricsLine[] = [];
+  const agentOf: Array<string | null> = [];
+  const partsOf: string[][] = [];
+  const shiftOf: number[] = [];
+  let last: number[] = [];
+  let lastStamps: number[] = [];
+  const pending: string[] = [];
+  // Every copy of the first line with text, where backing vocals read
+  // before any line go.
+  const firstSung: number[] = [];
+  rows.forEach((row, r) => {
+    const { agent, body } = voices[r];
+    if (row.stamps === null || (body.trim() === "" && row.background.length)) {
+      if (last.length === 0) pending.push(...row.background);
+      for (const i of last) partsOf[i].push(...row.background);
+      return;
+    }
+    // An empty stamp ends the line before, and a translation follows it:
+    // backing vocals after either are still that line's.
+    LRC_WORD_STAMP_RE.lastIndex = 0;
+    const translation =
+      agent === null &&
+      !LRC_WORD_STAMP_RE.test(body) &&
+      row.stamps.every((stamp) => lastStamps.includes(stamp));
+    const owns = body.trim() !== "" && !translation;
+    if (owns) {
+      last = [];
+      lastStamps = row.stamps;
+    }
+    const opens = firstSung.length === 0 && body.trim() !== "";
+    for (const line of build(body, row.stamps)) {
+      if (owns) last.push(lines.length);
+      if (opens) firstSung.push(lines.length);
+      lines.push(line);
+      agentOf.push(body.trim() === "" ? null : agent);
+      partsOf.push([...row.background]);
+      shiftOf.push(line.timeMs - row.stamps[0]);
+    }
+  });
+  for (const i of firstSung) partsOf[i].unshift(...pending);
+  lines.forEach((line, i) => {
+    const background = lrcBackground(partsOf[i], shiftOf[i]);
+    if (background) line.background = background;
+  });
+  const persons = new Set(
+    agentOf.filter(
+      (agent): agent is string => !!agent && Number(agent.slice(1)) < 1000,
+    ),
+  );
+  assignDuetSides(
+    lines,
+    agentOf,
+    lines.map((line) => line.timeMs),
+    persons,
+  );
+  lines.sort((a, b) => a.timeMs - b.timeMs);
+  return fillEndTimestamps(lines);
+}
+
+/**
  * Parse a plain LRC string (line-level timestamps only) into a sorted
  * list of `LyricsLine`. Lines without a timestamp are dropped; a
  * single text line carrying multiple timestamps yields multiple
  * entries. Returns an empty array when no stamps are found — the
- * caller should fall back to plain rendering.
+ * caller should fall back to plain rendering. Singers' markers and
+ * backing vocals are read as in {@link parseEnhancedLrc}.
  */
 export function parseLrc(content: string): LyricsLine[] {
-  const out: LyricsLine[] = [];
-  for (const raw of content.split(/\r?\n/)) {
-    LRC_LINE_STAMP_RE.lastIndex = 0;
-    const stamps: number[] = [];
-    let match: RegExpExecArray | null;
-    while ((match = LRC_LINE_STAMP_RE.exec(raw)) !== null) {
-      stamps.push(lrcStampToMs(match[1], match[2], match[3]));
-    }
-    if (stamps.length === 0) continue;
-    const text = raw.replace(LRC_LINE_STAMP_RE, "").trim();
-    for (const timeMs of stamps) {
-      out.push({ timeMs, endMs: -1, text });
-    }
-  }
-  out.sort((a, b) => a.timeMs - b.timeMs);
-  return fillEndTimestamps(out);
+  return voicedLrcLines(content, (body, stamps) => {
+    const text = body.trim();
+    return stamps.map((timeMs) => ({ timeMs, endMs: -1, text }));
+  });
 }
 
 /**
@@ -746,19 +976,16 @@ export function parseLrc(content: string): LyricsLine[] {
  * with one entry per `<mm:ss.xx>word` token. A line with stamps but
  * no inline word stamps gracefully degrades to the plain LRC layout
  * (no `words` field).
+ *
+ * A file converted from a TTML marks who sings each line and the backing
+ * vocals sung over it (`[00:12.34]v2:<00:12.34>la …`, then
+ * `[bg:<00:13.10>ooh <00:13.90>]`): the second singer's lines take the
+ * other side, `side: "end"`, and the backing vocals become the line's
+ * `background`, as a TTML document's do. Neither stays in the text.
  */
 export function parseEnhancedLrc(content: string): LyricsLine[] {
-  const lines: LyricsLine[] = [];
-  for (const raw of content.split(/\r?\n/)) {
-    LRC_LINE_STAMP_RE.lastIndex = 0;
-    const lineStamps: number[] = [];
-    let m: RegExpExecArray | null;
-    while ((m = LRC_LINE_STAMP_RE.exec(raw)) !== null) {
-      lineStamps.push(lrcStampToMs(m[1], m[2], m[3]));
-    }
-    if (lineStamps.length === 0) continue;
-    const body = raw.replace(LRC_LINE_STAMP_RE, "");
-
+  return voicedLrcLines(content, (body, lineStamps) => {
+    const lines: LyricsLine[] = [];
     LRC_WORD_STAMP_RE.lastIndex = 0;
     const wordStamps: Array<{ at: number; timeMs: number }> = [];
     let wm: RegExpExecArray | null;
@@ -775,7 +1002,7 @@ export function parseEnhancedLrc(content: string): LyricsLine[] {
       for (const timeMs of lineStamps) {
         lines.push({ timeMs, endMs: -1, text });
       }
-      continue;
+      return lines;
     }
 
     // Slice the body between consecutive word stamps to recover the
@@ -818,19 +1045,21 @@ export function parseEnhancedLrc(content: string): LyricsLine[] {
     const text = joinWords(words);
 
     // Deep-clone the words array per line entry so `fillEndTimestamps`
-    // can mutate each independently. For prefix-bearing lines, the
-    // virtual first word inherits the current line stamp instead of a
-    // shared placeholder.
+    // can mutate each independently. A line stamped at several times
+    // repeats its word stamps relative to the first, as the core reader
+    // takes them; for prefix-bearing lines, the virtual first word
+    // inherits the current line stamp instead of a shared placeholder.
     for (const timeMs of lineStamps) {
+      const shift = timeMs - lineStamps[0];
       const clonedWords = words.map((w, idx) => ({
         ...w,
-        timeMs: hasPrefix && idx === 0 ? timeMs : w.timeMs,
+        timeMs: hasPrefix && idx === 0 ? timeMs : shiftedStamp(w.timeMs, shift),
+        endMs: w.endMs >= 0 ? shiftedStamp(w.endMs, shift) : w.endMs,
       }));
       lines.push({ timeMs, endMs: -1, text, words: clonedWords });
     }
-  }
-  lines.sort((a, b) => a.timeMs - b.timeMs);
-  return fillEndTimestamps(lines);
+    return lines;
+  });
 }
 
 /** Length of the `<mm:ss(.xx)?>` token starting at `at` in `body`. */
