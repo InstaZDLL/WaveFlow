@@ -89,6 +89,14 @@ pub(crate) fn preflight_file_dialogs() {
 /// names the same directory as the system path too, so the AppImage's
 /// copy of the plugin is deleted by `scripts/fix-appimage.sh` instead.
 ///
+/// Off the path is not enough for a plugin already in GStreamer's registry
+/// cache: from a launch before this guard, from `tauri dev`, or another
+/// Tauri app's copy in the shared `~/.cache/gstreamer-1.0`. At start
+/// GStreamer rescans its paths and drops every cached plugin the scan did
+/// not find again (`gst_registry_remove_cache_plugins`), unless
+/// `GST_REGISTRY_UPDATE=no`, which uses the cache as written. That value
+/// only spares the rescan, so this process drops it, whatever the path.
+///
 /// Not withheld from the programs the app starts, unlike `GTK_USE_PORTAL`
 /// and the AppImage's GStreamer paths: they inherit the `GST_PLUGIN_PATH`
 /// the builder extended, and this keeps a media player opened from here
@@ -98,6 +106,10 @@ pub(crate) fn preflight_file_dialogs() {
 /// environment.
 #[cfg(target_os = "linux")]
 pub(crate) fn preflight_gstreamer_asset_plugin() {
+    // GStreamer skips the rescan for this exact value only.
+    if std::env::var_os("GST_REGISTRY_UPDATE").is_some_and(|value| value == "no") {
+        std::env::remove_var("GST_REGISTRY_UPDATE");
+    }
     const KEY: &str = "GST_PLUGIN_PATH_1_0";
     if std::env::var_os(KEY).is_some() {
         return;

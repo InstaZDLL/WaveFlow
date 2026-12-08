@@ -1,7 +1,8 @@
 //! The webview's content security policy as each platform's build merges
 //! it: `tauri.conf.json`, then the platform file next to it (what
 //! `generate_context!` compiles in under plain `cargo`), then the
-//! `--config` overlays `scripts/tauri.mjs` passes the CLI.
+//! `--config` overlays `scripts/tauri.mjs` passes the CLI, which reach
+//! the compile as `TAURI_CONFIG`.
 //!
 //! On Linux `media-src` must never name the asset protocol: Tauri's
 //! GStreamer plugin reads any file an `asset://` media URL names, past the
@@ -14,9 +15,6 @@ use std::path::Path;
 use serde_json::Value;
 use tauri::utils::config::parse::read_from;
 use tauri::utils::platform::Target;
-
-/// Both names of the asset protocol: WebKit's and WebView2's.
-const ASSET_SOURCES: [&str; 2] = ["asset:", "http://asset.localhost"];
 
 const WRAPPER: &str = include_str!("../../../../../scripts/tauri.mjs");
 const BASE_OVERLAY: &str = "src-tauri/crates/app/tauri.conf.json";
@@ -64,8 +62,38 @@ fn directive(config: &Value, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether a source lets the asset protocol in, under either of its names:
+/// the `asset:` scheme (WebKit's `asset://localhost`) in any spelling, or
+/// the `asset.localhost` host WebView2 serves it on.
 fn names_asset_protocol(sources: &[String]) -> bool {
-    sources.iter().any(|s| ASSET_SOURCES.contains(&s.as_str()))
+    sources.iter().any(|source| {
+        let source = source.to_ascii_lowercase();
+        let host = source.split_once("://").map_or("", |(_, rest)| rest);
+        source.starts_with("asset:") || host.starts_with("asset.localhost")
+    })
+}
+
+#[test]
+fn every_spelling_of_the_asset_protocol_is_caught() {
+    for source in [
+        "asset:",
+        "asset://localhost",
+        "asset://*",
+        "ASSET:",
+        "http://asset.localhost",
+        "https://asset.localhost:443",
+    ] {
+        assert!(names_asset_protocol(&[source.to_owned()]), "{source}");
+    }
+    for source in [
+        "'self'",
+        "https:",
+        "http:",
+        "http://127.0.0.1:8080",
+        "data:",
+    ] {
+        assert!(!names_asset_protocol(&[source.to_owned()]), "{source}");
+    }
 }
 
 #[test]
@@ -123,4 +151,33 @@ fn only_media_src_differs_on_linux() {
         other_csp.as_object_mut().unwrap().remove("media-src");
         assert_eq!(linux_csp, other_csp);
     }
+}
+
+/// The policy this test binary was compiled with: under plain `cargo`, the
+/// base and the platform file; under the CLI, `TAURI_CONFIG` on top, so
+/// running this with the value a build chain hands the compile checks
+/// that chain.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_compiled_in_policy_names_no_asset_media() {
+    let context = crate::context();
+    let policy = context
+        .config()
+        .app
+        .security
+        .csp
+        .as_ref()
+        .expect("the app has a policy")
+        .to_string();
+    let media = policy
+        .split(';')
+        .map(str::trim)
+        .find(|directive| directive.starts_with("media-src "))
+        .unwrap_or_else(|| panic!("no media-src in {policy}"));
+    let sources: Vec<String> = media
+        .split_whitespace()
+        .skip(1)
+        .map(str::to_owned)
+        .collect();
+    assert!(!names_asset_protocol(&sources), "compiled in: {media}");
 }
