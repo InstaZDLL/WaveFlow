@@ -314,7 +314,7 @@ encoding_rs = "0.8.42"
 # playback can tell a mapped network drive (`playback::stream`). Already in
 # the lockfile through other crates.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [build-dependencies]
 # Compiles the C++ shim over the vendored Signalsmith Stretch headers.

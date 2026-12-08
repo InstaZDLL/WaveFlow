@@ -167,7 +167,10 @@ pub(crate) fn setup(
         // trips it (reqwest configures its own per-connector).
         // Without this a `sync_v2` build would panic on the first
         // wss:// upgrade. A second call returns Err, which is
-        // harmless.
+        // harmless. *ring* is deprecated since rustls 0.23.48 (no
+        // post-quantum key exchange); see `waveflow_core::lan::provider`
+        // for why it stays.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
 
         // The subscriber owns its own gates — unbound profile,

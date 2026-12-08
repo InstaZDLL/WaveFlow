@@ -395,7 +395,11 @@ struct ComApartment;
 
 impl Drop for ComApartment {
     fn drop(&mut self) {
-        wasapi::deinitialize();
+        // SAFETY: both sites build the guard right after a successful
+        // `initialize_mta` on the same thread (S_FALSE included, which
+        // `.ok()` accepts), and before opening any interface, so it
+        // balances that init and drops after every object it guards.
+        unsafe { wasapi::deinitialize() };
     }
 }
 
