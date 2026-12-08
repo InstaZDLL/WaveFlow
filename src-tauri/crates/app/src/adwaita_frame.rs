@@ -204,7 +204,7 @@ pub fn stylesheet(colors: FrameColors) -> String {
 /// Asked of GDK on the main thread, once per launch: the backend cannot
 /// change while the process lives. Not through `AppHandle::display_handle`,
 /// which under X11 opens a new X connection on every call and never closes
-/// it (tao 0.37) -- one per Settings visit, until the server refuses more.
+/// it (tao 0.38) -- one per Settings visit, until the server refuses more.
 /// A failed ask is not cached, and answers `false`: the desktop's frame.
 pub fn available(app: &AppHandle) -> bool {
     #[cfg(target_os = "linux")]
@@ -235,7 +235,7 @@ pub fn available(app: &AppHandle) -> bool {
 /// the wlroots family). Mutter does not advertise it, so GNOME answers no.
 ///
 /// This is the one place `set_decorations(false)` cannot reach: tao
-/// (0.37) only keeps such a compositor from adding its frame to a window
+/// (0.38) only keeps such a compositor from adding its frame to a window
 /// *created* undecorated, and changing the decoration state of an existing
 /// window is still unsupported (tao#1218, tao#899, KDE bug 484800). The
 /// main window is created decorated, so there the bar `app` would draw
