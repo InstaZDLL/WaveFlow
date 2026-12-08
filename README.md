@@ -344,6 +344,8 @@ cargo check --manifest-path src-tauri/Cargo.toml --workspace --all-targets
 cargo test  --manifest-path src-tauri/Cargo.toml --workspace
 ```
 
+On Linux, the AppImage that `bun run tauri build` leaves under `src-tauri/target/release/bundle/appimage/` is not fit to hand out as it is: it still carries what the release takes out, Tauri's `asset://` GStreamer plugin among it, which reads any file a media URL names, past the asset protocol's scope. Run [`scripts/fix-appimage.sh`](scripts/fix-appimage.sh) on that exact file first (pass its path when the folder holds more than one): it deletes those files, repacks the image and fails if one survives. The `.deb` and `.rpm` need no such step, since the app keeps the plugin off GStreamer's path when it starts. [Why](docs/RELEASING.md#the-appimage-is-post-processed-and-it-has-to-stay-that-way).
+
 **Tech stack** — Tauri 2 · Rust · SQLite (sqlx, FTS5) · tokio · React 19 · TypeScript · Vite · Tailwind CSS 4 · Framer Motion · symphonia + libopus + rusty_aac (decoding) · cpal (output) · rubato (resampling) · rtrb (lock-free ring buffer) · realfft (spectrum) · lofty (tags) · wasmtime + WASI p2 (plugins).
 
 ## Documentation
