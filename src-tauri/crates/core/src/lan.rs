@@ -83,6 +83,13 @@ fn websocket_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConf
 
 /// The rustls provider every config here is built on, whatever the process
 /// installed as its default.
+///
+/// rustls 0.23.48 deprecates *ring* for lacking post-quantum key exchange.
+/// It is still the provider the whole app is built with; moving to
+/// aws-lc-rs (a C library to build on every target, the Flatpak's offline
+/// sandbox included) is its own change, so the warning is allowed here and
+/// at the app's two other call sites.
+#[allow(deprecated)]
 fn provider() -> std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider> {
     std::sync::Arc::new(tokio_rustls::rustls::crypto::ring::default_provider())
 }
