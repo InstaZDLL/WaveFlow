@@ -105,19 +105,14 @@ updates:
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
-      # `gtk` and `rfd` the same on Linux: the app's GTK code takes the
-      # window Tauri hands out, typed by the gtk tao and wry depend on, and
-      # rfd's GTK3 backend links gtk-sys, which `links = "gtk-3"` allows
-      # once per binary. Either one ahead of Tauri's gtk-rs fails to
-      # resolve, so both move when Tauri moves, never on their own.
-      - dependency-name: "gtk"
-        update-types:
-          - "version-update:semver-major"
-          - "version-update:semver-minor"
-      - dependency-name: "rfd"
-        update-types:
-          - "version-update:semver-major"
-          - "version-update:semver-minor"
+      # No rule for `gtk` or `rfd`, though both move only with Tauri's
+      # gtk-rs (rfd's GTK3 backend links gtk-sys, which `links = "gtk-3"`
+      # allows once per binary). A rule here would hold back their security
+      # updates too: GitHub applies `ignore` to both kinds. And it buys
+      # nothing: a release ahead of Tauri's gtk-sys cannot resolve, and
+      # Dependabot opens no PR for it -- gtk 0.19 (2026-09-08) and rfd 0.18
+      # (2026-11-07) met no rule while the app was on gtk-sys 0.18, and
+      # neither got one. A release that does resolve is worth its PR.
 
   - package-ecosystem: github-actions
     directory: "/"

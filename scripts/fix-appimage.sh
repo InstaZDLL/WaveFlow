@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Drop libraries that must come from the host from a freshly built AppImage:
-# `libwayland-client.so.0`, and `libva` (see below).
+# `libwayland-client.so.0`, and `libva` (see below); and drop Tauri's
+# `asset://` GStreamer plugin, which WaveFlow does not want at all.
 #
 # Why this exists
 # ---------------
@@ -37,6 +38,17 @@
 # decoding. Nothing needs it to start — WebKit links `libdrm`, not
 # `libva` — so a host without it only loses the VA decoders.
 #
+# `libgsttauriasset.so` is not a host library: since Tauri 2.13 the
+# bundler copies it into `usr/lib/gstreamer-1.0` whenever
+# `bundleMediaFramework` is on, with no switch to leave it out. It hands
+# GStreamer any file an `asset://` media URL names, past the asset
+# protocol's scope, and WaveFlow plays nothing over `asset://` on Linux
+# (local clips go through the loopback server). Inside the AppImage the
+# launcher points `GST_PLUGIN_PATH_1_0` at that directory, so the app's
+# own guard (`preflight_gstreamer_asset_plugin`, which covers deb and
+# rpm) cannot reach it: the file goes instead. The verify pass below
+# fails the build if it survives.
+#
 # Usage: scripts/fix-appimage.sh [path/to/App.AppImage]
 #   With no argument, finds the single AppImage under
 #   src-tauri/target/release/bundle/appimage/.
@@ -50,7 +62,7 @@
 set -euo pipefail
 
 BUNDLE_DIR="src-tauri/target/release/bundle/appimage"
-EXCLUDED_LIBS=("libwayland-client.so.0" "libva.so.2" "libva-drm.so.2" "libva-x11.so.2" "libva-wayland.so.2")
+EXCLUDED_LIBS=("libwayland-client.so.0" "libva.so.2" "libva-drm.so.2" "libva-x11.so.2" "libva-wayland.so.2" "libgsttauriasset.so")
 
 log() { printf '[fix-appimage] %s\n' "$*"; }
 die() { printf '[fix-appimage] error: %s\n' "$*" >&2; exit 1; }

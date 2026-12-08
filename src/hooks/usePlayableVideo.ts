@@ -7,8 +7,11 @@ import { getLocalVideoBaseUrl } from "../lib/tauri/canvas";
  * WebKitGTK plays `<video>` through GStreamer, and neither of the obvious
  * ways to reach a local file works there:
  *
- * - the asset protocol has no GStreamer source at all ("no URI handler
- *   implemented for asset");
+ * - the asset protocol: it had no GStreamer source ("no URI handler
+ *   implemented for asset"), and the one Tauri 2.13 brings reads files
+ *   past the asset scope, so the app keeps it out of reach and Linux's
+ *   CSP refuses `asset:` media (see the CSP section of
+ *   docs/architecture/invariants.md);
  * - a `blob:` URL corrupts a fragmented MP4 and errors on a large one;
  * - MediaSource never finishes appending one.
  *

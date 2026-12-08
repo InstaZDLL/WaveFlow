@@ -78,7 +78,9 @@ use tauri::WebviewUrl;
 use state::AppState;
 
 #[cfg(target_os = "linux")]
-use startup::{preflight_appimage_gstreamer, preflight_file_dialogs};
+use startup::{
+    preflight_appimage_gstreamer, preflight_file_dialogs, preflight_gstreamer_asset_plugin,
+};
 use startup::{preflight_render_mode, preflight_schema_guard};
 
 /// Set to `true` by the tray "Quit" menu before calling `app.exit()`.
@@ -118,6 +120,8 @@ pub fn run() {
     preflight_appimage_gstreamer(&context.config().identifier);
     #[cfg(target_os = "linux")]
     preflight_file_dialogs();
+    #[cfg(target_os = "linux")]
+    preflight_gstreamer_asset_plugin();
 
     let _log_guard = logging::init_tracing();
     render_mode::log_decision();

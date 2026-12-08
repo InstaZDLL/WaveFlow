@@ -67,6 +67,63 @@ pub(crate) fn preflight_file_dialogs() {
     external_open::note_own_variable(KEY);
 }
 
+/// Keep Tauri's `asset://` GStreamer plugin out of the web process.
+///
+/// Since Tauri 2.13 the deb and rpm packages carry `libgsttauriasset.so`
+/// under `/usr/lib/<product>/gstreamer-1.0`, and `Builder::build` lists
+/// that directory in `GST_PLUGIN_PATH` for WebKit's web process (`tauri
+/// dev` lists its download of the plugin there too, before the app even
+/// starts). The plugin opens whatever file an `asset://` media URL names,
+/// by itself, without the asset protocol's scope. WaveFlow plays no media
+/// over the asset protocol on Linux (a local clip goes through
+/// `media_loopback`) and the bundler has no switch to leave the plugin
+/// out, so the app keeps GStreamer from ever finding it.
+///
+/// GStreamer reads `GST_PLUGIN_PATH_1_0` in place of `GST_PLUGIN_PATH`
+/// whenever it is set, even to nothing. This sets it to the directories
+/// `GST_PLUGIN_PATH` holds before the builder adds to it, less any that
+/// holds the plugin, so the directories the user listed still count and
+/// Tauri's never do. The distribution's plugins come from the system path,
+/// which this leaves alone. A value already set wins: the user's, or the
+/// AppImage launcher's. Filtering the launcher's would not help, as it
+/// names the same directory as the system path too, so the AppImage's
+/// copy of the plugin is deleted by `scripts/fix-appimage.sh` instead.
+///
+/// Not withheld from the programs the app starts, unlike `GTK_USE_PORTAL`
+/// and the AppImage's GStreamer paths: they inherit the `GST_PLUGIN_PATH`
+/// the builder extended, and this keeps a media player opened from here
+/// off the plugin as well.
+///
+/// Before the builder, and before the web process starts and copies the
+/// environment.
+#[cfg(target_os = "linux")]
+pub(crate) fn preflight_gstreamer_asset_plugin() {
+    const KEY: &str = "GST_PLUGIN_PATH_1_0";
+    if std::env::var_os(KEY).is_some() {
+        return;
+    }
+    let inherited = std::env::var_os("GST_PLUGIN_PATH");
+    std::env::set_var(KEY, without_asset_plugin(inherited.as_deref()));
+}
+
+/// The plugin path `path` lists, less every directory that holds Tauri's
+/// `asset://` GStreamer plugin. Only the directory itself is looked at:
+/// every one Tauri lists holds the file directly. GStreamer also walks
+/// ten levels below each entry, so a parent of Tauri's directory the user
+/// listed would still reach it; walking every entry that deep at each
+/// launch to catch that costs more than it guards, and the CSP refuses
+/// `asset:` media anyway.
+#[cfg(target_os = "linux")]
+fn without_asset_plugin(path: Option<&std::ffi::OsStr>) -> std::ffi::OsString {
+    const PLUGIN: &str = "libgsttauriasset.so";
+    let kept = path
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|dir| !dir.join(PLUGIN).exists());
+    // Every entry came out of `split_paths`, so none holds the separator.
+    std::env::join_paths(kept).unwrap_or_default()
+}
+
 /// Give the AppImage's bundled GStreamer a plugin registry of its own.
 ///
 /// The AppImage ships its own `libgstreamer` and plugins
@@ -177,5 +234,31 @@ pub(crate) fn preflight_schema_guard(identifier: &str) {
         // The user was just asked and chose to stop: no second dialog.
         Some(AppError::PreMigrationBackupDeclined { .. }) => exit_on_request(),
         Some(err) => report_fatal_and_exit(&err),
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::without_asset_plugin;
+    use std::ffi::OsString;
+
+    #[test]
+    fn drops_only_the_directories_that_hold_the_asset_plugin() {
+        let tauri = tempfile::tempdir().unwrap();
+        let user = tempfile::tempdir().unwrap();
+        std::fs::write(tauri.path().join("libgsttauriasset.so"), b"").unwrap();
+        std::fs::write(user.path().join("libgstmine.so"), b"").unwrap();
+        let path = std::env::join_paths([tauri.path(), user.path()]).unwrap();
+        assert_eq!(
+            without_asset_plugin(Some(&path)),
+            OsString::from(user.path())
+        );
+        // Unset or holding only Tauri's directory: set, but to nothing,
+        // which GStreamer still reads in place of `GST_PLUGIN_PATH`.
+        assert_eq!(without_asset_plugin(None), OsString::new());
+        assert_eq!(
+            without_asset_plugin(Some(tauri.path().as_os_str())),
+            OsString::new()
+        );
     }
 }
