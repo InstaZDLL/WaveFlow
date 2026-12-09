@@ -32,6 +32,11 @@ pub enum Error {
         #[source]
         source: Option<reqwest::Error>,
     },
+    /// The search was given up before a request left, because the
+    /// caller's [`SearchOptions::stop`] said so (the host went offline
+    /// while it waited for its turn). Says nothing about the provider.
+    #[error("search stopped before the request left")]
+    Stopped,
 }
 
 impl Error {
@@ -85,6 +90,12 @@ pub struct SearchOptions {
     pub lang: Option<String>,
     pub genius_cookie: Option<String>,
     pub netease_cookie: Option<String>,
+    /// Asked before each provider and, for a provider that queues its
+    /// requests (Megalobiz's pacer), again after every wait: `true` ends
+    /// the search there, with [`SearchReport::stopped`] set. The host
+    /// hands its offline flag here, since a queued request may outlive
+    /// the check it made before the search began.
+    pub stop: Option<fn() -> bool>,
 }
 
 impl SearchOptions {
@@ -100,6 +111,7 @@ impl SearchOptions {
             lang: None,
             genius_cookie: None,
             netease_cookie: None,
+            stop: None,
         }
     }
 }
@@ -149,12 +161,17 @@ pub struct SearchReport {
     /// Providers that returned a response, with or without lyrics.
     pub answered: Vec<Provider>,
     pub failures: Vec<ProviderFailure>,
+    /// The search ended early because [`SearchOptions::stop`] said so:
+    /// the providers after that point were never heard.
+    pub stopped: bool,
 }
 
 impl SearchReport {
     /// At least one provider answered, so a `None` result is a real miss.
+    /// A stopped search has none: the providers it never asked might have
+    /// had lyrics.
     pub fn has_verdict(&self) -> bool {
-        self.result.is_some() || !self.answered.is_empty()
+        self.result.is_some() || (!self.stopped && !self.answered.is_empty())
     }
 }
 
@@ -240,6 +257,10 @@ impl SyncedLyricsClient {
             if options.lang.is_some() && provider != Provider::Musixmatch {
                 continue;
             }
+            if options.stop.is_some_and(|stop| stop()) {
+                report.stopped = true;
+                break;
+            }
 
             let candidate = match provider {
                 Provider::Musixmatch => providers::musixmatch::search(&self.http, &options).await,
@@ -258,6 +279,7 @@ impl SyncedLyricsClient {
                         title: options.title.as_deref(),
                         artist: options.artist.as_deref(),
                         duration_ms: options.duration_ms,
+                        stop: options.stop,
                     };
                     providers::megalobiz::search(&self.http, &query).await
                 }
@@ -275,6 +297,13 @@ impl SyncedLyricsClient {
                 Ok(value) => {
                     report.answered.push(provider);
                     value
+                }
+                // Given up before a request left: neither an answer nor
+                // a failure of the provider, and the providers after it
+                // are not asked either.
+                Err(Error::Stopped) => {
+                    report.stopped = true;
+                    break;
                 }
                 Err(err) => {
                     // Redacted before it leaves this function: the

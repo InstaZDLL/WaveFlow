@@ -10,6 +10,15 @@ fn hit(id: u64, title: &str, artist: &str, duration: Option<f64>) -> SearchHit {
     }
 }
 
+/// The hit a lookup reads first.
+fn best_hit<'a>(
+    hits: &'a [SearchHit],
+    query: &str,
+    duration_secs: Option<f64>,
+) -> Option<&'a SearchHit> {
+    ranked_hits(hits, query, duration_secs).into_iter().next()
+}
+
 #[test]
 fn reads_the_search_response_the_api_documents() {
     // Shape of `GET /search` as served on 2026-12-09, lyrics-free.
@@ -161,16 +170,17 @@ fn synced_and_plain_sheets_carry_their_page() {
 /// machine back from sleep); returns the instants they actually left.
 fn departures(waiters: usize, gap: Duration, stall: Duration) -> Vec<Instant> {
     let t0 = Instant::now();
-    let mut next = None;
+    let mut state = PacerState::default();
     let mut asks: Vec<Instant> = vec![t0; waiters];
     let mut left = Vec::new();
     while !asks.is_empty() {
         // Whoever asks earliest goes first, as the runtime would wake them.
         asks.sort();
         let now = asks.remove(0);
-        match try_depart(&mut next, now, gap) {
-            Ok(()) => left.push(now),
-            Err(wait) => asks.push(now + wait + stall),
+        match try_depart(&mut state, now, gap) {
+            Turn::Go => left.push(now),
+            Turn::Wait(wait) => asks.push(now + wait + stall),
+            Turn::Closed(_) => unreachable!("never closed here"),
         }
     }
     left
@@ -202,18 +212,202 @@ fn waits_that_expire_together_still_leave_one_gap_apart() {
 fn after_a_quiet_spell_a_request_leaves_at_once() {
     let gap = Duration::from_secs(2);
     let t0 = Instant::now();
-    let mut next = None;
-    assert_eq!(try_depart(&mut next, t0, gap), Ok(()));
-    assert_eq!(try_depart(&mut next, t0, gap), Err(gap));
+    let mut state = PacerState::default();
+    assert_eq!(try_depart(&mut state, t0, gap), Turn::Go);
+    assert_eq!(try_depart(&mut state, t0, gap), Turn::Wait(gap));
     let later = t0 + Duration::from_secs(60);
-    assert_eq!(try_depart(&mut next, later, gap), Ok(()));
-    assert_eq!(next, Some(later + gap));
+    assert_eq!(try_depart(&mut state, later, gap), Turn::Go);
+    assert_eq!(state.next, Some(later + gap));
 }
 
 #[test]
 fn the_pacer_stays_under_the_keyless_limit() {
     // 30 requests a minute: any window of 60 s holds at most 30 slots.
     assert!(MIN_GAP * 30 > Duration::from_secs(60));
+}
+
+#[test]
+fn the_sheets_timed_for_this_recording_come_closest_first() {
+    let hits = [
+        hit(1, "Hello", "Adele", None),
+        hit(2, "Hello", "Adele", Some(298.0)),
+        hit(3, "Hello", "Adele", Some(150.0)),
+        hit(4, "Hello", "Adele", Some(295.5)),
+    ];
+    let ids: Vec<u64> = ranked_hits(&hits, "Hello Adele", Some(295.0))
+        .iter()
+        .map(|hit| hit.id)
+        .collect();
+    assert_eq!(ids, [4, 2, 1]);
+}
+
+/// Run [`first_readable`] over `hits` with sheets answered from `sheets`
+/// (`None` = gone), recording which ids were read.
+async fn read_sheets(
+    hits: &[SearchHit],
+    sheets: &[(u64, Option<&str>)],
+) -> (Result<Option<(String, String)>>, Vec<u64>) {
+    let refs: Vec<&SearchHit> = hits.iter().collect();
+    let read_ids = std::cell::RefCell::new(Vec::new());
+    let result = first_readable(&refs, |id| {
+        read_ids.borrow_mut().push(id);
+        let sheet = sheets
+            .iter()
+            .find(|(sheet_id, _)| *sheet_id == id)
+            .and_then(|(_, text)| *text)
+            .map(str::to_string);
+        async move { Ok(sheet) }
+    })
+    .await;
+    (result, read_ids.into_inner())
+}
+
+#[tokio::test]
+async fn a_sheet_gone_since_the_search_hands_over_to_the_next() {
+    let hits = [
+        hit(1, "Hello", "Adele", None),
+        hit(2, "Hello", "Adele", None),
+    ];
+    let (result, read) = read_sheets(&hits, &[(1, None), (2, Some("[00:01.00]Hello"))]).await;
+    let (text, page) = result.unwrap().expect("the second sheet");
+    assert_eq!(text, "[00:01.00]Hello");
+    // The page that goes with the lyrics read, not the first hit's.
+    assert_eq!(page, "https://megalobiz.com/lrc/2/x");
+    assert_eq!(read, [1, 2]);
+}
+
+#[tokio::test]
+async fn every_listed_sheet_gone_is_a_failure_not_a_miss() {
+    // A miss would be cached as "no lyrics" for a track the search listed
+    // lyrics for; an error leaves the lookup to be tried again.
+    let hits = [
+        hit(1, "Hello", "Adele", None),
+        hit(2, "Hello", "Adele", None),
+    ];
+    let (result, read) = read_sheets(&hits, &[(1, None), (2, None)]).await;
+    let err = result.unwrap_err();
+    assert!(matches!(err, Error::Provider(_)), "{err:?}");
+    assert!(!err.is_transport());
+    assert_eq!(read, [1, 2]);
+}
+
+#[tokio::test]
+async fn an_empty_sheet_alone_is_a_miss() {
+    let hits = [hit(1, "Hello", "Adele", None)];
+    let (result, _) = read_sheets(&hits, &[(1, Some("  \n "))]).await;
+    assert!(result.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_lookup_reads_a_few_sheets_at_most() {
+    let hits: Vec<SearchHit> = (1..=6).map(|id| hit(id, "Hello", "Adele", None)).collect();
+    let (result, read) = read_sheets(&hits, &[]).await;
+    assert!(result.is_err());
+    assert_eq!(read.len(), MAX_SHEET_READS);
+}
+
+#[test]
+fn retry_after_reads_seconds_and_http_dates() {
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    assert_eq!(retry_after("120", now), Some(Duration::from_secs(120)));
+    assert_eq!(retry_after(" 0 ", now), Some(Duration::ZERO));
+    // 2001-09-09T01:46:40Z is `now`; ninety seconds later.
+    assert_eq!(
+        retry_after("Sun, 09 Sep 2001 01:48:10 GMT", now),
+        Some(Duration::from_secs(90))
+    );
+    // A date already past asks for no wait.
+    assert_eq!(
+        retry_after("Sun, 09 Sep 2001 01:00:00 GMT", now),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(retry_after("soon", now), None);
+    assert_eq!(retry_after("-5", now), None);
+    assert_eq!(retry_after("", now), None);
+}
+
+#[test]
+fn retry_after_is_capped_at_a_day() {
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    assert_eq!(retry_after("31536000", now), Some(MAX_RETRY_AFTER));
+    assert_eq!(
+        retry_after(&u64::MAX.to_string(), now),
+        Some(MAX_RETRY_AFTER)
+    );
+    assert_eq!(
+        retry_after("Fri, 01 Jan 2100 00:00:00 GMT", now),
+        Some(MAX_RETRY_AFTER)
+    );
+}
+
+#[test]
+fn nothing_leaves_while_a_retry_after_holds() {
+    let gap = Duration::from_secs(2);
+    let t0 = Instant::now();
+    let mut state = PacerState::default();
+    close(&mut state, t0, Duration::from_secs(60));
+    // Not even a request whose spacing allows it: the search's and the
+    // sheet's alike.
+    assert_eq!(
+        try_depart(&mut state, t0 + Duration::from_secs(10), gap),
+        Turn::Closed(Duration::from_secs(50))
+    );
+    assert_eq!(state.next, None);
+    // A later 429 asking for less does not shorten it.
+    close(
+        &mut state,
+        t0 + Duration::from_secs(10),
+        Duration::from_secs(5),
+    );
+    assert_eq!(state.closed_until, Some(t0 + Duration::from_secs(60)));
+    let after = t0 + Duration::from_secs(60);
+    assert_eq!(try_depart(&mut state, after, gap), Turn::Go);
+    assert_eq!(state.closed_until, None);
+}
+
+#[tokio::test]
+async fn a_closed_pacer_fails_at_once_instead_of_waiting() {
+    let pacer = Pacer::new(Duration::from_millis(10));
+    {
+        let mut state = pacer.state.lock().unwrap();
+        close(&mut state, Instant::now(), Duration::from_secs(3_600));
+    }
+    let asked = Instant::now();
+    let err = pacer.turn(None).await.unwrap_err();
+    assert!(asked.elapsed() < Duration::from_secs(1));
+    // A transport failure, so the host puts the provider on its cooldown.
+    assert!(err.is_transport(), "{err:?}");
+}
+
+static OFFLINE_FROM_THE_START: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[tokio::test]
+async fn a_stopped_search_sends_nothing() {
+    use std::sync::atomic::Ordering;
+    let pacer = Pacer::new(Duration::from_millis(10));
+    OFFLINE_FROM_THE_START.store(true, Ordering::SeqCst);
+    let stop: fn() -> bool = || OFFLINE_FROM_THE_START.load(Ordering::SeqCst);
+    assert!(matches!(pacer.turn(Some(stop)).await, Err(Error::Stopped)));
+    // No departure was recorded: the slot was not spent.
+    assert_eq!(*pacer.state.lock().unwrap(), PacerState::default());
+}
+
+static OFFLINE_WHILE_QUEUED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[tokio::test]
+async fn offline_mode_coming_on_while_queued_is_seen_after_the_wait() {
+    use std::sync::atomic::Ordering;
+    let pacer = Pacer::new(Duration::from_millis(300));
+    let stop: fn() -> bool = || OFFLINE_WHILE_QUEUED.load(Ordering::SeqCst);
+    // The first request takes the slot; the second queues behind it.
+    pacer.turn(Some(stop)).await.unwrap();
+    let (queued, ()) = tokio::join!(pacer.turn(Some(stop)), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        OFFLINE_WHILE_QUEUED.store(true, Ordering::SeqCst);
+    });
+    assert!(matches!(queued, Err(Error::Stopped)), "{queued:?}");
 }
 
 /// The real API, end to end: a search, then the sheet. Network, so
@@ -228,6 +422,7 @@ async fn megalobiz_live_finds_a_synced_sheet_with_its_page() {
         title: Some("Bohemian Rhapsody"),
         artist: Some("Queen"),
         duration_ms: Some(355_000),
+        stop: None,
     };
     let found = search(&http, &query).await.unwrap().expect("a sheet");
     let synced = found.synced.expect("synced lyrics");

@@ -19,6 +19,9 @@ url = "2"
 # The Megalobiz pacer waits for its slot between API requests. reqwest
 # already runs on tokio, so this adds no runtime, only the timer.
 tokio = { version = "1", default-features = false, features = ["time"] }
+# The Megalobiz pacer reads a 429's Retry-After, which may be an HTTP
+# date. Already in the tree through hyper.
+httpdate = "1"
 
 [dev-dependencies]
 # `#[tokio::test]` async harness for the Musixmatch token-redaction

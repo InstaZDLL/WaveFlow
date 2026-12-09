@@ -9,12 +9,18 @@
 //! is why a hit carries [`Candidate::synced_page`] / `unsynced_page`, and
 //! why a sheet with no page to link to is never read.
 //!
-//! One lookup is two requests: `/search`, then `/lrc/{id}` for the chosen
-//! sheet. Every request waits for its turn on a process-wide pacer
-//! ([`MIN_GAP`]), so a library prefetch never bursts. A `429` comes back
-//! as an HTTP status error, which the host counts as the provider being
-//! unreachable and answers with its cooldown: the provider is left out
-//! for a while instead of being asked again on the next track.
+//! One lookup is a `/search`, then `/lrc/{id}` for the chosen sheet (or
+//! the next ones, up to [`MAX_SHEET_READS`], when a sheet is gone since
+//! the search listed it). Every request waits for its turn on a
+//! process-wide pacer ([`MIN_GAP`]), so a library prefetch never bursts.
+//! A `429` comes back as an HTTP status error, which the host counts as
+//! the provider being unreachable and answers with its cooldown; its
+//! `Retry-After`, when it gives one, also closes the pacer until then, so
+//! no request of this process leaves before the API said it may.
+//!
+//! The pacer's queue can last a while, and the caller may go offline in
+//! the meantime: the search asks its [`Query::stop`] after every wait,
+//! right before each request, and gives up with [`Error::Stopped`].
 //!
 //! Nothing here follows an address out of a response. The sheet is read
 //! by its numeric id under the pinned API host, and the page address the
@@ -22,15 +28,17 @@
 //! `https` page on the site itself ([`page_url`]); a sheet whose page is
 //! anything else is passed over like one that names another song.
 
+use std::future::Future;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
+use reqwest::header::RETRY_AFTER;
 use reqwest::StatusCode;
 use serde::Deserialize;
 use url::Url;
 
 use crate::http::safe_json;
-use crate::{utils, Candidate, Result};
+use crate::{utils, Candidate, Error, Result};
 
 const API_BASE: &str = "https://api.megalobiz.com/api/public/v1";
 
@@ -52,14 +60,24 @@ const DURATION_TOLERANCE_SECS: f64 = 5.0;
 /// sheets timed for another recording, and the API's default is 10.
 const SEARCH_LIMIT: &str = "10";
 
+/// How many sheets one lookup reads at most, best first, when the ones
+/// before are gone (`404`) or empty. Each read is one more slot on the
+/// pacer, so a lookup never queues more than a few of them.
+const MAX_SHEET_READS: usize = 3;
+
 /// Spacing between two requests to the API, process-wide. The keyless
 /// limit is 30 a minute; a request every two seconds is exactly that, so
 /// a little margin keeps a fixed one-minute window from ever counting 31.
 const MIN_GAP: Duration = Duration::from_millis(2_100);
 
-/// When the next request may leave: [`MIN_GAP`] after the last one that
-/// did. `None` until the first one.
-static NEXT_DEPARTURE: Mutex<Option<Instant>> = Mutex::new(None);
+/// The longest `Retry-After` taken at its word. The daily quota resets
+/// within a day; a longer wait is a malformed or hostile header, and
+/// closing the provider for longer than a day on its say-so is not worth
+/// it.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The process-wide pacer every request to the API goes through.
+static PACER: Pacer = Pacer::new(MIN_GAP);
 
 /// What a search needs to ask the API.
 pub struct Query<'a> {
@@ -69,6 +87,10 @@ pub struct Query<'a> {
     pub title: Option<&'a str>,
     pub artist: Option<&'a str>,
     pub duration_ms: Option<u64>,
+    /// Asked before each request, after any wait for its turn: `true`
+    /// gives the search up with [`Error::Stopped`] instead of sending it
+    /// (the host going offline while the request queued).
+    pub stop: Option<fn() -> bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -114,7 +136,7 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
     }
     params.push(("limit", SEARCH_LIMIT.to_string()));
 
-    wait_for_slot().await;
+    PACER.turn(query.stop).await?;
     let response = http
         .get(format!("{API_BASE}/search"))
         .query(&params)
@@ -126,105 +148,244 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
     if response.status() == StatusCode::BAD_REQUEST {
         return Ok(None);
     }
+    PACER.note_refusal(&response);
     let found: SearchResponse = safe_json(response.error_for_status()?).await?;
-    let Some(hit) = best_hit(&found.results, query.text, duration_secs) else {
-        return Ok(None);
-    };
-    // `best_hit` only offers a hit with a page; asked again rather than
-    // assumed, since the lyrics must not leave without it.
-    let Some(page) = hit.url.as_deref().and_then(page_url) else {
-        return Ok(None);
-    };
+    let hits = ranked_hits(&found.results, query.text, duration_secs);
 
-    wait_for_slot().await;
-    let response = http
-        .get(format!("{API_BASE}/lrc/{}", hit.id))
-        .send()
-        .await?;
-    // The sheet was listed and is gone by the time it is read.
-    if response.status() == StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    let sheet: LrcSheet = safe_json(response.error_for_status()?).await?;
-    let Some(text) = sheet.lrc.map(|s| s.trim().to_string()) else {
-        return Ok(None);
+    let stop = query.stop;
+    let read = move |id: u64| async move {
+        PACER.turn(stop).await?;
+        let response = http.get(format!("{API_BASE}/lrc/{id}")).send().await?;
+        // The sheet was listed and is gone by the time it is read.
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        PACER.note_refusal(&response);
+        let sheet: LrcSheet = safe_json(response.error_for_status()?).await?;
+        Ok(Some(sheet.lrc.unwrap_or_default()))
     };
-    if text.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(classify(text, page)))
+    Ok(first_readable(&hits, read)
+        .await?
+        .map(|(text, page)| classify(text, page)))
 }
 
-/// Wait until this request may leave on the process-wide pacer.
+/// Read the hits in order until one gives lyrics, at most
+/// [`MAX_SHEET_READS`] of them; `read` answers a sheet's text, or `None`
+/// when the API no longer has it (`404`). Returns the lyrics with the page
+/// to link to.
 ///
-/// The spacing is measured from the moment a request actually leaves, not
-/// from a turn booked in advance: a task asks again each time it wakes,
-/// so several waits that expire together (a runtime that stalled, a
-/// machine back from sleep) still leave one [`MIN_GAP`] apart.
-async fn wait_for_slot() {
-    loop {
-        let wait = {
-            // Nothing panics while the lock is held; a poisoned one still
-            // holds a valid instant, so pacing goes on.
-            let mut next = NEXT_DEPARTURE
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            match try_depart(&mut next, Instant::now(), MIN_GAP) {
-                Ok(()) => return,
-                Err(wait) => wait,
-            }
+/// A sheet gone since the search listed it says nothing about this track,
+/// so the next one is read. When none answers and one of them was gone,
+/// the lookup is an error rather than a miss: the search listed lyrics for
+/// this track, so "no lyrics" would be wrong, and a miss can be cached
+/// for good (a radio song is never asked again).
+async fn first_readable<F, Fut>(
+    hits: &[&SearchHit],
+    mut read: F,
+) -> Result<Option<(String, String)>>
+where
+    F: FnMut(u64) -> Fut,
+    Fut: Future<Output = Result<Option<String>>>,
+{
+    let mut gone = false;
+    for hit in hits.iter().take(MAX_SHEET_READS) {
+        // `ranked_hits` only offers a hit with a page; asked again rather
+        // than assumed, since the lyrics must not leave without it.
+        let Some(page) = hit.url.as_deref().and_then(page_url) else {
+            continue;
         };
-        tokio::time::sleep(wait).await;
+        match read(hit.id).await? {
+            Some(text) if !text.trim().is_empty() => {
+                return Ok(Some((text.trim().to_string(), page)));
+            }
+            // An empty sheet: no lyrics on this one, the next may have.
+            Some(_) => {}
+            None => gone = true,
+        }
+    }
+    if gone {
+        return Err(Error::Provider(
+            "megalobiz listed sheets for this track that are gone".into(),
+        ));
+    }
+    Ok(None)
+}
+
+/// The process-wide spacing of requests to the API, and the wait a `429`
+/// asked for.
+struct Pacer {
+    gap: Duration,
+    state: Mutex<PacerState>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct PacerState {
+    /// When the next request may leave: `gap` after the last one that
+    /// did. `None` until the first one.
+    next: Option<Instant>,
+    /// No request leaves before this: the `Retry-After` of the last `429`.
+    closed_until: Option<Instant>,
+}
+
+/// What a request asking for its turn is told.
+#[derive(Debug, PartialEq)]
+enum Turn {
+    /// Leave now; the departure is recorded.
+    Go,
+    /// Ask again after this long.
+    Wait(Duration),
+    /// The API asked for no request before this long from now.
+    Closed(Duration),
+}
+
+impl Pacer {
+    const fn new(gap: Duration) -> Self {
+        Self {
+            gap,
+            state: Mutex::new(PacerState {
+                next: None,
+                closed_until: None,
+            }),
+        }
+    }
+
+    /// Wait until this request may leave.
+    ///
+    /// `stop` is asked before every attempt, so right after each wait and
+    /// right before the request leaves. While a `Retry-After` holds, the
+    /// request fails at once instead of waiting it out: a lookup is not
+    /// held for minutes, and the failure puts the provider on the host's
+    /// cooldown.
+    ///
+    /// The spacing is measured from the moment a request actually leaves,
+    /// not from a turn booked in advance: a task asks again each time it
+    /// wakes, so several waits that expire together (a runtime that
+    /// stalled, a machine back from sleep) still leave one gap apart.
+    async fn turn(&self, stop: Option<fn() -> bool>) -> Result<()> {
+        loop {
+            if stop.is_some_and(|stop| stop()) {
+                return Err(Error::Stopped);
+            }
+            let turn = {
+                // Nothing panics while the lock is held; a poisoned one
+                // still holds valid instants, so pacing goes on.
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                try_depart(&mut state, Instant::now(), self.gap)
+            };
+            match turn {
+                Turn::Go => return Ok(()),
+                Turn::Wait(wait) => tokio::time::sleep(wait).await,
+                Turn::Closed(left) => {
+                    return Err(Error::Transport {
+                        message: format!(
+                            "megalobiz asked for no request for another {} s",
+                            left.as_secs()
+                        ),
+                        source: None,
+                    })
+                }
+            }
+        }
+    }
+
+    /// Close the pacer for the `Retry-After` of a `429`, if it gives one.
+    fn note_refusal(&self, response: &reqwest::Response) {
+        if response.status() != StatusCode::TOO_MANY_REQUESTS {
+            return;
+        }
+        let Some(wait) = response
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| retry_after(value, SystemTime::now()))
+        else {
+            return;
+        };
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        close(&mut state, Instant::now(), wait);
     }
 }
 
-/// Leave now if the last departure was at least `gap` ago, recording this
-/// one; otherwise how long to wait before asking again.
-fn try_depart(
-    next: &mut Option<Instant>,
-    now: Instant,
-    gap: Duration,
-) -> std::result::Result<(), Duration> {
-    match *next {
-        Some(at) if at > now => Err(at - now),
+/// Leave now if no `Retry-After` holds and the last departure was at least
+/// `gap` ago, recording this one; otherwise how long until either is over.
+fn try_depart(state: &mut PacerState, now: Instant, gap: Duration) -> Turn {
+    if let Some(until) = state.closed_until {
+        if until > now {
+            return Turn::Closed(until - now);
+        }
+        state.closed_until = None;
+    }
+    match state.next {
+        Some(at) if at > now => Turn::Wait(at - now),
         _ => {
-            *next = Some(now + gap);
-            Ok(())
+            state.next = Some(now + gap);
+            Turn::Go
         }
     }
 }
 
-/// The hit to read, or `None` when none is the same track.
+/// Keep requests back for `wait` from `now`. A later `429` asking for less
+/// never shortens a wait already asked for.
+fn close(state: &mut PacerState, now: Instant, wait: Duration) {
+    let until = now + wait;
+    if state.closed_until.map_or(true, |current| current < until) {
+        state.closed_until = Some(until);
+    }
+}
+
+/// A `Retry-After` value as a wait from `now`: either seconds or an HTTP
+/// date (RFC 9110), capped at [`MAX_RETRY_AFTER`]. A date already past is
+/// no wait; anything unreadable is `None`.
+fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+    let value = value.trim();
+    let wait = match value.parse::<u64>() {
+        Ok(secs) => Duration::from_secs(secs),
+        Err(_) => httpdate::parse_http_date(value)
+            .ok()?
+            .duration_since(now)
+            .unwrap_or(Duration::ZERO),
+    };
+    Some(wait.min(MAX_RETRY_AFTER))
+}
+
+/// The hits worth reading, best first; empty when none is the same track.
 ///
 /// A hit must have a page to link to ([`page_url`]), which the terms ask
 /// for wherever its lyrics are shown, and must name the track (title and
 /// artist against the query, the same fuzzy score the other providers
-/// use). When the track's length is
-/// known, a sheet stating another length is dropped, and among the rest
-/// the closest one wins; a sheet that states no length is kept, after the
-/// ones that match. Otherwise the API's own order stands.
-fn best_hit<'a>(
+/// use). When the track's length is known, a sheet stating another length
+/// is dropped, and the rest go closest first; a sheet that states no
+/// length comes after the ones that match. Otherwise the API's own order
+/// stands.
+fn ranked_hits<'a>(
     hits: &'a [SearchHit],
     query: &str,
     duration_secs: Option<f64>,
-) -> Option<&'a SearchHit> {
-    let mut named = hits.iter().filter(|hit| {
+) -> Vec<&'a SearchHit> {
+    let named = hits.iter().filter(|hit| {
         hit.url.as_deref().and_then(page_url).is_some()
             && utils::str_score(&format!("{} {}", hit.title, hit.artist), query) >= MIN_SCORE
     });
     let Some(wanted) = duration_secs else {
-        return named.next();
+        return named.collect();
     };
     let gap = |hit: &SearchHit| hit.duration.map(|d| (d - wanted).abs());
-    named
+    let mut ranked: Vec<&SearchHit> = named
         // `map_or(true, …)` rather than `is_none_or`: the MSRV is 1.80.
         .filter(|hit| gap(hit).map_or(true, |g| g <= DURATION_TOLERANCE_SECS))
-        // `min_by` returns the first of equal minima, so a tie keeps the
-        // API's order.
-        .min_by(|a, b| {
-            let key = |hit: &SearchHit| gap(hit).unwrap_or(f64::INFINITY);
-            key(a).total_cmp(&key(b))
-        })
+        .collect();
+    // A stable sort, so a tie keeps the API's order.
+    ranked.sort_by(|a, b| {
+        let key = |hit: &SearchHit| gap(hit).unwrap_or(f64::INFINITY);
+        key(a).total_cmp(&key(b))
+    });
+    ranked
 }
 
 /// `raw` as a page address worth linking to: an `https` page on the site

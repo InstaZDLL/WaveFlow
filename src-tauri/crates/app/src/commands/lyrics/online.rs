@@ -117,7 +117,8 @@ pub(super) enum SearchOutcome {
     },
     /// Nobody answered — nothing was queried at all (offline mode, an
     /// empty provider list once the Musixmatch opt-in filter ran, every
-    /// provider cooling down). Never a negative.
+    /// provider cooling down), or the search was stopped part-way by
+    /// offline mode coming on. Never a negative.
     Unavailable,
 }
 
@@ -169,6 +170,10 @@ pub(super) async fn external_lyrics_search(
             lang,
             genius_cookie: std::env::var("SYNCEDLYRICS_GENIUS_COOKIE").ok(),
             netease_cookie: std::env::var("SYNCEDLYRICS_NETEASE_COOKIE").ok(),
+            // Asked again inside the search: a request queued on a
+            // provider's pacer may wait long enough for offline mode to
+            // come on after the check above.
+            stop: Some(crate::offline::is_offline),
         })
         .await;
     for provider in &report.answered {
@@ -179,6 +184,11 @@ pub(super) async fn external_lyrics_search(
     }
     if let Some(result) = report.result.take() {
         return Ok(SearchOutcome::Found(result));
+    }
+    // Offline mode came on mid-search: the same as a search that never
+    // started, so no "no lyrics" is cached for what was never asked.
+    if report.stopped {
+        return Ok(SearchOutcome::Unavailable);
     }
     if report.has_verdict() {
         return Ok(SearchOutcome::Miss {

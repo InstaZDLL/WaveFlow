@@ -35,6 +35,32 @@ fn a_miss_is_a_verdict_only_when_someone_answered() {
 }
 
 #[test]
+fn a_search_stopped_part_way_has_no_verdict() {
+    // A provider answered with nothing, then offline mode came on before
+    // the next one was asked: that one might have had lyrics, so this is
+    // no miss to cache.
+    let stopped = SearchReport {
+        answered: vec![Provider::Lrclib],
+        stopped: true,
+        ..SearchReport::default()
+    };
+    assert!(!stopped.has_verdict());
+    assert!(!Error::Stopped.is_transport());
+}
+
+#[tokio::test]
+async fn a_stopped_search_asks_no_provider() {
+    let client = SyncedLyricsClient::try_new().unwrap();
+    let mut options = SearchOptions::synced("Hello Adele");
+    options.stop = Some(|| true);
+    let report = client.search(options).await;
+    assert!(report.stopped);
+    assert!(report.answered.is_empty());
+    assert!(report.failures.is_empty());
+    assert!(report.result.is_none());
+}
+
+#[test]
 fn detects_enhanced_lrc() {
     let content = "[00:01.00]<00:01.00>Hello <00:01.50>world";
     assert_eq!(detect_format(content), LyricsFormat::EnhancedLrc);
