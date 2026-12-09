@@ -16,13 +16,18 @@ import { lyricsSourcePage } from "../../lib/lyricsSourcePage";
  *   already names the provider.
  * - `immersive`: the site's name and the icon, under the immersive
  *   view's lyrics, which show no source label of their own.
+ * - `card`: the site's name and the icon in the Fluid layout's link
+ *   style, beside the lyrics preview card of the Now Playing panel. A
+ *   sibling of the card, never inside it: the card is a button already.
+ * - `mini`: an icon in a corner of the mini-player's lyrics, which has no
+ *   room for a label.
  */
 export function LyricsSourceLink({
   payload,
   variant,
 }: {
   payload: LyricsPayload | null | undefined;
-  variant: "panel" | "immersive";
+  variant: "panel" | "immersive" | "card" | "mini";
 }) {
   const { t } = useTranslation();
   const page = lyricsSourcePage(payload);
@@ -43,6 +48,32 @@ export function LyricsSourceLink({
         className="shrink-0 p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors"
       >
         <ExternalLink size={12} aria-hidden="true" />
+      </button>
+    );
+  }
+  if (variant === "mini") {
+    return (
+      <button
+        type="button"
+        onClick={open}
+        aria-label={label}
+        title={label}
+        className="shrink-0 p-1 rounded-full bg-black/40 text-white/60 hover:text-white transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/70"
+      >
+        <ExternalLink size={11} aria-hidden="true" />
+      </button>
+    );
+  }
+  if (variant === "card") {
+    return (
+      <button
+        type="button"
+        onClick={open}
+        title={label}
+        className="fe-link inline-flex items-center gap-1 text-[0.8125rem]"
+      >
+        {label}
+        <ExternalLink size={12} strokeWidth={2} aria-hidden="true" />
       </button>
     );
   }
