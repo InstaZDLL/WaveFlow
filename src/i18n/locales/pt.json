@@ -1890,7 +1890,8 @@
       "lrc_file": "Ficheiro .lrc importado",
       "api": "Fonte online",
       "manual": "Introdução manual",
-      "pickerHint": "Mudar fonte"
+      "pickerHint": "Mudar fonte",
+      "openPage": "Ver a letra em {{site}}"
     },
     "provider": {
       "lrclib": "LRCLIB",

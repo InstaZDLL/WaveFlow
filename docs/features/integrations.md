@@ -191,6 +191,22 @@ All three rules live in [`lyrics_providers.rs`](../../src-tauri/crates/app/src/c
 
 **Provider cooldown (#720).** A provider that fails at the transport level — connect timeout, refused request, 4xx/5xx — sits out automatic lookups for ten minutes; the first answer from it ends that early. Otherwise a host that is down costs its 5 s connect timeout on every track: seconds per panel open, hours over a library prefetch. The first failure of each provider in a session is logged at `WARN`, naming it, and the rest at `debug`.
 
+### Megalobiz, through its public API
+
+The site's HTML search, which this provider used to scrape, answers `410 Gone` since the site moved from `www.megalobiz.com` to the bare host, and points at its keyless [lyrics API](https://megalobiz.com/developers). [`providers/megalobiz.rs`](../../src-tauri/crates/syncedlyrics/src/providers/megalobiz.rs) asks that API and nothing else, at `api.megalobiz.com`, the provider's only entry in the redirect allowlist ([`http.rs`](../../src-tauri/crates/syncedlyrics/src/http.rs)).
+
+- **Two requests a lookup.** `GET /search` by title and primary artist, with the track's length in seconds when it is known (the API uses it to rank the sheets), then `GET /lrc/{id}` for the chosen sheet, read by its numeric id under the pinned host: no address out of a response is followed. A title the API declines (`400`: it wants two letters or digits) and a sheet gone by the time it is read (`404`) are a miss, not a failure.
+- **Choosing the sheet.** A result must name the track — title and artist against the query, at the fuzzy score of 65 the other providers use. When the track's length is known, a sheet stating another length (more than 5 s off) is dropped as timed for another recording, the closest one wins, and a sheet stating none comes after the ones that match; without a length the API's order stands.
+- **Its limit.** Without a key the API allows 30 requests a minute and 1,000 a day per IP. Every request waits for its turn on one process-wide pacer, a request every 2.1 s, so a library prefetch never bursts. A `429` is an HTTP status error like any refusal: the provider fails for that search and sits out the [cooldown](#which-providers-are-asked-for-which-tracks), so it is not asked again on the next track.
+- **Its terms.** Personal, non-commercial use, a descriptive User-Agent (the client's, which names WaveFlow and its repository), no bulk download of the catalogue — the provider is asked only about tracks being looked up — and **a link back to the sheet's page wherever its lyrics are shown**.
+
+**The link.** A search hit carries the sheet's page (`url`), taken only when it parses as an `https` page on `megalobiz.com` or `www.megalobiz.com`, with no credentials or port; the provider never requests it. A sheet without such a page is passed over like one naming another song, so Megalobiz lyrics never come without their link. It travels with the lyrics it credits (`LyricsResult::source_url`), is cached beside them (`lyrics.source_url`, `radio_lyrics.source_url`) and served back with the row, as `LyricsPayload.source_url`. Every write of a row writes the column, `NULL` included, so lyrics from another source, a miss or an edit never keep a previous Megalobiz link. The view parses the address again before showing it ([`lyricsSourcePage`](../../src/lib/lyricsSourcePage.ts)) and opens it in the system browser through `open_external_url`, never in the webview ([`LyricsSourceLink`](../../src/components/common/LyricsSourceLink.tsx)):
+
+- in the lyrics panel, both layouts, as an icon beside the source label that already names Megalobiz;
+- in the immersive view, under the lyrics, as "View lyrics on Megalobiz", hidden with the rest of the chrome while the theater view is idle.
+
+The glance surfaces carry none: the desktop lyrics overlay (one or two lines, and no input at all while locked), the mini-player's lyrics and the Now Playing preview card, which opens the panel that has the link.
+
 ### Prefer-LRCLIB toggle (online-first order)
 
 `profile_setting['lyrics.prefer_lrclib']`, default off, Settings → Lyrics → Finding lyrics (issue #378). When on, the on-demand [`fetch_lyrics`](../../src-tauri/crates/app/src/commands/lyrics/fetch.rs) flips the waterfall so the online providers (tiers 5–7) run **before** the local ones (embedded, sidecar, description), which become the fallback used only when the network has nothing — so a track LRCLIB doesn't carry still shows its own embedded lyrics. The cache tier stays first either way.

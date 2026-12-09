@@ -19,13 +19,15 @@ pub(super) async fn cache_external_lyrics(
     let format = external_format_to_app(result.format);
     let source = LyricsSource::Api;
     let provider = result.provider.as_str();
-    upsert_lyrics(
+    upsert_lyrics_until(
         pool,
         file_hash,
         &result.content,
         &format,
         &source,
         Some(provider),
+        result.source_url.as_deref(),
+        None,
     )
     .await?;
     Ok(LyricsPayload {
@@ -34,6 +36,7 @@ pub(super) async fn cache_external_lyrics(
         format,
         source,
         provider: Some(provider.to_string()),
+        source_url: result.source_url,
         tag_write_skipped: None,
         associated: Vec::new(),
     })
@@ -52,7 +55,8 @@ pub(super) async fn cache_external_lyrics(
 ///
 /// `retry_after` is written on every call, `NULL` included, so a row that
 /// replaces a partial miss never inherits its expiry — lyrics found after
-/// one must not be thrown away a week later.
+/// one must not be thrown away a week later. `source_url` likewise, so
+/// lyrics from another source never keep the previous provider's link.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn write_primary_lyrics(
     conn: &mut sqlx::SqliteConnection,
@@ -61,19 +65,22 @@ pub(super) async fn write_primary_lyrics(
     format: &LyricsFormat,
     source: &LyricsSource,
     provider: Option<&str>,
+    source_url: Option<&str>,
     language: Option<&str>,
     fetched_at: i64,
     retry_after: Option<i64>,
 ) -> AppResult<()> {
     sqlx::query(
         "INSERT INTO app.lyrics
-            (file_hash, content, format, source, provider, language, fetched_at, retry_after)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (file_hash, content, format, source, provider, source_url, language,
+             fetched_at, retry_after)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(file_hash) DO UPDATE SET
             content = excluded.content,
             format = excluded.format,
             source = excluded.source,
             provider = excluded.provider,
+            source_url = excluded.source_url,
             language = excluded.language,
             fetched_at = excluded.fetched_at,
             retry_after = excluded.retry_after",
@@ -83,6 +90,7 @@ pub(super) async fn write_primary_lyrics(
     .bind(format_to_db(format))
     .bind(source_to_db(source))
     .bind(provider)
+    .bind(source_url)
     .bind(language)
     .bind(fetched_at)
     .bind(retry_after)
@@ -148,6 +156,7 @@ pub(super) async fn cache_lyrics_miss(
         &LyricsFormat::Plain,
         &LyricsSource::Api,
         None,
+        None,
         miss_retry_after(partial),
     )
     .await?;
@@ -157,6 +166,7 @@ pub(super) async fn cache_lyrics_miss(
         format: LyricsFormat::Plain,
         source: LyricsSource::Api,
         provider: None,
+        source_url: None,
         tag_write_skipped: None,
         associated: Vec::new(),
     })
@@ -178,11 +188,17 @@ pub(super) async fn upsert_lyrics(
     source: &LyricsSource,
     provider: Option<&str>,
 ) -> AppResult<()> {
-    upsert_lyrics_until(pool, file_hash, content, format, source, provider, None).await
+    upsert_lyrics_until(
+        pool, file_hash, content, format, source, provider, None, None,
+    )
+    .await
 }
 
-/// [`upsert_lyrics`] for a row that is only good until `retry_after`
-/// (epoch ms) — a partial miss (#720). `None` is a row kept for good.
+/// [`upsert_lyrics`] for a row that links back to its page (`source_url`,
+/// see [`LyricsPayload::source_url`]) or that is only good until
+/// `retry_after` (epoch ms) — a partial miss (#720). `None` is a row with
+/// no link, kept for good.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn upsert_lyrics_until(
     pool: &sqlx::SqlitePool,
     file_hash: &str,
@@ -190,6 +206,7 @@ pub(super) async fn upsert_lyrics_until(
     format: &LyricsFormat,
     source: &LyricsSource,
     provider: Option<&str>,
+    source_url: Option<&str>,
     retry_after: Option<i64>,
 ) -> AppResult<()> {
     let mut tx = pool.begin().await?;
@@ -200,6 +217,7 @@ pub(super) async fn upsert_lyrics_until(
         format,
         source,
         provider,
+        source_url,
         None,
         now_ms(),
         retry_after,
@@ -355,6 +373,17 @@ pub(super) async fn export_fetched_sidecar(
     }
 }
 
+/// A cached lyrics row: content, format, source, provider, page,
+/// `retry_after`.
+type CachedRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+);
+
 /// Read the cached lyrics row, if any. The frontend identifies tracks by
 /// numeric `track_id` so we look up the file hash first, then key into the
 /// shared `app.lyrics` cache.
@@ -362,8 +391,8 @@ pub(super) async fn read_cached(
     pool: &sqlx::SqlitePool,
     track_id: i64,
 ) -> AppResult<Option<LyricsPayload>> {
-    let row: Option<(String, String, String, Option<String>, Option<i64>)> = sqlx::query_as(
-        "SELECT l.content, l.format, l.source, l.provider, l.retry_after
+    let row: Option<CachedRow> = sqlx::query_as(
+        "SELECT l.content, l.format, l.source, l.provider, l.source_url, l.retry_after
            FROM track t
            JOIN app.lyrics l ON l.file_hash = t.file_hash
           WHERE t.id = ?",
@@ -376,9 +405,9 @@ pub(super) async fn read_cached(
     // runs the waterfall again (#720). Kept rather than deleted: a later
     // online lookup or the prefetch overwrites it once it has a verdict.
     let row = row.and_then(
-        |(content, format, source, provider, retry_after)| match retry_after {
+        |(content, format, source, provider, source_url, retry_after)| match retry_after {
             Some(due) if due <= now_ms() => None,
-            _ => Some((content, format, source, provider)),
+            _ => Some((content, format, source, provider, source_url)),
         },
     );
 
@@ -409,7 +438,7 @@ pub(super) async fn read_cached(
     // auto-generated YouTube credit — which is what makes deleting it
     // safe rather than presumptuous, and it costs one string scan on a
     // path that already does a join.
-    if let Some((content, _, source, _)) = row.as_ref() {
+    if let Some((content, _, source, _, _)) = row.as_ref() {
         if source == "embedded" && is_service_blurb(content) {
             let _ = sqlx::query(
                 "DELETE FROM app.lyrics
@@ -426,7 +455,7 @@ pub(super) async fn read_cached(
         }
     }
 
-    let Some((content, fmt, src, provider)) = row else {
+    let Some((content, fmt, src, provider, source_url)) = row else {
         return Ok(None);
     };
 
@@ -447,6 +476,7 @@ pub(super) async fn read_cached(
         format: parse_format(&fmt),
         source: parse_source(&src),
         provider,
+        source_url,
         tag_write_skipped: None,
         associated,
     }))

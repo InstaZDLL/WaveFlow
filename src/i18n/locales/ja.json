@@ -1827,7 +1827,8 @@
       "lrc_file": "インポートされた.lrcファイル",
       "api": "オンラインソース",
       "manual": "手動入力",
-      "pickerHint": "ソースを切り替え"
+      "pickerHint": "ソースを切り替え",
+      "openPage": "{{site}} で歌詞を見る"
     },
     "provider": {
       "lrclib": "LRCLIB",

@@ -1720,3 +1720,118 @@ fn timed_lyrics_saved_into_a_flac_with_no_room_get_their_synced_key() {
     assert_eq!(comments.get("MY_OWN_FIELD"), Some("kept"));
     assert_eq!(flac.pictures().len(), 2, "both images");
 }
+
+fn megalobiz_hit(page: Option<&str>) -> waveflow_syncedlyrics::LyricsResult {
+    waveflow_syncedlyrics::LyricsResult {
+        content: "[00:01.00]One\n[00:02.00]Two".into(),
+        format: waveflow_syncedlyrics::LyricsFormat::Lrc,
+        provider: Provider::Megalobiz,
+        source_url: page.map(str::to_string),
+    }
+}
+
+/// Megalobiz's terms ask for a link to the sheet's page wherever its
+/// lyrics are shown: the page is cached with the row and served with it
+/// on the next open, not only on the fetch that found it.
+#[tokio::test]
+async fn a_megalobiz_page_is_cached_and_read_back_with_its_lyrics() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = pool_with_app_schema(dir.path()).await;
+    seed_track(&pool, &dir.path().join("Song.flac"), "h1").await;
+    let page = "https://megalobiz.com/lrc/2914/hello";
+
+    let fetched = cache_external_lyrics(&pool, 1, "h1", megalobiz_hit(Some(page)))
+        .await
+        .unwrap();
+    assert_eq!(fetched.source_url.as_deref(), Some(page));
+
+    let cached = read_cached(&pool, 1).await.unwrap().expect("cached");
+    assert_eq!(cached.provider.as_deref(), Some("megalobiz"));
+    assert_eq!(cached.source_url.as_deref(), Some(page));
+}
+
+/// Lyrics from another source replace the row whole: they must not keep
+/// the link of the lyrics they replaced.
+#[tokio::test]
+async fn lyrics_from_another_source_drop_the_previous_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = pool_with_app_schema(dir.path()).await;
+    seed_track(&pool, &dir.path().join("Song.flac"), "h1").await;
+    cache_external_lyrics(
+        &pool,
+        1,
+        "h1",
+        megalobiz_hit(Some("https://megalobiz.com/lrc/1/x")),
+    )
+    .await
+    .unwrap();
+
+    upsert_lyrics(
+        &pool,
+        "h1",
+        "[00:01.00]Other",
+        &LyricsFormat::Lrc,
+        &LyricsSource::Api,
+        Some("lrclib"),
+    )
+    .await
+    .unwrap();
+    let cached = read_cached(&pool, 1).await.unwrap().expect("cached");
+    assert_eq!(cached.provider.as_deref(), Some("lrclib"));
+    assert_eq!(cached.source_url, None);
+
+    // A miss written over them, the same.
+    cache_external_lyrics(
+        &pool,
+        1,
+        "h1",
+        megalobiz_hit(Some("https://megalobiz.com/lrc/1/x")),
+    )
+    .await
+    .unwrap();
+    cache_lyrics_miss(&pool, 1, &meta_for("h1"), false)
+        .await
+        .unwrap();
+    let miss = read_cached(&pool, 1).await.unwrap().expect("a miss");
+    assert_eq!(miss.source_url, None);
+}
+
+/// The radio cache keeps the page beside its lyrics, and a later write
+/// of the same song rewrites it, `NULL` included.
+#[tokio::test]
+async fn a_radio_row_keeps_its_page_until_rewritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = pool_with_app_schema(dir.path()).await;
+    let page = "https://megalobiz.com/lrc/2914/hello";
+
+    upsert_radio_lyrics(
+        &pool,
+        "k",
+        "Adele",
+        "Hello",
+        "[00:01.00]One",
+        &LyricsFormat::Lrc,
+        Some("megalobiz"),
+        Some(page),
+    )
+    .await
+    .unwrap();
+    let (_, _, _, provider, source_url) = read_radio_cached(&pool, "k").await.unwrap().unwrap();
+    assert_eq!(provider.as_deref(), Some("megalobiz"));
+    assert_eq!(source_url.as_deref(), Some(page));
+
+    upsert_radio_lyrics(
+        &pool,
+        "k",
+        "Adele",
+        "Hello",
+        "",
+        &LyricsFormat::Plain,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let (_, _, _, _, source_url) = read_radio_cached(&pool, "k").await.unwrap().unwrap();
+    assert_eq!(source_url, None);
+}

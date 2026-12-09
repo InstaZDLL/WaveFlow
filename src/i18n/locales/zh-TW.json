@@ -1827,7 +1827,8 @@
       "lrc_file": "已匯入的 .lrc 檔案",
       "api": "線上來源",
       "manual": "手動輸入",
-      "pickerHint": "切換來源"
+      "pickerHint": "切換來源",
+      "openPage": "在 {{site}} 上查看歌詞"
     },
     "provider": {
       "lrclib": "LRCLIB",

@@ -53,7 +53,7 @@ When an artist page is filled in, WaveFlow asks TheAudioDB (`theaudiodb.com`) fo
 
 ### Lyrics
 
-When lyrics are shown for a track that has none in its file, next to it, or in WaveFlow's cache, WaveFlow searches the lyrics providers in turn with the track's title, artist, album and length: **LRCLIB** (`lrclib.net`) first, then **NetEase** (`music.163.com`) and **Megalobiz** (`megalobiz.com`). Genius is in the list but off by default. You can switch off any provider except LRCLIB, and skip the search entirely for the genres you choose (instrumental and lo-fi are skipped by default), in **Settings → Lyrics → Finding lyrics**. Offline mode turns all of them off. Lyrics found are kept on your computer.
+When lyrics are shown for a track that has none in its file, next to it, or in WaveFlow's cache, WaveFlow searches the lyrics providers in turn with the track's title, artist, album and length: **LRCLIB** (`lrclib.net`) first, then **NetEase** (`music.163.com`) and **Megalobiz** (`api.megalobiz.com`). Genius is in the list but off by default. You can switch off any provider except LRCLIB, and skip the search entirely for the genres you choose (instrumental and lo-fi are skipped by default), in **Settings → Lyrics → Finding lyrics**. Offline mode turns all of them off. Lyrics found are kept on your computer. Lyrics from Megalobiz come with a link to their page on `megalobiz.com`, which its terms ask for; that page is opened in your browser only when you click the link.
 
 ### Discord Rich Presence
 
@@ -108,7 +108,7 @@ Each service WaveFlow can reach has its own privacy policy:
 - Cloudflare, which serves `download.waveflow.app` and `waveflow.app` — <https://www.cloudflare.com/privacypolicy/>
 - jsDelivr — <https://www.jsdelivr.com/terms/privacy-policy-jsdelivr-net>
 - Genius — <https://genius.com/static/privacy_policy>
-- LRCLIB (<https://lrclib.net>), TheAudioDB (<https://www.theaudiodb.com>), Radio Browser (<https://www.radio-browser.info>), NetEase Cloud Music (<https://music.163.com>) and Megalobiz (<https://www.megalobiz.com>) — see their websites.
+- LRCLIB (<https://lrclib.net>), TheAudioDB (<https://www.theaudiodb.com>), Radio Browser (<https://www.radio-browser.info>), NetEase Cloud Music (<https://music.163.com>) and Megalobiz (<https://megalobiz.com>) — see their websites.
 
 Plugins from the store, podcast feeds, radio stations and servers you add are run by others; their own policies apply.
 

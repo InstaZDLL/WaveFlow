@@ -97,6 +97,7 @@ async fn cache_prefetch_miss(
         &LyricsFormat::Plain,
         &LyricsSource::Api,
         None,
+        None,
         miss_retry_after(partial),
     )
     .await

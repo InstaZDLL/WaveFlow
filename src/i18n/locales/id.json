@@ -1827,7 +1827,8 @@
       "lrc_file": "Berkas .lrc yang diimpor",
       "api": "Sumber daring",
       "manual": "Masukan manual",
-      "pickerHint": "Ganti sumber"
+      "pickerHint": "Ganti sumber",
+      "openPage": "Lihat lirik di {{site}}"
     },
     "provider": {
       "lrclib": "LRCLIB",

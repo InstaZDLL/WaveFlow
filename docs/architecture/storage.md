@@ -66,7 +66,8 @@ The databases and the backups are counted one level deep, by name — `app.db*` 
 - `profile` — profile list (one row per profile): name, `color_id`, `avatar_hash` (the BLAKE3 of the profile's picture at `profiles/<id>/avatar.png`, `NULL` without one — in the initial schema and unused until the [picture](../features/ui.md#picture) was added, so no migration), `data_dir`, timestamps.
 - `app_setting` — typed key/value: `app.last_profile_id`, `lastfm_api_key`, `lastfm_session_key`, `app.theme`, `integrations.discord_rpc`, …
 - `deezer_artist` / `deezer_album` — shared metadata cache (Deezer enrichment + Last.fm bios), 30-day TTL via `expires_at`.
-- `lyrics` — shared lyrics cache, kept for good except a partial miss, which carries a `retry_after` date ([integrations](../features/integrations.md#which-providers-are-asked-for-which-tracks)).
+- `lyrics` — shared lyrics cache, kept for good except a partial miss, which carries a `retry_after` date ([integrations](../features/integrations.md#which-providers-are-asked-for-which-tracks)). `source_url` is the page the lyrics come from, for a provider whose terms ask for a link back (Megalobiz), `NULL` otherwise; written on every write of the row ([integrations](../features/integrations.md#megalobiz-through-its-public-api)).
+- `radio_lyrics` — the Web Radio's lyrics cache, by artist and title ([integrations](../features/integrations.md#web-radio-now-playing-lyrics)), with the same `source_url`.
 
 Migrations: [`src-tauri/migrations/app/`](../../src-tauri/migrations/app).
 

@@ -218,6 +218,7 @@ pub async fn save_lyrics(
         format,
         source,
         provider: None,
+        source_url: None,
         tag_write_skipped: if tag_write_skipped { Some(true) } else { None },
         associated: Vec::new(),
     })

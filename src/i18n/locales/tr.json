@@ -1830,7 +1830,8 @@
       "lrc_file": "İçe aktarılan .lrc dosyası",
       "api": "Çevrimiçi kaynak",
       "manual": "Manuel giriş",
-      "pickerHint": "Kaynağı değiştir"
+      "pickerHint": "Kaynağı değiştir",
+      "openPage": "Sözleri {{site}} üzerinde gör"
     },
     "provider": {
       "lrclib": "LRCLIB",

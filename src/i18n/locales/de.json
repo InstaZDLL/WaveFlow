@@ -1830,7 +1830,8 @@
       "lrc_file": "Importierte .lrc-Datei",
       "api": "Online-Quelle",
       "manual": "Manuelle Eingabe",
-      "pickerHint": "Quelle wechseln"
+      "pickerHint": "Quelle wechseln",
+      "openPage": "Songtext auf {{site}} ansehen"
     },
     "provider": {
       "lrclib": "LRCLIB",

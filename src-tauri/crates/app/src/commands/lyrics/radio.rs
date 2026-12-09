@@ -20,12 +20,15 @@ fn radio_lyrics_key(artist: &str, title: &str) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
-async fn read_radio_cached(
+/// A cached radio row: content, format, source, provider, page.
+pub(super) type RadioRow = (String, String, String, Option<String>, Option<String>);
+
+pub(super) async fn read_radio_cached(
     pool: &sqlx::SqlitePool,
     key: &str,
-) -> AppResult<Option<(String, String, String, Option<String>)>> {
-    let row: Option<(String, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT content, format, source, provider
+) -> AppResult<Option<RadioRow>> {
+    let row: Option<RadioRow> = sqlx::query_as(
+        "SELECT content, format, source, provider, source_url
            FROM app.radio_lyrics WHERE artist_title_key = ?",
     )
     .bind(key)
@@ -36,8 +39,10 @@ async fn read_radio_cached(
 
 /// Upsert a radio-lyrics row. An empty `content` is a cached miss (see
 /// the migration); `source` is always `'api'` here (the manual path
-/// doesn't exist for radio yet).
-async fn upsert_radio_lyrics(
+/// doesn't exist for radio yet). `source_url` is written on every call,
+/// as on a library row, so new lyrics never keep an old link.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn upsert_radio_lyrics(
     pool: &sqlx::SqlitePool,
     key: &str,
     artist: &str,
@@ -45,12 +50,14 @@ async fn upsert_radio_lyrics(
     content: &str,
     format: &LyricsFormat,
     provider: Option<&str>,
+    source_url: Option<&str>,
 ) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO app.radio_lyrics
-            (artist_title_key, artist, title, content, format, source, provider, fetched_at)
-         VALUES (?, ?, ?, ?, ?, 'api', ?, ?)
+            (artist_title_key, artist, title, content, format, source, provider, source_url,
+             fetched_at)
+         VALUES (?, ?, ?, ?, ?, 'api', ?, ?, ?)
          ON CONFLICT(artist_title_key) DO UPDATE SET
             artist = excluded.artist,
             title = excluded.title,
@@ -58,6 +65,7 @@ async fn upsert_radio_lyrics(
             format = excluded.format,
             source = excluded.source,
             provider = excluded.provider,
+            source_url = excluded.source_url,
             fetched_at = excluded.fetched_at",
     )
     .bind(key)
@@ -66,6 +74,7 @@ async fn upsert_radio_lyrics(
     .bind(content)
     .bind(format_to_db(format))
     .bind(provider)
+    .bind(source_url)
     .bind(now_ms())
     .execute(&mut *tx)
     .await?;
@@ -122,7 +131,7 @@ pub async fn fetch_radio_lyrics(
     let key = radio_lyrics_key(artist, title);
 
     // 1. Cache — a hit OR a previously-cached miss (empty content).
-    if let Some((content, fmt, src, provider)) = read_radio_cached(&pool, &key).await? {
+    if let Some((content, fmt, src, provider, source_url)) = read_radio_cached(&pool, &key).await? {
         if content.is_empty() {
             return Ok(None);
         }
@@ -132,6 +141,7 @@ pub async fn fetch_radio_lyrics(
             format: parse_format(&fmt),
             source: parse_source(&src),
             provider,
+            source_url,
             tag_write_skipped: None,
             associated: Vec::new(),
         }));
@@ -174,6 +184,7 @@ pub async fn fetch_radio_lyrics(
                 &r.content,
                 &format,
                 Some(provider),
+                r.source_url.as_deref(),
             )
             .await?;
             Ok(Some(LyricsPayload {
@@ -182,6 +193,7 @@ pub async fn fetch_radio_lyrics(
                 format,
                 source: LyricsSource::Api,
                 provider: Some(provider.to_string()),
+                source_url: r.source_url,
                 tag_write_skipped: None,
                 associated: Vec::new(),
             }))
@@ -189,7 +201,17 @@ pub async fn fetch_radio_lyrics(
         SearchOutcome::Miss { partial: false } => {
             // Cache the miss (empty content) so a recurring song on the
             // station's rotation doesn't re-hit the network every time.
-            upsert_radio_lyrics(&pool, &key, artist, title, "", &LyricsFormat::Plain, None).await?;
+            upsert_radio_lyrics(
+                &pool,
+                &key,
+                artist,
+                title,
+                "",
+                &LyricsFormat::Plain,
+                None,
+                None,
+            )
+            .await?;
             Ok(None)
         }
         // Not every provider was heard, and the radio cache has no expiry
@@ -241,6 +263,7 @@ pub async fn fetch_remote_lyrics(
             source: LyricsSource::Api,
             // The server itself, not one of the query providers.
             provider: None,
+            source_url: None,
             tag_write_skipped: None,
             associated: Vec::new(),
         }));
@@ -278,6 +301,7 @@ pub async fn fetch_remote_lyrics(
                 format,
                 source: LyricsSource::Api,
                 provider: Some(provider),
+                source_url: r.source_url,
                 tag_write_skipped: None,
                 associated: Vec::new(),
             }))
