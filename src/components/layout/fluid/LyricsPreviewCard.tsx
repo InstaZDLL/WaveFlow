@@ -1,5 +1,6 @@
 import { ArrowUpRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { usePlayer } from "../../../hooks/usePlayer";
 import { useTrackLyrics } from "../../../hooks/useTrackLyrics";
 import { LyricsSourceLink } from "../../common/LyricsSourceLink";
 
@@ -19,8 +20,16 @@ const PREVIEW_LINES = 3;
  */
 export function LyricsPreviewCard({ onOpen }: { onOpen: () => void }) {
   const { t } = useTranslation();
-  const { payload, lrcLines, isSynced, activeIndex, radioPlainText, isRadio } =
-    useTrackLyrics();
+  const { currentTrack } = usePlayer();
+  const {
+    payload,
+    error,
+    lrcLines,
+    isSynced,
+    activeIndex,
+    radioPlainText,
+    isRadio,
+  } = useTrackLyrics();
 
   let lines: { text: string; active: boolean }[] = [];
   if (isSynced && lrcLines.length > 0) {
@@ -79,7 +88,12 @@ export function LyricsPreviewCard({ onOpen }: { onOpen: () => void }) {
         </span>
       </button>
       <div className="mt-2 flex justify-end empty:hidden">
-        <LyricsSourceLink payload={payload} variant="card" />
+        <LyricsSourceLink
+          payload={payload}
+          trackId={currentTrack?.id}
+          error={error}
+          variant="card"
+        />
       </div>
     </>
   );

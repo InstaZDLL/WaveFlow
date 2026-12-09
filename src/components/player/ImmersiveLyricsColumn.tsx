@@ -17,7 +17,7 @@ import { useKaraokeWordFill } from "../../hooks/useKaraokeWordFill";
 import { isHeldNote } from "../../lib/heldNote";
 import { HeldNoteText } from "./HeldNote";
 import { LyricsSourceLink } from "../common/LyricsSourceLink";
-import { lyricsSourcePage } from "../../lib/lyricsSourcePage";
+import { shownLyricsSourcePage } from "../../lib/lyricsSourcePage";
 import { useHeldNoteGlow } from "../../hooks/useHeldNoteGlow";
 import {
   lyricsHighlightColor,
@@ -557,12 +557,17 @@ export function ImmersiveLyricsColumn({
             hidden with the buttons while idle. */}
         {payload &&
           payload.content.trim() !== "" &&
-          lyricsSourcePage(payload) && (
+          shownLyricsSourcePage(payload, track.id, error) && (
             <div
               data-theater-chrome
               className="shrink-0 px-8 py-3 flex justify-end"
             >
-              <LyricsSourceLink payload={payload} variant="immersive" />
+              <LyricsSourceLink
+                payload={payload}
+                trackId={track.id}
+                error={error}
+                variant="immersive"
+              />
             </div>
           )}
         {follow.browsing && (

@@ -22,6 +22,9 @@ tokio = { version = "1", default-features = false, features = ["time"] }
 # The Megalobiz pacer reads a 429's Retry-After, which may be an HTTP
 # date. Already in the tree through hyper.
 httpdate = "1"
+# str_score folds accents by decomposing a title. Already in the tree
+# through waveflow-core's sort collation.
+unicode-normalization = "0.1.25"
 
 [dev-dependencies]
 # `#[tokio::test]` async harness for the Musixmatch token-redaction

@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { ExternalLink } from "lucide-react";
 import type { LyricsPayload } from "../../lib/tauri/lyrics";
 import { openUrl } from "../../lib/tauri/external";
-import { lyricsSourcePage } from "../../lib/lyricsSourcePage";
+import { shownLyricsSourcePage } from "../../lib/lyricsSourcePage";
 
 /**
  * A link to the page the shown lyrics come from, for a provider whose
@@ -11,6 +11,10 @@ import { lyricsSourcePage } from "../../lib/lyricsSourcePage";
  *
  * Opened in the system browser through the backend, never in the
  * webview.
+ *
+ * Only for the playing track's own lyrics, loaded without error: a payload
+ * kept from the previous track (while the next loads, or after its load
+ * failed) links nothing, so the link never opens another song's page.
  *
  * - `panel`: an icon beside the lyrics panel's source label, which
  *   already names the provider.
@@ -24,13 +28,19 @@ import { lyricsSourcePage } from "../../lib/lyricsSourcePage";
  */
 export function LyricsSourceLink({
   payload,
+  trackId,
+  error,
   variant,
 }: {
   payload: LyricsPayload | null | undefined;
+  /** The track playing, which the payload must belong to. */
+  trackId: number | null | undefined;
+  /** The last load's error: the payload still held is not what is shown. */
+  error: string | null | undefined;
   variant: "panel" | "immersive" | "card" | "mini";
 }) {
   const { t } = useTranslation();
-  const page = lyricsSourcePage(payload);
+  const page = shownLyricsSourcePage(payload, trackId, error);
   if (!page) return null;
   const label = t("lyrics.source.openPage", { site: page.site });
   const open = () =>

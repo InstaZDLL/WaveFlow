@@ -110,6 +110,19 @@ fn the_song_itself_still_passes_the_title_check() {
 }
 
 #[test]
+fn an_accented_title_still_names_its_sheet() {
+    // A track tagged with its accents, a sheet listed without them.
+    let hits = [hit(1, "Deja Vu", "Olivia Rodrigo", Some(215.0))];
+    let query = "d\u{e9}j\u{e0} vu Olivia Rodrigo";
+    assert_eq!(
+        best_hit_titled(&hits, query, "d\u{e9}j\u{e0} vu", Some(215.0))
+            .unwrap()
+            .id,
+        1
+    );
+}
+
+#[test]
 fn the_sheet_timed_for_this_recording_wins() {
     let hits = [
         // Listed first by the API, timed for another recording.

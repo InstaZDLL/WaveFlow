@@ -306,7 +306,12 @@ export function MiniLyricsStage({ artworkUrl }: { artworkUrl: string | null }) {
         !error &&
         ((isSynced && lrcLines.length > 0) || plainText) && (
           <div className="absolute bottom-1.5 end-1.5">
-            <LyricsSourceLink payload={payload} variant="mini" />
+            <LyricsSourceLink
+              payload={payload}
+              trackId={currentTrack?.id}
+              error={error}
+              variant="mini"
+            />
           </div>
         )}
     </div>

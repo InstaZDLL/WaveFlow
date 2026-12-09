@@ -716,7 +716,12 @@ export function LyricsPanel({
             {/* The page the lyrics come from, beside the label naming
                   their provider, for a provider whose terms ask for the
                   link (Megalobiz). */}
-            <LyricsSourceLink payload={payload} variant="panel" />
+            <LyricsSourceLink
+              payload={payload}
+              trackId={currentTrack?.id}
+              error={error}
+              variant="panel"
+            />
             {payload &&
               (payload.format === "enhanced_lrc" ||
                 payload.format === "ttml") && (

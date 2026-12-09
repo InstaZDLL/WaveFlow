@@ -49,3 +49,20 @@ export function lyricsSourcePage(
   }
   return { url: url.href, site };
 }
+
+/**
+ * The page to link beside the lyrics on screen: the playing track's own,
+ * loaded without error. A library track keeps the previous track's
+ * payload while the next one loads, and still after that load fails; its
+ * page is the previous song's, not the one playing.
+ */
+export function shownLyricsSourcePage(
+  payload: LyricsPayload | null | undefined,
+  trackId: number | null | undefined,
+  error: string | null | undefined,
+): LyricsSourcePage | null {
+  if (payload == null || trackId == null || payload.track_id !== trackId) {
+    return null;
+  }
+  return error ? null : lyricsSourcePage(payload);
+}
