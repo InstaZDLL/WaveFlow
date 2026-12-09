@@ -71,9 +71,11 @@ tauri-plugin-dialog = "2"
 # The same backend as tauri-plugin-dialog's default: GTK3, never
 # `xdg-portal`, whose message dialogs all go through zenity. The
 # plugin's file pickers reach the desktop portal anyway, through GTK (see
-# `preflight_file_dialogs` in lib.rs). Only the features match: the
-# plugin asks for rfd 0.16, so the lockfile carries both versions.
-rfd = { version = "0.17", default-features = false, features = [
+# `preflight_file_dialogs` in startup/preflight.rs). The version moves with the
+# plugin's: it asks for the same rfd, so the lockfile carries one, and it
+# must, since rfd's GTK3 backend links the same gtk-sys as tao and wry
+# (`links = "gtk-3"` allows a single copy in the binary).
+rfd = { version = "0.18", default-features = false, features = [
     "gtk3",
     "common-controls-v6",
 ] }
@@ -361,9 +363,10 @@ zbus = "5"
 # kinds or the Wayland one. Already in the tree through Tauri.
 raw-window-handle = "0.6"
 # The stylesheet that dresses GTK's own window frame as a libadwaita
-# header bar (`adwaita_frame`). The same 0.18 tao and wry link, so no new
-# crate and no Flatpak source regeneration.
-gtk = "0.18"
+# header bar (`adwaita_frame`). The very gtk tao and wry link (0.19 under
+# Tauri 2.13), so this adds a name, not a crate; it moves with Tauri,
+# never on its own.
+gtk = "0.19"
 # The PulseAudio native protocol in pure Rust (#1158), spoken to
 # pipewire-pulse or PulseAudio: `audio::sink_watch` subscribes to it to
 # see the sound server move our stream off a device that went away,

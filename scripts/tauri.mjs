@@ -14,6 +14,18 @@ import { spawn } from "node:child_process";
 
 const CONFIG_PATH = "src-tauri/crates/app/tauri.conf.json";
 
+// The CLI merges `tauri.conf.json`, then the platform file next to it,
+// then every `--config` overlay. Passing the whole base as an overlay
+// therefore puts back any key a platform file changed, so a platform
+// file that overrides a key the base sets must be passed again, after
+// the base. Linux's does: it drops the asset protocol from `media-src`
+// (see the CSP section of docs/architecture/invariants.md). The macOS
+// file only adds keys the base does not have, so it needs no overlay.
+const PLATFORM_CONFIG_PATH =
+  process.platform === "linux"
+    ? "src-tauri/crates/app/tauri.linux.conf.json"
+    : null;
+
 // `--config` is a per-subcommand flag on the Tauri CLI, not a global
 // one, and not every subcommand accepts it. Empirically (Tauri CLI
 // 2.11) only the subcommands that actually load `tauri.conf.json`
@@ -25,7 +37,13 @@ const argv = process.argv.slice(2);
 const [subcommand] = argv;
 const args =
   subcommand && CONFIG_AWARE.has(subcommand)
-    ? [subcommand, "--config", CONFIG_PATH, ...argv.slice(1)]
+    ? [
+        subcommand,
+        "--config",
+        CONFIG_PATH,
+        ...(PLATFORM_CONFIG_PATH ? ["--config", PLATFORM_CONFIG_PATH] : []),
+        ...argv.slice(1),
+      ]
     : argv;
 
 const child = spawn("tauri", args, { stdio: "inherit" });

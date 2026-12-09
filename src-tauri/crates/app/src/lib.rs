@@ -78,7 +78,9 @@ use tauri::WebviewUrl;
 use state::AppState;
 
 #[cfg(target_os = "linux")]
-use startup::{preflight_appimage_gstreamer, preflight_file_dialogs};
+use startup::{
+    preflight_appimage_gstreamer, preflight_file_dialogs, preflight_gstreamer_asset_plugin,
+};
 use startup::{preflight_render_mode, preflight_schema_guard};
 
 /// Set to `true` by the tray "Quit" menu before calling `app.exit()`.
@@ -86,6 +88,14 @@ use startup::{preflight_render_mode, preflight_schema_guard};
 /// proceeds to actual shutdown; otherwise the close is intercepted and
 /// the window is hidden instead (close-to-tray default).
 struct QuitGate(AtomicBool);
+
+/// The configuration, assets and policy `tauri.conf.json` compiles into
+/// the binary: the base, the platform file next to it, then whatever the
+/// CLI passed in `TAURI_CONFIG`. A function of its own so a test can read
+/// what was compiled in.
+fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -105,7 +115,7 @@ pub fn run() {
     // identifier to find the app-data root — `tauri.conf.json` stays
     // its single source of truth — and because everything this call
     // does is compile-time work anyway.
-    let mut context = tauri::generate_context!();
+    let mut context = context();
 
     // Before logging, and that ordering is the point: choosing a
     // renderer sets process-wide environment variables (#595), and
@@ -118,6 +128,8 @@ pub fn run() {
     preflight_appimage_gstreamer(&context.config().identifier);
     #[cfg(target_os = "linux")]
     preflight_file_dialogs();
+    #[cfg(target_os = "linux")]
+    preflight_gstreamer_asset_plugin();
 
     let _log_guard = logging::init_tracing();
     render_mode::log_decision();
