@@ -17,7 +17,9 @@
 //!    compromised provider response could redirect us into an
 //!    internal address (SSRF) or any attacker-controlled host. The
 //!    client built by [`build_client`] caps redirects at 3 AND
-//!    rejects every redirect that leaves the allowlist below.
+//!    rejects every redirect that leaves the allowlist below. A
+//!    provider whose API never redirects (Megalobiz) goes through
+//!    [`build_client_without_redirects`] instead, which follows none.
 //!
 //! 3. **URL log redaction** — Musixmatch's request URL carries
 //!    `usertoken=` as a query parameter; a `Debug`-formatted
@@ -27,7 +29,7 @@
 
 use std::time::Duration;
 
-use reqwest::{redirect, Client, Response};
+use reqwest::{redirect, Client, ClientBuilder, Response};
 use url::Url;
 
 use crate::{Error, Result};
@@ -44,10 +46,6 @@ const ALLOWED_HOSTS: &[&str] = &[
     "apic-desktop.musixmatch.com",
     "lrclib.net",
     "music.163.com",
-    // Megalobiz's API, asked directly. Not the site itself: the provider
-    // only keeps a sheet's page address as a link and never requests it,
-    // so a redirect there has nothing to follow.
-    "api.megalobiz.com",
     "api.genius.com",
     "genius.com",
 ];
@@ -79,13 +77,24 @@ pub fn build_client() -> Result<Client> {
             None => attempt.error("redirect target has no host"),
         }
     });
-    let client = Client::builder()
+    Ok(builder().redirect(policy).build()?)
+}
+
+/// The same client with no redirect followed at all: a `3xx` comes back
+/// as the response, for the caller to refuse. For a provider whose API
+/// answers in place (Megalobiz's): it needs no entry in the redirect
+/// allowlist, so its host can never become the destination of another
+/// provider's redirect.
+pub fn build_client_without_redirects() -> Result<Client> {
+    Ok(builder().redirect(redirect::Policy::none()).build()?)
+}
+
+/// What every provider client shares: the User-Agent and the timeouts.
+fn builder() -> ClientBuilder {
+    Client::builder()
         .user_agent("WaveFlow/1.4 (https://github.com/InstaZDLL/WaveFlow)")
         .timeout(Duration::from_secs(15))
         .connect_timeout(Duration::from_secs(5))
-        .redirect(policy)
-        .build()?;
-    Ok(client)
 }
 
 /// Read a response body into a `String`, refusing to allocate beyond

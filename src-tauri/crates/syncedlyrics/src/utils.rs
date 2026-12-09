@@ -176,7 +176,8 @@ pub(crate) fn str_score(a: &str, b: &str) -> f64 {
 /// "abc". Letters of every script are words, so "夜曲" and "Кино"
 /// are compared rather than blanked; a mark that is part of its script's
 /// spelling (a Devanagari vowel sign, a kana voicing mark) stays with its
-/// word.
+/// word. A Greek final sigma reads as the σ an uppercase Σ lowers to, so
+/// "ΟΔΟΣ" and "οδος" are one word.
 fn normalize(input: &str) -> String {
     input
         .nfkd()
@@ -184,7 +185,9 @@ fn normalize(input: &str) -> String {
         .nfc()
         .flat_map(char::to_lowercase)
         .map(|c| {
-            if c.is_alphanumeric() || is_combining_mark(c) {
+            if c == 'ς' {
+                'σ'
+            } else if c.is_alphanumeric() || is_combining_mark(c) {
                 c
             } else {
                 ' '

@@ -231,6 +231,9 @@ impl Candidate {
 
 pub struct SyncedLyricsClient {
     http: reqwest::Client,
+    /// For the providers whose API never redirects (Megalobiz): follows
+    /// no redirect, see [`http::build_client_without_redirects`].
+    http_no_redirects: reqwest::Client,
 }
 
 impl SyncedLyricsClient {
@@ -245,7 +248,11 @@ impl SyncedLyricsClient {
         // cap + connect/total timeouts. Constructing reqwest by hand
         // here would silently drop those guards.
         let http = http::build_client()?;
-        Ok(Self { http })
+        let http_no_redirects = http::build_client_without_redirects()?;
+        Ok(Self {
+            http,
+            http_no_redirects,
+        })
     }
 
     pub async fn search(&self, options: SearchOptions) -> SearchReport {
@@ -281,7 +288,7 @@ impl SyncedLyricsClient {
                         duration_ms: options.duration_ms,
                         stop: options.stop,
                     };
-                    providers::megalobiz::search(&self.http, &query).await
+                    providers::megalobiz::search(&self.http_no_redirects, &query).await
                 }
                 Provider::Genius => {
                     providers::genius::search(

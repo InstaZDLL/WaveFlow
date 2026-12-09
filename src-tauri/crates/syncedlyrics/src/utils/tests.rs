@@ -45,6 +45,22 @@ fn non_latin_words_are_compared_not_blanked() {
         100.0
     );
     assert_eq!(str_score("\u{ff21}\u{ff22}\u{ff23}", "abc"), 100.0);
+    // Greek: a word's final sigma (ς) is the σ an uppercase Σ lowers to.
+    assert_eq!(
+        str_score(
+            "\u{39f}\u{394}\u{39f}\u{3a3}",
+            "\u{3bf}\u{3b4}\u{3bf}\u{3c2}"
+        ),
+        100.0
+    );
+    // Two Greek titles that are not the same song stay apart.
+    assert_eq!(
+        str_score(
+            "\u{3a3}\u{3b5} \u{3b8}\u{3c5}\u{3bc}\u{3ac}\u{3bc}\u{3b1}\u{3b9}",
+            "\u{391}\u{3b3}\u{3ac}\u{3c0}\u{3b7} \u{3bc}\u{3bf}\u{3c5}"
+        ),
+        0.0
+    );
     // A kana voicing mark stays with its word: が is not か.
     assert_eq!(str_score("\u{304c}", "\u{304b}"), 0.0);
 }

@@ -138,11 +138,12 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
     params.push(("limit", SEARCH_LIMIT.to_string()));
 
     PACER.turn(query.stop).await?;
-    let response = http
-        .get(format!("{API_BASE}/search"))
-        .query(&params)
-        .send()
-        .await?;
+    let response = refuse_redirect(
+        http.get(format!("{API_BASE}/search"))
+            .query(&params)
+            .send()
+            .await?,
+    )?;
     // A 400 is the API declining this query (it wants two letters or
     // digits): nothing to find for it, which says nothing about the
     // provider's health.
@@ -156,7 +157,7 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
     let stop = query.stop;
     let read = move |id: u64| async move {
         PACER.turn(stop).await?;
-        let response = http.get(format!("{API_BASE}/lrc/{id}")).send().await?;
+        let response = refuse_redirect(http.get(format!("{API_BASE}/lrc/{id}")).send().await?)?;
         // The sheet was listed and is gone by the time it is read.
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
@@ -170,6 +171,20 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
         .map(|(text, page)| classify(text, page)))
 }
 
+/// The API answers in place, so a redirect is a failure of the provider,
+/// never followed: `http` is a client that follows none
+/// ([`crate::http::build_client_without_redirects`]), and the `3xx` it
+/// hands back stops here, where `error_for_status` would let it through.
+fn refuse_redirect(response: reqwest::Response) -> Result<reqwest::Response> {
+    if response.status().is_redirection() {
+        return Err(Error::Provider(format!(
+            "megalobiz answered with a redirect ({})",
+            response.status().as_u16()
+        )));
+    }
+    Ok(response)
+}
+
 /// Read the hits in order until one gives lyrics, at most
 /// [`MAX_SHEET_READS`] of them; `read` answers a sheet's text, or `None`
 /// when the API no longer has it (`404`). Returns the lyrics with the page
@@ -177,9 +192,11 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
 ///
 /// A sheet gone since the search listed it says nothing about this track,
 /// so the next one is read. When none answers and one of them was gone,
-/// the lookup is an error rather than a miss: the search listed lyrics for
-/// this track, so "no lyrics" would be wrong, and a miss can be cached
-/// for good (a radio song is never asked again).
+/// or the cap left some unread, the lookup is an error rather than a miss:
+/// the search listed lyrics for this track that were not all read, so "no
+/// lyrics" would be wrong, and a miss can be cached for good (a radio song
+/// is never asked again). Only every listed sheet read and empty is a
+/// miss.
 async fn first_readable<F, Fut>(
     hits: &[&SearchHit],
     mut read: F,
@@ -189,12 +206,19 @@ where
     Fut: Future<Output = Result<Option<String>>>,
 {
     let mut gone = false;
-    for hit in hits.iter().take(MAX_SHEET_READS) {
+    let mut reads = 0;
+    for hit in hits {
         // `ranked_hits` only offers a hit with a page; asked again rather
         // than assumed, since the lyrics must not leave without it.
         let Some(page) = hit.url.as_deref().and_then(page_url) else {
             continue;
         };
+        if reads == MAX_SHEET_READS {
+            return Err(Error::Provider(
+                "megalobiz listed more sheets for this track than a lookup reads".into(),
+            ));
+        }
+        reads += 1;
         match read(hit.id).await? {
             Some(text) if !text.trim().is_empty() => {
                 return Ok(Some((text.trim().to_string(), page)));

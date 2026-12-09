@@ -361,6 +361,23 @@ async fn an_empty_sheet_alone_is_a_miss() {
 }
 
 #[tokio::test]
+async fn sheets_left_unread_are_a_failure_not_a_miss() {
+    // Three empty sheets read, a fourth never asked: it may hold the
+    // lyrics, so the lookup cannot answer "no lyrics".
+    let hits: Vec<SearchHit> = (1..=4).map(|id| hit(id, "Hello", "Adele", None)).collect();
+    let empty = Some("");
+    let (result, read) =
+        read_sheets(&hits, &[(1, empty), (2, empty), (3, empty), (4, empty)]).await;
+    let err = result.unwrap_err();
+    assert!(matches!(err, Error::Provider(_)), "{err:?}");
+    assert_eq!(read, [1, 2, 3]);
+    // Every listed sheet read and empty: a miss.
+    let (result, read) = read_sheets(&hits[..3], &[(1, empty), (2, empty), (3, empty)]).await;
+    assert!(result.unwrap().is_none());
+    assert_eq!(read, [1, 2, 3]);
+}
+
+#[tokio::test]
 async fn a_lookup_reads_a_few_sheets_at_most() {
     let hits: Vec<SearchHit> = (1..=6).map(|id| hit(id, "Hello", "Adele", None)).collect();
     let (result, read) = read_sheets(&hits, &[]).await;
@@ -478,7 +495,7 @@ async fn offline_mode_coming_on_while_queued_is_seen_after_the_wait() {
 #[tokio::test]
 #[ignore = "talks to api.megalobiz.com"]
 async fn megalobiz_live_finds_a_synced_sheet_with_its_page() {
-    let http = crate::http::build_client().unwrap();
+    let http = crate::http::build_client_without_redirects().unwrap();
     let query = Query {
         text: "Bohemian Rhapsody Queen",
         title: Some("Bohemian Rhapsody"),
