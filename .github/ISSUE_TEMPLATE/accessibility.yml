@@ -1,0 +1,79 @@
+name: Accessibility barrier
+description: Something in WaveFlow is hard or impossible to use with your way of working — keyboard, screen reader, zoom, contrast, motion…
+title: "a11y: <one-line summary>"
+labels: ["scope: a11y"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling us. You do not need to tell us about a disability or any health condition: what you tried and what got in the way is all we need. You can write in your own language.
+
+        [ACCESSIBILITY.md](https://github.com/InstaZDLL/WaveFlow/blob/main/ACCESSIBILITY.md) says what WaveFlow does today, what we already know about, and how reports are handled.
+
+  - type: textarea
+    id: task
+    attributes:
+      label: What were you trying to do?
+      description: The task, in your own words.
+      placeholder: "Add an album to a playlist from the keyboard."
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Where it stopped working for you, and what you expected instead.
+      placeholder: |
+        The "Add to playlist" menu opened, but the arrow keys did not move through the playlists, so I could not pick one.
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      placeholder: "Windows 11 24H2 / macOS 15.2 / Fedora 43 (GNOME, Wayland)"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: WaveFlow version
+      description: Shown in the avatar menu (top right) → About.
+      placeholder: "2.0.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: skin
+    attributes:
+      label: Skin
+      description: Settings → Appearance → Skin. Choose "Not sure" if you do not know.
+      options:
+        - Fluid
+        - Liquid
+        - Pulse
+        - Editorial
+        - Lounge
+        - Studio
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: input
+    attributes:
+      label: How do you use your computer?
+      description: |
+        Your input method or assistive technology, with its version if you know it: keyboard only, a screen reader, a magnifier, voice control, a switch, an eye tracker, the system's high contrast or reduce-motion setting, WaveFlow's own contrast or zoom… Whatever helps us reproduce what you saw.
+      placeholder: "Keyboard only, WaveFlow zoom at 150 %, High contrast on."
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or recordings (optional)
+      description: Only if you want to add them. Drag and drop the files here.
