@@ -10,13 +10,27 @@ fn hit(id: u64, title: &str, artist: &str, duration: Option<f64>) -> SearchHit {
     }
 }
 
-/// The hit a lookup reads first.
+/// The hit a free-text lookup (no title) reads first.
 fn best_hit<'a>(
     hits: &'a [SearchHit],
     query: &str,
     duration_secs: Option<f64>,
 ) -> Option<&'a SearchHit> {
-    ranked_hits(hits, query, duration_secs).into_iter().next()
+    ranked_hits(hits, query, None, duration_secs)
+        .into_iter()
+        .next()
+}
+
+/// The hit a lookup by title reads first.
+fn best_hit_titled<'a>(
+    hits: &'a [SearchHit],
+    query: &str,
+    title: &str,
+    duration_secs: Option<f64>,
+) -> Option<&'a SearchHit> {
+    ranked_hits(hits, query, Some(title), duration_secs)
+        .into_iter()
+        .next()
 }
 
 #[test]
@@ -58,6 +72,41 @@ fn a_hit_that_names_another_song_is_refused() {
     ];
     assert!(best_hit(&hits, "Some Unknown Song Adele", Some(200.0)).is_none());
     assert!(best_hit(&hits, "Some Unknown Song Adele", None).is_none());
+}
+
+#[test]
+fn another_song_by_the_same_artist_is_refused() {
+    // The artist's name alone carries "title + artist" past the threshold
+    // (80 against the query); the title is asked on its own.
+    let hits = [hit(
+        1,
+        "Californication",
+        "Red Hot Chili Peppers",
+        Some(321.0),
+    )];
+    let query = "Hello Red Hot Chili Peppers";
+    assert!(best_hit_titled(&hits, query, "Hello", Some(320.0)).is_none());
+    assert!(best_hit_titled(&hits, query, "Hello", None).is_none());
+    // A free-text lookup has no title to ask, and keeps the one check.
+    assert_eq!(best_hit(&hits, query, None).unwrap().id, 1);
+}
+
+#[test]
+fn the_song_itself_still_passes_the_title_check() {
+    let hits = [
+        hit(1, "Californication", "Red Hot Chili Peppers", None),
+        hit(2, "Hello", "Red Hot Chili Peppers", None),
+    ];
+    let query = "Hello Red Hot Chili Peppers";
+    assert_eq!(best_hit_titled(&hits, query, "Hello", None).unwrap().id, 2);
+    // A track title carrying more than the sheet's (a remaster note) still
+    // names the same song.
+    assert_eq!(
+        best_hit_titled(&hits, query, "Hello (Remastered 2011)", None)
+            .unwrap()
+            .id,
+        2
+    );
 }
 
 #[test]
@@ -234,7 +283,7 @@ fn the_sheets_timed_for_this_recording_come_closest_first() {
         hit(3, "Hello", "Adele", Some(150.0)),
         hit(4, "Hello", "Adele", Some(295.5)),
     ];
-    let ids: Vec<u64> = ranked_hits(&hits, "Hello Adele", Some(295.0))
+    let ids: Vec<u64> = ranked_hits(&hits, "Hello Adele", Some("Hello"), Some(295.0))
         .iter()
         .map(|hit| hit.id)
         .collect();

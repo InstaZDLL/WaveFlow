@@ -117,7 +117,8 @@ struct LrcSheet {
 }
 
 pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<Candidate>> {
-    let mut params: Vec<(&str, String)> = match query.title.filter(|t| !t.trim().is_empty()) {
+    let title = query.title.filter(|t| !t.trim().is_empty());
+    let mut params: Vec<(&str, String)> = match title {
         Some(title) => {
             let mut params = vec![("title", title.to_string())];
             if let Some(artist) = query.artist.filter(|a| !a.trim().is_empty()) {
@@ -150,7 +151,7 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
     }
     PACER.note_refusal(&response);
     let found: SearchResponse = safe_json(response.error_for_status()?).await?;
-    let hits = ranked_hits(&found.results, query.text, duration_secs);
+    let hits = ranked_hits(&found.results, query.text, title, duration_secs);
 
     let stop = query.stop;
     let read = move |id: u64| async move {
@@ -357,20 +358,29 @@ fn retry_after(value: &str, now: SystemTime) -> Option<Duration> {
 /// The hits worth reading, best first; empty when none is the same track.
 ///
 /// A hit must have a page to link to ([`page_url`]), which the terms ask
-/// for wherever its lyrics are shown, and must name the track (title and
-/// artist against the query, the same fuzzy score the other providers
-/// use). When the track's length is known, a sheet stating another length
+/// for wherever its lyrics are shown, and must name the track: its title
+/// and artist against the query, the same fuzzy score the other providers
+/// use, and, when the track's title is known, its title against that
+/// alone. The words of an artist's name are enough to carry the first
+/// score past the threshold for any song of theirs ("Californication Red
+/// Hot Chili Peppers" scores 80 against "Hello Red Hot Chili Peppers"),
+/// and a sheet for another song is worse than none. When the track's
+/// length is known, a sheet stating another length
 /// is dropped, and the rest go closest first; a sheet that states no
 /// length comes after the ones that match. Otherwise the API's own order
 /// stands.
 fn ranked_hits<'a>(
     hits: &'a [SearchHit],
     query: &str,
+    title: Option<&str>,
     duration_secs: Option<f64>,
 ) -> Vec<&'a SearchHit> {
     let named = hits.iter().filter(|hit| {
         hit.url.as_deref().and_then(page_url).is_some()
             && utils::str_score(&format!("{} {}", hit.title, hit.artist), query) >= MIN_SCORE
+            && title.map_or(true, |title| {
+                utils::str_score(&hit.title, title) >= MIN_SCORE
+            })
     });
     let Some(wanted) = duration_secs else {
         return named.collect();
