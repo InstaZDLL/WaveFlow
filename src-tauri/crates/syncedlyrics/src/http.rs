@@ -12,7 +12,7 @@
 //!
 //! 2. **Redirect host pinning** — provider responses sometimes carry
 //!    URLs the client is then expected to follow (Genius search →
-//!    song page, Megalobiz HTML scrape → lyric page). The default
+//!    song page). The default
 //!    `reqwest` redirect policy allows ten hops to any host, so a
 //!    compromised provider response could redirect us into an
 //!    internal address (SSRF) or any attacker-controlled host. The
@@ -33,7 +33,7 @@ use url::Url;
 use crate::{Error, Result};
 
 /// Upper bound on a single provider response body (per call). Picked to
-/// be generous for HTML lyric pages (Megalobiz, Genius) while still
+/// be generous for HTML lyric pages (Genius) while still
 /// containing a hostile or compromised host.
 pub const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 
@@ -44,7 +44,10 @@ const ALLOWED_HOSTS: &[&str] = &[
     "apic-desktop.musixmatch.com",
     "lrclib.net",
     "music.163.com",
-    "www.megalobiz.com",
+    // Megalobiz's API, asked directly. Not the site itself: the provider
+    // only keeps a sheet's page address as a link and never requests it,
+    // so a redirect there has nothing to follow.
+    "api.megalobiz.com",
     "api.genius.com",
     "genius.com",
 ];
@@ -127,7 +130,7 @@ pub async fn safe_bytes(mut response: Response) -> Result<Vec<u8>> {
 }
 
 /// Validate that `candidate` is an absolute http(s) URL pointing at one
-/// of `allowed_hosts`. Used by Genius / Megalobiz before they follow a
+/// of `allowed_hosts`. Used by Genius before it follows a
 /// URL plucked out of a third-party response — without the host pin,
 /// poisoned upstream content could redirect the desktop client into an
 /// internal address (SSRF).

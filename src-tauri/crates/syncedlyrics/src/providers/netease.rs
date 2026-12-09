@@ -72,11 +72,13 @@ async fn lyrics_by_id(
             Candidate {
                 synced: Some(text),
                 unsynced: None,
+                ..Candidate::default()
             }
         } else {
             Candidate {
                 synced: None,
                 unsynced: Some(text),
+                ..Candidate::default()
             }
         },
     ))

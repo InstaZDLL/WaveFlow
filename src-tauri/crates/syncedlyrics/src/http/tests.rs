@@ -26,6 +26,21 @@ fn host_allowlist_round_trips() {
 }
 
 #[test]
+fn megalobiz_redirects_stay_on_its_api_host() {
+    // The provider asks the API alone; its answers carry the site's page
+    // addresses, which are kept as links and never followed.
+    assert!(host_is_allowed("api.megalobiz.com"));
+    assert!(!host_is_allowed("megalobiz.com"));
+    assert!(!host_is_allowed("www.megalobiz.com"));
+    // Look-alikes: an exact entry, never a suffix.
+    assert!(!host_is_allowed("api.megalobiz.com.evil.tld"));
+    assert!(!host_is_allowed("evilapi.megalobiz.com"));
+    assert!(!host_is_allowed("x.api.megalobiz.com"));
+    assert!(!host_is_allowed("megalobiz.com.evil.tld"));
+    assert!(!host_is_allowed("evilmegalobiz.com"));
+}
+
+#[test]
 fn validate_outbound_url_rejects_off_host() {
     let allowed = &["genius.com"];
     assert!(validate_outbound_url("https://genius.com/song", allowed).is_ok());

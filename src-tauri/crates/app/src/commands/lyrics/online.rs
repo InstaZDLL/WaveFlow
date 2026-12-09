@@ -61,13 +61,17 @@ pub(super) fn external_format_to_app(format: ExternalLyricsFormat) -> LyricsForm
 }
 
 fn external_query(title: &str, artist_name: Option<&str>) -> String {
-    match artist_name {
-        Some(artist) if !artist.trim().is_empty() => {
-            let primary_artist = artist.split("; ").next().unwrap_or(artist);
-            format!("{title} {primary_artist}")
-        }
-        _ => title.to_string(),
+    match primary_artist(artist_name) {
+        Some(artist) => format!("{title} {artist}"),
+        None => title.to_string(),
     }
+}
+
+/// The first credited artist, the one the providers know the track by.
+fn primary_artist(artist_name: Option<&str>) -> Option<&str> {
+    artist_name
+        .filter(|artist| !artist.trim().is_empty())
+        .map(|artist| artist.split("; ").next().unwrap_or(artist))
 }
 
 /// Process-wide shared `SyncedLyricsClient`. Standing one up per call
@@ -154,6 +158,11 @@ pub(super) async fn external_lyrics_search(
     let mut report = client
         .search(SearchOptions {
             query,
+            title: Some(meta.title.clone()),
+            artist: primary_artist(meta.artist_name.as_deref()).map(str::to_string),
+            // Zero is "unknown" (a radio song, a remote track the server
+            // gave no length for).
+            duration_ms: u64::try_from(meta.duration_ms).ok().filter(|ms| *ms > 0),
             mode,
             providers,
             enhanced,
