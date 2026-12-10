@@ -85,10 +85,10 @@
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/@babel/parser/-/parser-7.29.17.tgz",
-        "sha512": "23ed28955a96326f5b8a640973fe41de39f59e2bcd0d7b6732d0d5b34ed7747cd92dc59ad8dfe69424cf980b1083de5070aa174ae143d98cf87f076da3293b0d",
-        "dest-filename": "28955a96326f5b8a640973fe41de39f59e2bcd0d7b6732d0d5b34ed7747cd92dc59ad8dfe69424cf980b1083de5070aa174ae143d98cf87f076da3293b0d",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\23\\ed"
+        "url": "https://registry.npmjs.org/@babel/parser/-/parser-7.29.18.tgz",
+        "sha512": "e0545e16585880d58c3f44ed25a44a75a68044a6a423a1b2ea3e3b78e5f97c4a950cedd4c9fb5ac4cf6f1d6bc62e059c5fcf2c609f30fb7a1f1ee053aeba570c",
+        "dest-filename": "5e16585880d58c3f44ed25a44a75a68044a6a423a1b2ea3e3b78e5f97c4a950cedd4c9fb5ac4cf6f1d6bc62e059c5fcf2c609f30fb7a1f1ee053aeba570c",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\e0\\54"
     },
     {
         "type": "file",
@@ -106,17 +106,17 @@
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/@babel/traverse/-/traverse-7.29.17.tgz",
-        "sha512": "abe0a77d072635f0dd39401192df455ad751d073ce09cc90063d59ee5d923a91487d407f5c8ddd5d2d01e543a5656c100ae9fcd3156181cbf88a9eb0d76f2ef6",
-        "dest-filename": "a77d072635f0dd39401192df455ad751d073ce09cc90063d59ee5d923a91487d407f5c8ddd5d2d01e543a5656c100ae9fcd3156181cbf88a9eb0d76f2ef6",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\ab\\e0"
+        "url": "https://registry.npmjs.org/@babel/traverse/-/traverse-7.29.18.tgz",
+        "sha512": "e1df5b106049a9698902287bf9f9124102337279b3857864e18eecde204d8fe10c04dfc89265ffff7c1ad071b4847e2fcdfd2825f6ea8341560a6567eeb4c501",
+        "dest-filename": "5b106049a9698902287bf9f9124102337279b3857864e18eecde204d8fe10c04dfc89265ffff7c1ad071b4847e2fcdfd2825f6ea8341560a6567eeb4c501",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\e1\\df"
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/@babel/types/-/types-7.29.17.tgz",
-        "sha512": "933a3795951b234800440e10be198e4c7fdac2cd92ad9f3cd040904488cf3d2add7c13346d90a48f553b50dd9f07418d7976b2a8288b5576b6fb58c0867dfbed",
-        "dest-filename": "3795951b234800440e10be198e4c7fdac2cd92ad9f3cd040904488cf3d2add7c13346d90a48f553b50dd9f07418d7976b2a8288b5576b6fb58c0867dfbed",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\93\\3a"
+        "url": "https://registry.npmjs.org/@babel/types/-/types-7.29.18.tgz",
+        "sha512": "984ec29da0f0f1de9865e002bbd37a395008fd72741b842658605f4348c2fb550ebd985e0303deca02e10d9d6c09c7bd951e2afcdb827dae2be89aacf3a32072",
+        "dest-filename": "c29da0f0f1de9865e002bbd37a395008fd72741b842658605f4348c2fb550ebd985e0303deca02e10d9d6c09c7bd951e2afcdb827dae2be89aacf3a32072",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\98\\4e"
     },
     {
         "type": "file",
@@ -799,10 +799,10 @@
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.1.1.tgz",
-        "sha512": "825148243bcb343b49853f6aacc1562cf6ef4beb24c60b782f42bc122d98b6784fcac0099ec23b9f2c522712a3e000de297d0e2e30b89ed464c292cea12debc0",
-        "dest-filename": "48243bcb343b49853f6aacc1562cf6ef4beb24c60b782f42bc122d98b6784fcac0099ec23b9f2c522712a3e000de297d0e2e30b89ed464c292cea12debc0",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\82\\51"
+        "url": "https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.1.2.tgz",
+        "sha512": "f6bd5c0ed0f44f134117d955a16dd78f6f71cbe2beeb9f35c3848dfbec29a820e9f8f1bb8ba84bd6253a1f7a71cb450b900a402da867e2cf2ebcdfc0b0a00858",
+        "dest-filename": "5c0ed0f44f134117d955a16dd78f6f71cbe2beeb9f35c3848dfbec29a820e9f8f1bb8ba84bd6253a1f7a71cb450b900a402da867e2cf2ebcdfc0b0a00858",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\f6\\bd"
     },
     {
         "type": "file",
@@ -925,17 +925,17 @@
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/@tanstack/react-virtual/-/react-virtual-3.14.32.tgz",
-        "sha512": "a6d8c66c6bf2126f3385d3bc81da8b233ed0b12e9c6d6cb94d177a9a19a2afe53ae0a6bc3476b5a9beace8349ef7bcbfd9e694ed63b14c0eb80e2a28a265c36f",
-        "dest-filename": "c66c6bf2126f3385d3bc81da8b233ed0b12e9c6d6cb94d177a9a19a2afe53ae0a6bc3476b5a9beace8349ef7bcbfd9e694ed63b14c0eb80e2a28a265c36f",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\a6\\d8"
+        "url": "https://registry.npmjs.org/@tanstack/react-virtual/-/react-virtual-3.14.33.tgz",
+        "sha512": "fecc54aeae259f9f0a1df521617d37f2a0a91ae021d0540ade9f14d6ae605e85caf4f64e169f25953ae6eb636a01633e201966dfa2016951acd5c9e93f42f83b",
+        "dest-filename": "54aeae259f9f0a1df521617d37f2a0a91ae021d0540ade9f14d6ae605e85caf4f64e169f25953ae6eb636a01633e201966dfa2016951acd5c9e93f42f83b",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\fe\\cc"
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/@tanstack/virtual-core/-/virtual-core-3.19.17.tgz",
-        "sha512": "a0faa05b174468454f764b22efac90d08b8b580fe63effd38444b7a5b4d589cae71ce84301824c58eae281f3f081364ed0bade6cc33f4c45bcfd5a995a9342af",
-        "dest-filename": "a05b174468454f764b22efac90d08b8b580fe63effd38444b7a5b4d589cae71ce84301824c58eae281f3f081364ed0bade6cc33f4c45bcfd5a995a9342af",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\a0\\fa"
+        "url": "https://registry.npmjs.org/@tanstack/virtual-core/-/virtual-core-3.19.18.tgz",
+        "sha512": "782a34c9189c79af79d2ac1a3007c1733c6e758a82874252a01b1b074fc1fd4d26255779ecbdae9c2b329d14930799ee88123a817093efd60eded9c4ee1b1ab1",
+        "dest-filename": "34c9189c79af79d2ac1a3007c1733c6e758a82874252a01b1b074fc1fd4d26255779ecbdae9c2b329d14930799ee88123a817093efd60eded9c4ee1b1ab1",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\78\\2a"
     },
     {
         "type": "file",
@@ -1422,10 +1422,10 @@
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/electron-to-chromium/-/electron-to-chromium-1.5.502.tgz",
-        "sha512": "9aabffc8177c2d22846161f435b9f82ef44bb1be80293a3fd046946100c6f09bfe505e5ef787873646be8297fc20141b7ed5e261ede5ff2127f6604270de17e7",
-        "dest-filename": "ffc8177c2d22846161f435b9f82ef44bb1be80293a3fd046946100c6f09bfe505e5ef787873646be8297fc20141b7ed5e261ede5ff2127f6604270de17e7",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\9a\\ab"
+        "url": "https://registry.npmjs.org/electron-to-chromium/-/electron-to-chromium-1.5.505.tgz",
+        "sha512": "931881b3e159310c983118ccd49331c02dfbe0a45f6ab0a21673529429053c452a14e9f6a0373c97736ad9f104902b99fcbebb18b2623e554991c1907269c211",
+        "dest-filename": "81b3e159310c983118ccd49331c02dfbe0a45f6ab0a21673529429053c452a14e9f6a0373c97736ad9f104902b99fcbebb18b2623e554991c1907269c211",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\93\\18"
     },
     {
         "type": "file",
@@ -1632,10 +1632,10 @@
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/framer-motion/-/framer-motion-14.14.0.tgz",
-        "sha512": "7e27515f4573919740f4ea2f162052cc9b6df7f8cb709a676bbf19f8a0aa4106485a8229377b4e8445c0861030fc539b51487ea37635f32c7517804fd26549f1",
-        "dest-filename": "515f4573919740f4ea2f162052cc9b6df7f8cb709a676bbf19f8a0aa4106485a8229377b4e8445c0861030fc539b51487ea37635f32c7517804fd26549f1",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\7e\\27"
+        "url": "https://registry.npmjs.org/framer-motion/-/framer-motion-15.0.2.tgz",
+        "sha512": "ff263c5ba164827a3852b78e469dc8fc3cd56b62010a3316119e3f73441d600a4aa6c05a558d5e45155b2cc8750ef889b19be5fe10830a4ae33065de736760b3",
+        "dest-filename": "3c5ba164827a3852b78e469dc8fc3cd56b62010a3316119e3f73441d600a4aa6c05a558d5e45155b2cc8750ef889b19be5fe10830a4ae33065de736760b3",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\ff\\26"
     },
     {
         "type": "file",
@@ -2038,24 +2038,24 @@
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.11.tgz",
-        "sha512": "18665f5a7df3a117c5800f02fe342ec363580bd35117c4fd36940045a6f6b75403660e734e77ce32dabfd51cc856fd3f2f900076d1193a0b8655f4180b0b3a6d",
-        "dest-filename": "5f5a7df3a117c5800f02fe342ec363580bd35117c4fd36940045a6f6b75403660e734e77ce32dabfd51cc856fd3f2f900076d1193a0b8655f4180b0b3a6d",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\18\\66"
+        "url": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.12.tgz",
+        "sha512": "746ca8836f2f8669c0157668bd86758361d16685815e255290d4adb411a43d4ff5bb7dc937b657fe263ec6c5dbac371392415f786f642eb27cf48b8766fa3146",
+        "dest-filename": "a8836f2f8669c0157668bd86758361d16685815e255290d4adb411a43d4ff5bb7dc937b657fe263ec6c5dbac371392415f786f642eb27cf48b8766fa3146",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\74\\6c"
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/motion-dom/-/motion-dom-14.14.0.tgz",
-        "sha512": "200c5c2a1624b900365b44e5c7502f5602267ea128177feddc8a2f6cf40995891e7e61ac9ab5e39fdebb94c208e5598598ba5011a6f8f99907a3f8a327812c8a",
-        "dest-filename": "5c2a1624b900365b44e5c7502f5602267ea128177feddc8a2f6cf40995891e7e61ac9ab5e39fdebb94c208e5598598ba5011a6f8f99907a3f8a327812c8a",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\20\\0c"
+        "url": "https://registry.npmjs.org/motion-dom/-/motion-dom-15.0.2.tgz",
+        "sha512": "7c5a60a5f82b00d27b5e9f8c63b5127bffcf0873d732c58eabbb9d2853f4aa134bb2ff3eaffbd39b7a9331064be4d58a36dc4196d0d436f200d9464c142aa5f6",
+        "dest-filename": "60a5f82b00d27b5e9f8c63b5127bffcf0873d732c58eabbb9d2853f4aa134bb2ff3eaffbd39b7a9331064be4d58a36dc4196d0d436f200d9464c142aa5f6",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\7c\\5a"
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/motion-utils/-/motion-utils-14.7.0.tgz",
-        "sha512": "c283b4fcd6fbcacef97fde1f8ef422ffa95e8871af65462478750f119defc6c57ef4ea44561931a74d71f0c951c17d33b77d44aa05ec28302806824b0b5e3c4f",
-        "dest-filename": "b4fcd6fbcacef97fde1f8ef422ffa95e8871af65462478750f119defc6c57ef4ea44561931a74d71f0c951c17d33b77d44aa05ec28302806824b0b5e3c4f",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\c2\\83"
+        "url": "https://registry.npmjs.org/motion-utils/-/motion-utils-15.0.0.tgz",
+        "sha512": "9f550e81247c79cdd7a2e1fdfd01bd2423d8827cf311310062d6dbd42ccc1e09b69f6873fae740637d0fcf279c0ceb1205df0c87b65d3aadd5c32a9089e02716",
+        "dest-filename": "0e81247c79cdd7a2e1fdfd01bd2423d8827cf311310062d6dbd42ccc1e09b69f6873fae740637d0fcf279c0ceb1205df0c87b65d3aadd5c32a9089e02716",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\9f\\55"
     },
     {
         "type": "file",
@@ -2087,10 +2087,10 @@
     },
     {
         "type": "file",
-        "url": "https://registry.npmjs.org/node-releases/-/node-releases-2.0.67.tgz",
-        "sha512": "aa04994f7f288fe615e2ac8599d3d01064454113f597c6b4c1c70e102adcadd1a5f4a95d665097ac4cfbb8ebe24e188e591d4acaa89061e2eb7fb33dc518b56e",
-        "dest-filename": "994f7f288fe615e2ac8599d3d01064454113f597c6b4c1c70e102adcadd1a5f4a95d665097ac4cfbb8ebe24e188e591d4acaa89061e2eb7fb33dc518b56e",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\aa\\04"
+        "url": "https://registry.npmjs.org/node-releases/-/node-releases-2.0.68.tgz",
+        "sha512": "95924307c7a4144a09b65cc0c8d66751770c613f9b5de2ef0b82305497f8275ac251f0e530fa611153f38fd6fbcac109a88825c0fe6a4bdd825c5a830a0e55c4",
+        "dest-filename": "4307c7a4144a09b65cc0c8d66751770c613f9b5de2ef0b82305497f8275ac251f0e530fa611153f38fd6fbcac109a88825c0fe6a4bdd825c5a830a0e55c4",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\content-v2\\sha512\\95\\92"
     },
     {
         "type": "file",
@@ -2656,12 +2656,6 @@
     },
     {
         "type": "inline",
-        "contents": "08b3ba40b9cd6b0a7624b9a3e4394f35e73b6231\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@babel/traverse/-/traverse-7.29.17.tgz\", \"integrity\": \"sha512-q+CnfQcmNfDdOUARkt9FWtdR0HPOCcyQBj1Z7l2SOpFIfUB/XI3dXS0B5UOlZWwQCun80xVhgcv4ip6w128u9g==\", \"time\": 0, \"size\": 172642, \"metadata\": {\"url\": \"https://registry.npmjs.org/@babel/traverse/-/traverse-7.29.17.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "e87386889cb3758bd1abdf15be4b1599e0e6d1ab3aa0f91998561f22173e",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\cf\\16"
-    },
-    {
-        "type": "inline",
         "contents": "0b7482ba02a17f6e365d9db71d5966392125fb38\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/qrcode/-/qrcode-1.5.4.tgz\", \"integrity\": \"sha512-1ca71Zgiu6ORjHqFBDpnSMTR2ReToX4l1Au1VFLyVeBTFavzQnv5JxMFr3ukHVKpSrSA2MCk0lNJSykjUfz7Zg==\", \"time\": 0, \"size\": 50428, \"metadata\": {\"url\": \"https://registry.npmjs.org/qrcode/-/qrcode-1.5.4.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "84c07960b1ee07370f7429f7c3e5c1831c85eccbef43ae1f7182352bc273",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\7c\\07"
@@ -2824,6 +2818,12 @@
     },
     {
         "type": "inline",
+        "contents": "1c08d479bde65ebf4797e7bc0c887682747f44dd\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/electron-to-chromium/-/electron-to-chromium-1.5.505.tgz\", \"integrity\": \"sha512-kxiBs+FZMQyYMRjM1JMxwC374KRfarCiFnNSlCkFPEUqFOn2oDc8l3Nq2fEEkCuZ/L67GLJiPlVJkcGQcmnCEQ==\", \"time\": 0, \"size\": 37074, \"metadata\": {\"url\": \"https://registry.npmjs.org/electron-to-chromium/-/electron-to-chromium-1.5.505.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "5e654379475babb356adeb27a08227d86afedabe02791d3748d8eeceeef4",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\d6\\e1"
+    },
+    {
+        "type": "inline",
         "contents": "1d60404b3281c92034abd12e57aa0af0e64aa315\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz\", \"integrity\": \"sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==\", \"time\": 0, \"size\": 22808, \"metadata\": {\"url\": \"https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "c98f1cdf494d5afde6448966f8b5b9ae83d1b42c6702670e15e8a7f68552",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\49\\61"
@@ -2857,12 +2857,6 @@
         "contents": "23f6280f722c80ae196fdc15bb017fa42dd6f37a\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/eslint-plugin-react-refresh/-/eslint-plugin-react-refresh-0.5.8.tgz\", \"integrity\": \"sha512-VYgz1iCC5LxeAd6YRz5ATfg8WKrNb1ulHMpCe4pQpn3CS9DiYpZi5wcag73O8iChLhrl/CmlGMmzA6eXZ2cX4Q==\", \"time\": 0, \"size\": 6621, \"metadata\": {\"url\": \"https://registry.npmjs.org/eslint-plugin-react-refresh/-/eslint-plugin-react-refresh-0.5.8.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "c69acad5bf3c58dd1321b1ad4332162edf0f547102b94e89ecd3f0d7cb85",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\5e\\bf"
-    },
-    {
-        "type": "inline",
-        "contents": "243d0754511ff87a09cb703963355beef5506e8d\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/electron-to-chromium/-/electron-to-chromium-1.5.502.tgz\", \"integrity\": \"sha512-mqv/yBd8LSKEYWH0Nbn4LvRLsb6AKTo/0EaUYQDG8Jv+UF5e94eHNka+gpf8IBQbftXiYe3l/yEn9mBCcN4X5w==\", \"time\": 0, \"size\": 36999, \"metadata\": {\"url\": \"https://registry.npmjs.org/electron-to-chromium/-/electron-to-chromium-1.5.502.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "183ba83e0671684ed6dc60d003a351e3ff409b56551ce296c02d9bd3fb7e",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\f9\\f7"
     },
     {
         "type": "inline",
@@ -2905,12 +2899,6 @@
         "contents": "2797975b4fbd2879b5d99f7eca029ab4fb7618f2\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@img/sharp-libvips-linux-s390x/-/sharp-libvips-linux-s390x-1.3.5.tgz\", \"integrity\": \"sha512-euEyiYAiYzQsQaMiD2ozdHIhv6z7zpQAQ/+DF4U+rK+WX5O/HOtoUG4gzE9RDG3SnH14fjmb0doIETOmSXIXnQ==\", \"time\": 0, \"size\": 7414465, \"metadata\": {\"url\": \"https://registry.npmjs.org/@img/sharp-libvips-linux-s390x/-/sharp-libvips-linux-s390x-1.3.5.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "8d1d62f577b5fb9f2a15f82f8b65d1f5023f565e8220d028e4a5f8858447",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\ce\\fc"
-    },
-    {
-        "type": "inline",
-        "contents": "27d0ed4eb7a366a4c2c10f32f9f0a54bd0bb6daf\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@tanstack/react-virtual/-/react-virtual-3.14.32.tgz\", \"integrity\": \"sha512-ptjGbGvyEm8zhdO8gdqLIz7QsS6cbWy5TRd6mhmir+U64Ka8NHa1qb6s6DSe97y/2eaU7WOxTA64DiooomXDbw==\", \"time\": 0, \"size\": 10318, \"metadata\": {\"url\": \"https://registry.npmjs.org/@tanstack/react-virtual/-/react-virtual-3.14.32.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "0362847ed4b0384b96ffa57d50f98835e93dc114e681d2ad930bca42f922",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\7c\\e1"
     },
     {
         "type": "inline",
@@ -3088,12 +3076,6 @@
     },
     {
         "type": "inline",
-        "contents": "3e3b6077183205bf8019eb695dbbfe006dcda62e\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@babel/types/-/types-7.29.17.tgz\", \"integrity\": \"sha512-kzo3lZUbI0gARA4QvhmOTH/aws2SrZ880ECQRIjPPSrdfBM0bZCkj1U7UN2fB0GNeXayqCiLVXa2+1jAhn377Q==\", \"time\": 0, \"size\": 302142, \"metadata\": {\"url\": \"https://registry.npmjs.org/@babel/types/-/types-7.29.17.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "19f5ede5e1d79a90bafcf9b3d9c2e77d9ffa2c4ca83d8c535b887b81914b",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\d1\\00"
-    },
-    {
-        "type": "inline",
         "contents": "3ede7701913c95e9c12564a2e000b8d8e63bd59a\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/ts-api-utils/-/ts-api-utils-2.5.0.tgz\", \"integrity\": \"sha512-OJ/ibxhPlqrMM0UiNHJ/0CKQkoKF243/AEmplt3qpRgkW8VG7IfOS41h7V8TjITqdByHzrjcS/2si+y4lIh8NA==\", \"time\": 0, \"size\": 51162, \"metadata\": {\"url\": \"https://registry.npmjs.org/ts-api-utils/-/ts-api-utils-2.5.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "9efa8f0b245f2045eaff573eabbeb66fc3680690cf2d1ccec61b94fb0d24",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\de\\44"
@@ -3145,12 +3127,6 @@
         "contents": "44ce804d714e821318d379b24b898a8743cd4955\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/lightningcss-linux-arm64-musl/-/lightningcss-linux-arm64-musl-1.33.0.tgz\", \"integrity\": \"sha512-yiO5ROMuYQgXbC60yjZU5CYSFZGKXL0HFATXt9mHJn1+zW55oCtMI9NfcVhYLMFDL7gV7oBPon/EmMMGg2OvtQ==\", \"time\": 0, \"size\": 3592480, \"metadata\": {\"url\": \"https://registry.npmjs.org/lightningcss-linux-arm64-musl/-/lightningcss-linux-arm64-musl-1.33.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "c99bac59fccb5428ac1951c98fddfffbce58ac263784bd91bebdf634f7e9",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\df\\96"
-    },
-    {
-        "type": "inline",
-        "contents": "451a73001038790dc2b39f97f80b5c533272cf53\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@babel/parser/-/parser-7.29.17.tgz\", \"integrity\": \"sha512-I+0olVqWMm9bimQJc/5B3jn1nivNDXtnMtDVs07XdHzZLcWa2N/mlCTPmAsQg95QcKoXSuFD2Yz4fwdtoyk7DQ==\", \"time\": 0, \"size\": 459256, \"metadata\": {\"url\": \"https://registry.npmjs.org/@babel/parser/-/parser-7.29.17.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "d2a476193ee45309f6de4d4a855b9115b3bb091f998ffe896b0729e64824",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\cd\\a3"
     },
     {
         "type": "inline",
@@ -3430,6 +3406,12 @@
     },
     {
         "type": "inline",
+        "contents": "66b4a5e544bd095a7cae77414def0f99ce3883fe\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.1.2.tgz\", \"integrity\": \"sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==\", \"time\": 0, \"size\": 7163, \"metadata\": {\"url\": \"https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.1.2.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "f6b9b2acb2b4fd7d212285ba9c65b62c5ca37a493a1501915e2b298af5f0",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\1d\\5d"
+    },
+    {
+        "type": "inline",
         "contents": "67179fd28080ab86dbd77de89511f57346ed8883\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@img/sharp-libvips-darwin-x64/-/sharp-libvips-darwin-x64-1.3.5.tgz\", \"integrity\": \"sha512-jFJxbGYWkY2heVwjNBMGq0C3p/iXO185mnTXXHmMsSU++/gUJRKRaeyEkNXAMq4/G5S+0wgI9cgJi6uPI+N1xw==\", \"time\": 0, \"size\": 9016707, \"metadata\": {\"url\": \"https://registry.npmjs.org/@img/sharp-libvips-darwin-x64/-/sharp-libvips-darwin-x64-1.3.5.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "5ea18fb57e25315a2c4755aed4f9d39ec38b842adf22e56c90013bf4b46f",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\c5\\de"
@@ -3463,6 +3445,12 @@
         "contents": "6abf765ec986572451a5abe84ef02bad167fa502\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/es-toolkit/-/es-toolkit-1.53.2.tgz\", \"integrity\": \"sha512-iUqZ+NlwH4jUgRmXZUxFBsV/9762TQEa1O4IXLFBmDEjVHScBytKuseX23I0+v9ShZ5MYxEx6WKNzm6IPnex8g==\", \"time\": 0, \"size\": 545430, \"metadata\": {\"url\": \"https://registry.npmjs.org/es-toolkit/-/es-toolkit-1.53.2.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "97052c518436845f983892f964f0dba6f8e19ac375f7e6d4dbb1d24ea410",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\05\\25"
+    },
+    {
+        "type": "inline",
+        "contents": "6be4784afd0756b8449ae992e6afd03f8e302ba0\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/motion-dom/-/motion-dom-15.0.2.tgz\", \"integrity\": \"sha512-fFpgpfgrANJ7Xp+MY7USe//PCHPXMsWOq7udKFP0qhNLsv8+r/vTm3qTMQZL5NWKNtxBltDUNvIA2UZMFCql9g==\", \"time\": 0, \"size\": 1456710, \"metadata\": {\"url\": \"https://registry.npmjs.org/motion-dom/-/motion-dom-15.0.2.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "6bdd4996c4d2515775ff727ac06b32f91b54f431b67f5a1ab759397a6376",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\09\\c9"
     },
     {
         "type": "inline",
@@ -3517,12 +3505,6 @@
         "contents": "715ad9c4a866b9e18d4921ebac28d055e98b205e\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/global-directory/-/global-directory-5.0.0.tgz\", \"integrity\": \"sha512-1pgFdhK3J2LeM+dVf2Pd424yHx2ou338lC0ErNP2hPx4j8eW1Sp0XqSjNxtk6Tc4Kr5wlWtSvz8cn2yb7/SG/w==\", \"time\": 0, \"size\": 3401, \"metadata\": {\"url\": \"https://registry.npmjs.org/global-directory/-/global-directory-5.0.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "1c419ad295b74c00b0629f70c00796959565e00cf343def5663f7f3227f1",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\b6\\2e"
-    },
-    {
-        "type": "inline",
-        "contents": "71cc766acb93d18eef4724bfe40d3cf4fca3daca\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.1.1.tgz\", \"integrity\": \"sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==\", \"time\": 0, \"size\": 6884, \"metadata\": {\"url\": \"https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.1.1.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "8f304f4548e2899e6653813fee10abe494cec87492c7b0a6234ec8a9cbe2",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\fa\\94"
     },
     {
         "type": "inline",
@@ -3610,6 +3592,12 @@
     },
     {
         "type": "inline",
+        "contents": "7db27a0b95af848a5556a54820104fae1fc8594c\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/motion-utils/-/motion-utils-15.0.0.tgz\", \"integrity\": \"sha512-n1UOgSR8ec3XouH9/QG9JCPYgnzzETEAYtbb1CzMHgm2n2hz+udAY30PzyecDOsSBd8Mh7ZdOq3VwyqQieAnFg==\", \"time\": 0, \"size\": 22386, \"metadata\": {\"url\": \"https://registry.npmjs.org/motion-utils/-/motion-utils-15.0.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "46f304e08b8061278816b8c383f693c33698293a5494347027f675fcb3f4",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\6f\\fd"
+    },
+    {
+        "type": "inline",
         "contents": "7dbde7228e472c410c27f54a6edd6e5baf45556f\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@tauri-apps/cli-darwin-arm64/-/cli-darwin-arm64-2.13.0.tgz\", \"integrity\": \"sha512-xqWG7E1j6HEcU0ZMXIxNP5MqtR3LKfvb+6iH5bvG6e3QgpaEP1Syz/j1fnX7M55Raqi6Rs4FJGTHlsG8C65Mtg==\", \"time\": 0, \"size\": 8507798, \"metadata\": {\"url\": \"https://registry.npmjs.org/@tauri-apps/cli-darwin-arm64/-/cli-darwin-arm64-2.13.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "c55367807ad2a8ad6223882e4067ae7a15505135e5e55e876b2982c0d72a",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\62\\35"
@@ -3643,12 +3631,6 @@
         "contents": "7fec03a0db398f2dcb45c70dd6f4084f0559b7f5\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@rolldown/binding-linux-x64-musl/-/binding-linux-x64-musl-1.4.0.tgz\", \"integrity\": \"sha512-7vfFdVAExGFf2Kh9RDJKtID/M/p/BDohXjWXHonANmFu+cPgYqpTFjsm7KgBkKnBo1LYcz4yTn1QISl+W9GGzw==\", \"time\": 0, \"size\": 9954599, \"metadata\": {\"url\": \"https://registry.npmjs.org/@rolldown/binding-linux-x64-musl/-/binding-linux-x64-musl-1.4.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "e039315a514ce513c69c7c2c5d73603159c04341fcdcb32c2a5aa11a37d6",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\9c\\62"
-    },
-    {
-        "type": "inline",
-        "contents": "800440266073a6b8e6627c7727cab7af2a56216e\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@tanstack/virtual-core/-/virtual-core-3.19.17.tgz\", \"integrity\": \"sha512-oPqgWxdEaEVPdksi76yQ0IuLWA/mPv/ThES3pbTVicrnHOhDAYJMWOrigfPwgTZO0LrebMM/TEW8/VqZWpNCrw==\", \"time\": 0, \"size\": 188456, \"metadata\": {\"url\": \"https://registry.npmjs.org/@tanstack/virtual-core/-/virtual-core-3.19.17.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "1c58c013dc2a407171cfa0be1c4c457f24f998bf9d74d286a7705ee2f33a",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\f6\\40"
     },
     {
         "type": "inline",
@@ -3706,6 +3688,12 @@
     },
     {
         "type": "inline",
+        "contents": "8b22e3047a3ed389fc9ed73f0a1568d0000e7d38\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@babel/traverse/-/traverse-7.29.18.tgz\", \"integrity\": \"sha512-4d9bEGBJqWmJAih7+fkSQQIzcnmzhXhk4Y7s3iBNj+EMBN/IkmX//3wa0HG0hH4vzf0oJfbqg0FWCmVn7rTFAQ==\", \"time\": 0, \"size\": 172691, \"metadata\": {\"url\": \"https://registry.npmjs.org/@babel/traverse/-/traverse-7.29.18.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "52af8133a01c800b3b497dcfe8eea5c733a4933b3248a9839319b65481e8",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\82\\f4"
+    },
+    {
+        "type": "inline",
         "contents": "8b69a0491ffdeb86b033108736f19e64642e0a33\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/zod/-/zod-4.6.7.tgz\", \"integrity\": \"sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==\", \"time\": 0, \"size\": 1141941, \"metadata\": {\"url\": \"https://registry.npmjs.org/zod/-/zod-4.6.7.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "25679281b30cf75a621bf8d7e1b724abec207e5af6227dfcf8f503319558",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\88\\5d"
@@ -3751,6 +3739,12 @@
         "contents": "8e70c1566d2a126d311d3224316e888924d7606c\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/p-limit/-/p-limit-3.1.0.tgz\", \"integrity\": \"sha512-TYOanM3wGwNGsZN2cVTYPArw454xnXj5qmWF1bEoAc4+cU/ol7GVh7odevjp1FNHduHc3KZMcFduxU5Xc6uJRQ==\", \"time\": 0, \"size\": 3265, \"metadata\": {\"url\": \"https://registry.npmjs.org/p-limit/-/p-limit-3.1.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "8a67a6a69c573e507dac8723fa56c0451c1ebb42aa08925c3bd37a8435c3",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\75\\e3"
+    },
+    {
+        "type": "inline",
+        "contents": "8f1521448d07a5e37447b1a215e51701928f667a\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/node-releases/-/node-releases-2.0.68.tgz\", \"integrity\": \"sha512-lZJDB8ekFEoJtlzAyNZnUXcMYT+bXeLvC4IwVJf4J1rCUfDlMPphEVPzj9b7ysEJqIglwP5qS92CXFqDCg5VxA==\", \"time\": 0, \"size\": 6214, \"metadata\": {\"url\": \"https://registry.npmjs.org/node-releases/-/node-releases-2.0.68.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "34211afde18cf94850ea3ba98993ee98ea01db397fe8798652dcbf8c82dc",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\f6\\9a"
     },
     {
         "type": "inline",
@@ -3823,6 +3817,12 @@
         "contents": "960ab89ec886cf6d6b5c72ac3b63261711d0e432\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/parse-json/-/parse-json-5.2.0.tgz\", \"integrity\": \"sha512-ayCKvm/phCGxOkYRSCM82iDwct8/EonSEgCSxWxD7ve6jHggsFl4fZVQBPRNgQoKiuV/odhFrGzQXZwbifC8Rg==\", \"time\": 0, \"size\": 2586, \"metadata\": {\"url\": \"https://registry.npmjs.org/parse-json/-/parse-json-5.2.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "b63698b307024058da762d69517e68a93c003a2ffbef26cf95298422d445",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\60\\1a"
+    },
+    {
+        "type": "inline",
+        "contents": "968b3931a474712e7cc7e5c19de108b7c9332acb\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@babel/types/-/types-7.29.18.tgz\", \"integrity\": \"sha512-mE7CnaDw8d6YZeACu9N6OVAI/XJ0G4QmWGBfQ0jC+1UOvZheAwPeygLhDZ1sCce9lR4q/NuCfa4r6Jqs86Mgcg==\", \"time\": 0, \"size\": 302336, \"metadata\": {\"url\": \"https://registry.npmjs.org/@babel/types/-/types-7.29.18.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "88e4a7898e4d0adfbe571396585f45be5ac0be597df28f336cf675ae0e69",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\95\\cf"
     },
     {
         "type": "inline",
@@ -3925,12 +3925,6 @@
         "contents": "a29050efcfea93f1c2f59a6d489e5dac8dee00e8\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@typescript-eslint/utils/-/utils-8.75.0.tgz\", \"integrity\": \"sha512-VEYPv7w9qaqhXWmrueSMdKvlMUyPKYzXuIaJNQsns/l/fcS/2mZ3RmL1RyW9fnO3Q+odgu7SF/Qv1idQigaAlQ==\", \"time\": 0, \"size\": 44706, \"metadata\": {\"url\": \"https://registry.npmjs.org/@typescript-eslint/utils/-/utils-8.75.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "6a38b2613b8ec61e188b367e36fc69c4e74530569aefbdb4d18e8b7a554c",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\7d\\93"
-    },
-    {
-        "type": "inline",
-        "contents": "a439470c547d9b9c0b0f0d5d5116a5fb11eb8fda\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/motion-dom/-/motion-dom-14.14.0.tgz\", \"integrity\": \"sha512-IAxcKhYkuQA2W0Tlx1AvVgImfqEoF3/t3IovbPQJlYkefmGsmrXjn967lMII5VmFmLpQEab4+ZkHo/ijJ4Esig==\", \"time\": 0, \"size\": 1309477, \"metadata\": {\"url\": \"https://registry.npmjs.org/motion-dom/-/motion-dom-14.14.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "36e4e2c9681e56b131207d199be5ea74b5b4a4b6f89d151944a8f74ee1aa",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\f0\\52"
     },
     {
         "type": "inline",
@@ -4108,6 +4102,12 @@
     },
     {
         "type": "inline",
+        "contents": "b632e75299ddbbc9c5d655a968bebed776c504ca\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@tanstack/virtual-core/-/virtual-core-3.19.18.tgz\", \"integrity\": \"sha512-eCo0yRicea950qwaMAfBczxudYqCh0JSoBsbB0/B/U0mJVd57L2unCsynRSTB5nuiBI6gXCT79YO3tnE7hsasQ==\", \"time\": 0, \"size\": 190285, \"metadata\": {\"url\": \"https://registry.npmjs.org/@tanstack/virtual-core/-/virtual-core-3.19.18.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "4564e02ce70063f8b0a5b9018dede6fe5b675f030f2f1f3f75124dd1a7e9",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\68\\ea"
+    },
+    {
+        "type": "inline",
         "contents": "b6b6cdd4d4ae9688aef1bb67d858534d7d608a2e\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@tauri-apps/cli/-/cli-2.13.0.tgz\", \"integrity\": \"sha512-NhPUU24BnPfofhfPlPCJFPHVG9sVq7B4V9zGCRXFEhXFeNnLtjwnHSDoiR3IXoJUumsKd/q6sNLsMr/rr88GBQ==\", \"time\": 0, \"size\": 109343, \"metadata\": {\"url\": \"https://registry.npmjs.org/@tauri-apps/cli/-/cli-2.13.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "9ccbe186386199f3dc2a5d50defac80b5922e27344f1278c88a98825c2cb",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\c0\\f8"
@@ -4168,9 +4168,9 @@
     },
     {
         "type": "inline",
-        "contents": "bcc6b88acf1cc036e05730ff6335d4e5b74e48cc\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/motion-utils/-/motion-utils-14.7.0.tgz\", \"integrity\": \"sha512-woO0/Nb7ys75f94fjvQi/6leiHGvZUYkeHUPEZ3vxsV+9OpEVhkxp01x8MlRwX0zt31EqgXsKDAoBoJLC148Tw==\", \"time\": 0, \"size\": 22357, \"metadata\": {\"url\": \"https://registry.npmjs.org/motion-utils/-/motion-utils-14.7.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "faa28b6fc08a68ccb3c64e31525093491e7a73e1e1095d4444dc6ccd1586",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\ef\\54"
+        "contents": "bcb449956265e5d3ba490d842322ecd05db44e27\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@babel/parser/-/parser-7.29.18.tgz\", \"integrity\": \"sha512-4FReFlhYgNWMP0TtJaRKdaaARKakI6Gy6j47eOX5fEqVDO3UyftaxM9vHWvGLgWcX88sYJ8w+3ofHuBTrrpXDA==\", \"time\": 0, \"size\": 459539, \"metadata\": {\"url\": \"https://registry.npmjs.org/@babel/parser/-/parser-7.29.18.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "328ff9b75ad0c0ad23d9cd6b5ccd10a3773d1036a9e2ba5de3ab88ff8356",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\a4\\b3"
     },
     {
         "type": "inline",
@@ -4492,12 +4492,6 @@
     },
     {
         "type": "inline",
-        "contents": "e05e023692e92cfa484e04975f564b503732e528\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/minimatch/-/minimatch-11.0.11.tgz\", \"integrity\": \"sha512-GGZfWn3zoRfFgA8C/jQuw2NYC9NRF8T9NpQARab2t1QDZg5zTnfOMtq/1RzIVv0/L5AAdtEZOguGVfQYCws6bQ==\", \"time\": 0, \"size\": 125110, \"metadata\": {\"url\": \"https://registry.npmjs.org/minimatch/-/minimatch-11.0.11.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "acfbcfcfc4eb90e79f81f06f1a9700e3eaa7ace8f50a1ab1200c6a4fd562",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\43\\cc"
-    },
-    {
-        "type": "inline",
         "contents": "e085862abedf69344b516aef93fe75660c862c1a\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@commitlint/execute-rule/-/execute-rule-21.0.1.tgz\", \"integrity\": \"sha512-RifH+FmImozKBE6mozhF4K3r2RRKP7SMi/Q/zLCmExtp5e05lhHOUYqGBlFBAGNHaZxU/WYw1XuugYK9jQzqnA==\", \"time\": 0, \"size\": 1957, \"metadata\": {\"url\": \"https://registry.npmjs.org/@commitlint/execute-rule/-/execute-rule-21.0.1.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "a3eb1593301cfd65bca54dcb833727d73037f333bdabb1279d871b77bd2e",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\05\\17"
@@ -4549,6 +4543,12 @@
         "contents": "e40d9b9f5ba045199243810fc19aefc51c1b477d\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/semver/-/semver-7.8.6.tgz\", \"integrity\": \"sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==\", \"time\": 0, \"size\": 33566, \"metadata\": {\"url\": \"https://registry.npmjs.org/semver/-/semver-7.8.6.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "9c993ab4e8d82e7cc04ebb71dbfb9f740583c9d1d316d403c061419b5523",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\1f\\ad"
+    },
+    {
+        "type": "inline",
+        "contents": "e67ddf194e35a494dffa61e00a16717682dbae36\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/minimatch/-/minimatch-11.0.12.tgz\", \"integrity\": \"sha512-dGyog28vhmnAFXZovYZ1g2HRZoWBXiVSkNSttBGkPU/1u33JN7ZX/iY+xsXbrDcTkkFfeG9kLrJ89IuHZvoxRg==\", \"time\": 0, \"size\": 126366, \"metadata\": {\"url\": \"https://registry.npmjs.org/minimatch/-/minimatch-11.0.12.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "15057a5c2f839f74d60b932893f13dc64ffd8cce62ce994aeef262d11c3b",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\a6\\3a"
     },
     {
         "type": "inline",
@@ -4684,6 +4684,12 @@
     },
     {
         "type": "inline",
+        "contents": "f3f0324a3df3676e647bef7945d5f8a632c64593\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/framer-motion/-/framer-motion-15.0.2.tgz\", \"integrity\": \"sha512-/yY8W6Fkgno4UreORp3I/DzVa2IBCjMWEZ4/c0QdYApKpsBaVY1eRRVbLMh1DviJsZvl/hCDCkrjMGXec2dgsw==\", \"time\": 0, \"size\": 3000742, \"metadata\": {\"url\": \"https://registry.npmjs.org/framer-motion/-/framer-motion-15.0.2.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "d1221ab7c524f2086f199883bc33d296c909e23676a6fd59c0a6ed5a947c",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\e4\\dd"
+    },
+    {
+        "type": "inline",
         "contents": "f49a35b62fd925f40ce87761b764297787761c3d\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/require-from-string/-/require-from-string-2.0.2.tgz\", \"integrity\": \"sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==\", \"time\": 0, \"size\": 1816, \"metadata\": {\"url\": \"https://registry.npmjs.org/require-from-string/-/require-from-string-2.0.2.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "483e6b07a338fc56daa546a5c7d73c769d72f488be87ff50117370bdf004",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\c3\\db"
@@ -4723,6 +4729,12 @@
         "contents": "f82efa4205c45148af2ea07b7dfdd6d5e7dfb3b7\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@tauri-apps/cli-win32-ia32-msvc/-/cli-win32-ia32-msvc-2.13.0.tgz\", \"integrity\": \"sha512-9Ln67dSuuIaVJAhdvOnJOtD9gQxeHCvhQ6OcbkxaM0EZu1Ed1ZqxImpyVBov6c7AJfzpollO93i7ZXJGsnYMtQ==\", \"time\": 0, \"size\": 8176439, \"metadata\": {\"url\": \"https://registry.npmjs.org/@tauri-apps/cli-win32-ia32-msvc/-/cli-win32-ia32-msvc-2.13.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "70a9b2ce6e37dcb991c7e968bb841d89669627196bd4ef977c3d85b9299c",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\a3\\9a"
+    },
+    {
+        "type": "inline",
+        "contents": "f8fde89a391b9b9b5ae29229328ae3ebf9a6e458\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@tanstack/react-virtual/-/react-virtual-3.14.33.tgz\", \"integrity\": \"sha512-/sxUrq4ln58KHfUhYX038qCpGuAh0FQK3p8U1q5gXoXK9PZOFp8llTrm62NqAWM+IBlm36IBaVGs1cnpP0L4Ow==\", \"time\": 0, \"size\": 10342, \"metadata\": {\"url\": \"https://registry.npmjs.org/@tanstack/react-virtual/-/react-virtual-3.14.33.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
+        "dest-filename": "d20fa505a599a2fc51a7967959156d47cd4b5802719367f42e6e34681c1e",
+        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\84\\36"
     },
     {
         "type": "inline",
@@ -4783,18 +4795,6 @@
         "contents": "ff64ba01b2844f448ed6e396102490c40c5dc255\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/@rolldown/binding-android-arm-eabi/-/binding-android-arm-eabi-1.4.0.tgz\", \"integrity\": \"sha512-XvouOmCwiV6erLhn4u3gtzT3RE/tXmtG+0HS4r7t1sbUmSLzK4ZUsi8/dexfb/jGEgmjdh+9vWjsOz6pjpHw0Q==\", \"time\": 0, \"size\": 8276255, \"metadata\": {\"url\": \"https://registry.npmjs.org/@rolldown/binding-android-arm-eabi/-/binding-android-arm-eabi-1.4.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
         "dest-filename": "0cf6a78a17c7b36ad6d191b0c4759c0e1f3cfc8a702578207c529202de36",
         "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\90\\13"
-    },
-    {
-        "type": "inline",
-        "contents": "ff6941c2a98495e5f1e392e6a322a47fa0b100cc\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/framer-motion/-/framer-motion-14.14.0.tgz\", \"integrity\": \"sha512-fidRX0VzkZdA9OovFiBSzJtt9/jLcJpna78Z+KCqQQZIWoIpN3tOhEXAhhAw/FObUUh+o3Y18yx1F4BP0mVJ8Q==\", \"time\": 0, \"size\": 2298403, \"metadata\": {\"url\": \"https://registry.npmjs.org/framer-motion/-/framer-motion-14.14.0.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "e385fb364f23db2bfbc93ee8293548f9008bc499d44409a192cef91c6457",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\34\\1f"
-    },
-    {
-        "type": "inline",
-        "contents": "ff983b48f96892ab5d1277fa6429d93da5fcb0a4\t{\"key\": \"make-fetch-happen:request-cache:https://registry.npmjs.org/node-releases/-/node-releases-2.0.67.tgz\", \"integrity\": \"sha512-qgSZT38oj+YV4qyFmdPQEGRFQRP1l8a0wccOECrcrdGl9KldZlCXrEz7uOviThiOWR1KyqiQYeLrf7M9xRi1bg==\", \"time\": 0, \"size\": 6191, \"metadata\": {\"url\": \"https://registry.npmjs.org/node-releases/-/node-releases-2.0.67.tgz\", \"reqHeaders\": {}, \"resHeaders\": {}}}",
-        "dest-filename": "0cc411c174202c9d55a40b096778ca6229fa99b22446c66133ff1e5a40c7",
-        "dest": "flatpak-node\\npm-cache\\_cacache\\index-v5\\b7\\26"
     },
     {
         "type": "script",
