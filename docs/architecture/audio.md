@@ -167,7 +167,7 @@ Two reasons to suppress audio output without tearing the stream down:
 | `paused_output` | callback fades out over 5 ms, then writes silence and **doesn't pop** the ring | Pause — resume picks back up exactly where the fade left off.                                          |
 | `drain_silent`  | callback fades out over 5 ms, then **bulk-pops** the ring AND writes silence   | Track switch / seek / stop — flushes the tail of the previous position so it never reaches the device. |
 
-The bulk-pop in `drain_silent` (vs the previous one-pop-per-output-slot) is what makes seeks feel instant on multi-channel output devices. The decoder's wait for an empty ring is what tells it the fade has played: the ring only empties once it has.
+The bulk-pop in `drain_silent` (vs the previous one-pop-per-output-slot) is what makes seeks feel instant on multi-channel output devices. The decoder's wait for an empty ring is what tells it the fade has played: the ring only empties once it has, or once it has run dry mid-fade, which ends the fade there so that what the decoder brings next fades in from silence.
 
 ## Micro-fades and the output latency
 

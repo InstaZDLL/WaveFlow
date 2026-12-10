@@ -203,9 +203,14 @@ impl PeriodRenderer {
                 // Once the fade has played, a drain empties the ring in
                 // bulk, which is what the decoder waits on; a pause leaves
                 // it for the resume. A fade longer than the period carries
-                // on into the next one first.
-                if cue.mode == Mode::Drain && self.fade == 0 {
+                // on into the next one first. A drain whose ring ran dry
+                // mid-fade, last pop included, has nothing left to fade and
+                // ends there: the decoder takes the empty ring as the fade
+                // played and refills it, and what it brings must fade in
+                // from silence, not from where the fade had got to.
+                if cue.mode == Mode::Drain && (self.fade == 0 || consumer.is_empty()) {
                     while consumer.pop().is_ok() {}
+                    self.fade = 0;
                 }
             }
         }

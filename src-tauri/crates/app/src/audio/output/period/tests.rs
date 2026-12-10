@@ -200,6 +200,24 @@ fn a_fade_longer_than_the_period_carries_on_into_the_next() {
 }
 
 #[test]
+fn a_drain_whose_ring_runs_dry_mid_fade_ends_it() {
+    // 128 frames left for a 240-frame fade over 64-frame periods: the
+    // ring is empty after two periods, with no failed pop to say so.
+    let (mut producer, mut consumer) = ones((FADE_FRAMES + 128) * CHANNELS);
+    let mut renderer = open_renderer(&mut consumer);
+    render(&mut renderer, &mut consumer, 64, cue(Mode::Drain));
+    render(&mut renderer, &mut consumer, 64, cue(Mode::Drain));
+    assert_eq!(consumer.slots(), 0);
+
+    // What the decoder brings next fades in from silence.
+    for _ in 0..CHANNELS {
+        producer.push(1.0).expect("ring has room");
+    }
+    let (out, _) = render(&mut renderer, &mut consumer, 1, play(1.0));
+    assert!(out[0] < 0.01, "first frame back: {}", out[0]);
+}
+
+#[test]
 fn a_drain_from_silence_drops_the_ring_at_once() {
     // A drain after a pause: the pause has already faded out, there is
     // nothing to play before throwing the ring away.
