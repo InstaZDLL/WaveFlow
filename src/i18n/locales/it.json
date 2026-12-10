@@ -8,7 +8,9 @@
     "open": "Apri",
     "optional": "(opzionale)",
     "viewArtwork": "Mostra copertina",
-    "loading": "Caricamento…"
+    "loading": "Caricamento…",
+    "playing": "In riproduzione",
+    "paused": "In pausa"
   },
   "lastfmReauth": {
     "title": "Sessione Last.fm scaduta",
@@ -865,7 +867,8 @@
       "requested": "Analisi avviata. Seguila nella barra di stato.",
       "alreadyRunning": "È già in corso un’analisi.",
       "requestFailed": "Impossibile avviare l’analisi."
-    }
+    },
+    "alphabetIndex": "Indice alfabetico"
   },
   "liked": {
     "badge": "Raccolta",

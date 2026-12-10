@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 
 import { useSortIgnoreArticles } from "../../hooks/useSortIgnoreArticles";
 import { stripArticle } from "../../lib/sortName";
@@ -28,6 +29,7 @@ function firstLetterKey(name: string, ignoreArticles: boolean): string {
 }
 
 export function AlphabetIndex({ items, onLetterClick, className = "" }: Props) {
+  const { t } = useTranslation();
   const { ignoreArticles } = useSortIgnoreArticles();
   const letterToIndex = useMemo(() => {
     const map = new Map<string, number>();
@@ -41,7 +43,7 @@ export function AlphabetIndex({ items, onLetterClick, className = "" }: Props) {
   return (
     <div
       role="navigation"
-      aria-label="Alphabet index"
+      aria-label={t("library.alphabetIndex")}
       className={`flex flex-col items-center select-none ${className}`}
     >
       {LETTERS.map((letter) => {
