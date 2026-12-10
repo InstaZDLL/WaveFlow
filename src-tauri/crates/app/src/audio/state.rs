@@ -231,18 +231,29 @@ pub struct SharedPlayback {
     /// `Loading`, and a seek that lands in between, read as made on an
     /// idle player, belongs to that load and not to a later Play.
     loads_started: AtomicU64,
-    /// When `true`, the cpal output callback writes silence instead of
-    /// draining the SPSC ring — making pause audibly instant even when
-    /// the decoder has ~1 s of pre-buffered samples. The decoder
-    /// thread flips this alongside `state` in `drain_commands`.
+    /// When `true`, the output fades out over 5 ms and then writes
+    /// silence instead of draining the SPSC ring — making pause audibly
+    /// instant even when the decoder has ~1 s of pre-buffered samples.
+    /// The decoder thread flips this alongside `state` in
+    /// `drain_commands`. See `output::period`.
     pub paused_output: AtomicBool,
-    /// When `true`, the cpal output callback pops from the ring AND
-    /// writes silence. Used by the decoder thread to quickly empty
-    /// the ring during a track switch without letting any of the
-    /// old track's samples reach the device. Distinct from
-    /// `paused_output`: the latter preserves the ring for an
-    /// instant resume; this one intentionally drops it.
+    /// When `true`, the output fades out over 5 ms, then pops the rest
+    /// of the ring and writes silence. Used by the decoder thread to
+    /// quickly empty the ring during a track switch without letting the
+    /// old track's samples reach the device, beyond the fade. Distinct
+    /// from `paused_output`: the latter preserves the ring for an instant
+    /// resume; this one intentionally drops it.
     pub drain_silent: AtomicBool,
+    /// Samples the output has handed to the device and estimates it has
+    /// not played yet (`output::period`): the device's latency's worth
+    /// while playing, running down over a pause. Written by whichever
+    /// output is open, every period; zero for one that cannot measure
+    /// its latency, and for DoP.
+    pub output_in_flight: AtomicU64,
+    /// The open output's smoothed latency in microseconds, bounded at
+    /// 500 ms: how long a sample handed to the device now takes to be
+    /// heard. The spectrum adds it to its own delay.
+    pub output_latency_us: AtomicU32,
     /// When `true`, the cpal callback applies a −3 dB gain reduction
     /// ([`NORMALIZE_GAIN`]) to all samples to prevent clipping on loud tracks.
     /// Toggled from the Settings "Normalize volume" switch.
@@ -545,6 +556,8 @@ impl SharedPlayback {
             loads_started: AtomicU64::new(0),
             paused_output: AtomicBool::new(false),
             drain_silent: AtomicBool::new(false),
+            output_in_flight: AtomicU64::new(0),
+            output_latency_us: AtomicU32::new(0),
             normalize_enabled: AtomicBool::new(false),
             mono_enabled: AtomicBool::new(false),
             crossfade_ms: AtomicU32::new(0),
@@ -1213,6 +1226,19 @@ impl SharedPlayback {
             }
             crate::queue::ShuffleMode::Off => Listening::ToATrack,
         }
+    }
+
+    /// The open output's latency, in whole milliseconds.
+    pub fn output_latency_ms(&self) -> u32 {
+        self.output_latency_us.load(Ordering::Relaxed) / 1000
+    }
+
+    /// Forget the last output's latency and what it held, when another
+    /// opens: the new one reports its own from its first period, and a
+    /// DoP output, which reports none, must not inherit a PCM one's.
+    pub fn forget_output_latency(&self) {
+        self.output_in_flight.store(0, Ordering::Relaxed);
+        self.output_latency_us.store(0, Ordering::Relaxed);
     }
 
     /// Current position **inside the track** in ms, derived from the

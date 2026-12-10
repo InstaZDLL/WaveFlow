@@ -34,10 +34,12 @@ use waveflow_core::playback::channels::ChannelLayout;
 use crate::error::{AppError, AppResult};
 
 use super::state::SharedPlayback;
+use period::{Cue, Mode, PeriodRenderer};
 
 mod devices;
 #[cfg(target_os = "linux")]
 pub(super) mod linux_layout;
+pub(super) mod period;
 mod recovery;
 
 use devices::device_key;
@@ -195,6 +197,8 @@ pub fn spawn_output_with_mode(
     exclusive: bool,
     requested: Option<RequestedFormat>,
 ) -> AppResult<(Producer<f32>, OutputHandle)> {
+    // Whatever the last output reported of its latency is not this one's.
+    shared.forget_output_latency();
     // Forget the last refusal: this open says again whether there is one —
     // before the DoP branch too, which returns early.
     shared
@@ -338,43 +342,78 @@ fn record_refusal(shared: &SharedPlayback, reason: super::engine::ExclusiveRefus
         .store(reason.as_u8(), std::sync::atomic::Ordering::Release);
 }
 
-/// Drain one period out of the ring into `samples`, applying the same
-/// per-sample chain the cpal callback applies: volume and the normalize
-/// attenuation. Shared by all three exclusive backends. The mono fold is
-/// not here: it is done on the decoder thread (`audio::stereo`), before
-/// the balance, which it has to precede.
+/// Fill one period of `out` from the ring: the stage every PCM output
+/// runs, the cpal callback included, so none of them can disagree with
+/// another about a fade, a gain or the clock. `put` converts a sample to
+/// the device's format.
 ///
-/// Returns how many samples were actually pulled. Silence written
-/// because the ring ran dry is deliberately NOT counted — every backend
-/// agrees on that, because `samples_played` is the only clock the
+/// Reads `paused_output` and `drain_silent` (the pause wins), the volume
+/// and the normalize attenuation (-3 dB of headroom), and hands them to
+/// the output's [`PeriodRenderer`]: a pause or a drain fades out over
+/// [`period::FADE`] before going silent, what follows silence fades in,
+/// and a volume move ramps across the period. The mono fold is not here:
+/// it is done on the decoder thread (`audio::stereo`), before the
+/// balance, which it has to precede. DoP never comes here.
+///
+/// `latency` is the backend's reading of how long a sample handed over
+/// now takes to be heard, `None` when it has none this period.
+///
+/// Advances `samples_played` by what was played and returns it. Silence
+/// written because the ring ran dry is deliberately NOT counted — every
+/// backend agrees on that, because `samples_played` is the only clock the
 /// progress bar, the lyrics sync and play-event crediting have, and
-/// crediting an underrun would make the track run ahead of itself.
+/// crediting an underrun would make the track run ahead of itself. The
+/// fade of a pause is counted, since it is heard and the resume carries
+/// on after it; the fade of a drain is not, since the clock has already
+/// moved to where the drain is going. Also publishes what the device
+/// holds and the smoothed latency ([`SharedPlayback::output_in_flight`]).
 ///
-/// `_channels` is the frame width the backend negotiated. Nothing here
-/// needs it since the mono fold left; it stays so the three backends'
-/// calls, two of which only compile on their own OS, did not have to move.
+/// Audio-thread code: atomics and ring pops only.
+pub(super) fn render_period<T>(
+    shared: &SharedPlayback,
+    renderer: &mut PeriodRenderer,
+    consumer: &mut Consumer<f32>,
+    out: &mut [T],
+    latency: Option<std::time::Duration>,
+    put: impl FnMut(&mut T, f32),
+) -> u64 {
+    let mode = if shared.paused_output.load(Ordering::Acquire) {
+        Mode::Pause
+    } else if shared.drain_silent.load(Ordering::Acquire) {
+        Mode::Drain
+    } else {
+        Mode::Play
+    };
+    let gain = shared.volume() * shared.normalize_gain();
+    renderer.note_latency(latency);
+    let rendered = renderer.render(consumer, out, Cue { mode, gain }, put);
+    if rendered.credited > 0 {
+        shared
+            .samples_played
+            .fetch_add(rendered.credited, Ordering::Relaxed);
+    }
+    shared
+        .output_in_flight
+        .store(rendered.in_flight, Ordering::Relaxed);
+    shared.output_latency_us.store(
+        u32::try_from(renderer.latency().as_micros()).unwrap_or(u32::MAX),
+        Ordering::Relaxed,
+    );
+    rendered.credited
+}
+
+/// [`render_period`] into `f32` samples, which the three exclusive
+/// backends then pack into their wire format.
 pub(super) fn fill_pcm_period(
     shared: &SharedPlayback,
+    renderer: &mut PeriodRenderer,
     consumer: &mut Consumer<f32>,
     samples: &mut [f32],
-    _channels: usize,
+    latency: Option<std::time::Duration>,
 ) -> u64 {
-    let volume = shared.volume();
-    // Normalization applies a -3 dB reduction to leave headroom.
-    let norm_gain = shared.normalize_gain();
-    let mut written: u64 = 0;
-
-    for slot in samples.iter_mut() {
-        *slot = match consumer.pop() {
-            Ok(s) => {
-                written += 1;
-                s * volume * norm_gain
-            }
-            Err(_) => 0.0,
-        };
-    }
-
-    written
+    render_period(shared, renderer, consumer, samples, latency, |slot, v| {
+        *slot = v
+    })
 }
 
 /// Handle retained by the engine so it can tear the output thread down
@@ -1132,70 +1171,36 @@ where
         }
     };
 
+    // Built here, outside the callback, so the callback never allocates.
+    let mut renderer = PeriodRenderer::new(config.sample_rate, usize::from(config.channels));
     let stream = device
         .build_output_stream(
             config,
-            move |out: &mut [T], _info: &cpal::OutputCallbackInfo| {
-                // Hard pause: while paused, the decoder stops pushing
-                // into the ring, and we stop draining it so the next
-                // `resume` picks right back up where it left off. We
-                // just write silence into the device buffer — users
-                // hear the pause within ~WASAPI's internal latency
-                // (~50-200 ms) instead of the full ring length.
-                if shared.paused_output.load(Ordering::Acquire) {
-                    for slot in out.iter_mut() {
-                        *slot = T::from_sample(0.0_f32);
-                    }
-                    return;
-                }
-
-                // Drain-silent mode: drop whatever's left in the
-                // ring as fast as possible and write silence. Used
-                // during a track switch / seek so the tail of the
-                // old position never reaches the device. We pop in
-                // bulk (not one-per-output-slot) so the decoder's
-                // spin-wait on `producer.slots() == RING_CAPACITY`
-                // completes in a single callback (~10-15 ms) instead
-                // of waiting for the device to consume the whole queue
-                // at its native cadence (a second of audio).
-                if shared.drain_silent.load(Ordering::Acquire) {
-                    while consumer.pop().is_ok() {}
-                    for slot in out.iter_mut() {
-                        *slot = T::from_sample(0.0_f32);
-                    }
-                    return;
-                }
-
-                // Read atomic flags once per buffer — cheap relaxed
-                // loads that avoid ~5k redundant ops per callback. Mono
-                // is folded on the decoder thread, before the balance.
-                let volume = shared.volume();
-                // Normalization applies a −3 dB gain reduction
-                // (`NORMALIZE_GAIN`) to prevent clipping on loud source
-                // material.
-                let norm_gain = shared.normalize_gain();
-
-                let mut written: u64 = 0;
-
-                for slot in out.iter_mut() {
-                    let sample = match consumer.pop() {
-                        Ok(s) => {
-                            written += 1;
-                            s
-                        }
-                        Err(_) => 0.0,
-                    };
-                    let value = sample * volume * norm_gain;
-                    *slot = T::from_sample(if bound_i24 {
-                        value.min(I24_CEILING)
-                    } else {
-                        value
-                    });
-                }
-
-                if written > 0 {
-                    shared.samples_played.fetch_add(written, Ordering::Relaxed);
-                }
+            move |out: &mut [T], info: &cpal::OutputCallbackInfo| {
+                // How long the first frame of this buffer takes to be
+                // heard: the device's buffer and, on WASAPI, the stream
+                // latency the driver reports; ALSA's delay; CoreAudio's
+                // buffer, safety offset and device latency. cpal keeps the
+                // playback instant monotonic, so a reroute can only make
+                // this read high for a while, which the renderer bounds.
+                let stamp = info.timestamp();
+                let latency = stamp.playback.checked_duration_since(stamp.callback);
+                // Pause, drain, volume, normalization and the fades: the
+                // same stage the exclusive backends run.
+                render_period(
+                    &shared,
+                    &mut renderer,
+                    &mut consumer,
+                    out,
+                    latency,
+                    |slot, value| {
+                        *slot = T::from_sample(if bound_i24 {
+                            value.min(I24_CEILING)
+                        } else {
+                            value
+                        });
+                    },
+                );
             },
             err_fn,
             None,
