@@ -258,7 +258,7 @@ Anything that treats channels differently goes through `playback::channels::Chan
 
 ### The audio callback is hot
 
-The cpal callback (and the WASAPI exclusive thread) MUST NOT allocate, lock, or log. Only `rtrb::Consumer` reads and `Atomic*` loads. All heavy work (EQ, ReplayGain, resampling, FFT, BLAKE3) runs on the decoder thread before samples reach the SPSC ring.
+The cpal callback (and the exclusive render threads) MUST NOT allocate, lock, or log. Only `rtrb::Consumer` reads and `Atomic*` loads. All heavy work (EQ, ReplayGain, resampling, FFT, BLAKE3) runs on the decoder thread before samples reach the SPSC ring. What the output does itself is one stage, [`output::render_period`](../../src-tauri/crates/app/src/audio/output/mod.rs): volume, normalization, the 5 ms fades and the latency estimate, arithmetic on what it pops, its state (`output::period::PeriodRenderer`) built before the stream starts. A latency that needs a system call the render thread must not make (CoreAudio's properties) is read once at open.
 
 The decoder's last stage is a `[-1.0, 1.0]` safety clamp ([`decoder::clamp_to_unity`](../../src-tauri/crates/app/src/audio/decoder/track.rs)) applied to every buffer right before `push_samples` — identity for an untouched stream (so bit-perfect output is preserved), it only bites when a gain stage overshoots unity and would otherwise hard-clip the DAC.
 
