@@ -12,6 +12,19 @@ The audio path lives in [`src-tauri/crates/app/src/audio/`](../../src-tauri/crat
 - **Hot-path rules** — the cpal callback never allocates, locks or logs. It only reads the `rtrb::Consumer` and `Atomic*` fields in `SharedPlayback`.
 - **Integer output and dither** — the exclusive backends turn the `f32` stream back into integer PCM through [`audio/pcm_scale`](../../src-tauri/crates/app/src/audio/pcm_scale.rs), which multiplies by the same power of two symphonia divided by, so an untouched source reaches the device bit for bit. **16-bit output is dithered** (TPDF, one step peak, `Dither16`) wherever the chain moved a sample off a 16-bit step — volume, ReplayGain, the EQ, a fade. Rounding alone leaves an error that follows the signal and is heard as distortion on quiet passages and fade-outs; the noise turns it into a steady hiss at about −96 dBFS. A sample that already is a 16-bit value is left alone, so a 16-bit track nothing altered stays bit-perfect (every one of the 65 536 values is tested). 24- and 32-bit output is not dithered: its step sits below any converter's own noise. The shared-mode output is converted by cpal and the system mixer, not by us.
 
+## A read that fails for a moment
+
+A file on a USB drive that drops off the bus for a second, or a network mount whose link hiccups, fails a read in the middle of a track. Every read error used to end the track at once. Now a read error that a new handle may mend carries the track on from where it was ([`ActiveStream::reopen`](../../src-tauri/crates/core/src/playback/stream/resume.rs), [`ReadRetry`](../../src-tauri/crates/app/src/audio/decoder/read_retry.rs)):
+
+- **What is tried again.** An I/O error from the reader (`DecodeError::is_transient`), on a track with a length and a path that is a file. Not a damaged file (`InvalidData`, `InvalidInput`, `UnexpectedEof`), an unsupported one, a lack of memory, a live radio, or a [share track](library.md#playback-and-the-cache): a share has its own patient reads and reconnection, and a read it gave up on (`READ_RELEASED`) is not doubled here.
+- **Three tries, 0.5 s, 1 s and 2 s apart.** Each opens the file again through the same path as a first open (`open_file_source`: the [network pre-load](#decoding--output) on a network path, `audio_format::probe()`), seeks back to the end of the last packet decoded, and drops the frames before it, so the track goes on from the same frame: the output after a reopen is sample for sample the output of a clean read, for WAV, MP3, WavPack, Monkey's Audio and DSF (tested). The decoder, resampler and channel mixer are kept. A DSD stream is opened again at the same byte. After the third failure the track fails with the read's own error, as before; a file that is really gone costs 3.5 s, then the usual handling. `is_available` is not touched.
+- **The player listens while it waits.** The wait is a loop on the decoder thread that keeps reading its commands every 5 ms: a stop, a next, a new load or a seek is taken at once. A seek made during the wait lands once the file is back. The reopen is not a load: it claims no `LoadIntent` and stays under the track's own.
+- **The ring runs dry quietly.** The output plays what is queued, about a second, then silence, which it does not count, so the clock stops where the audio stopped. Just before the ring runs dry, a 5 ms ramp from the last frame pushed down to zero is written after it, and the first 5 ms after the file is back rise from zero: no click either way. The ramp is counted by the output like any audio, so the clock is put back where the track stood when the file is back, and the time listened keeps its value.
+- **During a fade**, a read that fails on the incoming track holds the mix as well, and the retry is dropped if the incoming track is dropped.
+- **One line per try** in the log, at `info`, from the decoder thread: the file (a path, never an address in clear), the error, the try and the wait.
+
+Not covered: native DSD over DoP (`play_dop_track`) still ends on the first read error.
+
 ## Spectrum visualizer
 
 Real-time FFT curves surfaced in the immersive Now Playing overlay. Implementation:
@@ -94,6 +107,12 @@ The next track is handed to the decoder before the transition: near the end of a
 Not covered: removing a library folder deletes its tracks' queue rows by cascade, without going through these commands; a prepared track from that folder still plays.
 
 ReplayGain is applied **per-stream before the mix** so the two tracks can have very different gains without the louder one swamping the fade.
+
+### The next track's disk is woken first
+
+An external drive that spun down during a long track takes a few seconds to answer the next track's first read, and the [network pre-load](#decoding--output) only covers network paths. Thirty seconds before the next track is prepared (that is, 30 s plus the crossfade or the AutoMix lead before the end), the decoder sends `AnalyticsMsg::WakeNext`; the analytics task asks the queue for the next track as the prefetch will, and a thread of its own ([`next_track::wake`](../../src-tauri/crates/app/src/audio/next_track.rs)) reads the first 4 MiB of that file into nothing ([`stream::wake`](../../src-tauri/crates/core/src/playback/stream/mod.rs)). The disk is awake when the decoder opens it, and the head of the file is in the OS cache. Nothing is kept in memory, the cap of the pre-load is not involved, and on an SSD the cost is one 4 MiB read. A share track is left to its own prewarm. A seek or a new track sends it again; a sleep timer due before the end does not. A wake that took a second or more is logged at `info`.
+
+Reading whole files ahead for every disk was the other way: up to 512 MiB of memory and a full read per track, on an SSD for nothing, when what the drive needs is to be woken, not read.
 
 ## Multichannel
 

@@ -168,6 +168,8 @@ Two reasons to suppress audio output without tearing the stream down:
 
 The bulk-pop in `drain_silent` (vs the previous one-pop-per-output-slot) is what makes seeks feel instant on multi-channel output devices.
 
+A wait for a file that stopped answering mid-track uses neither flag: the decoder stops pushing, the callback plays what is queued and then underruns into silence it does not count, so the clock stops on its own. The decoder writes a short ramp down to zero just before the ring runs dry and ramps the first frames up once the file is back ([playback / A read that fails for a moment](../features/playback.md#a-read-that-fails-for-a-moment)); the output side is unchanged.
+
 ## Crossfade dual-decoder
 
 When the user enables crossfade, the decoder maintains a `pending_next: Option<ActiveStream>` set by an `AudioCmd::SetNextTrack` from the analytics task — sent again whenever the queue changes before the fade starts, and dropped by the decoder when it was prepared after another track ([playback / The next track follows the queue](../features/playback.md#the-next-track-follows-the-queue)). On each iteration it tops up persistent `primary_resampled` and `secondary_resampled` buffers (one packet each), then mixes the minimum of both with `equal_power_gains(t)`. The window is clamped to `min(user_ms, primary.duration / 2)` so 30 s clips don't start mixing at 18 s.
