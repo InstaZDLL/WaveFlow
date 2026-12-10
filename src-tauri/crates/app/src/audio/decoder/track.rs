@@ -115,6 +115,9 @@ pub(super) fn play_track(
     // Whether the analytics task has been asked for this primary's AutoMix
     // cue.
     let mut automix_cue_sent = false;
+    // Whether the next track's disk has been woken for this primary
+    // (`AnalyticsMsg::WakeNext`).
+    let mut wake_sent = false;
     // Track time of the incoming stream the fade has played so far,
     // summed chunk by chunk at the speed each chunk was mixed at — a
     // speed change during the fade would otherwise re-scale all of it.
@@ -218,6 +221,8 @@ pub(super) fn play_track(
                 // A seek while the file is away: the clock is the seek's
                 // now, and the file, once back, carries on from there.
                 declick.forget();
+                // Back from the end, the next track's disk may sleep again.
+                wake_sent = false;
                 let _ = app.emit(EVENT_POSITION, PositionPayload { ms });
                 last_position_emit = Instant::now();
                 continue;
@@ -382,6 +387,21 @@ pub(super) fn play_track(
         // sees `TrackEnded` — which is exactly the user-reported bug
         // ("sleep timer EOT still plays the next song").
         let sleep_armed = shared.pause_after_current_track.load(Ordering::Relaxed);
+        // The next track's disk, woken some time before the earliest the
+        // next track can be asked for (the crossfade's length and AutoMix's
+        // lead), so that opening it then does not wait on a disk spinning up
+        // (`next_track::wake`). Whatever the transition: a plain advance
+        // opens it too.
+        if !wake_sent && !mix_active && !sleep_armed && stream.duration_ms > 0 {
+            let pos = shared.decoded_position_ms(queued_samples(producer));
+            let ahead = super::super::next_track::WAKE_LEAD_MS
+                + u64::from(shared.transition_crossfade_ms())
+                + super::super::next_track::AUTOMIX_PREFETCH_LEAD_MS;
+            if stream.duration_ms.saturating_sub(pos) <= ahead {
+                let _ = analytics_tx.send(AnalyticsMsg::WakeNext);
+                wake_sent = true;
+            }
+        }
         if !mix_active && !sleep_armed && stream.duration_ms > 0 {
             // Dynamic crossfade override (set by analytics PrefetchNext
             // when both this and the next track have a known BPM).
@@ -680,6 +700,7 @@ pub(super) fn play_track(
                         primary_resampled.clear();
                         secondary_resampled.clear();
                         primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
+                        wake_sent = false;
                         reset_clock(shared, ms);
                         spectrum_analyzer.discard_pending();
                         reset_resampler_for_seek(
@@ -739,6 +760,7 @@ pub(super) fn play_track(
                 // been asked about yet.
                 primary_slip_ms = 0;
                 automix_cue_sent = false;
+                wake_sent = false;
                 shared.next_wanted.store(false, Ordering::Release);
 
                 // The fade is already `faded_ms` into the new track, but
@@ -823,6 +845,7 @@ pub(super) fn play_track(
                     shared.mixing.store(false, Ordering::Release);
                     primary_slip_ms = 0;
                     automix_cue_sent = false;
+                    wake_sent = false;
                     shared.next_wanted.store(false, Ordering::Release);
 
                     // What is still in the ring is the end of the track
@@ -933,6 +956,7 @@ pub(super) fn play_track(
                     primary_resampled.clear();
                     primary_at_eof = false;
                     primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
+                    wake_sent = false;
                     reset_clock(shared, ms);
                     spectrum_analyzer.discard_pending();
                     reset_resampler_for_seek(&mut stream, shared, dst_sample_rate, dst_channels);

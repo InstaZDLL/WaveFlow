@@ -1536,3 +1536,19 @@ fn a_dsd_stream_opened_again_carries_on_from_the_same_byte() {
     assert_eq!(out.len(), whole.len());
     assert!(out == whole);
 }
+
+/// Waking a file reads its head, at most [`WAKE_BYTES`], and keeps nothing.
+#[test]
+fn waking_a_file_reads_its_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.wav");
+    write_wav(&small);
+    assert_eq!(
+        wake(&small).unwrap(),
+        std::fs::metadata(&small).unwrap().len()
+    );
+    let large = dir.path().join("large.bin");
+    std::fs::write(&large, vec![0_u8; (WAKE_BYTES + 1000) as usize]).unwrap();
+    assert_eq!(wake(&large).unwrap(), WAKE_BYTES);
+    assert!(wake(&dir.path().join("gone.flac")).is_err());
+}

@@ -282,6 +282,42 @@ async fn prewarm_next(app: &AppHandle) {
     }
 }
 
+/// How long before the next track is asked for it is woken ([`wake`]): far
+/// more than a disk takes to spin up, far less than it takes to go back to
+/// sleep.
+pub const WAKE_LEAD_MS: u64 = 30_000;
+
+/// Read the head of the next track, `path`, on a thread of its own, so the
+/// disk it is on is awake when the decoder opens it
+/// ([`waveflow_core::playback::stream::wake`]). A track on a share read
+/// directly has its own fetch ahead ([`prewarm_soon`]), and is left to it.
+pub fn wake(path: String) {
+    if waveflow_core::network_locator::is_locator(&path) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("wf-wake-next".into())
+        .spawn(move || {
+            let started = std::time::Instant::now();
+            match waveflow_core::playback::stream::wake(std::path::Path::new(&path)) {
+                Ok(_) => {
+                    let took = started.elapsed();
+                    // A second or more is a disk that was asleep: worth a line.
+                    if took >= std::time::Duration::from_secs(1) {
+                        tracing::info!(
+                            took_ms = took.as_millis() as u64,
+                            "next track: its disk woke up"
+                        );
+                    }
+                }
+                Err(err) => tracing::debug!(%err, "next track: could not read ahead"),
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::warn!(%err, "next track: wake thread failed");
+    }
+}
+
 /// A track's beat list as the analysis stored it, in seconds. `None` when
 /// it has none (not analysed, analysed before beats were stored, or no
 /// tempo) or the row cannot be read.

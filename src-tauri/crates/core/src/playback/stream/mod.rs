@@ -438,6 +438,32 @@ fn open_file_source(path: &Path) -> Result<Box<dyn MediaSource>, String> {
     Ok(Box::new(file))
 }
 
+/// How much of a file [`wake`] reads. A head the system already holds in its
+/// cache is read without asking the disk, which then sleeps on: 4 MiB reaches
+/// past what a recent probe left there, and covers the first seconds of the
+/// track (about 20 s of a CD-quality FLAC) either way. Kept by the system, not
+/// by us.
+const WAKE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Read the head of the file at `path` and drop it, for a track about to be
+/// opened.
+///
+/// A disk that has gone to sleep (an external drive, a NAS) takes several
+/// seconds to answer its first read. The decoder opens the next track on its
+/// own thread, with about a second of audio queued, so a read that waits on
+/// a waking disk cuts the end of the track playing. Read here first, off
+/// that thread, the disk is awake when the decoder gets there and the start
+/// of the file is in the system's cache. On a disk that is awake this costs
+/// a read the decoder was about to make anyway, and nothing is kept in RAM of
+/// ours.
+///
+/// Blocks for as long as the disk takes to answer. A share read directly
+/// has its own fetch ahead (a locator): not for here.
+pub fn wake(path: &Path) -> std::io::Result<u64> {
+    let mut head = File::open(path)?.take(WAKE_BYTES);
+    std::io::copy(&mut head, &mut std::io::sink())
+}
+
 /// How the app opens a track that lives on a share. The core knows no
 /// source, credential or cache: only that a locator is not a file.
 pub type NetworkOpener = dyn Fn(&str) -> Result<Box<dyn MediaSource>, String> + Send + Sync;
