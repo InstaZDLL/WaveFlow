@@ -253,14 +253,15 @@ pub(super) fn play_track(
             primary_resampled.clear();
             secondary_resampled.clear();
             // What the ring and those buffers held was the audio right after
-            // what has been heard. The clock stays there, so the file goes
-            // back there: decoding on from where it had got to skipped that
-            // audio, up to a ring's worth per change, and left the clock
+            // what has been handed to the device, which plays out what it
+            // holds. The clock stays there, so the file goes back there:
+            // decoding on from where it had got to skipped that audio, up to
+            // a ring's worth per change, and left the clock
             // behind what played, lyrics with it. Not during a fade, which
             // the swap at its end puts right, nor on a live stream, which has
             // nowhere to go back to.
             if !mix_active && stream.duration_ms > 0 {
-                let ms = shared.current_position_ms();
+                let ms = shared.written_position_ms();
                 primary_at_eof = false;
                 tail_drain = None;
                 primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
@@ -286,7 +287,7 @@ pub(super) fn play_track(
         // single-track concern and would fight the cross-track mix.
         if !mix_active {
             if let Some((a_ms, b_ms)) = shared.ab_loop_armed() {
-                let pos = shared.current_position_ms();
+                let pos = shared.written_position_ms();
                 if pos >= b_ms {
                     // Cleared like the two seek arms: B can be reached
                     // while the end of the track plays out, with the file

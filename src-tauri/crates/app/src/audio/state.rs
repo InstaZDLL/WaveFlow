@@ -248,7 +248,8 @@ pub struct SharedPlayback {
     /// not played yet (`output::period`): the device's latency's worth
     /// while playing, running down over a pause. Written by whichever
     /// output is open, every period; zero for one that cannot measure
-    /// its latency, and for DoP.
+    /// its latency, and for DoP. [`Self::current_position_ms`] takes it
+    /// off, so the position is what is heard, not what was handed over.
     pub output_in_flight: AtomicU64,
     /// The open output's smoothed latency in microseconds, bounded at
     /// 500 ms: how long a sample handed to the device now takes to be
@@ -652,7 +653,7 @@ impl SharedPlayback {
     /// would jump backwards (slowing down) or forwards (speeding up).
     pub fn set_playback_speed(&self, speed: f32) {
         let clamped = speed.clamp(0.5, 2.0);
-        let pos = self.current_position_ms();
+        let pos = self.written_position_ms();
         self.rebase_clock(pos);
         self.seek_generation.fetch_add(1, Ordering::Release);
         self.playback_speed_bits
@@ -809,7 +810,7 @@ impl SharedPlayback {
     /// and a window asking after a stop would read another place.
     pub fn release_episode_speed(&self) {
         let _writing = self.lock_speed_writers();
-        let position_ms = self.current_position_ms();
+        let position_ms = self.written_position_ms();
         self.restart_clock(position_ms, 0, false);
         self.episode_speed_held.store(false, Ordering::Release);
         let speed = if self.session_time_held.load(Ordering::Acquire) {
@@ -1228,6 +1229,47 @@ impl SharedPlayback {
         }
     }
 
+    /// Current position **inside the track** in ms, as heard: derived
+    /// from the callback-advanced sample counter plus the base offset
+    /// written on load / seek, less what the device still holds of it
+    /// ([`Self::output_in_flight`]). Use this to drive the progress bar,
+    /// the lyrics and the seek display — the user wants to know "where
+    /// am I in the song", not "how long has this session been running".
+    /// Arithmetic that restarts the clock where the decoder left off
+    /// reads [`Self::written_position_ms`] instead.
+    ///
+    /// A Bluetooth link holds 150-250 ms of audio; without taking it off,
+    /// word-by-word lyrics lit each word that much before it was sung.
+    /// After a seek or a load the device still holds the old position's
+    /// audio, which the new clock never counted: the position then waits
+    /// at its new start until the new audio has crossed the device,
+    /// instead of reading back before it. After a crossfade or a gapless
+    /// hand-off, the ring kept playing, so what the device holds plays
+    /// just before the lead-in and is taken off with it.
+    ///
+    /// At non-1× playback speeds each cpal output sample represents
+    /// `speed` source samples of audio, whether the stretcher or the
+    /// resampler's fake source rate made it so. We scale the
+    /// callback-derived delta by `speed` so the progress bar advances
+    /// in track-time, not wall-clock-time.
+    ///
+    /// Until the ring has played the `clock_lead_in` samples queued at the
+    /// last restart, the delta is negative: that audio is still the part
+    /// of the track (or of the previous one) before `base_offset_ms`.
+    pub fn current_position_ms(&self) -> u64 {
+        self.position_behind_ms(self.output_in_flight.load(Ordering::Relaxed) as i64)
+    }
+
+    /// Where the last sample handed to the device sits in the track: the
+    /// heard position plus the device's latency. A change of speed or
+    /// pitch, the end of an episode's speed and the A-B loop restart the
+    /// clock or jump from here, because the decoder carries on from what
+    /// it handed over and the device plays out what it holds: restarted
+    /// from the heard position, the file would repeat the latency's worth.
+    pub fn written_position_ms(&self) -> u64 {
+        self.position_behind_ms(0)
+    }
+
     /// The open output's latency, in whole milliseconds.
     pub fn output_latency_ms(&self) -> u32 {
         self.output_latency_us.load(Ordering::Relaxed) / 1000
@@ -1241,27 +1283,21 @@ impl SharedPlayback {
         self.output_latency_us.store(0, Ordering::Relaxed);
     }
 
-    /// Current position **inside the track** in ms, derived from the
-    /// callback-advanced sample counter plus the base offset written
-    /// on load / seek. Use this to drive the progress bar and seek
-    /// display — the user wants to know "where am I in the song",
-    /// not "how long has this session been running".
-    ///
-    /// At non-1× playback speeds each cpal output sample represents
-    /// `speed` source samples of audio, whether the stretcher or the
-    /// resampler's fake source rate made it so. We scale the
-    /// callback-derived delta by `speed` so the progress bar advances
-    /// in track-time, not wall-clock-time.
-    ///
-    /// Until the ring has played the `clock_lead_in` samples queued at the
-    /// last restart, the delta is negative: that audio is still the part
-    /// of the track (or of the previous one) before `base_offset_ms`.
-    pub fn current_position_ms(&self) -> u64 {
+    /// The position `in_flight` samples behind the last one handed over.
+    fn position_behind_ms(&self, in_flight: i64) -> u64 {
         let sr = self.sample_rate.load(Ordering::Relaxed).max(1) as i64;
         let ch = self.channels.load(Ordering::Relaxed).max(1) as i64;
         let played = self.samples_played.load(Ordering::Relaxed) as i64;
         let lead_in = self.clock_lead_in.load(Ordering::Relaxed) as i64;
-        let wall_delta_ms = ((played - lead_in) * 1000) / (sr * ch);
+        // With no lead-in the ring was emptied when the clock restarted:
+        // what the device holds belongs to the clock before, and the
+        // position waits at its start rather than reading back past it.
+        let heard = if lead_in == 0 {
+            (played - in_flight).max(0)
+        } else {
+            played - in_flight
+        };
+        let wall_delta_ms = ((heard - lead_in) * 1000) / (sr * ch);
         let speed = self.playback_speed();
         let track_delta_ms = (wall_delta_ms as f32 * speed) as i64;
         let base = self.base_offset_ms.load(Ordering::Relaxed) as i64;
