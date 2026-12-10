@@ -223,10 +223,12 @@ pub async fn ensure_no_foreign_migration(
 /// are left for the real open to create.
 ///
 /// A database it lets through that has migrations pending is copied
-/// here too ([`pre_migration_backup::ensure_backed_up`]), because a copy
-/// that fails needs the user's answer and this is where a dialog can
+/// here too ([`pre_migration_backup::settle_before_launch`]), because a
+/// copy that fails needs the user's answer and this is where a dialog can
 /// ask: `ask` is that dialog. A refusal comes back as
-/// [`AppError::PreMigrationBackupDeclined`].
+/// [`AppError::PreMigrationBackupDeclined`]. A database another launch
+/// keeps locked past the pre-flight's wait is not copied here: it is left
+/// to that launch.
 pub async fn preflight(
     paths: &AppPaths,
     ask: &pre_migration_backup::Prompt<'_>,

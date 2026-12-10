@@ -377,3 +377,213 @@ fn with_no_dialog_installed_the_open_is_refused() {
     };
     assert_eq!(installed_prompt(DbScope::App, &failure), Choice::Quit);
 }
+
+/// What the copy before `version` of `path` holds in `kept`.
+async fn kept_in_copy(path: &Path, version: i64) -> String {
+    let copy = snapshot_path(path, version).unwrap();
+    let restored = file_pool(&copy).await;
+    let kept = sqlx::query_scalar("SELECT v FROM kept")
+        .fetch_one(&restored)
+        .await
+        .unwrap();
+    restored.close().await;
+    kept
+}
+
+/// Two launches at once: the first copies the database and goes on to
+/// migrate it, the second's pre-flight comes while it does. The second
+/// runs before the single-instance lock turns it away, so nothing else
+/// stops it, and its copy, taken from a database the first is already
+/// rewriting, would replace the only one taken before the migration.
+#[tokio::test]
+async fn a_second_launch_leaves_the_first_ones_copy_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.db");
+    let (first, newest) = one_behind(&path).await;
+    sqlx::raw_sql("CREATE TABLE kept (v TEXT); INSERT INTO kept VALUES ('before')")
+        .execute(&first)
+        .await
+        .unwrap();
+    let never = |_: DbScope, _: &SnapshotFailure| -> Choice { panic!("nothing to ask") };
+
+    // The first launch's open: the copy, then the migration under way,
+    // whose writes land before its version is recorded.
+    let _migrating = ensure_backed_up(&first, &migrator(), &path, DbScope::Profile, &never)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE kept SET v = 'migrating'")
+        .execute(&first)
+        .await
+        .unwrap();
+
+    // The second launch's pre-flight, on a connection of its own, while
+    // the first is still at it.
+    let second = file_pool(&path).await;
+    settle_waiting_at_most(
+        &second,
+        &migrator(),
+        &path,
+        DbScope::Profile,
+        &never,
+        std::time::Duration::from_millis(300),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(kept_in_copy(&path, newest).await, "before");
+}
+
+/// The first launch's pre-flight settles the database and keeps the lock
+/// for its open; a second launch's pre-flight in between copies nothing.
+#[tokio::test]
+async fn the_preflight_keeps_the_lock_for_its_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.db");
+    let (first, newest) = one_behind(&path).await;
+    sqlx::raw_sql("CREATE TABLE kept (v TEXT); INSERT INTO kept VALUES ('before')")
+        .execute(&first)
+        .await
+        .unwrap();
+    let never = |_: DbScope, _: &SnapshotFailure| -> Choice { panic!("nothing to ask") };
+    settle_before_launch(&first, &migrator(), &path, DbScope::App, &never)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE kept SET v = 'later'")
+        .execute(&first)
+        .await
+        .unwrap();
+
+    let second = file_pool(&path).await;
+    settle_waiting_at_most(
+        &second,
+        &migrator(),
+        &path,
+        DbScope::App,
+        &never,
+        std::time::Duration::from_millis(300),
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept_in_copy(&path, newest).await, "before");
+
+    // The open the pre-flight settled for gets its lock, copying nothing.
+    let lock = ensure_backed_up(&first, &migrator(), &path, DbScope::App, &never)
+        .await
+        .unwrap();
+    assert!(MigrationLock::try_acquire(&path).is_none());
+    assert_eq!(kept_in_copy(&path, newest).await, "before");
+    drop(lock);
+    assert!(MigrationLock::try_acquire(&path).is_some());
+}
+
+/// The first launch's migration ending: its writes, then its version
+/// recorded (`one_behind` left the schema migrated, only unrecorded).
+async fn finish_migration(pool: &SqlitePool, version: i64) {
+    sqlx::query("UPDATE kept SET v = 'migrated'")
+        .execute(pool)
+        .await
+        .unwrap();
+    let migration = migrator()
+        .iter()
+        .find(|m| m.version == version)
+        .unwrap()
+        .clone();
+    sqlx::query(
+        "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?, ?, 1, ?, 0)",
+    )
+    .bind(migration.version)
+    .bind(migration.description.as_ref())
+    .bind(migration.checksum.as_ref())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn never_asked(_: DbScope, _: &SnapshotFailure) -> Choice {
+    panic!("nothing to ask")
+}
+
+/// An open waits while another launch migrates the database, then finds
+/// nothing pending: no copy of the migrated database under the name of
+/// the migration it already went through.
+#[tokio::test]
+async fn an_open_waits_for_the_launch_migrating_the_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.db");
+    let (first, newest) = one_behind(&path).await;
+    sqlx::raw_sql("CREATE TABLE kept (v TEXT); INSERT INTO kept VALUES ('before')")
+        .execute(&first)
+        .await
+        .unwrap();
+    let migrating = ensure_backed_up(&first, &migrator(), &path, DbScope::Profile, &never_asked)
+        .await
+        .unwrap();
+
+    let second = file_pool(&path).await;
+    let second_path = path.clone();
+    let waiting = tokio::spawn(async move {
+        let lock = ensure_backed_up(
+            &second,
+            &migrator(),
+            &second_path,
+            DbScope::Profile,
+            &never_asked,
+        )
+        .await
+        .unwrap();
+        let pending = first_pending_version(&second, &migrator()).await.unwrap();
+        drop(lock);
+        pending
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "the second open waits for the lock");
+
+    finish_migration(&first, newest).await;
+    drop(migrating);
+
+    assert_eq!(waiting.await.unwrap(), None);
+    assert_eq!(kept_in_copy(&path, newest).await, "before");
+}
+
+/// A second launch's pre-flight waits while the first holds the lock, so
+/// the first reaches the single-instance lock first; once it has migrated,
+/// the second finds nothing pending and copies nothing.
+#[tokio::test]
+async fn a_preflight_waits_for_the_launch_migrating_the_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.db");
+    let (first, newest) = one_behind(&path).await;
+    sqlx::raw_sql("CREATE TABLE kept (v TEXT); INSERT INTO kept VALUES ('before')")
+        .execute(&first)
+        .await
+        .unwrap();
+    let migrating = ensure_backed_up(&first, &migrator(), &path, DbScope::Profile, &never_asked)
+        .await
+        .unwrap();
+
+    let second = file_pool(&path).await;
+    let second_path = path.clone();
+    let waiting = tokio::spawn(async move {
+        settle_waiting_at_most(
+            &second,
+            &migrator(),
+            &second_path,
+            DbScope::Profile,
+            &never_asked,
+            std::time::Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+        first_pending_version(&second, &migrator()).await.unwrap()
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "the pre-flight waits for the lock");
+
+    finish_migration(&first, newest).await;
+    drop(migrating);
+
+    assert_eq!(waiting.await.unwrap(), None);
+    assert_eq!(kept_in_copy(&path, newest).await, "before");
+    // Nothing pending, so nothing settled: the lock is free again.
+    assert!(MigrationLock::try_acquire(&path).is_some());
+}
