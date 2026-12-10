@@ -216,6 +216,11 @@ pub struct SharedPlayback {
     /// gapless hand-off), which the new track's listening time must not
     /// count, rather than the end of a fade it is already playing in.
     pub lead_in_is_previous_track: AtomicBool,
+    /// Whether the last clock restart kept playing what the device held:
+    /// a change of speed or pitch ([`SharedPlayback::rebase_clock`]), where
+    /// that audio is the stretch just before `base_offset_ms`, rather than
+    /// a seek or a load, where it is the old position's.
+    clock_continues: AtomicBool,
     /// ID of the track currently loaded in the decoder (0 = none).
     /// Written by the decoder thread at `LoadAndPlay` time, read by
     /// the shutdown hook so it can persist the resume point.
@@ -552,6 +557,7 @@ impl SharedPlayback {
             base_offset_ms: AtomicU64::new(0),
             clock_lead_in: AtomicU64::new(0),
             lead_in_is_previous_track: AtomicBool::new(false),
+            clock_continues: AtomicBool::new(false),
             current_track_id: AtomicI64::new(0),
             track_finished: AtomicBool::new(false),
             loads_started: AtomicU64::new(0),
@@ -1290,9 +1296,11 @@ impl SharedPlayback {
         let played = self.samples_played.load(Ordering::Relaxed) as i64;
         let lead_in = self.clock_lead_in.load(Ordering::Relaxed) as i64;
         // With no lead-in the ring was emptied when the clock restarted:
-        // what the device holds belongs to the clock before, and the
-        // position waits at its start rather than reading back past it.
-        let heard = if lead_in == 0 {
+        // after a seek or a load, what the device holds belongs to the
+        // clock before, and the position waits at its start rather than
+        // reading back past it. After a change of speed or pitch it is the
+        // audio just before the restart, still playing, and is taken off.
+        let heard = if lead_in == 0 && !self.clock_continues.load(Ordering::Relaxed) {
             (played - in_flight).max(0)
         } else {
             played - in_flight
@@ -1333,10 +1341,18 @@ impl SharedPlayback {
     /// it is carried as time rather than left to the sample counter: restarted
     /// with the rest, a change at 4:50 of a 5:00 track left 10 s of listening,
     /// no completion and no scrobble.
+    ///
+    /// `base_ms` is where the decoder left off ([`Self::written_position_ms`]);
+    /// what the device still holds plays out before it, so the heard
+    /// position carries on from where it was instead of jumping to `base_ms`.
+    /// That stretch is counted at the new speed, so a change of speed moves
+    /// the heard position by the difference over the latency, a few
+    /// milliseconds on a wired output.
     pub fn rebase_clock(&self, base_ms: u64) {
         let heard = self.session_listened_ms();
         self.restart_clock(base_ms, 0, false);
         self.listened_carry_ms.store(heard, Ordering::Relaxed);
+        self.clock_continues.store(true, Ordering::Relaxed);
     }
 
     /// Restart the position clock at `base_ms`, with `lead_in_samples`
@@ -1361,6 +1377,7 @@ impl SharedPlayback {
     ) {
         self.samples_played.store(0, Ordering::Relaxed);
         self.listened_carry_ms.store(0, Ordering::Relaxed);
+        self.clock_continues.store(false, Ordering::Relaxed);
         self.clock_lead_in.store(lead_in_samples, Ordering::Relaxed);
         self.lead_in_is_previous_track
             .store(lead_in_is_previous_track, Ordering::Relaxed);

@@ -270,7 +270,14 @@ pub(super) fn play_track(
                 spectrum_analyzer.discard_pending();
                 stream.reset_decoder();
                 drain_ring_silent(producer, shared);
-                let _ = app.emit(EVENT_POSITION, PositionPayload { ms });
+                // The heard position, which the rebase left where it was:
+                // `ms` is the device's latency ahead of it.
+                let _ = app.emit(
+                    EVENT_POSITION,
+                    PositionPayload {
+                        ms: shared.current_position_ms(),
+                    },
+                );
                 last_position_emit = Instant::now();
                 continue;
             }

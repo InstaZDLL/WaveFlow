@@ -361,8 +361,32 @@ fn a_speed_change_restarts_the_clock_where_the_decoder_left_off() {
     s.restart_clock(10_000, 0, false);
     s.samples_played.store(96_000, Ordering::Relaxed);
     s.output_in_flight.store(19_200, Ordering::Relaxed);
+    assert_eq!(s.current_position_ms(), 10_800);
     s.set_playback_speed(1.5);
     assert_eq!(s.base_offset_ms.load(Ordering::Relaxed), 11_000);
+    // The 200 ms in the device still play out before 11 000: the heard
+    // position does not jump to it, and moves back by no more than that
+    // stretch counted at the new speed (300 ms of track for 200 of time).
+    assert_eq!(s.current_position_ms(), 10_700);
+}
+
+#[test]
+fn a_pitch_change_keeps_the_heard_position_where_it_was() {
+    let s = SharedPlayback::new();
+    s.sample_rate.store(48_000, Ordering::Relaxed);
+    s.channels.store(2, Ordering::Relaxed);
+    s.restart_clock(10_000, 0, false);
+    s.samples_played.store(96_000, Ordering::Relaxed);
+    s.output_in_flight.store(19_200, Ordering::Relaxed);
+    assert_eq!(s.current_position_ms(), 10_800);
+    s.rebase_clock(s.written_position_ms());
+    assert_eq!(s.current_position_ms(), 10_800);
+    // 100 ms of new audio handed over, the device still 200 ms deep.
+    s.samples_played.store(9_600, Ordering::Relaxed);
+    assert_eq!(s.current_position_ms(), 10_900);
+    // A seek after it waits at its target again.
+    s.restart_clock(30_000, 0, false);
+    assert_eq!(s.current_position_ms(), 30_000);
 }
 
 #[test]
