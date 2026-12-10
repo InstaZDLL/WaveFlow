@@ -90,6 +90,13 @@ Examples:
 - Fill in the PR template: what changed, why, and how you tested it.
 - Link issues with `Closes #123` / `Refs #456` so they auto-close on merge.
 
+## Accessibility
+
+A change to the interface keeps it usable from the keyboard, in high contrast,
+with reduced motion and in right-to-left Arabic. The expectations are listed in
+[ACCESSIBILITY.md](ACCESSIBILITY.md#contributor-expectations), and the pull
+request template repeats them as a checklist.
+
 ## Translations
 
 UI copy ships in **17 locales** (`src/i18n/locales/<code>.json`), with **`fr`**
@@ -111,6 +118,9 @@ when you reword it, so a review is not silently undone.
 ## Reporting bugs and security issues
 
 - Bugs and feature requests: use the [issue templates](.github/ISSUE_TEMPLATE/).
+- Accessibility barriers: use the
+  [accessibility form](https://github.com/InstaZDLL/WaveFlow/issues/new?template=accessibility.yml);
+  [ACCESSIBILITY.md](ACCESSIBILITY.md) says how they are handled.
 - Security vulnerabilities: **do not** open a public issue — follow
   [SECURITY.md](.github/SECURITY.md).
 

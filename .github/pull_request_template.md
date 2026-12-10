@@ -48,6 +48,7 @@ Thanks for the PR! A few quick reminders so review goes fast:
 - [ ] `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check` passes locally
 - [ ] `cargo check --manifest-path src-tauri/Cargo.toml --all-targets` passes locally
 - [ ] If UI strings changed: every locale in `src/i18n/locales/` updated
+- [ ] If the interface changed: usable from the keyboard with a visible focus ring, icon-only buttons named, readable in High contrast, still under reduced motion and Reduced effects, mirrored in Arabic ([ACCESSIBILITY.md](https://github.com/InstaZDLL/WaveFlow/blob/main/ACCESSIBILITY.md#contributor-expectations))
 - [ ] If cross-cutting pattern changed: `CLAUDE.md` and `docs/` updated
 - [ ] Breaking change? Called out in the summary above
 
