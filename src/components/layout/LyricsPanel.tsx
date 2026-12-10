@@ -57,6 +57,7 @@ import {
   takeLyricsEditorRequest,
 } from "../../lib/discovery";
 import type { Translator } from "../../lib/translator";
+import { LyricsSourceLink } from "../common/LyricsSourceLink";
 
 /**
  * Spotify-style right-edge panel showing the currently-playing track's
@@ -712,6 +713,15 @@ export function LyricsPanel({
                 </div>
               )}
             </span>
+            {/* The page the lyrics come from, beside the label naming
+                  their provider, for a provider whose terms ask for the
+                  link (Megalobiz). */}
+            <LyricsSourceLink
+              payload={payload}
+              trackId={currentTrack?.id}
+              error={error}
+              variant="panel"
+            />
             {payload &&
               (payload.format === "enhanced_lrc" ||
                 payload.format === "ttml") && (

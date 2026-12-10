@@ -10,6 +10,7 @@ import {
 import { Fragment, useEffect, useRef } from "react";
 import { useKaraokeWordFill } from "../../../hooks/useKaraokeWordFill";
 import { wordSeparators } from "../../../lib/tauri/lyrics";
+import { LyricsSourceLink } from "../../common/LyricsSourceLink";
 
 /** Fades the first and last lines out instead of slicing them in half. */
 /** The interlude dots, at the mini-player's active-line size. */
@@ -49,7 +50,10 @@ const LYRICS_MASK =
  * The window defaults to 280x380 and can be dragged down to 240x320, so
  * there is no room for the side panel's source label, provider picker or
  * the import / refetch / clear actions. Those stay in the main window —
- * this is a reading surface, not an editing one. There is no header row
+ * this is a reading surface, not an editing one. The one exception is the
+ * link back to the lyrics' page, for a provider whose terms ask for it
+ * wherever its lyrics are shown (Megalobiz): an icon in the bottom corner,
+ * over the faded edge of the lines. There is no header row
  * either: the toggle in the top bar already shows which mode is open, and
  * closing is one click on the same button.
  */
@@ -296,6 +300,20 @@ export function MiniLyricsStage({ artworkUrl }: { artworkUrl: string | null }) {
           message(t("miniPlayer.lyrics.empty"))
         )}
       </div>
+      {/* Over the lyrics only, never over a message: the payload a message
+          sits on (an error, a load in progress) is not what is shown. */}
+      {currentTrack != null &&
+        !error &&
+        ((isSynced && lrcLines.length > 0) || plainText) && (
+          <div className="absolute bottom-1.5 end-1.5">
+            <LyricsSourceLink
+              payload={payload}
+              trackId={currentTrack?.id}
+              error={error}
+              variant="mini"
+            />
+          </div>
+        )}
     </div>
   );
 }

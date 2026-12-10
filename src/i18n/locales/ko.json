@@ -1827,7 +1827,8 @@
       "lrc_file": "가져온 .lrc 파일",
       "api": "온라인 소스",
       "manual": "수동 입력",
-      "pickerHint": "소스 전환"
+      "pickerHint": "소스 전환",
+      "openPage": "{{site}}에서 가사 보기"
     },
     "provider": {
       "lrclib": "LRCLIB",

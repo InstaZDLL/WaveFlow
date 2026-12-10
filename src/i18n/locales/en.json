@@ -1830,7 +1830,8 @@
       "lrc_file": "Imported .lrc file",
       "api": "Online source",
       "manual": "Manual entry",
-      "pickerHint": "Switch source"
+      "pickerHint": "Switch source",
+      "openPage": "View lyrics on {{site}}"
     },
     "provider": {
       "lrclib": "LRCLIB",

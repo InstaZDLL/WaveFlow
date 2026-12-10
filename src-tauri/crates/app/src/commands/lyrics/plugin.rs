@@ -162,6 +162,7 @@ pub(super) async fn cache_lyrics_bundle(
         &primary_format,
         &LyricsSource::Api,
         Some(&provider_id),
+        None,
         bundle.primary.language.as_deref(),
         now,
         None,
@@ -212,6 +213,7 @@ pub(super) async fn cache_lyrics_bundle(
         format: primary_format,
         source: LyricsSource::Api,
         provider: Some(provider_id),
+        source_url: None,
         tag_write_skipped: None,
         associated: accepted,
     }))

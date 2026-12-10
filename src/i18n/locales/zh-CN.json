@@ -1827,7 +1827,8 @@
       "lrc_file": "已导入的 .lrc 文件",
       "api": "在线源",
       "manual": "手动输入",
-      "pickerHint": "切换来源"
+      "pickerHint": "切换来源",
+      "openPage": "在 {{site}} 上查看歌词"
     },
     "provider": {
       "lrclib": "LRCLIB",

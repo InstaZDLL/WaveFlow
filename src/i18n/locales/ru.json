@@ -1948,7 +1948,8 @@
       "lrc_file": "Импортированный .lrc",
       "api": "Онлайн-источник",
       "manual": "Ручной ввод",
-      "pickerHint": "Сменить источник"
+      "pickerHint": "Сменить источник",
+      "openPage": "Открыть текст на {{site}}"
     },
     "provider": {
       "lrclib": "LRCLIB",

@@ -42,6 +42,13 @@ pub struct LyricsPayload {
     /// re-fetch from a different provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    /// The page the lyrics come from, when their provider's terms ask for
+    /// a link back to it wherever they are shown (Megalobiz). Checked by
+    /// the provider to be an `https` page on its own site before it is
+    /// stored, and checked again by the view before it is opened. `None`
+    /// for every other source, and for rows cached before the column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
     /// Set by `save_lyrics` when destination = `tag` was requested but
     /// the audio file's tag system can't carry the chosen format (e.g.
     /// TTML in an MP3's ID3v2 where lofty has no mapping for the

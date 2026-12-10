@@ -54,6 +54,7 @@ pub async fn search(http: &reqwest::Client, query: &str) -> Result<Option<Candid
     Ok(Some(Candidate {
         synced: non_empty(track.synced_lyrics),
         unsynced: non_empty(track.plain_lyrics),
+        ..Candidate::default()
     }))
 }
 

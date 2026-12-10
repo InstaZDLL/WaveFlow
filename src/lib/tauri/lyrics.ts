@@ -85,6 +85,13 @@ export interface LyricsPayload {
    */
   provider?: LyricsProvider | PluginLyricsProvider | null;
   /**
+   * The page the lyrics come from, when their provider's terms ask for a
+   * link back to it wherever they are shown (Megalobiz). Read through
+   * `lyricsSourcePage`, which opens nothing but an https page on that
+   * provider's own site. Absent for every other source.
+   */
+  source_url?: string | null;
+  /**
    * Set by `save_lyrics` when the user picked destination = `"tag"`
    * but the audio container can't carry the chosen format (currently
    * TTML on MP3/ID3v2). The DB cache is still updated; the UI

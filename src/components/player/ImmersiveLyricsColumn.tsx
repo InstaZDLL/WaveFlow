@@ -16,6 +16,8 @@ import { useLyricsFollow } from "../../hooks/useLyricsFollow";
 import { useKaraokeWordFill } from "../../hooks/useKaraokeWordFill";
 import { isHeldNote } from "../../lib/heldNote";
 import { HeldNoteText } from "./HeldNote";
+import { LyricsSourceLink } from "../common/LyricsSourceLink";
+import { shownLyricsSourcePage } from "../../lib/lyricsSourcePage";
 import { useHeldNoteGlow } from "../../hooks/useHeldNoteGlow";
 import {
   lyricsHighlightColor,
@@ -548,6 +550,26 @@ export function ImmersiveLyricsColumn({
             )}
           </div>
         </div>
+        {/* The page the lyrics come from, for a provider whose terms ask
+            for a link wherever its lyrics are shown (Megalobiz): this
+            view has no source label to sit beside. Outside the scroll, so
+            it stays put while the lines move; chrome in the theater view,
+            hidden with the buttons while idle. */}
+        {payload &&
+          payload.content.trim() !== "" &&
+          shownLyricsSourcePage(payload, track.id, error) && (
+            <div
+              data-theater-chrome
+              className="shrink-0 px-8 py-3 flex justify-end"
+            >
+              <LyricsSourceLink
+                payload={payload}
+                trackId={track.id}
+                error={error}
+                variant="immersive"
+              />
+            </div>
+          )}
         {follow.browsing && (
           <LyricsResumeButton onClick={follow.backToLine} variant="immersive" />
         )}

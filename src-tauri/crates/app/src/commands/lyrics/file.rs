@@ -107,6 +107,7 @@ async fn local_file_payload(path: Option<PathBuf>, track_id: i64) -> Option<Lyri
         content,
         source,
         provider: None,
+        source_url: None,
         tag_write_skipped: None,
         associated: Vec::new(),
     })

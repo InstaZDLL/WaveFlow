@@ -192,6 +192,7 @@ async fn subtitle(
     Ok(Some(Candidate {
         synced: Some(lrc),
         unsynced: None,
+        ..Candidate::default()
     }))
 }
 
@@ -419,6 +420,7 @@ async fn richsync(
     Ok((!out.trim().is_empty()).then_some(Candidate {
         synced: Some(out),
         unsynced: None,
+        ..Candidate::default()
     }))
 }
 

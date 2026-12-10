@@ -1,3 +1,8 @@
+use std::collections::HashSet;
+
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LyricsFormat {
     Plain,
@@ -144,15 +149,15 @@ pub(crate) fn format_time(seconds: f64) -> String {
 pub(crate) fn str_score(a: &str, b: &str) -> f64 {
     let a_norm = normalize(a);
     let b_norm = normalize(b);
-    let a_tokens = token_set(&a_norm);
-    let b_tokens = token_set(&b_norm);
+    let a_tokens: HashSet<&str> = a_norm.split_whitespace().collect();
+    let b_tokens: HashSet<&str> = b_norm.split_whitespace().collect();
     if a_tokens.is_empty() && b_tokens.is_empty() {
         return 100.0;
     }
     if a_tokens.is_empty() || b_tokens.is_empty() {
         return 0.0;
     }
-    let intersect = a_tokens.iter().filter(|tok| b_tokens.contains(tok)).count();
+    let intersect = a_tokens.intersection(&b_tokens).count();
     if intersect == a_tokens.len().min(b_tokens.len()) {
         return 100.0;
     }
@@ -165,12 +170,26 @@ pub(crate) fn str_score(a: &str, b: &str) -> f64 {
     }
 }
 
+/// Lowercased words, everything else a space: "Déjà Vu!" reads "deja vu ".
+/// Accents are folded (decomposed, their diacritic marks dropped, then
+/// recomposed), so a track tagged "déjà vu" and a sheet listed "Deja Vu"
+/// share their words; the decomposition is the compatibility one, so a
+/// half-width "ｶﾌﾞﾄﾑｼ" and a full-width "ＡＢＣ" read as "カブトムシ" and
+/// "abc". Letters of every script are words, so "夜曲" and "Кино"
+/// are compared rather than blanked; a mark that is part of its script's
+/// spelling (a Devanagari vowel sign, a kana voicing mark) stays with its
+/// word. A Greek final sigma reads as the σ an uppercase Σ lowers to, so
+/// "ΟΔΟΣ" and "οδος" are one word.
 fn normalize(input: &str) -> String {
     input
-        .chars()
+        .nfkd()
+        .filter(|c| !is_diacritic_mark(*c))
+        .nfc()
+        .flat_map(char::to_lowercase)
         .map(|c| {
-            let c = c.to_ascii_lowercase();
-            if c.is_ascii_alphanumeric() {
+            if c == 'ς' {
+                'σ'
+            } else if c.is_alphanumeric() || is_combining_mark(c) {
                 c
             } else {
                 ' '
@@ -179,14 +198,16 @@ fn normalize(input: &str) -> String {
         .collect()
 }
 
-fn token_set(input: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    for tok in input.split_whitespace() {
-        if !out.contains(&tok) {
-            out.push(tok);
-        }
-    }
-    out
+/// The combining diacritical blocks, shared by the Latin, Greek and
+/// Cyrillic scripts: the accent half of a decomposed letter.
+fn is_diacritic_mark(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F | // Combining Diacritical Marks
+        0x1AB0..=0x1AFF | // Combining Diacritical Marks Extended
+        0x1DC0..=0x1DFF | // Combining Diacritical Marks Supplement
+        0x20D0..=0x20FF | // Combining Diacritical Marks for Symbols
+        0xFE20..=0xFE2F,  // Combining Half Marks
+    )
 }
 
 pub(crate) fn html_text_decode(input: &str) -> String {

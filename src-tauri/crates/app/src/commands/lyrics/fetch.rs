@@ -322,6 +322,7 @@ async fn fetch_after_plugins(
             format: LyricsFormat::Plain,
             source: LyricsSource::Api,
             provider: Some(Provider::Lrclib.as_str().to_string()),
+            source_url: None,
             tag_write_skipped: None,
             associated: Vec::new(),
         }));
@@ -359,6 +360,7 @@ async fn fetch_after_plugins(
         format,
         source,
         provider: Some(provider.to_string()),
+        source_url: None,
         tag_write_skipped: None,
         associated: Vec::new(),
     }))
@@ -496,6 +498,7 @@ pub async fn refetch_lyrics(
                 format: LyricsFormat::Plain,
                 source: LyricsSource::Api,
                 provider: Some(provider_id.to_string()),
+                source_url: None,
                 tag_write_skipped: None,
                 associated: Vec::new(),
             }))
@@ -541,6 +544,7 @@ pub async fn import_lrc_file(
         format,
         source,
         provider: None,
+        source_url: None,
         tag_write_skipped: None,
         associated: Vec::new(),
     })

@@ -1830,7 +1830,8 @@
       "lrc_file": "Geïmporteerd .lrc-bestand",
       "api": "Online bron",
       "manual": "Handmatige invoer",
-      "pickerHint": "Bron wisselen"
+      "pickerHint": "Bron wisselen",
+      "openPage": "Songtekst bekijken op {{site}}"
     },
     "provider": {
       "lrclib": "LRCLIB",

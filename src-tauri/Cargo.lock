@@ -8173,12 +8173,14 @@ version = "0.1.0"
 name = "waveflow-syncedlyrics"
 version = "1.4.0"
 dependencies = [
+ "httpdate",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "unicode-normalization",
  "url",
 ]
 

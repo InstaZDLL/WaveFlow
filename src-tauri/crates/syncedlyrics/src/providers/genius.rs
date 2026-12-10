@@ -61,6 +61,7 @@ pub async fn search(
     Ok((!text.trim().is_empty()).then_some(Candidate {
         synced: None,
         unsynced: Some(text),
+        ..Candidate::default()
     }))
 }
 

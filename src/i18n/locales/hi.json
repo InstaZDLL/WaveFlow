@@ -1830,7 +1830,8 @@
       "lrc_file": "आयातित .lrc फ़ाइल",
       "api": "ऑनलाइन स्रोत",
       "manual": "मैनुअल प्रविष्टि",
-      "pickerHint": "स्रोत बदलें"
+      "pickerHint": "स्रोत बदलें",
+      "openPage": "{{site}} पर बोल देखें"
     },
     "provider": {
       "lrclib": "LRCLIB",

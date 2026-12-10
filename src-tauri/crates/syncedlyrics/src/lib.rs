@@ -1,7 +1,8 @@
 //! Multi-provider lyrics search used by WaveFlow.
 //!
 //! This crate is intentionally independent from Tauri and the database.
-//! Callers provide a free-form query and receive a lyrics body plus the
+//! Callers provide a free-form query (and, when they have them, the
+//! track's title, artist and length) and receive a lyrics body plus the
 //! detected format/provider.
 
 pub(crate) mod http;
@@ -31,6 +32,11 @@ pub enum Error {
         #[source]
         source: Option<reqwest::Error>,
     },
+    /// The search was given up before a request left, because the
+    /// caller's [`SearchOptions::stop`] said so (the host went offline
+    /// while it waited for its turn). Says nothing about the provider.
+    #[error("search stopped before the request left")]
+    Stopped,
 }
 
 impl Error {
@@ -71,24 +77,41 @@ pub enum SearchMode {
 #[derive(Debug, Clone)]
 pub struct SearchOptions {
     pub query: String,
+    /// The track's own title, artist and length, for a provider that
+    /// searches by field rather than by free text (Megalobiz, which also
+    /// uses the length to pick the sheet timed for this recording).
+    /// `None` leaves that provider on `query`.
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub duration_ms: Option<u64>,
     pub mode: SearchMode,
     pub providers: Vec<Provider>,
     pub enhanced: bool,
     pub lang: Option<String>,
     pub genius_cookie: Option<String>,
     pub netease_cookie: Option<String>,
+    /// Asked before each provider and, for a provider that queues its
+    /// requests (Megalobiz's pacer), again after every wait: `true` ends
+    /// the search there, with [`SearchReport::stopped`] set. The host
+    /// hands its offline flag here, since a queued request may outlive
+    /// the check it made before the search began.
+    pub stop: Option<fn() -> bool>,
 }
 
 impl SearchOptions {
     pub fn synced(query: impl Into<String>) -> Self {
         Self {
             query: query.into(),
+            title: None,
+            artist: None,
+            duration_ms: None,
             mode: SearchMode::PreferSynced,
             providers: Provider::defaults().to_vec(),
             enhanced: false,
             lang: None,
             genius_cookie: None,
             netease_cookie: None,
+            stop: None,
         }
     }
 }
@@ -98,6 +121,11 @@ pub struct LyricsResult {
     pub content: String,
     pub format: LyricsFormat,
     pub provider: Provider,
+    /// The page these lyrics come from, for a provider whose terms ask to
+    /// link back to it wherever they are shown (Megalobiz). Already
+    /// checked to be an `https` page on that provider's own site; `None`
+    /// for every other provider.
+    pub source_url: Option<String>,
 }
 
 /// A provider that failed to answer, and why.
@@ -133,12 +161,17 @@ pub struct SearchReport {
     /// Providers that returned a response, with or without lyrics.
     pub answered: Vec<Provider>,
     pub failures: Vec<ProviderFailure>,
+    /// The search ended early because [`SearchOptions::stop`] said so:
+    /// the providers after that point were never heard.
+    pub stopped: bool,
 }
 
 impl SearchReport {
     /// At least one provider answered, so a `None` result is a real miss.
+    /// A stopped search has none: the providers it never asked might have
+    /// had lyrics.
     pub fn has_verdict(&self) -> bool {
-        self.result.is_some() || !self.answered.is_empty()
+        self.result.is_some() || (!self.stopped && !self.answered.is_empty())
     }
 }
 
@@ -146,15 +179,23 @@ impl SearchReport {
 struct Candidate {
     synced: Option<String>,
     unsynced: Option<String>,
+    /// The page each text comes from, when its provider gives one. Kept
+    /// beside the text rather than once per candidate: [`Self::update`]
+    /// merges the synced lyrics of one provider with the plain lyrics of
+    /// another, and a link must follow the lyrics it credits.
+    synced_page: Option<String>,
+    unsynced_page: Option<String>,
 }
 
 impl Candidate {
     fn update(&mut self, other: Candidate) {
         if other.synced.is_some() {
             self.synced = other.synced;
+            self.synced_page = other.synced_page;
         }
         if other.unsynced.is_some() {
             self.unsynced = other.unsynced;
+            self.unsynced_page = other.unsynced_page;
         }
     }
 
@@ -167,24 +208,32 @@ impl Candidate {
     }
 
     fn into_result(self, mode: SearchMode, provider: Provider) -> Option<LyricsResult> {
-        let content = match mode {
-            SearchMode::Plaintext => self
-                .unsynced
-                .or_else(|| self.synced.map(|s| utils::synced_to_plaintext(&s)))?,
-            SearchMode::PreferSynced => self.synced.or(self.unsynced)?,
-            SearchMode::SyncedOnly => self.synced?,
+        let (content, source_url) = match mode {
+            SearchMode::Plaintext => match self.unsynced {
+                Some(text) => (text, self.unsynced_page),
+                None => (utils::synced_to_plaintext(&self.synced?), self.synced_page),
+            },
+            SearchMode::PreferSynced => match self.synced {
+                Some(text) => (text, self.synced_page),
+                None => (self.unsynced?, self.unsynced_page),
+            },
+            SearchMode::SyncedOnly => (self.synced?, self.synced_page),
         };
         let format = detect_format(&content);
         Some(LyricsResult {
             content,
             format,
             provider,
+            source_url,
         })
     }
 }
 
 pub struct SyncedLyricsClient {
     http: reqwest::Client,
+    /// For the providers whose API never redirects (Megalobiz): follows
+    /// no redirect, see [`http::build_client_without_redirects`].
+    http_no_redirects: reqwest::Client,
 }
 
 impl SyncedLyricsClient {
@@ -199,7 +248,11 @@ impl SyncedLyricsClient {
         // cap + connect/total timeouts. Constructing reqwest by hand
         // here would silently drop those guards.
         let http = http::build_client()?;
-        Ok(Self { http })
+        let http_no_redirects = http::build_client_without_redirects()?;
+        Ok(Self {
+            http,
+            http_no_redirects,
+        })
     }
 
     pub async fn search(&self, options: SearchOptions) -> SearchReport {
@@ -210,6 +263,10 @@ impl SyncedLyricsClient {
         for provider in options.providers.iter().copied() {
             if options.lang.is_some() && provider != Provider::Musixmatch {
                 continue;
+            }
+            if options.stop.is_some_and(|stop| stop()) {
+                report.stopped = true;
+                break;
             }
 
             let candidate = match provider {
@@ -224,7 +281,15 @@ impl SyncedLyricsClient {
                     .await
                 }
                 Provider::Megalobiz => {
-                    providers::megalobiz::search(&self.http, &options.query).await
+                    let query = providers::megalobiz::Query {
+                        text: &options.query,
+                        title: options.title.as_deref(),
+                        artist: options.artist.as_deref(),
+                        duration_ms: options.duration_ms,
+                        mode: options.mode,
+                        stop: options.stop,
+                    };
+                    providers::megalobiz::search(&self.http_no_redirects, &query).await
                 }
                 Provider::Genius => {
                     providers::genius::search(
@@ -240,6 +305,13 @@ impl SyncedLyricsClient {
                 Ok(value) => {
                     report.answered.push(provider);
                     value
+                }
+                // Given up before a request left: neither an answer nor
+                // a failure of the provider, and the providers after it
+                // are not asked either.
+                Err(Error::Stopped) => {
+                    report.stopped = true;
+                    break;
                 }
                 Err(err) => {
                     // Redacted before it leaves this function: the

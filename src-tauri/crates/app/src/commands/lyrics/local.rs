@@ -33,6 +33,7 @@ pub(super) fn sidecar_payload(track_id: i64, content: String) -> LyricsPayload {
         content,
         source: LyricsSource::LrcFile,
         provider: None,
+        source_url: None,
         tag_write_skipped: None,
         associated: Vec::new(),
     }
@@ -72,8 +73,8 @@ pub(super) async fn replace_miss(
     let mut tx = pool.begin().await?;
     let replaced = sqlx::query(
         "UPDATE app.lyrics
-            SET content = ?, format = ?, source = ?, provider = NULL, language = NULL,
-                fetched_at = ?, retry_after = NULL
+            SET content = ?, format = ?, source = ?, provider = NULL, source_url = NULL,
+                language = NULL, fetched_at = ?, retry_after = NULL
           WHERE file_hash = ? AND content = ''",
     )
     .bind(&payload.content)
@@ -168,6 +169,7 @@ pub(super) async fn try_local_lyrics(
             format,
             source,
             provider: None,
+            source_url: None,
             tag_write_skipped: None,
             associated: Vec::new(),
         }));
@@ -197,6 +199,7 @@ pub(super) async fn try_local_lyrics(
             format,
             source,
             provider: None,
+            source_url: None,
             tag_write_skipped: None,
             associated: Vec::new(),
         }));

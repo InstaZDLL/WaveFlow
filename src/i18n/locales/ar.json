@@ -2026,7 +2026,8 @@
       "lrc_file": "ملف .lrc مستورد",
       "api": "مصدر عبر الإنترنت",
       "manual": "إدخال يدوي",
-      "pickerHint": "تبديل المصدر"
+      "pickerHint": "تبديل المصدر",
+      "openPage": "عرض الكلمات على {{site}}"
     },
     "provider": {
       "lrclib": "LRCLIB",

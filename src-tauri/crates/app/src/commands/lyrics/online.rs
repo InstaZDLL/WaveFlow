@@ -61,13 +61,17 @@ pub(super) fn external_format_to_app(format: ExternalLyricsFormat) -> LyricsForm
 }
 
 fn external_query(title: &str, artist_name: Option<&str>) -> String {
-    match artist_name {
-        Some(artist) if !artist.trim().is_empty() => {
-            let primary_artist = artist.split("; ").next().unwrap_or(artist);
-            format!("{title} {primary_artist}")
-        }
-        _ => title.to_string(),
+    match primary_artist(artist_name) {
+        Some(artist) => format!("{title} {artist}"),
+        None => title.to_string(),
     }
+}
+
+/// The first credited artist, the one the providers know the track by.
+fn primary_artist(artist_name: Option<&str>) -> Option<&str> {
+    artist_name
+        .filter(|artist| !artist.trim().is_empty())
+        .map(|artist| artist.split("; ").next().unwrap_or(artist))
 }
 
 /// Process-wide shared `SyncedLyricsClient`. Standing one up per call
@@ -113,7 +117,8 @@ pub(super) enum SearchOutcome {
     },
     /// Nobody answered — nothing was queried at all (offline mode, an
     /// empty provider list once the Musixmatch opt-in filter ran, every
-    /// provider cooling down). Never a negative.
+    /// provider cooling down), or the search was stopped part-way by
+    /// offline mode coming on. Never a negative.
     Unavailable,
 }
 
@@ -154,12 +159,21 @@ pub(super) async fn external_lyrics_search(
     let mut report = client
         .search(SearchOptions {
             query,
+            title: Some(meta.title.clone()),
+            artist: primary_artist(meta.artist_name.as_deref()).map(str::to_string),
+            // Zero is "unknown" (a radio song, a remote track the server
+            // gave no length for).
+            duration_ms: u64::try_from(meta.duration_ms).ok().filter(|ms| *ms > 0),
             mode,
             providers,
             enhanced,
             lang,
             genius_cookie: std::env::var("SYNCEDLYRICS_GENIUS_COOKIE").ok(),
             netease_cookie: std::env::var("SYNCEDLYRICS_NETEASE_COOKIE").ok(),
+            // Asked again inside the search: a request queued on a
+            // provider's pacer may wait long enough for offline mode to
+            // come on after the check above.
+            stop: Some(crate::offline::is_offline),
         })
         .await;
     for provider in &report.answered {
@@ -170,6 +184,11 @@ pub(super) async fn external_lyrics_search(
     }
     if let Some(result) = report.result.take() {
         return Ok(SearchOutcome::Found(result));
+    }
+    // Offline mode came on mid-search: the same as a search that never
+    // started, so no "no lyrics" is cached for what was never asked.
+    if report.stopped {
+        return Ok(SearchOutcome::Unavailable);
     }
     if report.has_verdict() {
         return Ok(SearchOutcome::Miss {
