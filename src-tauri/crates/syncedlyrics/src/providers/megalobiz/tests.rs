@@ -430,24 +430,104 @@ async fn a_failed_read_after_a_plain_sheet_keeps_the_plain_sheet() {
             }
         }
     };
-    let found = first_readable(
-        &refs,
-        SearchMode::PreferSynced,
-        answer(|| Error::Provider("unreadable sheet".into())),
-    )
-    .await
-    .ok()
-    .flatten()
-    .expect("the plain sheet");
+    let undecodable = || Error::Json(serde_json::from_str::<LrcSheet>("<html>").unwrap_err());
+    let found = first_readable(&refs, SearchMode::PreferSynced, answer(undecodable))
+        .await
+        .ok()
+        .flatten()
+        .expect("the plain sheet");
     assert_eq!(found.unsynced.as_deref(), PLAIN);
     // Without a plain sheet in hand, the failure is the answer.
+    let failed = first_readable(&refs[1..], SearchMode::PreferSynced, answer(undecodable)).await;
+    assert!(matches!(failed, Err(Error::Json(_))));
+    // Any failure not listed as safe is the answer, plain sheet or not.
     let failed = first_readable(
-        &refs[1..],
+        &refs,
         SearchMode::PreferSynced,
-        answer(|| Error::Provider("unreadable sheet".into())),
+        answer(|| Error::Provider("anything else".into())),
     )
     .await;
     assert!(matches!(failed, Err(Error::Provider(_))));
+}
+
+/// An HTTP answer as the local API below writes it.
+fn reply(status: &str, headers: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\n{headers}Content-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// Sheet 1 in plain text, then sheet 2 answered with `second`, both read
+/// through [`read_sheet`] from a local API, with synced lyrics preferred.
+async fn plain_then(second: String) -> Result<Option<Candidate>> {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let answers = [
+        (
+            "/lrc/1",
+            reply("200 OK", "", r#"{"lrc":"Hello from the other side"}"#),
+        ),
+        ("/lrc/2", second),
+    ];
+    let server = std::thread::spawn(move || {
+        for _ in 0..answers.len() {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let read = stream.read(&mut request).unwrap();
+            let request = String::from_utf8_lossy(&request[..read]).into_owned();
+            let path = request.split_whitespace().nth(1).unwrap_or_default();
+            let (_, answer) = answers.iter().find(|(p, _)| *p == path).unwrap();
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    let http = crate::http::build_client_without_redirects().unwrap();
+    let pacer = Pacer::new(Duration::ZERO);
+    let hits = [
+        hit(1, "Hello", "Adele", None),
+        hit(2, "Hello", "Adele", None),
+    ];
+    let refs: Vec<&SearchHit> = hits.iter().collect();
+    let result = first_readable(&refs, SearchMode::PreferSynced, |id| {
+        read_sheet(&http, &pacer, &base, id, None)
+    })
+    .await;
+    server.join().unwrap();
+    result
+}
+
+#[tokio::test]
+async fn a_redirect_after_a_plain_sheet_is_a_failure() {
+    let second = reply("302 Found", "Location: https://megalobiz.com/\r\n", "");
+    let Err(err) = plain_then(second).await else {
+        panic!("a failure, not an answer");
+    };
+    assert!(matches!(err, Error::Provider(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_server_error_after_a_plain_sheet_is_a_failure() {
+    let Err(err) = plain_then(reply("500 Internal Server Error", "", "")).await else {
+        panic!("a failure, not an answer");
+    };
+    assert!(err.is_transport(), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_sheet_gone_or_undecodable_after_a_plain_sheet_leaves_it() {
+    for second in [
+        reply("404 Not Found", "", ""),
+        reply("200 OK", "", "<html>"),
+    ] {
+        let found = plain_then(second)
+            .await
+            .ok()
+            .flatten()
+            .expect("the plain sheet");
+        assert_eq!(found.unsynced.as_deref(), PLAIN);
+    }
 }
 
 #[tokio::test]

@@ -157,19 +157,31 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
     let found: SearchResponse = safe_json(response.error_for_status()?).await?;
     let hits = ranked_hits(&found.results, query.text, title, duration_ms);
 
-    let stop = query.stop;
-    let read = move |id: u64| async move {
-        PACER.turn(stop).await?;
-        let response = refuse_redirect(http.get(format!("{API_BASE}/lrc/{id}")).send().await?)?;
-        // The sheet was listed and is gone by the time it is read.
-        if response.status() == StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        PACER.note_refusal(&response);
-        let sheet: LrcSheet = safe_json(response.error_for_status()?).await?;
-        Ok(Some(sheet.lrc.unwrap_or_default()))
-    };
-    first_readable(&hits, query.mode, read).await
+    first_readable(&hits, query.mode, |id| {
+        read_sheet(http, &PACER, API_BASE, id, query.stop)
+    })
+    .await
+}
+
+/// `GET {base}/lrc/{id}`, on `pacer`: the sheet's text, or `None` when the
+/// API no longer has it (`404`). A sheet that does not decode is
+/// [`Error::Json`]; anything else that fails is the provider failing.
+async fn read_sheet(
+    http: &reqwest::Client,
+    pacer: &Pacer,
+    base: &str,
+    id: u64,
+    stop: Option<fn() -> bool>,
+) -> Result<Option<String>> {
+    pacer.turn(stop).await?;
+    let response = refuse_redirect(http.get(format!("{base}/lrc/{id}")).send().await?)?;
+    // The sheet was listed and is gone by the time it is read.
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    pacer.note_refusal(&response);
+    let sheet: LrcSheet = safe_json(response.error_for_status()?).await?;
+    Ok(Some(sheet.lrc.unwrap_or_default()))
 }
 
 /// The API answers in place, so a redirect is a failure of the provider,
@@ -196,8 +208,8 @@ fn refuse_redirect(response: reqwest::Response) -> Result<reqwest::Response> {
 /// synced lyrics are preferred, the first plain-text sheet is kept, with
 /// its page, and given back if no synced sheet follows within the reads;
 /// when only synced lyrics will do, a plain-text sheet counts like an
-/// empty one. A sheet that cannot be read after that plain-text one ends
-/// the lookup with it; a refusal or an unreachable API still fails it.
+/// empty one. After that plain-text one, a sheet gone (`404`), empty or
+/// undecodable ends the lookup with it; any other failure still fails it.
 ///
 /// A sheet gone since the search listed it says nothing about this track,
 /// so the next one is read. When none answers and one of them was gone,
@@ -236,17 +248,14 @@ where
         reads += 1;
         let answer = match read(hit.id).await {
             Ok(answer) => answer,
-            // A sheet that could not be read, after a plain-text one was
-            // found, leaves that one standing. Not a refusal or an
-            // unreachable API (a `429`, the pacer closed by its
-            // `Retry-After`, a 5xx, a timeout): answering then would count
-            // as the provider answering and lift its cooldown. Nor a stop,
-            // which gives the search up.
-            Err(err)
-                if plain.is_some() && !err.is_transport() && !matches!(err, Error::Stopped) =>
-            {
-                break
-            }
+            // A sheet that does not decode, after a plain-text one was
+            // found, leaves that one standing: it says nothing of the
+            // provider. Every other failure ends the lookup as one, plain
+            // text in hand or not: a refusal (a `429`, the pacer closed by
+            // its `Retry-After`), a redirect, a 5xx, the API unreachable.
+            // Answering then would count as the provider answering and lift
+            // its cooldown. A stop gives the search up.
+            Err(Error::Json(_)) if plain.is_some() => break,
             Err(err) => return Err(err),
         };
         let Some(text) = answer else {
