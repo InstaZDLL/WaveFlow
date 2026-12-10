@@ -48,9 +48,9 @@ use coreaudio::audio_unit::{Element, SampleFormat, Scope, StreamFormat};
 use crossbeam_channel::{bounded, Receiver, RecvTimeoutError, Sender};
 use objc2_core_audio::{
     kAudioDevicePropertyBufferFrameSize, kAudioDevicePropertyLatency,
-    kAudioDevicePropertySafetyOffset, kAudioObjectPropertyElementMain,
-    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput,
-    kAudioStreamPropertyPhysicalFormat, AudioDeviceID, AudioObjectGetPropertyData,
+    kAudioDevicePropertySafetyOffset, kAudioDevicePropertyStreams, kAudioObjectPropertyElementMain,
+    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioStreamPropertyLatency,
+    kAudioStreamPropertyPhysicalFormat, AudioDeviceID, AudioObjectGetPropertyData, AudioObjectID,
     AudioObjectPropertyAddress, AudioObjectPropertyScope, AudioObjectPropertySelector,
 };
 use objc2_core_audio_types::AudioStreamBasicDescription;
@@ -646,9 +646,10 @@ impl Drop for PhysicalFormatGuard {
 }
 
 /// How long a frame handed to the device takes to be heard: its output
-/// latency, its safety offset and one buffer, each a frame count the HAL
-/// reports. `None` when none of them can be read, so the position is left
-/// uncorrected rather than guessed.
+/// latency, its safety offset, one buffer and the latency of its first
+/// output stream, which the HAL counts apart from the device's, each a
+/// frame count it reports. `None` when none of them can be read, so the
+/// position is left uncorrected rather than guessed.
 fn output_latency(device_id: AudioDeviceID, sample_rate: f64) -> Option<Duration> {
     let parts = [
         read_u32_property(
@@ -666,6 +667,20 @@ fn output_latency(device_id: AudioDeviceID, sample_rate: f64) -> Option<Duration
             kAudioDevicePropertyBufferFrameSize,
             kAudioObjectPropertyScopeGlobal,
         ),
+        // The device's first output stream: `UInt32` reads the first
+        // `AudioStreamID` of the list, and a device with none reads nothing.
+        read_u32_property(
+            device_id,
+            kAudioDevicePropertyStreams,
+            kAudioObjectPropertyScopeOutput,
+        )
+        .and_then(|stream| {
+            read_u32_property(
+                stream,
+                kAudioStreamPropertyLatency,
+                kAudioObjectPropertyScopeGlobal,
+            )
+        }),
     ];
     if parts.iter().all(Option::is_none) {
         return None;
@@ -674,9 +689,10 @@ fn output_latency(device_id: AudioDeviceID, sample_rate: f64) -> Option<Duration
     Some(Duration::from_secs_f64(frames as f64 / sample_rate))
 }
 
-/// Read one `UInt32` property of a device.
+/// Read one `UInt32` property of a device or a stream; `None` unless the
+/// HAL wrote a whole one.
 fn read_u32_property(
-    device_id: AudioDeviceID,
+    object: AudioObjectID,
     selector: AudioObjectPropertySelector,
     scope: AudioObjectPropertyScope,
 ) -> Option<u32> {
@@ -689,10 +705,11 @@ fn read_u32_property(
     let mut data_size = std::mem::size_of::<u32>() as u32;
     // SAFETY: `address`, `data_size` and `value` outlive the call, and
     // `value` is a correctly sized and aligned `UInt32` slot, the type
-    // these three properties carry.
+    // these properties carry (an `AudioStreamID` is one); `data_size`
+    // tells the HAL it holds no more.
     let status = unsafe {
         AudioObjectGetPropertyData(
-            device_id,
+            object,
             NonNull::from(&address),
             0,
             std::ptr::null(),
@@ -700,7 +717,7 @@ fn read_u32_property(
             NonNull::from(&mut value).cast(),
         )
     };
-    (status == 0).then_some(value)
+    (status == 0 && data_size as usize == std::mem::size_of::<u32>()).then_some(value)
 }
 
 /// Read the device's *current* physical stream format.

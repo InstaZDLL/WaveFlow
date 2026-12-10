@@ -157,8 +157,9 @@ pub(super) fn run_event_loop(
 
 /// How long a frame written now takes to be heard on an exclusive stream:
 /// what has been written and not yet played, read against the device's
-/// clock, plus the latency the driver reports for the stream itself. The
-/// same reading cpal makes for a shared stream.
+/// clock. The clock's position is the frame playing through the speakers,
+/// so the stream's own latency (`GetStreamLatency`) is already inside
+/// that gap and is not added to it.
 struct ExclusiveLatency {
     clock: Option<AudioClock>,
     /// The clock's ticks per second; its unit is the driver's own.
@@ -166,30 +167,22 @@ struct ExclusiveLatency {
     sample_rate: u64,
     /// Frames handed to the device since the stream started.
     written: u64,
-    stream_latency: Duration,
 }
 
 impl ExclusiveLatency {
-    /// Read the clock and the stream latency once, before the loop. A
-    /// driver that offers no clock leaves the position uncorrected rather
-    /// than guessed.
+    /// Open the clock once, before the loop. A driver that offers no clock
+    /// leaves the position uncorrected rather than guessed.
     fn new(client: &AudioClient, sample_rate: u32, prefilled_frames: u64) -> Self {
         let clock = client.get_audioclock().ok();
         let frequency = clock
             .as_ref()
             .and_then(|clock| clock.get_frequency().ok())
             .unwrap_or(0);
-        // In 100-nanosecond units.
-        let stream_latency = client
-            .get_stream_latency()
-            .map(|hns| Duration::from_nanos(hns.max(0) as u64 * 100))
-            .unwrap_or_default();
         Self {
             clock: clock.filter(|_| frequency > 0),
             frequency,
             sample_rate: u64::from(sample_rate.max(1)),
             written: prefilled_frames,
-            stream_latency,
         }
     }
 
@@ -199,7 +192,7 @@ impl ExclusiveLatency {
         let played_ns = u128::from(position) * 1_000_000_000 / u128::from(self.frequency);
         let written_ns = u128::from(self.written) * 1_000_000_000 / u128::from(self.sample_rate);
         let buffered = u64::try_from(written_ns.saturating_sub(played_ns)).unwrap_or(u64::MAX);
-        Some(Duration::from_nanos(buffered) + self.stream_latency)
+        Some(Duration::from_nanos(buffered))
     }
 
     fn wrote(&mut self, frames: u64) {
