@@ -48,7 +48,7 @@ import { BackgroundVocals, InterludeDots } from "../player/LyricsVoiceParts";
 import { LyricsResumeButton } from "../player/LyricsResumeButton";
 import { useLyricsFollow } from "../../hooks/useLyricsFollow";
 import { useLyricsExpressiveMotion } from "../../hooks/useLyricsExpressiveMotion";
-import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
+import { useReducedFollowMotion } from "../../hooks/usePrefersReducedMotion";
 import { ContextTip } from "../discovery/ContextTip";
 import { useTip } from "../discovery/useTip";
 import {
@@ -201,9 +201,10 @@ export function LyricsPanel({
   // panel's line nodes. The immersive view follows with its own.
   const lineRefs = useRef<Array<HTMLLIElement | null>>([]);
   // Each sung word rises and stays up until its line ends, with the
-  // expressive motion on and the system not asking for less motion.
+  // expressive motion on and less motion not asked for (the system or
+  // reduced effects).
   const expressiveMotion = useLyricsExpressiveMotion();
-  const reducedMotion = usePrefersReducedMotion();
+  const reducedMotion = useReducedFollowMotion();
   const liftWords = expressiveMotion && !reducedMotion;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const follow = useLyricsFollow({

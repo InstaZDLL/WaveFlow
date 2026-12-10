@@ -8,7 +8,7 @@ import {
 } from "react";
 
 import { useLyricsExpressiveMotion } from "./useLyricsExpressiveMotion";
-import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
+import { useReducedFollowMotion } from "./usePrefersReducedMotion";
 
 /** How long each line takes to glide to its new place. */
 const GLIDE_MS = 560;
@@ -80,13 +80,15 @@ export interface LyricsFollow {
  * the centring's own glide fires those too.
  *
  * By default the centring is the browser's smooth `scrollIntoView`, the
- * whole list in one block. With `lyrics.expressive_motion` on, it moves the
+ * whole list in one block, and an instant one when less motion is asked
+ * for (`useReducedFollowMotion`: the system's setting, or reduced
+ * effects). With `lyrics.expressive_motion` on, it moves the
  * scroller to the sung line in one step instead, then has
  * each line in view glide from where it was drawn to its new place, the
  * lines below the sung one a beat later each: the list moves on line by
  * line instead of in one block. Only whole lines move, never a word (the
  * karaoke's words change colour only). A new line starts every glide from
- * wherever the last one had got to. Under `prefers-reduced-motion`, or
+ * wherever the last one had got to. With less motion asked for, or
  * for a jump of more than a screen and a half (a seek), the lines are put
  * in place at once.
  *
@@ -122,7 +124,7 @@ export function useLyricsFollow({
     if (!enabled) setBrowsingFor(null);
   }
   const browsing = enabled && sameKeys;
-  const reducedMotion = usePrefersReducedMotion();
+  const reducedMotion = useReducedFollowMotion();
   const staggered = useLyricsExpressiveMotion();
   // The listeners below read the keys at the moment of the gesture.
   const keysRef = useRef(resetKeys);
@@ -208,7 +210,12 @@ export function useLyricsFollow({
     if (!staggered) {
       // Turned off mid-glide: the lines go back in place first.
       lines.forEach(settle);
-      line.scrollIntoView({ behavior: "smooth", block: "center" });
+      // `instant`, not `auto`, with less motion asked for: the immersive
+      // column's `scroll-smooth` would make `auto` glide all the same.
+      line.scrollIntoView({
+        behavior: reducedMotion ? "instant" : "smooth",
+        block: "center",
+      });
       return;
     }
     // Less motion asked for mid-glide: the lines go back in place before
