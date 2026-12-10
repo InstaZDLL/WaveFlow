@@ -1350,9 +1350,8 @@ impl SharedPlayback {
     /// milliseconds on a wired output.
     pub fn rebase_clock(&self, base_ms: u64) {
         let heard = self.session_listened_ms();
-        self.restart_clock(base_ms, 0, false);
+        self.reset_clock(base_ms, 0, false, true);
         self.listened_carry_ms.store(heard, Ordering::Relaxed);
-        self.clock_continues.store(true, Ordering::Relaxed);
     }
 
     /// Restart the position clock at `base_ms`, with `lead_in_samples`
@@ -1375,9 +1374,21 @@ impl SharedPlayback {
         lead_in_samples: u64,
         lead_in_is_previous_track: bool,
     ) {
+        self.reset_clock(base_ms, lead_in_samples, lead_in_is_previous_track, false);
+    }
+
+    /// Both restarts, `continues` written with the rest before the base,
+    /// so a reader never takes a rebase for a seek in between.
+    fn reset_clock(
+        &self,
+        base_ms: u64,
+        lead_in_samples: u64,
+        lead_in_is_previous_track: bool,
+        continues: bool,
+    ) {
         self.samples_played.store(0, Ordering::Relaxed);
         self.listened_carry_ms.store(0, Ordering::Relaxed);
-        self.clock_continues.store(false, Ordering::Relaxed);
+        self.clock_continues.store(continues, Ordering::Relaxed);
         self.clock_lead_in.store(lead_in_samples, Ordering::Relaxed);
         self.lead_in_is_previous_track
             .store(lead_in_is_previous_track, Ordering::Relaxed);
