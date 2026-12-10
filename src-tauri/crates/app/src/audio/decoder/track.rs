@@ -167,6 +167,9 @@ pub(super) fn play_track(
     // A read that failed for a moment, and the next try at opening the file
     // again (`read_retry`).
     let mut read_retry: Option<ReadRetry> = None;
+    // The last series that got the file open again, kept until a read gets
+    // past where it failed (`ReadRetry::start`).
+    let mut spent_retry: Option<ReadRetry> = None;
     let mut declick = Declick::new(dst_channels);
 
     'pkt: loop {
@@ -200,6 +203,12 @@ pub(super) fn play_track(
                     mix_active = false;
                     shared.mixing.store(false, Ordering::Release);
                     next_requested = false;
+                    // A wait for the track fading in goes with it, before
+                    // a revision of the queue can put another in its place.
+                    if read_retry.as_ref().is_some_and(|retry| retry.incoming) {
+                        read_retry = None;
+                    }
+                    spent_retry.take_if(|spent| spent.incoming);
                 }
                 // Clear every already-resampled buffer + EOF flag so
                 // a stale block from before the seek can't be pushed
@@ -258,7 +267,7 @@ pub(super) fn play_track(
             };
             match source.reopen() {
                 Ok(()) => {
-                    retry.succeeded(source);
+                    spent_retry = Some(retry.succeeded(source));
                     if let Some(at) = declick.resume(dst_sample_rate) {
                         // Back to where the audio stopped: the ramp out
                         // played, and was counted, but was not the track.
@@ -573,7 +582,13 @@ pub(super) fn play_track(
                 match decoded {
                     Ok(at_eof) => primary_at_eof = at_eof,
                     Err(err) => {
-                        read_retry = Some(ReadRetry::start(&stream, err, false, Instant::now())?);
+                        read_retry = Some(ReadRetry::start(
+                            &stream,
+                            err,
+                            false,
+                            &mut spent_retry,
+                            Instant::now(),
+                        )?);
                         continue 'pkt;
                     }
                 }
@@ -599,7 +614,13 @@ pub(super) fn play_track(
                 match decoded {
                     Ok(at_eof) => secondary_at_eof = at_eof,
                     Err(err) => {
-                        read_retry = Some(ReadRetry::start(secondary, err, true, Instant::now())?);
+                        read_retry = Some(ReadRetry::start(
+                            secondary,
+                            err,
+                            true,
+                            &mut spent_retry,
+                            Instant::now(),
+                        )?);
                         continue 'pkt;
                     }
                 }
@@ -761,6 +782,7 @@ pub(super) fn play_track(
                 primary_slip_ms = 0;
                 automix_cue_sent = false;
                 wake_sent = false;
+                spent_retry = None;
                 shared.next_wanted.store(false, Ordering::Release);
 
                 // The fade is already `faded_ms` into the new track, but
@@ -802,7 +824,13 @@ pub(super) fn play_track(
                 match decoded {
                     Ok(at_eof) => primary_at_eof = at_eof,
                     Err(err) => {
-                        read_retry = Some(ReadRetry::start(&stream, err, false, Instant::now())?);
+                        read_retry = Some(ReadRetry::start(
+                            &stream,
+                            err,
+                            false,
+                            &mut spent_retry,
+                            Instant::now(),
+                        )?);
                         continue 'pkt;
                     }
                 }
@@ -846,6 +874,7 @@ pub(super) fn play_track(
                     primary_slip_ms = 0;
                     automix_cue_sent = false;
                     wake_sent = false;
+                    spent_retry = None;
                     shared.next_wanted.store(false, Ordering::Release);
 
                     // What is still in the ring is the end of the track

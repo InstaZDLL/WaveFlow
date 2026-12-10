@@ -103,7 +103,8 @@ impl ActiveStream {
     /// Not a live station (`duration_ms == 0`), which has no place to go back
     /// to, nor a stream handed over as bytes, which has no file to open
     /// again, nor a share read directly, whose reader retries on its own. A
-    /// track read ahead whole never gets here: it reads from memory.
+    /// track read ahead from a network path gets here when its transfer
+    /// fails, and is read ahead again.
     pub fn can_resume_after(&self, err: &DecodeError) -> bool {
         err.is_transient()
             && self.duration_ms > 0
@@ -111,6 +112,19 @@ impl ActiveStream {
                 .source_path
                 .as_deref()
                 .is_some_and(|path| !crate::network_locator::is_locator_path(path))
+    }
+
+    /// How far the track has been read: the end of the last packet decoded,
+    /// in the track's time base, or the bytes of a DSD stream read so far.
+    /// The two never meet: it is only compared with itself, on one stream,
+    /// to tell whether a read that fails again failed further on.
+    pub fn read_mark(&self) -> i64 {
+        match &self.backend {
+            StreamBackend::Symphonia { extent, .. } => extent.decoded_to,
+            StreamBackend::Dsd { bytes_read, .. } | StreamBackend::Dop { bytes_read, .. } => {
+                i64::try_from(*bytes_read).unwrap_or(i64::MAX)
+            }
+        }
     }
 
     /// Open the file again and carry on from the frame decoding had

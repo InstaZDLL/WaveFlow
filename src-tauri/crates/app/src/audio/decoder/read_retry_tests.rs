@@ -51,7 +51,7 @@ fn the_file_is_tried_three_times_then_the_track_fails_as_before() {
     let dir = tempfile::tempdir().unwrap();
     let stream = track(dir.path());
     let t0 = Instant::now();
-    let mut retry = ReadRetry::start(&stream, gone(), false, t0).unwrap();
+    let mut retry = ReadRetry::start(&stream, gone(), false, &mut None, t0).unwrap();
     assert!(!retry.is_due(t0 + REOPEN_DELAYS[0] - Duration::from_millis(1)));
     assert!(retry.is_due(t0 + REOPEN_DELAYS[0]));
 
@@ -73,6 +73,41 @@ fn the_file_is_tried_three_times_then_the_track_fails_as_before() {
     );
 }
 
+/// A read that fails again at the same place, after the file opened again,
+/// goes on with the tries already made: a spot that never reads ends the
+/// track after three in all, instead of three more each time. One that got
+/// further first, or a failure on the other track of a fade, starts afresh.
+#[test]
+fn a_read_that_fails_again_at_the_same_place_does_not_start_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stream = track(dir.path());
+    let now = Instant::now();
+    let mut spent = None;
+    for wait in REOPEN_DELAYS {
+        let retry = ReadRetry::start(&stream, gone(), false, &mut spent, now).unwrap();
+        assert!(!retry.is_due(now + wait - Duration::from_millis(1)));
+        assert!(retry.is_due(now + wait));
+        spent = Some(retry.succeeded(&stream));
+    }
+    let mut kept = spent.clone();
+    assert_eq!(
+        ReadRetry::start(&stream, gone(), false, &mut spent, now),
+        Err("next_packet: gone".to_string()),
+        "the fourth failure at the same place ends the track"
+    );
+
+    // The track fading in has its own count.
+    let incoming = ReadRetry::start(&stream, gone(), true, &mut kept, now).unwrap();
+    assert!(incoming.is_due(now + REOPEN_DELAYS[0]));
+    assert!(kept.is_some(), "the other side's series is left alone");
+
+    // Past where it failed, a new failure is a new one.
+    stream.seek_ms(50);
+    let further = ReadRetry::start(&stream, gone(), false, &mut kept, now).unwrap();
+    assert!(further.is_due(now + REOPEN_DELAYS[0]));
+    assert!(kept.is_none());
+}
+
 /// What a reopen cannot mend fails the track at once, with its message.
 #[test]
 fn a_failure_that_is_not_a_late_read_fails_at_once() {
@@ -80,11 +115,11 @@ fn a_failure_that_is_not_a_late_read_fails_at_once() {
     let stream = track(dir.path());
     let bad = DecodeError::read("next_packet", &Error::new(ErrorKind::InvalidData, "bad"));
     assert_eq!(
-        ReadRetry::start(&stream, bad, false, Instant::now()),
+        ReadRetry::start(&stream, bad, false, &mut None, Instant::now()),
         Err("next_packet: bad".to_string())
     );
     let decode = DecodeError::from("decode fatal: nope".to_string());
-    assert!(ReadRetry::start(&stream, decode, false, Instant::now()).is_err());
+    assert!(ReadRetry::start(&stream, decode, false, &mut None, Instant::now()).is_err());
 }
 
 /// The ring ends on a ramp from the last frame pushed down to zero, written

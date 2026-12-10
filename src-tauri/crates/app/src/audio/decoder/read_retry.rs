@@ -9,7 +9,10 @@
 //! frame decoding had reached. The tries run under the load that started the
 //! track: nothing is sent and no intent is claimed, so a Stop, a seek or a
 //! newer load arriving meanwhile wins as it always does. After the last try
-//! the track fails the way it did before.
+//! the track fails the way it did before. A read that fails again before
+//! getting past where the last one failed goes on with that series' tries,
+//! so a spot of the file that never reads ends the track rather than
+//! looping on it.
 //!
 //! The ring keeps playing what it holds, about a second, so a source back
 //! within the first wait is not heard at all. Past that the ring runs dry:
@@ -46,31 +49,60 @@ pub(super) struct ReadRetry {
     /// Tries made so far.
     tries: usize,
     due: Instant,
+    /// How far the track had been read when the read failed
+    /// ([`ActiveStream::read_mark`]).
+    mark: i64,
 }
 
 impl ReadRetry {
-    /// `err` from `stream`, read at `now`: the first wait when it is worth
+    /// `err` from `stream`, read at `now`: the next wait when it is worth
     /// another try, `Err` with the error otherwise, for the track to fail.
+    ///
+    /// `spent` is the last series on the same side that opened the file
+    /// again ([`Self::succeeded`]). A read that fails again before getting
+    /// past where that one failed (a bad sector the reopen does not reach,
+    /// a transfer that breaks at the same byte) goes on with its tries
+    /// rather than three new ones, so a spot that never reads ends the
+    /// track instead of looping on it. One that got further starts afresh.
     pub(super) fn start(
         stream: &ActiveStream,
         err: DecodeError,
         incoming: bool,
+        spent: &mut Option<ReadRetry>,
         now: Instant,
     ) -> Result<Self, String> {
         if !stream.can_resume_after(&err) {
             return Err(err.into());
         }
+        let mark = stream.read_mark();
+        let tries = spent
+            .take_if(|spent| spent.incoming == incoming)
+            .filter(|spent| mark <= spent.mark)
+            .map_or(0, |spent| spent.tries);
+        let error: String = err.into();
+        let Some(&wait) = REOPEN_DELAYS.get(tries) else {
+            tracing::info!(
+                track_id = stream.track_id,
+                path = %describe(stream.source_path.as_deref()),
+                error = %error,
+                attempts = tries,
+                "read failed again at the same place, giving up"
+            );
+            return Err(error);
+        };
         let retry = Self {
-            error: err.into(),
+            error,
             incoming,
-            tries: 0,
-            due: now + REOPEN_DELAYS[0],
+            tries,
+            due: now + wait,
+            mark,
         };
         tracing::info!(
             track_id = stream.track_id,
             path = %describe(stream.source_path.as_deref()),
             error = %retry.error,
-            wait_ms = REOPEN_DELAYS[0].as_millis() as u64,
+            attempt = tries + 1,
+            wait_ms = wait.as_millis() as u64,
             "read failed, opening the file again"
         );
         Ok(retry)
@@ -103,14 +135,17 @@ impl ReadRetry {
         }
     }
 
-    /// The try made now opened the file.
-    pub(super) fn succeeded(&self, stream: &ActiveStream) {
+    /// The try made now opened the file: the series, with this try
+    /// counted, to hand to the next [`Self::start`] on the same side.
+    pub(super) fn succeeded(mut self, stream: &ActiveStream) -> Self {
+        self.tries += 1;
         tracing::info!(
             track_id = stream.track_id,
             path = %describe(stream.source_path.as_deref()),
-            attempt = self.tries + 1,
+            attempt = self.tries,
             "the file opened again, carrying on"
         );
+        self
     }
 }
 
