@@ -196,8 +196,8 @@ fn refuse_redirect(response: reqwest::Response) -> Result<reqwest::Response> {
 /// synced lyrics are preferred, the first plain-text sheet is kept, with
 /// its page, and given back if no synced sheet follows within the reads;
 /// when only synced lyrics will do, a plain-text sheet counts like an
-/// empty one. A read failing after that plain-text sheet ends the lookup
-/// with it rather than with the failure.
+/// empty one. A sheet that cannot be read after that plain-text one ends
+/// the lookup with it; a refusal or an unreachable API still fails it.
 ///
 /// A sheet gone since the search listed it says nothing about this track,
 /// so the next one is read. When none answers and one of them was gone,
@@ -236,9 +236,17 @@ where
         reads += 1;
         let answer = match read(hit.id).await {
             Ok(answer) => answer,
-            // A read failing after a plain-text sheet was found leaves
-            // that sheet standing; a stop still gives the search up.
-            Err(err) if plain.is_some() && !matches!(err, Error::Stopped) => break,
+            // A sheet that could not be read, after a plain-text one was
+            // found, leaves that one standing. Not a refusal or an
+            // unreachable API (a `429`, the pacer closed by its
+            // `Retry-After`, a 5xx, a timeout): answering then would count
+            // as the provider answering and lift its cooldown. Nor a stop,
+            // which gives the search up.
+            Err(err)
+                if plain.is_some() && !err.is_transport() && !matches!(err, Error::Stopped) =>
+            {
+                break
+            }
             Err(err) => return Err(err),
         };
         let Some(text) = answer else {

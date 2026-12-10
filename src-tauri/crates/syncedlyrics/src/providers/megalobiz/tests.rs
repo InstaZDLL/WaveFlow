@@ -433,7 +433,7 @@ async fn a_failed_read_after_a_plain_sheet_keeps_the_plain_sheet() {
     let found = first_readable(
         &refs,
         SearchMode::PreferSynced,
-        answer(|| Error::Provider("network".into())),
+        answer(|| Error::Provider("unreadable sheet".into())),
     )
     .await
     .ok()
@@ -447,10 +447,75 @@ async fn a_failed_read_after_a_plain_sheet_keeps_the_plain_sheet() {
     let failed = first_readable(
         &refs[1..],
         SearchMode::PreferSynced,
-        answer(|| Error::Provider("network".into())),
+        answer(|| Error::Provider("unreadable sheet".into())),
     )
     .await;
     assert!(matches!(failed, Err(Error::Provider(_))));
+}
+
+/// The error a read gives when the API answers `429`: the status error
+/// `error_for_status` makes of it, from a real response.
+async fn too_many_requests() -> Error {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request);
+        stream
+            .write_all(
+                b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .unwrap();
+    });
+    let response = crate::http::build_client_without_redirects()
+        .unwrap()
+        .get(format!("http://127.0.0.1:{port}/lrc/2"))
+        .send()
+        .await
+        .unwrap();
+    server.join().unwrap();
+    Error::Http(response.error_for_status().unwrap_err())
+}
+
+#[tokio::test]
+async fn a_refusal_after_a_plain_sheet_is_still_a_failure() {
+    // Answered as a success, the refusal would clear the provider's
+    // cooldown; it must reach the host as the failure it is.
+    let hits = [
+        hit(1, "Hello", "Adele", None),
+        hit(2, "Hello", "Adele", None),
+    ];
+    let refs: Vec<&SearchHit> = hits.iter().collect();
+    for mode in [SearchMode::PreferSynced, SearchMode::SyncedOnly] {
+        let refusal = std::cell::RefCell::new(Some(too_many_requests().await));
+        let result = first_readable(&refs, mode, |id| {
+            let answer = match id {
+                1 => Ok(PLAIN.map(str::to_string)),
+                _ => Err(refusal.borrow_mut().take().unwrap()),
+            };
+            async move { answer }
+        })
+        .await;
+        let Err(err) = result else {
+            panic!("{mode:?}: a failure, not an answer");
+        };
+        assert!(err.is_transport(), "{mode:?}: {err:?}");
+        // The pacer closed by a Retry-After refuses the same way.
+        let closed = first_readable(&refs, mode, |id| {
+            let answer = match id {
+                1 => Ok(PLAIN.map(str::to_string)),
+                _ => Err(Error::Transport {
+                    message: "megalobiz asked for no request for another 60 s".into(),
+                    source: None,
+                }),
+            };
+            async move { answer }
+        })
+        .await;
+        assert!(matches!(closed, Err(Error::Transport { .. })), "{mode:?}");
+    }
 }
 
 #[tokio::test]
