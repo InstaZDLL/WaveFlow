@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
@@ -147,15 +149,15 @@ pub(crate) fn format_time(seconds: f64) -> String {
 pub(crate) fn str_score(a: &str, b: &str) -> f64 {
     let a_norm = normalize(a);
     let b_norm = normalize(b);
-    let a_tokens = token_set(&a_norm);
-    let b_tokens = token_set(&b_norm);
+    let a_tokens: HashSet<&str> = a_norm.split_whitespace().collect();
+    let b_tokens: HashSet<&str> = b_norm.split_whitespace().collect();
     if a_tokens.is_empty() && b_tokens.is_empty() {
         return 100.0;
     }
     if a_tokens.is_empty() || b_tokens.is_empty() {
         return 0.0;
     }
-    let intersect = a_tokens.iter().filter(|tok| b_tokens.contains(tok)).count();
+    let intersect = a_tokens.intersection(&b_tokens).count();
     if intersect == a_tokens.len().min(b_tokens.len()) {
         return 100.0;
     }
@@ -206,16 +208,6 @@ fn is_diacritic_mark(c: char) -> bool {
         0x20D0..=0x20FF | // Combining Diacritical Marks for Symbols
         0xFE20..=0xFE2F,  // Combining Half Marks
     )
-}
-
-fn token_set(input: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    for tok in input.split_whitespace() {
-        if !out.contains(&tok) {
-            out.push(tok);
-        }
-    }
-    out
 }
 
 pub(crate) fn html_text_decode(input: &str) -> String {

@@ -38,7 +38,7 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::http::safe_json;
-use crate::{utils, Candidate, Error, Result};
+use crate::{utils, Candidate, Error, Result, SearchMode};
 
 const API_BASE: &str = "https://api.megalobiz.com/api/public/v1";
 
@@ -54,7 +54,8 @@ const MIN_SCORE: f64 = 65.0;
 /// A sheet whose stated length is further than this from the track's is
 /// timed for another recording (a radio edit, a live take): its lines
 /// would land seconds off, which is worse than no synced lyrics at all.
-const DURATION_TOLERANCE_SECS: f64 = 5.0;
+/// In milliseconds, compared as integers: 5 s off exactly still passes.
+const DURATION_TOLERANCE_MS: u64 = 5_000;
 
 /// How many results the search asks for. Enough to step past a few
 /// sheets timed for another recording, and the API's default is 10.
@@ -87,6 +88,9 @@ pub struct Query<'a> {
     pub title: Option<&'a str>,
     pub artist: Option<&'a str>,
     pub duration_ms: Option<u64>,
+    /// What the search wants: a sheet in plain text ends a lookup only
+    /// when plain text is what it asks for.
+    pub mode: SearchMode,
     /// Asked before each request, after any wait for its turn: `true`
     /// gives the search up with [`Error::Stopped`] instead of sending it
     /// (the host going offline while the request queued).
@@ -95,7 +99,8 @@ pub struct Query<'a> {
 
 #[derive(Debug, Deserialize)]
 struct SearchResponse {
-    #[serde(default)]
+    /// Required: a `200` whose body lacks the list is no answer, and must
+    /// not read as an empty one, which would be cached as "no lyrics".
     results: Vec<SearchHit>,
 }
 
@@ -128,12 +133,10 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
         }
         None => vec![("q", query.text.to_string())],
     };
-    let duration_secs = query
-        .duration_ms
-        .filter(|ms| *ms > 0)
-        .map(|ms| ms as f64 / 1000.0);
-    if let Some(secs) = duration_secs {
-        params.push(("duration", format!("{}", secs.round() as u64)));
+    let duration_ms = query.duration_ms.filter(|ms| *ms > 0);
+    if let Some(ms) = duration_ms {
+        // Whole seconds, rounded half up.
+        params.push(("duration", format!("{}", (ms + 500) / 1000)));
     }
     params.push(("limit", SEARCH_LIMIT.to_string()));
 
@@ -152,7 +155,7 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
     }
     PACER.note_refusal(&response);
     let found: SearchResponse = safe_json(response.error_for_status()?).await?;
-    let hits = ranked_hits(&found.results, query.text, title, duration_secs);
+    let hits = ranked_hits(&found.results, query.text, title, duration_ms);
 
     let stop = query.stop;
     let read = move |id: u64| async move {
@@ -166,9 +169,7 @@ pub async fn search(http: &reqwest::Client, query: &Query<'_>) -> Result<Option<
         let sheet: LrcSheet = safe_json(response.error_for_status()?).await?;
         Ok(Some(sheet.lrc.unwrap_or_default()))
     };
-    Ok(first_readable(&hits, read)
-        .await?
-        .map(|(text, page)| classify(text, page)))
+    first_readable(&hits, query.mode, read).await
 }
 
 /// The API answers in place, so a redirect is a failure of the provider,
@@ -185,10 +186,18 @@ fn refuse_redirect(response: reqwest::Response) -> Result<reqwest::Response> {
     Ok(response)
 }
 
-/// Read the hits in order until one gives lyrics, at most
-/// [`MAX_SHEET_READS`] of them; `read` answers a sheet's text, or `None`
-/// when the API no longer has it (`404`). Returns the lyrics with the page
-/// to link to.
+/// Read the hits in order until one gives the lyrics `mode` asks for, at
+/// most [`MAX_SHEET_READS`] of them; `read` answers a sheet's text, or
+/// `None` when the API no longer has it (`404`). Returns the lyrics with
+/// the page to link to.
+///
+/// Each sheet is classified as it is read. Synced lyrics end the lookup in
+/// every mode; plain text ends it only in [`SearchMode::Plaintext`]. When
+/// synced lyrics are preferred, the first plain-text sheet is kept, with
+/// its page, and given back if no synced sheet follows within the reads;
+/// when only synced lyrics will do, a plain-text sheet counts like an
+/// empty one. A read failing after that plain-text sheet ends the lookup
+/// with it rather than with the failure.
 ///
 /// A sheet gone since the search listed it says nothing about this track,
 /// so the next one is read. When none answers and one of them was gone,
@@ -199,14 +208,17 @@ fn refuse_redirect(response: reqwest::Response) -> Result<reqwest::Response> {
 /// miss.
 async fn first_readable<F, Fut>(
     hits: &[&SearchHit],
+    mode: SearchMode,
     mut read: F,
-) -> Result<Option<(String, String)>>
+) -> Result<Option<Candidate>>
 where
     F: FnMut(u64) -> Fut,
     Fut: Future<Output = Result<Option<String>>>,
 {
     let mut gone = false;
     let mut reads = 0;
+    // The first plain-text sheet, while a synced one is looked for.
+    let mut plain: Option<Candidate> = None;
     for hit in hits {
         // `ranked_hits` only offers a hit with a page; asked again rather
         // than assumed, since the lyrics must not leave without it.
@@ -214,19 +226,40 @@ where
             continue;
         };
         if reads == MAX_SHEET_READS {
+            if plain.is_some() {
+                break;
+            }
             return Err(Error::Provider(
                 "megalobiz listed more sheets for this track than a lookup reads".into(),
             ));
         }
         reads += 1;
-        match read(hit.id).await? {
-            Some(text) if !text.trim().is_empty() => {
-                return Ok(Some((text.trim().to_string(), page)));
-            }
-            // An empty sheet: no lyrics on this one, the next may have.
-            Some(_) => {}
-            None => gone = true,
+        let answer = match read(hit.id).await {
+            Ok(answer) => answer,
+            // A read failing after a plain-text sheet was found leaves
+            // that sheet standing; a stop still gives the search up.
+            Err(err) if plain.is_some() && !matches!(err, Error::Stopped) => break,
+            Err(err) => return Err(err),
+        };
+        let Some(text) = answer else {
+            gone = true;
+            continue;
+        };
+        let text = text.trim();
+        // An empty sheet: no lyrics on this one, the next may have.
+        if text.is_empty() {
+            continue;
         }
+        let found = classify(text.to_string(), page);
+        if found.synced.is_some() || mode == SearchMode::Plaintext {
+            return Ok(Some(found));
+        }
+        if mode == SearchMode::PreferSynced && plain.is_none() {
+            plain = Some(found);
+        }
+    }
+    if plain.is_some() {
+        return Ok(plain);
     }
     if gone {
         return Err(Error::Provider(
@@ -397,7 +430,7 @@ fn ranked_hits<'a>(
     hits: &'a [SearchHit],
     query: &str,
     title: Option<&str>,
-    duration_secs: Option<f64>,
+    duration_ms: Option<u64>,
 ) -> Vec<&'a SearchHit> {
     let named = hits.iter().filter(|hit| {
         hit.url.as_deref().and_then(page_url).is_some()
@@ -406,20 +439,26 @@ fn ranked_hits<'a>(
                 utils::str_score(&hit.title, title) >= MIN_SCORE
             })
     });
-    let Some(wanted) = duration_secs else {
+    let Some(wanted) = duration_ms else {
         return named.collect();
     };
-    let gap = |hit: &SearchHit| hit.duration.map(|d| (d - wanted).abs());
+    let gap = |hit: &SearchHit| sheet_duration_ms(hit).map(|ms| ms.abs_diff(wanted));
     let mut ranked: Vec<&SearchHit> = named
         // `map_or(true, …)` rather than `is_none_or`: the MSRV is 1.80.
-        .filter(|hit| gap(hit).map_or(true, |g| g <= DURATION_TOLERANCE_SECS))
+        .filter(|hit| gap(hit).map_or(true, |g| g <= DURATION_TOLERANCE_MS))
         .collect();
     // A stable sort, so a tie keeps the API's order.
-    ranked.sort_by(|a, b| {
-        let key = |hit: &SearchHit| gap(hit).unwrap_or(f64::INFINITY);
-        key(a).total_cmp(&key(b))
-    });
+    ranked.sort_by_key(|hit| gap(hit).unwrap_or(u64::MAX));
     ranked
+}
+
+/// A sheet's stated length in milliseconds, its seconds rounded to the
+/// nearest one (half away from zero), so `128.002` is 128 002 ms and not
+/// the float's 128 001.999…; `None` for a sheet that states none, or a
+/// length that is no length (negative, not finite).
+fn sheet_duration_ms(hit: &SearchHit) -> Option<u64> {
+    let secs = hit.duration?;
+    (secs.is_finite() && secs >= 0.0).then(|| (secs * 1000.0).round() as u64)
 }
 
 /// `raw` as a page address worth linking to: an `https` page on the site

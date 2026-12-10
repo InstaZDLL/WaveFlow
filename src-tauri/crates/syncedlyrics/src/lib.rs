@@ -286,6 +286,7 @@ impl SyncedLyricsClient {
                         title: options.title.as_deref(),
                         artist: options.artist.as_deref(),
                         duration_ms: options.duration_ms,
+                        mode: options.mode,
                         stop: options.stop,
                     };
                     providers::megalobiz::search(&self.http_no_redirects, &query).await

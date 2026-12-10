@@ -30,4 +30,6 @@ unicode-normalization = "0.1.25"
 # `#[tokio::test]` async harness for the Musixmatch token-redaction
 # tests (GH #234). `rt` + `macros` are the minimal set needed for the
 # attribute to expand and the runtime to spin up on demand.
-tokio = { version = "1", features = ["rt", "macros"] }
+# `test-util` pauses time for the Megalobiz pacer's test, so its order
+# never rests on the wall clock.
+tokio = { version = "1", features = ["rt", "macros", "test-util"] }
