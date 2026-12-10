@@ -111,22 +111,26 @@ fn the_latency_and_what_the_device_holds_are_published() {
     shared.sample_rate.store(48_000, Ordering::Relaxed);
     shared.channels.store(2, Ordering::Relaxed);
     let (mut renderer, _producer, mut consumer) = opened(&shared);
-    let mut samples = [0.0_f32; 4_800];
-    // 2 400 frames, 50 ms, with 20 ms of latency.
-    fill_pcm_period(
-        &shared,
-        &mut renderer,
-        &mut consumer,
-        &mut samples,
-        Some(Duration::from_millis(20)),
-    );
+    let mut samples = [0.0_f32; 960];
+    // Five periods of 480 frames, 10 ms each, with 20 ms of latency.
+    for _ in 0..5 {
+        fill_pcm_period(
+            &shared,
+            &mut renderer,
+            &mut consumer,
+            &mut samples,
+            Some(Duration::from_millis(20)),
+        );
+    }
     assert_eq!(shared.output_latency_ms(), 20);
-    assert_eq!(shared.output_in_flight.load(Ordering::Relaxed), 960 * 2);
+    // The latency runs to the first frame of the last period, which is
+    // all still to be heard behind it.
+    assert_eq!(shared.output_in_flight.load(Ordering::Relaxed), 1_920 + 960);
     assert_eq!(shared.written_position_ms(), 50);
     assert_eq!(
         shared.current_position_ms(),
-        30,
-        "what is heard trails by 20 ms"
+        20,
+        "what is heard trails by the latency and the period"
     );
 
     shared.forget_output_latency();

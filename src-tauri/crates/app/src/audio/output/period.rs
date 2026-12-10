@@ -143,15 +143,16 @@ impl PeriodRenderer {
         mut put: impl FnMut(&mut T, f32),
     ) -> Rendered {
         let mut played: u64 = 0;
+        // Linear from the last period's gain to this one's, so a volume
+        // move is a slope rather than a step at the period boundary, fade
+        // or no fade.
+        let start = self.gain.unwrap_or(cue.gain);
+        let frames = out.len().div_ceil(self.channels).max(1) as f32;
+        let ramp = |index: usize| start + (cue.gain - start) * ((index + 1) as f32 / frames);
         match cue.mode {
             Mode::Play => {
-                // Linear from the last period's gain to this one's, so a
-                // volume move is a slope rather than a step at the period
-                // boundary.
-                let start = self.gain.unwrap_or(cue.gain);
-                let frames = out.len().div_ceil(self.channels).max(1) as f32;
                 for (index, frame) in out.chunks_mut(self.channels).enumerate() {
-                    let gain = start + (cue.gain - start) * ((index + 1) as f32 / frames);
+                    let gain = ramp(index);
                     if self.fade < self.fade_frames {
                         self.fade += 1;
                     }
@@ -178,13 +179,13 @@ impl PeriodRenderer {
                 }
             }
             Mode::Pause | Mode::Drain => {
-                for frame in out.chunks_mut(self.channels) {
+                for (index, frame) in out.chunks_mut(self.channels).enumerate() {
                     if self.fade == 0 {
                         frame.iter_mut().for_each(|slot| put(slot, 0.0));
                         continue;
                     }
                     self.fade -= 1;
-                    let gain = cue.gain * self.fade_gain();
+                    let gain = ramp(index) * self.fade_gain();
                     for slot in frame {
                         match consumer.pop() {
                             Ok(sample) => {
@@ -209,7 +210,7 @@ impl PeriodRenderer {
             }
         }
         self.gain = Some(cue.gain);
-        self.track_in_flight(played, out.len() as u64 - played);
+        self.track_in_flight(played, out.len() as u64);
         Rendered {
             credited: if cue.mode == Mode::Drain { 0 } else { played },
             in_flight: self.in_flight,
@@ -221,16 +222,30 @@ impl PeriodRenderer {
         self.fade as f32 / self.fade_frames as f32
     }
 
-    /// Follow what the device holds of ours. Each sample of audio handed
-    /// over joins it, up to the latency's worth; each sample of silence
-    /// handed over pushes one out at the other end. So it stays at the
-    /// latency while playing, runs down to nothing over a pause, and
-    /// builds back up from nothing after one — which is what holds the
-    /// position still while the first audio after a pause, a seek or a
-    /// load crosses the device.
-    fn track_in_flight(&mut self, audio: u64, silence: u64) {
-        let cap = self.latency_frames.unwrap_or(0.0).round() as u64 * self.channels as u64;
-        self.in_flight = (self.in_flight + audio).min(cap).saturating_sub(silence);
+    /// Follow what the device holds of ours, out of a period of `period`
+    /// samples of which `audio` were audio. Each sample of audio handed
+    /// over joins it; each sample of silence pushes one out at the other
+    /// end. It never holds more than the latency plus the period: the
+    /// latency is read before the period is handed over and runs to its
+    /// first frame, so once handed over the whole period is still to be
+    /// heard behind it. So it stays there while playing, runs down to
+    /// nothing over a pause, and builds back up from nothing after one —
+    /// which is what holds the position still while the first audio after
+    /// a pause, a seek or a load crosses the device. An output that
+    /// reports no latency holds nothing back.
+    ///
+    /// Read between two periods the device has played on from there, so
+    /// the position trails what is heard by up to a period, half of one
+    /// on average.
+    fn track_in_flight(&mut self, audio: u64, period: u64) {
+        let Some(latency) = self.latency_frames else {
+            self.in_flight = 0;
+            return;
+        };
+        let cap = latency.round() as u64 * self.channels as u64 + period;
+        self.in_flight = (self.in_flight + audio)
+            .min(cap)
+            .saturating_sub(period - audio);
     }
 }
 

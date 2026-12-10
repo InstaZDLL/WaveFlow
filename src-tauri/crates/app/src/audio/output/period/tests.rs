@@ -229,6 +229,24 @@ fn the_volume_ramps_across_the_period_instead_of_stepping() {
 }
 
 #[test]
+fn a_volume_move_with_a_pause_ramps_under_the_fade() {
+    // Gain 1.0 → 0.5 in the period that pauses: the first frame starts
+    // from the old gain, under a fade just begun, not from the new one.
+    let (_producer, mut consumer) = ones(48_000);
+    let mut renderer = open_renderer(&mut consumer);
+    let pause = Cue {
+        mode: Mode::Pause,
+        gain: 0.5,
+    };
+    let (out, _) = render(&mut renderer, &mut consumer, 480, pause);
+    let left: Vec<f32> = out.iter().step_by(CHANNELS).copied().collect();
+    let first = left[0];
+    assert!(first > 0.98, "first frame: {first}");
+    assert!(largest_step(&out) < 0.01);
+    assert!(left[FADE_FRAMES..].iter().all(|s| *s == 0.0));
+}
+
+#[test]
 fn an_open_output_passes_the_ring_through_untouched() {
     // A crossfade, an AutoMix transition or a gapless hand-off raises no
     // flag: what the decoder mixed reaches the device as it is.
@@ -311,26 +329,28 @@ fn the_latency_is_bounded_and_smoothed() {
 
 #[test]
 fn what_the_device_holds_follows_the_audio_through_a_pause() {
-    // 10 ms of latency: 480 frames, 960 samples in flight while playing.
+    // 10 ms of latency (960 samples) ahead of 10 ms periods (960 more):
+    // 1 920 samples in flight while playing.
     let (_producer, mut consumer) = ones(48_000);
     let mut renderer = PeriodRenderer::new(RATE, CHANNELS);
     renderer.note_latency(Some(Duration::from_millis(10)));
 
     let (_, rendered) = render(&mut renderer, &mut consumer, 240, play(1.0));
-    assert_eq!(
-        rendered.in_flight, 480,
-        "half the latency handed over so far"
-    );
+    assert_eq!(rendered.in_flight, 480, "everything handed over so far");
+    let (_, rendered) = render(&mut renderer, &mut consumer, 480, play(1.0));
+    assert_eq!(rendered.in_flight, 1_440, "everything handed over so far");
     let (_, rendered) = render(&mut renderer, &mut consumer, 480, play(1.0));
     assert_eq!(
-        rendered.in_flight, 960,
-        "never more than the latency's worth"
+        rendered.in_flight, 1_920,
+        "never more than the latency and the period"
     );
 
-    // Pausing: the fade's 240 frames join, the rest of the period is
-    // silence pushing audio out at the far end.
+    // Pausing: the fade's 240 frames are the last audio, behind the
+    // latency; the rest of the period is silence after them.
     let (_, rendered) = render(&mut renderer, &mut consumer, 480, cue(Mode::Pause));
-    assert_eq!(rendered.in_flight, 960 - 480);
+    assert_eq!(rendered.in_flight, 960 + 480);
+    let (_, rendered) = render(&mut renderer, &mut consumer, 480, cue(Mode::Pause));
+    assert_eq!(rendered.in_flight, 1_440 - 960);
     let (_, rendered) = render(&mut renderer, &mut consumer, 480, cue(Mode::Pause));
     assert_eq!(rendered.in_flight, 0, "everything played has been heard");
 
