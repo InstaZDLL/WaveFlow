@@ -9,10 +9,10 @@
 //! frame decoding had reached. The tries run under the load that started the
 //! track: nothing is sent and no intent is claimed, so a Stop, a seek or a
 //! newer load arriving meanwhile wins as it always does. After the last try
-//! the track fails the way it did before. A read that fails again before
-//! getting past where the last one failed goes on with that series' tries,
-//! so a spot of the file that never reads ends the track rather than
-//! looping on it.
+//! the track fails the way it did before. A read that fails again at the
+//! very place the last one failed goes on with that series' tries, so a
+//! spot of the file that never reads ends the track rather than looping on
+//! it.
 //!
 //! The ring keeps playing what it holds, about a second, so a source back
 //! within the first wait is not heard at all. Past that the ring runs dry:
@@ -59,11 +59,12 @@ impl ReadRetry {
     /// another try, `Err` with the error otherwise, for the track to fail.
     ///
     /// `spent` is the last series on the same side that opened the file
-    /// again ([`Self::succeeded`]). A read that fails again before getting
-    /// past where that one failed (a bad sector the reopen does not reach,
-    /// a transfer that breaks at the same byte) goes on with its tries
-    /// rather than three new ones, so a spot that never reads ends the
-    /// track instead of looping on it. One that got further starts afresh.
+    /// again ([`Self::succeeded`]). A read that fails again at the very
+    /// place that one failed (a bad sector the reopen does not reach, a
+    /// transfer that breaks at the same byte, reached again after a seek
+    /// back) goes on with its tries rather than three new ones, so a spot
+    /// that never reads ends the track instead of looping on it. A failure
+    /// anywhere else, further on or before, is a new one and starts afresh.
     pub(super) fn start(
         stream: &ActiveStream,
         err: DecodeError,
@@ -77,7 +78,7 @@ impl ReadRetry {
         let mark = stream.read_mark();
         let tries = spent
             .take_if(|spent| spent.incoming == incoming)
-            .filter(|spent| mark <= spent.mark)
+            .filter(|spent| spent.mark == mark)
             .map_or(0, |spent| spent.tries);
         let error: String = err.into();
         let Some(&wait) = REOPEN_DELAYS.get(tries) else {

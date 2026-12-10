@@ -713,6 +713,9 @@ pub(super) fn play_track(
                     }
                     PushOutcome::Seek(ms) => {
                         pending_next = None;
+                        // The track fading in goes, and its series with it
+                        // (no wait can be under way while pushing).
+                        spent_retry.take_if(|spent| spent.incoming);
                         mix_active = false;
                         shared.mixing.store(false, Ordering::Release);
                         next_requested = false;

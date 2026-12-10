@@ -75,8 +75,8 @@ fn the_file_is_tried_three_times_then_the_track_fails_as_before() {
 
 /// A read that fails again at the same place, after the file opened again,
 /// goes on with the tries already made: a spot that never reads ends the
-/// track after three in all, instead of three more each time. One that got
-/// further first, or a failure on the other track of a fade, starts afresh.
+/// track after three in all, instead of three more each time. One anywhere
+/// else, or a failure on the other track of a fade, starts afresh.
 #[test]
 fn a_read_that_fails_again_at_the_same_place_does_not_start_over() {
     let dir = tempfile::tempdir().unwrap();
@@ -106,6 +106,12 @@ fn a_read_that_fails_again_at_the_same_place_does_not_start_over() {
     let further = ReadRetry::start(&stream, gone(), false, &mut kept, now).unwrap();
     assert!(further.is_due(now + REOPEN_DELAYS[0]));
     assert!(kept.is_none());
+
+    // And so is one before it, after a seek back.
+    let mut spent = Some(further.succeeded(&stream));
+    stream.seek_ms(20);
+    let before = ReadRetry::start(&stream, gone(), false, &mut spent, now).unwrap();
+    assert!(before.is_due(now + REOPEN_DELAYS[0]));
 }
 
 /// What a reopen cannot mend fails the track at once, with its message.
