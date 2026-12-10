@@ -440,9 +440,6 @@ async fn a_failed_read_after_a_plain_sheet_keeps_the_plain_sheet() {
     .flatten()
     .expect("the plain sheet");
     assert_eq!(found.unsynced.as_deref(), PLAIN);
-    // A stop still gives the search up.
-    let stopped = first_readable(&refs, SearchMode::PreferSynced, answer(|| Error::Stopped)).await;
-    assert!(matches!(stopped, Err(Error::Stopped)));
     // Without a plain sheet in hand, the failure is the answer.
     let failed = first_readable(
         &refs[1..],
@@ -451,6 +448,33 @@ async fn a_failed_read_after_a_plain_sheet_keeps_the_plain_sheet() {
     )
     .await;
     assert!(matches!(failed, Err(Error::Provider(_))));
+}
+
+#[tokio::test]
+async fn a_stop_after_a_plain_sheet_stays_a_stop() {
+    // Offline mode came on while the next sheet's read queued. The plain
+    // sheet in hand is not given back, and the stop is no failure of the
+    // provider: the search reports it stopped, with no verdict and no
+    // cooldown (`a_search_stopped_part_way_has_no_verdict`).
+    let hits = [
+        hit(1, "Hello", "Adele", None),
+        hit(2, "Hello", "Adele", None),
+    ];
+    let refs: Vec<&SearchHit> = hits.iter().collect();
+    for mode in [SearchMode::PreferSynced, SearchMode::SyncedOnly] {
+        let result = first_readable(&refs, mode, |id| async move {
+            match id {
+                1 => Ok(PLAIN.map(str::to_string)),
+                _ => Err(Error::Stopped),
+            }
+        })
+        .await;
+        let Err(err) = result else {
+            panic!("{mode:?}: a stop, not an answer");
+        };
+        assert!(matches!(err, Error::Stopped), "{mode:?}: {err:?}");
+        assert!(!err.is_transport());
+    }
 }
 
 /// The error a read gives when the API answers `429`: the status error
