@@ -340,7 +340,10 @@ export function LyricsPanel({
             type="button"
             onClick={() =>
               currentTrack &&
-              lyricsShare.open(currentTrack, shareLines, activeIndex)
+              lyricsShare.open(currentTrack, shareLines, activeIndex, {
+                payload,
+                error,
+              })
             }
             aria-label={t("lyrics.share.open")}
             title={t("lyrics.share.open")}
