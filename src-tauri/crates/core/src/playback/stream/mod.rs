@@ -31,8 +31,10 @@ use super::stretch::{Stretcher, TimeShift};
 
 mod decode;
 mod dsd;
+mod resume;
 mod tags;
 
+pub use resume::DecodeError;
 pub use tags::{StreamTags, TagSink};
 
 use dsd::{aligned_byte_offset, dsd_byte_offset_for_ms, dsd_ms_for_byte_offset, interleave_stride};
@@ -148,6 +150,10 @@ pub enum StreamBackend {
         symphonia_track_id: u32,
         spec_captured: bool,
         extent: StreamExtent,
+        /// Set by [`ActiveStream::reopen`] when the reopened reader landed
+        /// ahead of the frame decoding had reached: the packets decoded up to
+        /// this timestamp prime the decoder and are dropped.
+        resume_at: Option<i64>,
     },
     Dsd {
         file: File,
@@ -412,6 +418,26 @@ fn read_ahead(path: &Path) -> Option<ReadAhead> {
     }
 }
 
+/// The bytes of a file for the decoder, the first time and when a read
+/// failed ([`ActiveStream::reopen`]).
+///
+/// Files on a network share (SMB / NFS / mapped drive / gvfs) stutter when
+/// symphonia issues many small reads + seeks over a high-latency link
+/// mid-playback. Pull the whole file into RAM (under a size cap) in large
+/// sequential reads, on a thread of its own so the open returns once the
+/// header is in, and decode from that buffer as it fills. Best-effort: any
+/// failure / oversize falls through to ordinary streaming.
+fn open_file_source(path: &Path) -> Result<Box<dyn MediaSource>, String> {
+    if is_network_path(path) {
+        if let Some(source) = read_ahead(path) {
+            tracing::debug!(path = %path.display(), "network path — reading ahead into RAM");
+            return Ok(Box::new(source));
+        }
+    }
+    let file = File::open(path).map_err(|e| format!("open: {e}"))?;
+    Ok(Box::new(file))
+}
+
 /// How the app opens a track that lives on a share. The core knows no
 /// source, credential or cache: only that a locator is not a file.
 pub type NetworkOpener = dyn Fn(&str) -> Result<Box<dyn MediaSource>, String> + Send + Sync;
@@ -509,31 +535,8 @@ impl ActiveStream {
             );
         }
 
-        // Files on a network share (SMB / NFS / mapped drive / gvfs)
-        // stutter when symphonia issues many small reads + seeks over a
-        // high-latency link mid-playback. Pull the whole file into RAM
-        // (under a size cap) in large sequential reads, on a thread of its
-        // own so this call returns once the header is in, and decode from
-        // that buffer as it fills. Best-effort: any failure / oversize
-        // falls through to ordinary streaming.
-        if is_network_path(path) {
-            if let Some(source) = read_ahead(path) {
-                tracing::debug!(path = %path.display(), "network path — reading ahead into RAM");
-                return Self::open_from_source(
-                    Box::new(source),
-                    ext.as_deref(),
-                    track_id,
-                    duration_ms,
-                    source_type,
-                    source_id,
-                    replay_gain,
-                );
-            }
-        }
-
-        let file = File::open(path).map_err(|e| format!("open: {e}"))?;
         Self::open_from_source(
-            Box::new(file),
+            open_file_source(path)?,
             ext.as_deref(),
             track_id,
             duration_ms,
@@ -644,6 +647,7 @@ impl ActiveStream {
                 symphonia_track_id,
                 spec_captured: false,
                 extent,
+                resume_at: None,
             },
             // Real resampler is built after the first packet (we need
             // the actual source rate, which AAC/M4A only reveals then).
@@ -827,8 +831,12 @@ impl ActiveStream {
                 format,
                 symphonia_track_id,
                 extent,
+                resume_at,
                 ..
             } => {
+                // Where to go is no longer where a reopened reader was to
+                // carry on from.
+                *resume_at = None;
                 // Symphonia 0.6 dropped `Time::from(Duration)` /
                 // `Time::new(secs, frac)`; the closest replacement is
                 // `Time::try_from_secs_f64`, which constructs a
@@ -861,6 +869,19 @@ impl ActiveStream {
                     }
                     Err(err) => {
                         tracing::warn!(?err, ms, "format seek failed");
+                        // A read that failed under the seek leaves the file
+                        // to be opened again ([`Self::reopen`]), which carries
+                        // on from here: the position asked for, not the one
+                        // the stream had before.
+                        let asked = format
+                            .tracks()
+                            .iter()
+                            .find(|t| t.id == *symphonia_track_id)
+                            .and_then(|t| t.time_base)
+                            .and_then(|tb| tb.calc_timestamp(time));
+                        if let Some(ts) = asked {
+                            extent.seeked(ts.get());
+                        }
                         ms
                     }
                 }
@@ -930,13 +951,16 @@ impl ActiveStream {
     /// appended once, cut to the track's length ([`Resampler::finish`]),
     /// along with the `Ok(true)`: the caller plays what `out` holds
     /// before it acts on the end.
+    ///
+    /// A read of the source that failed says so in the error
+    /// ([`DecodeError::is_transient`]), for the caller to [`Self::reopen`] it.
     pub fn decode_next(
         &mut self,
         out: &mut Vec<f32>,
         interleaved_scratch: &mut Vec<f32>,
         dst_sample_rate: u32,
         dst_layout: &ChannelLayout,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, DecodeError> {
         let start = out.len();
         let at_end = self.decode_packet(out, interleaved_scratch, dst_sample_rate, dst_layout)?;
         let tail = at_end && !self.tail_flushed;
