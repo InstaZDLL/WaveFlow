@@ -359,12 +359,16 @@ async fn plays_re_attached_by_a_scan_that_changed_no_file_move_the_playlist() {
     lib.scan().await;
     let witness_id = lib.id(&witness).await;
     let orphaned_id = lib.id(&orphaned).await;
+    // Sorted by title: the two tracks came in with one scan, so they share
+    // their `added_at`, and the default order (newest first) would rank
+    // them by id, which the scan gives in the order the filesystem lists
+    // the folder: not the same from one machine to the next.
     let playlist = lib
         .smart_playlist(CustomRules {
             tree: RuleNode::Leaf {
                 predicate: Predicate::PlayCountMin { value: 1 },
             },
-            sort: None,
+            sort: Some(CustomSort::TitleAsc),
             limit: None,
         })
         .await;
@@ -397,7 +401,7 @@ async fn plays_re_attached_by_a_scan_that_changed_no_file_move_the_playlist() {
     lib.scan().await;
     assert_eq!(
         lib.members(playlist).await,
-        vec![witness_id, orphaned_id],
+        vec![orphaned_id, witness_id],
         "the play found its track again, and the playlist ran its rules"
     );
 }
