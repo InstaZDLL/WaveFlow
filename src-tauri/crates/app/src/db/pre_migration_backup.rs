@@ -50,7 +50,8 @@
 //! one then finds nothing pending and is turned away, its arguments handed
 //! over; or the holder quits at the copy question, and this one takes the
 //! lock and asks its own. An open waits for it the same way, then finds
-//! the migrations applied and copies nothing.
+//! the migrations applied and copies nothing; one with nothing pending
+//! does not wait at all.
 
 use std::collections::HashSet;
 use std::fs::{File, TryLockError};
@@ -187,8 +188,15 @@ fn lock_path(path: &Path) -> Option<PathBuf> {
 /// away from it until the migrator has run: the [`MigrationLock`] this
 /// returns is to be held until then.
 ///
-/// Nothing to copy when nothing is pending, or when the pre-flight already
-/// settled this database at this migration, whose lock it then returns.
+/// Nothing to copy when the pre-flight already settled this database at
+/// this migration, whose lock it then returns, or when nothing is pending,
+/// in which case it returns no lock and does not wait for one: the
+/// migrator has nothing to do here, and waiting would hold whatever lock
+/// this launch already keeps (its profile's, settled by the pre-flight)
+/// while it waits for `app.db`'s, the reverse of the order every launch
+/// takes them in. Another build sharing the databases, with an `app.db`
+/// migration this one lacks, then holds `app.db` while it waits for the
+/// profile, and neither launch ever goes on.
 /// Otherwise it waits for the lock, so a launch still migrating the
 /// database finishes first, and takes a snapshot; when that fails, `ask`
 /// decides: [`Choice::Retry`] tries again, [`Choice::Continue`] returns
@@ -209,6 +217,9 @@ pub async fn ensure_backed_up(
         // Settled for another migration: let go before locking again,
         // which would otherwise wait on this very lock.
         drop(lock);
+    }
+    if matches!(first_pending_version(pool, migrator).await, Ok(None)) {
+        return Ok(MigrationLock { _file: None });
     }
     let lock = MigrationLock::acquire(path).await;
     back_up_or_ask(pool, migrator, path, scope, ask).await?;

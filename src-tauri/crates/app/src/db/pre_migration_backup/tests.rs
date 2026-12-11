@@ -599,3 +599,27 @@ async fn a_preflight_waits_for_the_launch_migrating_the_database() {
     // Nothing pending, so nothing settled: the lock is free again.
     assert!(MigrationLock::try_acquire(&path).is_some());
 }
+
+/// An open with nothing to migrate does not wait for the lock: a launch
+/// holding its profile's lock would otherwise wait for `app.db`'s while
+/// another build, with an `app.db` migration this one lacks, holds
+/// `app.db` and waits for the profile.
+#[tokio::test]
+async fn an_up_to_date_open_does_not_wait_for_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.db");
+    let pool = file_pool(&path).await;
+    migrator().run(&pool).await.unwrap();
+    let held = MigrationLock::try_acquire(&path).expect("the lock is free");
+    assert!(held._file.is_some());
+
+    let open = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        ensure_backed_up(&pool, &migrator(), &path, DbScope::App, &never_asked),
+    )
+    .await
+    .expect("the open does not wait for a lock it does not need")
+    .unwrap();
+    assert!(open._file.is_none());
+    drop(held);
+}
