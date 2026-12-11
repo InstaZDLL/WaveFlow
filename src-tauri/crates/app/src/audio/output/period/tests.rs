@@ -15,11 +15,16 @@ fn play(gain: f32) -> Cue {
     Cue {
         mode: Mode::Play,
         gain,
+        restart: 0,
     }
 }
 
 fn cue(mode: Mode) -> Cue {
-    Cue { mode, gain: 1.0 }
+    Cue {
+        mode,
+        gain: 1.0,
+        restart: 0,
+    }
 }
 
 /// A ring holding `frames` frames of a full-scale stereo sine.
@@ -208,6 +213,8 @@ fn a_drain_whose_ring_runs_dry_mid_fade_ends_it() {
     render(&mut renderer, &mut consumer, 64, cue(Mode::Drain));
     render(&mut renderer, &mut consumer, 64, cue(Mode::Drain));
     assert_eq!(consumer.slots(), 0);
+    // Ended by the drain itself, not left for the next Play to end.
+    assert_eq!(renderer.fade, 0);
 
     // What the decoder brings next fades in from silence.
     for _ in 0..CHANNELS {
@@ -255,6 +262,7 @@ fn a_volume_move_with_a_pause_ramps_under_the_fade() {
     let pause = Cue {
         mode: Mode::Pause,
         gain: 0.5,
+        restart: 0,
     };
     let (out, _) = render(&mut renderer, &mut consumer, 480, pause);
     let left: Vec<f32> = out.iter().step_by(CHANNELS).copied().collect();
@@ -425,6 +433,47 @@ fn a_play_after_a_drain_fades_in_from_silence() {
     assert!(consumer.slots() > 0);
     let (out, _) = render(&mut renderer, &mut consumer, 1, play(1.0));
     assert!(out[0] < 0.01, "first frame: {}", out[0]);
+}
+
+/// A renderer, its fade open, that has just taken the last sample of a
+/// ring of 1.0 without running dry, and the producer to refill it.
+fn emptied_on_the_last_sample() -> (PeriodRenderer, Producer<f32>, Consumer<f32>) {
+    let (mut producer, mut consumer) = RingBuffer::<f32>::new(4_096);
+    for _ in 0..(FADE_FRAMES + 480) * CHANNELS {
+        producer.push(1.0).expect("ring has room");
+    }
+    let mut renderer = open_renderer(&mut consumer);
+    let (out, _) = render(&mut renderer, &mut consumer, 480, play(1.0));
+    assert!(consumer.is_empty());
+    assert_eq!(out[out.len() - 1], 1.0);
+    for _ in 0..480 * CHANNELS {
+        producer.push(-1.0).expect("ring has room");
+    }
+    (renderer, producer, consumer)
+}
+
+#[test]
+fn a_move_on_an_empty_ring_fades_in_from_silence() {
+    // The decoder moved with nothing to drain: the last period took the
+    // last sample at full gain, and the new position must not follow it
+    // at full gain too.
+    let (mut renderer, _producer, mut consumer) = emptied_on_the_last_sample();
+    let moved = Cue {
+        restart: 1,
+        ..play(1.0)
+    };
+    let (out, _) = render(&mut renderer, &mut consumer, 480, moved);
+    assert!(out[0].abs() < 0.01, "first frame: {}", out[0]);
+    assert!(largest_step(&out) < 0.01);
+}
+
+#[test]
+fn audio_that_carries_on_after_an_empty_ring_stays_open() {
+    // The same ring refilled in time by the same position: no restart, so
+    // nothing dips.
+    let (mut renderer, _producer, mut consumer) = emptied_on_the_last_sample();
+    let (out, _) = render(&mut renderer, &mut consumer, 480, play(1.0));
+    assert_eq!(out[0], -1.0);
 }
 
 #[test]

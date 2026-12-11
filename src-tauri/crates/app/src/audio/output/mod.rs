@@ -347,7 +347,8 @@ fn record_refusal(shared: &SharedPlayback, reason: super::engine::ExclusiveRefus
 /// another about a fade, a gain or the clock. `put` converts a sample to
 /// the device's format.
 ///
-/// Reads `paused_output` and `drain_silent` (the pause wins), the volume
+/// Reads `paused_output` and `drain_silent` (the pause wins),
+/// `fade_restart`, the volume
 /// and the normalize attenuation (-3 dB of headroom), and hands them to
 /// the output's [`PeriodRenderer`]: a pause or a drain fades out over
 /// [`period::FADE`] before going silent, what follows silence fades in,
@@ -385,8 +386,18 @@ pub(super) fn render_period<T>(
         Mode::Play
     };
     let gain = shared.volume() * shared.normalize_gain();
+    let restart = shared.fade_restart.load(Ordering::Acquire);
     renderer.note_latency(latency);
-    let rendered = renderer.render(consumer, out, Cue { mode, gain }, put);
+    let rendered = renderer.render(
+        consumer,
+        out,
+        Cue {
+            mode,
+            gain,
+            restart,
+        },
+        put,
+    );
     if rendered.credited > 0 {
         shared
             .samples_played

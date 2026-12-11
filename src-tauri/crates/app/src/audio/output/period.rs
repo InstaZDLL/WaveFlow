@@ -67,6 +67,10 @@ pub struct Cue {
     /// Volume × the normalize attenuation, to be reached by the end of
     /// the period.
     pub gain: f32,
+    /// [`SharedPlayback::fade_restart`](crate::audio::state::SharedPlayback::fade_restart)
+    /// as this period read it: a change means the ring now holds another
+    /// position, which fades in from silence.
+    pub restart: u32,
 }
 
 /// What one period did, for the caller to publish.
@@ -102,6 +106,8 @@ pub struct PeriodRenderer {
     queue: DeviceQueue,
     /// The mode of the last period.
     last_mode: Mode,
+    /// The fade restart count the last period saw.
+    restart: u32,
 }
 
 /// A run of samples handed to the device, all audio or all silence.
@@ -194,6 +200,7 @@ impl PeriodRenderer {
             latency_frames: None,
             queue: DeviceQueue::default(),
             last_mode: Mode::Play,
+            restart: 0,
         }
     }
 
@@ -239,6 +246,16 @@ impl PeriodRenderer {
         // check, and the decoder refill it at once, so the fade is ended
         // here rather than left to that check.
         if cue.mode == Mode::Play && self.last_mode == Mode::Drain {
+            self.fade = 0;
+        }
+        // The same goes for a move the decoder made on an empty ring: no
+        // drain ran, and the fade is still open if the last period took
+        // the last sample without running dry. The decoder bumps the count
+        // before it has decoded anything of the new position, so a period
+        // that read the old count meets an empty ring first and ends the
+        // fade itself.
+        if cue.restart != self.restart {
+            self.restart = cue.restart;
             self.fade = 0;
         }
         match cue.mode {

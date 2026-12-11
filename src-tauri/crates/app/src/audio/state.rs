@@ -266,6 +266,13 @@ pub struct SharedPlayback {
     /// from `paused_output`: the latter preserves the ring for an instant
     /// resume; this one intentionally drops it.
     pub drain_silent: AtomicBool,
+    /// Bumped by the decoder when it moves to another position with
+    /// nothing left in the ring to drain. The output's fade may still be
+    /// open then (the last period took the last sample without running
+    /// dry), and what comes next is unrelated to what went before, so a
+    /// renderer that sees the count change starts again from silence and
+    /// fades in. See `output::period`.
+    pub fade_restart: AtomicU32,
     /// Samples the output has handed to the device and estimates it has
     /// not played yet (`output::period`): the device's latency's worth
     /// while playing, running down over a pause. Written by whichever
@@ -580,6 +587,7 @@ impl SharedPlayback {
             loads_started: AtomicU64::new(0),
             paused_output: AtomicBool::new(false),
             drain_silent: AtomicBool::new(false),
+            fade_restart: AtomicU32::new(0),
             output_in_flight: AtomicU64::new(0),
             output_latency_us: AtomicU32::new(0),
             normalize_enabled: AtomicBool::new(false),
