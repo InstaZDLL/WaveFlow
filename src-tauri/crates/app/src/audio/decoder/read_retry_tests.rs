@@ -191,6 +191,58 @@ fn a_file_that_stays_away_is_given_up_after_the_last_try() {
     assert!(TRY_DEADLINE > REOPEN_DELAYS[2]);
 }
 
+/// A try that hangs is waited for up to the deadline, then counts as
+/// failed; what it answers after that is never used.
+#[test]
+fn a_try_that_hangs_counts_as_failed_at_its_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stream = track(dir.path());
+    let t0 = Instant::now();
+    let mut retry = ReadRetry::start(&stream, gone(), false, &mut None, t0).unwrap();
+    let due = t0 + REOPEN_DELAYS[0];
+    let late = retry.hang_for_test(&stream, due);
+    let just_before = due + TRY_DEADLINE - Duration::from_millis(1);
+    assert_eq!(retry.poll(&mut stream, just_before), RetryStep::Waiting);
+    assert!(retry.is_trying());
+    let deadline = due + TRY_DEADLINE;
+    assert_eq!(retry.poll(&mut stream, deadline), RetryStep::Waiting);
+    assert!(!retry.is_trying(), "the try is given up");
+    assert!(!retry.is_due(deadline + REOPEN_DELAYS[1] - Duration::from_millis(1)));
+    assert!(retry.is_due(deadline + REOPEN_DELAYS[1]), "and counted");
+    let answer = stream.reopen_job().unwrap().run();
+    assert!(late.send(answer).is_err(), "nobody hears the late answer");
+}
+
+/// A seek while a try is under way drops the try, whatever it answers or
+/// does not, and makes the next one at once from the new place, without
+/// counting it: a seek during the last try does not end the track.
+#[test]
+fn a_seek_during_a_try_drops_it_uncounted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stream = track(dir.path());
+    let t0 = Instant::now();
+    let mut retry = ReadRetry::start(&stream, gone(), false, &mut None, t0).unwrap();
+    let mut now = t0 + REOPEN_DELAYS[0];
+    // Two tries hang past their deadline: the third is the last.
+    for wait in &REOPEN_DELAYS[1..] {
+        let _hanging = retry.hang_for_test(&stream, now);
+        now += TRY_DEADLINE;
+        assert_eq!(retry.poll(&mut stream, now), RetryStep::Waiting);
+        now += *wait;
+    }
+    let _hanging = retry.hang_for_test(&stream, now);
+    stream.seek_ms(50);
+    assert_eq!(
+        retry.poll(&mut stream, now + TRY_DEADLINE),
+        RetryStep::Waiting
+    );
+    assert!(!retry.is_trying());
+    assert!(retry.is_due(now + TRY_DEADLINE), "the next try at once");
+    let at = now + TRY_DEADLINE;
+    assert_eq!(retry.poll(&mut stream, at), RetryStep::Waiting);
+    assert_eq!(settle(&mut retry, &mut stream, at), RetryStep::Back);
+}
+
 /// What a reopen cannot mend fails the track at once, with its message.
 #[test]
 fn a_failure_that_is_not_a_late_read_fails_at_once() {

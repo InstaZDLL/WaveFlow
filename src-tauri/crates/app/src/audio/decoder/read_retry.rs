@@ -24,6 +24,7 @@
 //! position clock stays where the audio stopped.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -63,7 +64,18 @@ pub(super) enum RetryStep {
 struct Running {
     result: Receiver<Result<Reopened, String>>,
     deadline: Instant,
+    /// Where the stream stood when the try was made
+    /// ([`ActiveStream::read_mark`]).
+    from: i64,
 }
+
+/// How many tries at opening a file again may be alive at once, in the whole
+/// process: one left behind by [`TRY_DEADLINE`] lives on until the share lets
+/// it go, and the tracks after it must not pile more on.
+const MAX_TRIES_ALIVE: usize = 3;
+
+/// Tries alive now, counted down when each one's thread ends.
+static TRIES_ALIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// A read that failed, and the try at opening the file again that comes
 /// next.
@@ -156,12 +168,20 @@ impl ReadRetry {
 
     /// Move the wait on at `now`, without ever blocking: start the try that
     /// is due on a thread of its own, or take the result of the one under
-    /// way and put the reopened file in `source`. A result made before the
-    /// stream moved (a seek asked for meanwhile) is dropped and the try made
-    /// again at once, from where it now stands: it is not counted. A try
-    /// with no answer by [`TRY_DEADLINE`] counts as failed.
+    /// way and put the reopened file in `source`.
+    ///
+    /// A try made before the stream moved (a seek asked for meanwhile) is
+    /// dropped, whatever it answers or does not, and made again at once
+    /// from the new place: it is not counted. A try with no answer by
+    /// [`TRY_DEADLINE`] counts as failed, and so does one that cannot start
+    /// because [`MAX_TRIES_ALIVE`] are still hanging.
     pub(super) fn poll(&mut self, source: &mut ActiveStream, now: Instant) -> RetryStep {
         if let Some(running) = &self.running {
+            if source.read_mark() != running.from {
+                self.running = None;
+                self.due = now;
+                return RetryStep::Waiting;
+            }
             let failure = match running.result.try_recv() {
                 Ok(Ok(reopened)) => {
                     self.running = None;
@@ -179,44 +199,71 @@ impl ReadRetry {
                 Err(TryRecvError::Disconnected) => "the try stopped".to_string(),
             };
             self.running = None;
-            return if self.failed(source, &failure, now) {
-                RetryStep::Waiting
-            } else {
-                RetryStep::GaveUp
-            };
+            return self.step_after_failure(source, &failure, now);
         }
         if !self.is_due(now) {
             return RetryStep::Waiting;
         }
         let job = match source.reopen_job() {
             Ok(job) => job,
-            Err(err) => {
-                return if self.failed(source, &err, now) {
-                    RetryStep::Waiting
-                } else {
-                    RetryStep::GaveUp
-                };
-            }
+            Err(err) => return self.step_after_failure(source, &err, now),
         };
+        if TRIES_ALIVE.fetch_add(1, Ordering::AcqRel) >= MAX_TRIES_ALIVE {
+            TRIES_ALIVE.fetch_sub(1, Ordering::AcqRel);
+            return self.step_after_failure(source, "earlier tries still hang", now);
+        }
+        // Counts the try down however its thread ends, a panic included.
+        struct Alive;
+        impl Drop for Alive {
+            fn drop(&mut self) {
+                TRIES_ALIVE.fetch_sub(1, Ordering::AcqRel);
+            }
+        }
         let (send, result) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("wf-reopen".into())
             .spawn(move || {
+                let _alive = Alive;
                 // The wait may have ended meanwhile: nobody to tell.
                 let _ = send.send(job.run());
             });
         if let Err(err) = spawned {
-            return if self.failed(source, &format!("no thread: {err}"), now) {
-                RetryStep::Waiting
-            } else {
-                RetryStep::GaveUp
-            };
+            TRIES_ALIVE.fetch_sub(1, Ordering::AcqRel);
+            return self.step_after_failure(source, &format!("no thread: {err}"), now);
         }
+        // The series follows the place the file is opened again at: after a
+        // seek, that place, not where the read failed.
+        self.mark = source.read_mark();
         self.running = Some(Running {
             result,
             deadline: now + TRY_DEADLINE,
+            from: self.mark,
         });
         RetryStep::Waiting
+    }
+
+    fn step_after_failure(&mut self, source: &ActiveStream, err: &str, now: Instant) -> RetryStep {
+        if self.failed(source, err, now) {
+            RetryStep::Waiting
+        } else {
+            RetryStep::GaveUp
+        }
+    }
+
+    /// Stand in for a try that hangs, made at `now`: the sender is never used.
+    #[cfg(test)]
+    pub(super) fn hang_for_test(
+        &mut self,
+        source: &ActiveStream,
+        now: Instant,
+    ) -> mpsc::Sender<Result<Reopened, String>> {
+        let (send, result) = mpsc::channel();
+        self.running = Some(Running {
+            result,
+            deadline: now + TRY_DEADLINE,
+            from: source.read_mark(),
+        });
+        send
     }
 
     /// The try made at `now` failed with `err`: `true` with the next wait

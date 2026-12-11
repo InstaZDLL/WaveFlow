@@ -784,7 +784,9 @@ pub(super) fn play_track(
                 primary_slip_ms = 0;
                 automix_cue_sent = false;
                 wake_sent = false;
-                spent_retry = [None, None];
+                // The track fading in is now the one playing: its series
+                // goes with it, at the same place.
+                spent_retry = [spent_retry[1].take(), None];
                 shared.next_wanted.store(false, Ordering::Release);
 
                 // The fade is already `faded_ms` into the new track, but
