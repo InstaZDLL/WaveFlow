@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { holdMainPageWork } from "../../lib/mainPageWork";
 import {
   FileDown,
   Loader2,
@@ -162,6 +163,14 @@ function LyricsEditorDialog({
   // would lose. Compared by identity, so undoing back to it is clean.
   const [savedDoc, setSavedDoc] = useState<LyricsDocument | null>(null);
   const dirty = savedDoc !== null && doc !== savedDoc;
+  // An edit not yet saved lives only in this page: close-to-tray keeps the
+  // window hidden rather than letting its webview go while there is one.
+  const holdsWork = dirty || isSaving;
+  useLayoutEffect(() => {
+    if (!holdsWork) return;
+    holdMainPageWork("lyrics-editor", true);
+    return () => holdMainPageWork("lyrics-editor", false);
+  }, [holdsWork]);
   // The track whose lyrics were opened. Saving goes to it even if the
   // player has moved on; syncing against another song is flagged.
   const [editingTrackId, setEditingTrackId] = useState<number | null>(null);
