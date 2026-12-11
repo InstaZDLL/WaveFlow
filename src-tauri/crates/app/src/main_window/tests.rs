@@ -90,8 +90,21 @@ fn the_window_goes_only_on_the_answer_to_the_pending_ask() {
 fn a_window_that_could_not_be_destroyed_is_still_present() {
     let mut l = present();
     assert!(close_and_release(&mut l, false));
-    l.release_failed();
+    assert!(!l.release_failed(), "nothing asked to see it");
     assert!(!l.keeps_app_alive());
+    assert_eq!(l.show(Instant::now()), ShowAction::ShowExisting);
+}
+
+/// A show asked for while the window was going waits for it to be gone;
+/// when it could not go, that show is honoured on the window still there,
+/// once.
+#[test]
+fn a_show_waiting_on_a_release_that_failed_is_honoured() {
+    let mut l = present();
+    assert!(close_and_release(&mut l, false));
+    assert_eq!(l.show(Instant::now()), ShowAction::Wait);
+    assert!(l.release_failed(), "the waiting show goes ahead");
+    assert!(!l.release_failed(), "once");
     assert_eq!(l.show(Instant::now()), ShowAction::ShowExisting);
 }
 

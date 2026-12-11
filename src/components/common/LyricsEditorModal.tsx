@@ -149,6 +149,9 @@ function LyricsEditorDialog({
   const [lrcTranslations, setLrcTranslations] = useState(true);
   const [loading, setLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  // An export under way, from the first write to the file written, the
+  // dialog dismissed or the error shown.
+  const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The stored lyrics could not be read: the document shown is not them,
   // so nothing is saved or exported over them.
@@ -164,8 +167,9 @@ function LyricsEditorDialog({
   const [savedDoc, setSavedDoc] = useState<LyricsDocument | null>(null);
   const dirty = savedDoc !== null && doc !== savedDoc;
   // An edit not yet saved lives only in this page: close-to-tray keeps the
-  // window hidden rather than letting its webview go while there is one.
-  const holdsWork = dirty || isSaving;
+  // window hidden rather than letting its webview go while there is one,
+  // or while a save or an export is under way, which would stop half done.
+  const holdsWork = dirty || isSaving || isExporting;
   useLayoutEffect(() => {
     if (!holdsWork) return;
     holdMainPageWork("lyrics-editor", true);
@@ -482,6 +486,7 @@ function LyricsEditorDialog({
   const handleExportToFile = async () => {
     setError(null);
     setWarning(null);
+    setIsExporting(true);
     try {
       const content = await writeForSave();
       if (content === null) return;
@@ -503,6 +508,8 @@ function LyricsEditorDialog({
     } catch (err) {
       console.error("[LyricsEditor] export failed", err);
       setError(String(err));
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -808,7 +815,7 @@ function LyricsEditorDialog({
               <button
                 type="button"
                 onClick={handleExportToFile}
-                disabled={isSaving || readFailed || !hasText}
+                disabled={isSaving || isExporting || readFailed || !hasText}
                 className="px-4 py-2 rounded-full text-sm border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50 flex items-center gap-2 whitespace-nowrap"
                 title={t("lyricsEditor.exportToFileHint") ?? undefined}
               >

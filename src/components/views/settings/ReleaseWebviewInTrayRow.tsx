@@ -5,7 +5,7 @@ import { MemoryStick } from "lucide-react";
 import { ToggleSwitch } from "./ToggleSwitch";
 import { SETTINGS } from "../../../lib/settingsRegistry";
 import { setReleaseWebviewInTray } from "../../../lib/tauri/preferences";
-import { useReleaseWebviewInTray } from "../../../hooks/useReleaseWebviewInTray";
+import { useReleaseWebviewInTrayState } from "../../../hooks/useReleaseWebviewInTray";
 
 /**
  * "Free memory in the background": close-to-tray lets the main window's
@@ -22,25 +22,35 @@ export function ReleaseWebviewInTrayRow({
   // The backend's value, read again after every write this window makes:
   // a row mounted while a write was under way still ends on the value
   // written. `null` until read, and the switch waits for it.
-  const stored = useReleaseWebviewInTray();
+  const { value: stored, failures } = useReleaseWebviewInTrayState();
   const loaded = stored !== null;
   const enabled =
     stored ?? SETTINGS["app.release_webview_in_tray"].defaultValue;
   // The value asked for, until the backend reads it back: a second click
-  // before then would flip from the old value, so it waits instead.
-  const [pending, setPending] = useState<boolean | null>(null);
-  if (pending !== null && stored === pending) setPending(null);
+  // before then would flip from the old value, so it waits instead. A read
+  // that fails after it ends the wait too, the switch showing the last
+  // value known: otherwise no click would ever be taken again.
+  const [pending, setPending] = useState<{
+    value: boolean;
+    failures: number;
+  } | null>(null);
+  if (
+    pending !== null &&
+    (stored === pending.value || failures !== pending.failures)
+  ) {
+    setPending(null);
+  }
   const saving = pending !== null;
 
   const toggle = useCallback(() => {
     if (saving || !loaded) return;
     const next = !enabled;
-    setPending(next);
+    setPending({ value: next, failures });
     setReleaseWebviewInTray(next).catch((err) => {
       console.error("[Settings] set release_webview_in_tray failed", err);
       setPending(null);
     });
-  }, [enabled, loaded, saving]);
+  }, [enabled, failures, loaded, saving]);
 
   return (
     <div className="settings-row flex items-center justify-between">

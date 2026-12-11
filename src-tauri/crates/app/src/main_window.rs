@@ -175,11 +175,15 @@ impl Lifecycle {
     }
 
     /// The window could not be destroyed: it is still there, hidden.
-    fn release_failed(&mut self) {
-        if self.phase == Phase::Releasing {
-            self.phase = Phase::Present;
-            self.show_when_gone = false;
+    /// `true` when a show asked for while it was going is to be honoured
+    /// now, on the window still there.
+    fn release_failed(&mut self) -> bool {
+        if self.phase != Phase::Releasing {
+            return false;
         }
+        self.phase = Phase::Present;
+        self.requested_at = None;
+        std::mem::take(&mut self.show_when_gone)
     }
 
     fn show(&mut self, now: Instant) -> ShowAction {
@@ -262,7 +266,12 @@ pub fn answer_release(app: &AppHandle, token: u64, holds: bool) {
     }
     if let Err(err) = window.destroy() {
         tracing::warn!(%err, "main window: could not let it go, kept hidden");
-        lifecycle().release_failed();
+        // A show that came in meanwhile waited for the window to be gone;
+        // it is still there, so it is shown now.
+        let show_now = lifecycle().release_failed();
+        if show_now {
+            show(app);
+        }
         return;
     }
     tracing::info!("main window: released to the tray, webview let go");
