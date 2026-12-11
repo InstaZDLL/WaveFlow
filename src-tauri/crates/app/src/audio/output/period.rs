@@ -252,7 +252,16 @@ impl PeriodRenderer {
         match cue.mode {
             Mode::Play => {
                 for (index, frame) in out.chunks_mut(self.channels).enumerate() {
-                    self.follow_restart(consumer, restart);
+                    // An empty ring plays nothing this frame, even if the
+                    // decoder fills it meanwhile: the next frame sees it
+                    // again, and reads the restart count first. Ran dry,
+                    // so what comes next fades in.
+                    if !self.follow_restart(consumer, restart) {
+                        self.fade = 0;
+                        frame.iter_mut().for_each(|slot| put(slot, 0.0));
+                        self.queue.push(false, frame.len() as u64);
+                        continue;
+                    }
                     let gain = ramp(index);
                     if self.fade < self.fade_frames {
                         self.fade += 1;
@@ -285,7 +294,9 @@ impl PeriodRenderer {
             }
             Mode::Pause | Mode::Drain => {
                 for (index, frame) in out.chunks_mut(self.channels).enumerate() {
-                    self.follow_restart(consumer, restart);
+                    if !self.follow_restart(consumer, restart) {
+                        self.fade = 0;
+                    }
                     if self.fade == 0 {
                         frame.iter_mut().for_each(|slot| put(slot, 0.0));
                         self.queue.push(false, frame.len() as u64);
@@ -341,15 +352,21 @@ impl PeriodRenderer {
     /// new position, and the ring's write index is published with release
     /// and read with acquire, so a sample of the new position is never
     /// seen without its bump, however the two threads interleave.
-    fn follow_restart(&mut self, consumer: &Consumer<f32>, restart: &AtomicU32) {
+    ///
+    /// Returns whether the ring holds a sample. A frame that finds it empty
+    /// pops nothing at all: a sample the decoder pushed after this check
+    /// may already be the new position's, and only waits for the next
+    /// frame, which reads the count again.
+    fn follow_restart(&mut self, consumer: &Consumer<f32>, restart: &AtomicU32) -> bool {
         if consumer.peek().is_err() {
-            return;
+            return false;
         }
         let count = restart.load(Ordering::Acquire);
         if count != self.restart {
             self.restart = count;
             self.fade = 0;
         }
+        true
     }
 
     /// The fade's share of the gain, from 0 to 1.

@@ -504,6 +504,40 @@ fn a_move_made_while_a_period_plays_fades_in_from_silence() {
 }
 
 #[test]
+fn a_move_made_after_a_frame_found_the_ring_empty_waits_for_the_next() {
+    // The frame finds the ring empty; the decoder bumps and refills before
+    // that frame is done. Nothing of the new position may play in it, and
+    // the next frame, which reads the count again, fades it in.
+    const OLD: usize = 64;
+    let (mut producer, mut consumer) = RingBuffer::<f32>::new(4_096);
+    for _ in 0..(FADE_FRAMES + OLD) * CHANNELS {
+        producer.push(1.0).expect("ring has room");
+    }
+    let mut renderer = open_renderer(&mut consumer);
+    let restart = AtomicU32::new(0);
+    let mut written = 0;
+    let mut out = vec![f32::NAN; 2 * OLD * CHANNELS];
+    renderer.render(&mut consumer, &mut out, play(1.0), &restart, |slot, v| {
+        *slot = v;
+        written += 1;
+        if written == OLD * CHANNELS + 1 {
+            // The decoder's side, after the empty frame's first slot.
+            restart.fetch_add(1, Ordering::Release);
+            for _ in 0..OLD * CHANNELS {
+                producer.push(-1.0).expect("ring has room");
+            }
+        }
+    });
+    let empty = &out[OLD * CHANNELS..(OLD + 1) * CHANNELS];
+    assert!(
+        empty.iter().all(|s| *s == 0.0),
+        "the empty frame: {empty:?}"
+    );
+    let next = out[(OLD + 1) * CHANNELS];
+    assert!(next.abs() < 0.01, "the frame after: {next}");
+}
+
+#[test]
 fn audio_that_carries_on_after_an_empty_ring_stays_open() {
     // The same ring refilled in time by the same position: no restart, so
     // nothing dips.
