@@ -19,6 +19,7 @@ use super::control::{
     drain_commands, drain_ring_silent, finished_from, queued_samples, reset_clock,
     reset_resampler_for_seek, shutdown_outcome, ControlFlow, TailDrain, TAIL_POLL,
 };
+use super::read_retry::{Declick, ReadRetry, RetryStep, RETRY_POLL};
 use super::{
     transition_state, FinishedTrack, PlaybackEnd, PositionPayload, TrackEndedPayload,
     EVENT_POSITION, EVENT_TRACK_ENDED, POSITION_EMIT_INTERVAL,
@@ -114,6 +115,9 @@ pub(super) fn play_track(
     // Whether the analytics task has been asked for this primary's AutoMix
     // cue.
     let mut automix_cue_sent = false;
+    // Whether the next track's disk has been woken for this primary
+    // (`AnalyticsMsg::WakeNext`).
+    let mut wake_sent = false;
     // Track time of the incoming stream the fade has played so far,
     // summed chunk by chunk at the speed each chunk was mixed at — a
     // speed change during the fade would otherwise re-scale all of it.
@@ -160,6 +164,18 @@ pub(super) fn play_track(
     let mut ended_naturally = false;
     // The end of the track being played out of the ring (#932).
     let mut tail_drain: Option<TailDrain> = None;
+    // A read that failed for a moment, and the next try at opening the file
+    // again (`read_retry`).
+    let mut read_retry: Option<ReadRetry> = None;
+    // The last series that got the file open again, per side (the track
+    // playing, the one fading in), kept for a read that fails again at the
+    // same place (`ReadRetry::start`).
+    let mut spent_retry: [Option<ReadRetry>; 2] = [None, None];
+    let mut declick = Declick::new(dst_channels);
+    // A speed changed during a wait for the file, taken at once (the ring
+    // drained, the place recorded) and finished once the file is back: the
+    // resampler rebuilt and the file sought by the branch below.
+    let mut speed_owed = false;
 
     'pkt: loop {
         match drain_commands(
@@ -192,6 +208,12 @@ pub(super) fn play_track(
                     mix_active = false;
                     shared.mixing.store(false, Ordering::Release);
                     next_requested = false;
+                    // A wait for the track fading in goes with it, before
+                    // a revision of the queue can put another in its place.
+                    if read_retry.as_ref().is_some_and(|retry| retry.incoming) {
+                        read_retry = None;
+                    }
+                    spent_retry[1] = None;
                 }
                 // Clear every already-resampled buffer + EOF flag so
                 // a stale block from before the seek can't be pushed
@@ -204,16 +226,128 @@ pub(super) fn play_track(
                 secondary_resampled.clear();
                 primary_at_eof = false;
                 secondary_at_eof = false;
-                primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
+                // While the file is away, the seek reads nothing through the
+                // reader that failed (it could hang as the share does): the
+                // place is where the reopened file carries on from, and the
+                // clock goes back there, not to where the read failed.
+                let landed = match read_retry.as_mut().filter(|retry| !retry.incoming) {
+                    Some(retry) => {
+                        retry.heard_until_ms = None;
+                        stream.seek_when_reopened_ms(ms)
+                    }
+                    None => stream.seek_ms(ms),
+                };
+                primary_slip_ms = ms.saturating_sub(landed);
                 reset_clock(shared, ms);
                 spectrum_analyzer.discard_pending();
                 reset_resampler_for_seek(&mut stream, shared, dst_sample_rate, dst_channels);
                 stream.reset_decoder();
                 drain_ring_silent(producer, shared);
+                // A seek while the file is away: the clock is the seek's
+                // now, and the file, once back, carries on from there.
+                declick.forget();
+                // Back from the end, the next track's disk may sleep again.
+                wake_sent = false;
                 let _ = app.emit(EVENT_POSITION, PositionPayload { ms });
                 last_position_emit = Instant::now();
                 continue;
             }
+        }
+
+        // A read failed for a moment: wait for the next try at opening the
+        // file again, serving the commands above all along. Nothing is
+        // decoded meanwhile, the transitions included.
+        if let Some(mut retry) = read_retry.take() {
+            // The track fading in went with a seek that ended the fade.
+            if retry.incoming && pending_next.is_none() {
+                continue;
+            }
+            // A speed changed during the wait is taken now, as the branch
+            // below takes it when nothing waits: the ring drained, the clock
+            // rebased where it stands. Left to the reopen, the ring played
+            // on at the old speed while the clock counted it at the new one,
+            // and the place the branch seeks to after the reopen was off by
+            // that difference (400 ms of audio played from 1x to 2x skipped
+            // 400 ms). The place is recorded, read through no reader: the
+            // reopen lands there and the branch finishes the change.
+            if !retry.incoming
+                && !mix_active
+                && stream.duration_ms > 0
+                && shared.speed_dirty.swap(false, Ordering::AcqRel)
+            {
+                speed_owed = true;
+                let ms = shared.current_position_ms();
+                primary_resampled.clear();
+                primary_at_eof = false;
+                tail_drain = None;
+                primary_slip_ms = ms.saturating_sub(stream.seek_when_reopened_ms(ms));
+                shared.rebase_clock(ms);
+                shared.seek_generation.fetch_add(1, Ordering::Release);
+                spectrum_analyzer.discard_pending();
+                drain_ring_silent(producer, shared);
+                retry.heard_until_ms = None;
+                declick.forget();
+                let _ = app.emit(EVENT_POSITION, PositionPayload { ms });
+                last_position_emit = Instant::now();
+            }
+            let queued = queued_samples(producer);
+            // Where the track stands at the end of what was decoded, read
+            // once, while the ring holds audio at the speed it was made at
+            // (a speed changed since emptied the ring, above, and records
+            // its own place).
+            let heard_until = *retry
+                .heard_until_ms
+                .get_or_insert_with(|| shared.decoded_position_ms(queued));
+            if declick.wants_fade_out(queued, dst_sample_rate) {
+                let ramp = declick.fade_out(dst_sample_rate, heard_until);
+                push_what_fits(&ramp, producer);
+            }
+            let source = if retry.incoming {
+                pending_next
+                    .as_mut()
+                    .expect("an incoming retry is dropped with its stream")
+            } else {
+                &mut stream
+            };
+            match retry.poll(source, Instant::now()) {
+                RetryStep::Waiting => {
+                    read_retry = Some(retry);
+                    // The ring plays on for up to a second: the position
+                    // follows it, as it does while the end of a track
+                    // plays out, and stays still once the ring is empty.
+                    if last_position_emit.elapsed() >= POSITION_EMIT_INTERVAL
+                        && shared.state() == PlayerState::Playing
+                    {
+                        let _ = app.emit(
+                            EVENT_POSITION,
+                            PositionPayload {
+                                ms: shared.current_position_ms(),
+                            },
+                        );
+                        last_position_emit = Instant::now();
+                    }
+                    std::thread::sleep(RETRY_POLL);
+                }
+                RetryStep::Back => {
+                    let side = usize::from(retry.incoming);
+                    spent_retry[side] = Some(retry.succeeded(source));
+                    if std::mem::take(&mut speed_owed) {
+                        shared.speed_dirty.store(true, Ordering::Release);
+                    }
+                    if let Some(at) = declick.resume(dst_sample_rate) {
+                        // Back to where the audio stopped: the ramp out
+                        // played, and was counted, but was not the track.
+                        // What is left of it in the ring is a lead-in.
+                        let heard = shared.session_listened_ms();
+                        shared.restart_clock(at, queued_samples(producer), true);
+                        shared.listened_carry_ms.store(heard, Ordering::Relaxed);
+                    }
+                }
+                // After the last try the track fails as it did before any:
+                // with the read's error.
+                RetryStep::GaveUp => return Err(retry.error),
+            }
+            continue;
         }
 
         // Speed or pitch change pending? Rebuild every active stream's
@@ -330,6 +464,30 @@ pub(super) fn play_track(
         // sees `TrackEnded` — which is exactly the user-reported bug
         // ("sleep timer EOT still plays the next song").
         let sleep_armed = shared.pause_after_current_track.load(Ordering::Relaxed);
+        // The next track's disk, woken some time before the earliest the
+        // next track can be asked for (the crossfade's length and AutoMix's
+        // lead, or AutoMix's cue when it has placed one, which can come long
+        // before: a last beat well before the end), so that opening it then
+        // does not wait on a disk spinning up (`next_track::wake`). Whatever
+        // the transition: a plain advance opens it too.
+        if !wake_sent && !mix_active && !sleep_armed && stream.duration_ms > 0 {
+            let pos = shared.decoded_position_ms(queued_samples(producer));
+            let lead = super::super::next_track::WAKE_LEAD_MS;
+            let ahead = lead
+                + u64::from(shared.transition_crossfade_ms())
+                + super::super::next_track::AUTOMIX_PREFETCH_LEAD_MS;
+            // Under the same conditions as the AutoMix cue below.
+            let cue_near = shared.transition_automix()
+                && (stream.track_id > 0 || shared.followed.on.load(Ordering::Relaxed))
+                && shared
+                    .automix
+                    .prefetch_at_ms(stream.track_id)
+                    .is_some_and(|at| pos.saturating_add(lead) >= at);
+            if stream.duration_ms.saturating_sub(pos) <= ahead || cue_near {
+                let _ = analytics_tx.send(AnalyticsMsg::WakeNext);
+                wake_sent = true;
+            }
+        }
         if !mix_active && !sleep_armed && stream.duration_ms > 0 {
             // Dynamic crossfade override (set by analytics PrefetchNext
             // when both this and the next track have a known BPM).
@@ -491,13 +649,26 @@ pub(super) fn play_track(
             while !primary_at_eof && primary_resampled.len() / dst_channels < CROSSFADE_MIN_FRAMES {
                 let prev_len = primary_resampled.len();
                 stream.set_output_gain(replay_gain_of(shared, &stream));
-                primary_at_eof = stream.decode_next(
+                let decoded = stream.decode_next(
                     &mut primary_resampled,
                     &mut interleaved_scratch,
                     dst_sample_rate,
                     &dst_layout,
-                )?;
+                );
                 apply_replay_gain(&mut primary_resampled[prev_len..], shared, &stream);
+                match decoded {
+                    Ok(at_eof) => primary_at_eof = at_eof,
+                    Err(err) => {
+                        read_retry = Some(ReadRetry::start(
+                            &stream,
+                            err,
+                            false,
+                            &mut spent_retry[0],
+                            Instant::now(),
+                        )?);
+                        continue 'pkt;
+                    }
+                }
             }
             let secondary = pending_next
                 .as_mut()
@@ -510,13 +681,26 @@ pub(super) fn play_track(
             {
                 let prev_len = secondary_resampled.len();
                 secondary.set_output_gain(replay_gain_of(shared, secondary));
-                secondary_at_eof = secondary.decode_next(
+                let decoded = secondary.decode_next(
                     &mut secondary_resampled,
                     &mut interleaved_scratch,
                     dst_sample_rate,
                     &dst_layout,
-                )?;
+                );
                 apply_replay_gain(&mut secondary_resampled[prev_len..], shared, secondary);
+                match decoded {
+                    Ok(at_eof) => secondary_at_eof = at_eof,
+                    Err(err) => {
+                        read_retry = Some(ReadRetry::start(
+                            secondary,
+                            err,
+                            true,
+                            &mut spent_retry[1],
+                            Instant::now(),
+                        )?);
+                        continue 'pkt;
+                    }
+                }
                 // Its resampler exists from its first packet on, and puts
                 // its delay ahead of the track's first sample: start it
                 // that much earlier so the sample lands where planned.
@@ -580,6 +764,7 @@ pub(super) fn play_track(
                     shared,
                     app,
                 );
+                declick.fade_in(&mut mix_scratch);
                 clamp_to_unity(&mut mix_scratch);
                 match push_samples(
                     &mix_scratch,
@@ -591,7 +776,7 @@ pub(super) fn play_track(
                     pending_cmd,
                     &mut pending_next,
                 ) {
-                    PushOutcome::Ok => {}
+                    PushOutcome::Ok => declick.pushed(&mix_scratch),
                     PushOutcome::Stop => break 'pkt,
                     PushOutcome::Shutdown => {
                         return shutdown_outcome(&stream, shared, app, pending_cmd);
@@ -605,6 +790,9 @@ pub(super) fn play_track(
                     }
                     PushOutcome::Seek(ms) => {
                         pending_next = None;
+                        // The track fading in goes, and its series with it
+                        // (no wait can be under way while pushing).
+                        spent_retry[1] = None;
                         mix_active = false;
                         shared.mixing.store(false, Ordering::Release);
                         next_requested = false;
@@ -613,6 +801,7 @@ pub(super) fn play_track(
                         primary_resampled.clear();
                         secondary_resampled.clear();
                         primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
+                        wake_sent = false;
                         reset_clock(shared, ms);
                         spectrum_analyzer.discard_pending();
                         reset_resampler_for_seek(
@@ -672,6 +861,16 @@ pub(super) fn play_track(
                 // been asked about yet.
                 primary_slip_ms = 0;
                 automix_cue_sent = false;
+                wake_sent = false;
+                // The track fading in is now the one playing: its series
+                // goes with it, at the same place.
+                spent_retry = [
+                    spent_retry[1].take().map(|mut spent| {
+                        spent.incoming = false;
+                        spent
+                    }),
+                    None,
+                ];
                 shared.next_wanted.store(false, Ordering::Release);
 
                 // The fade is already `faded_ms` into the new track, but
@@ -703,13 +902,26 @@ pub(super) fn play_track(
             if primary_resampled.is_empty() && !primary_at_eof {
                 let prev_len = primary_resampled.len();
                 stream.set_output_gain(replay_gain_of(shared, &stream));
-                primary_at_eof = stream.decode_next(
+                let decoded = stream.decode_next(
                     &mut primary_resampled,
                     &mut interleaved_scratch,
                     dst_sample_rate,
                     &dst_layout,
-                )?;
+                );
                 apply_replay_gain(&mut primary_resampled[prev_len..], shared, &stream);
+                match decoded {
+                    Ok(at_eof) => primary_at_eof = at_eof,
+                    Err(err) => {
+                        read_retry = Some(ReadRetry::start(
+                            &stream,
+                            err,
+                            false,
+                            &mut spent_retry[0],
+                            Instant::now(),
+                        )?);
+                        continue 'pkt;
+                    }
+                }
             }
             if primary_resampled.is_empty() && primary_at_eof {
                 // Gapless hand-off: if a next track was pre-fetched
@@ -749,6 +961,8 @@ pub(super) fn play_track(
                     shared.mixing.store(false, Ordering::Release);
                     primary_slip_ms = 0;
                     automix_cue_sent = false;
+                    wake_sent = false;
+                    spent_retry = [None, None];
                     shared.next_wanted.store(false, Ordering::Release);
 
                     // What is still in the ring is the end of the track
@@ -828,6 +1042,7 @@ pub(super) fn play_track(
                 shared,
                 app,
             );
+            declick.fade_in(&mut primary_resampled);
             clamp_to_unity(&mut primary_resampled);
             match push_samples(
                 &primary_resampled,
@@ -839,7 +1054,10 @@ pub(super) fn play_track(
                 pending_cmd,
                 &mut pending_next,
             ) {
-                PushOutcome::Ok => primary_resampled.clear(),
+                PushOutcome::Ok => {
+                    declick.pushed(&primary_resampled);
+                    primary_resampled.clear();
+                }
                 PushOutcome::Stop => break 'pkt,
                 PushOutcome::Shutdown => {
                     return shutdown_outcome(&stream, shared, app, pending_cmd);
@@ -855,6 +1073,7 @@ pub(super) fn play_track(
                     primary_resampled.clear();
                     primary_at_eof = false;
                     primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
+                    wake_sent = false;
                     reset_clock(shared, ms);
                     spectrum_analyzer.discard_pending();
                     reset_resampler_for_seek(&mut stream, shared, dst_sample_rate, dst_channels);
@@ -950,6 +1169,23 @@ fn clamp_to_unity(buf: &mut [f32]) {
     for s in buf.iter_mut() {
         *s = s.clamp(-1.0, 1.0);
     }
+}
+
+/// Push what of `samples` the ring has room for, without waiting: the ramp
+/// out of a wait for the file ([`Declick::fade_out`]), written when the ring
+/// is nearly empty.
+fn push_what_fits(samples: &[f32], producer: &mut Producer<f32>) {
+    let slots = samples.len().min(producer.slots());
+    let Ok(mut chunk) = producer.write_chunk_uninit(slots) else {
+        return;
+    };
+    let (first, second) = chunk.as_mut_slices();
+    let split = first.len();
+    samples[..split].copy_to_uninit(first);
+    samples[split..slots].copy_to_uninit(second);
+    // SAFETY: every one of the `slots` values was just written by
+    // `copy_to_uninit`, which is `commit_all`'s contract.
+    unsafe { chunk.commit_all() };
 }
 
 /// Push all samples into the producer, sleeping briefly when the ring

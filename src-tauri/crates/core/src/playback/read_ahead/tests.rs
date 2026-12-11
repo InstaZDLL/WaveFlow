@@ -39,6 +39,45 @@ fn the_start_is_readable_before_the_transfer_ends() {
     assert_eq!(rest, b"tail");
 }
 
+/// What a caller hands the transfer stays held until the transfer ends,
+/// not until the source is dropped: a read stuck on a share outlives both
+/// the source and whoever opened it, and a count of transfers alive must
+/// see it.
+#[test]
+fn a_hold_lives_as_long_as_the_transfer() {
+    /// [`Gated`], telling the test once it is inside its read.
+    struct Entered(mpsc::Sender<()>, Gated);
+    impl Read for Entered {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let _ = self.0.send(());
+            self.1.read(buf)
+        }
+    }
+    let (send, gate) = mpsc::channel();
+    let (entered, inside) = mpsc::channel();
+    let hold: Arc<dyn Send + Sync> = Arc::new(());
+    let reader = Entered(entered, Gated(gate, Vec::new()));
+    let source = ReadAhead::spawn_holding(reader, None, 8, Some(Arc::clone(&hold))).unwrap();
+    inside
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the transfer reads");
+    drop(source);
+    // The transfer is still in its read: the hold is still there.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(Arc::strong_count(&hold), 2);
+
+    // The read returns, sees the source gone and stops, letting go.
+    send.send(b"late".to_vec()).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while Arc::strong_count(&hold) > 1 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the transfer kept the hold"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn a_seek_ahead_of_the_transfer_waits_for_the_bytes() {
     let (send, gate) = mpsc::channel();
