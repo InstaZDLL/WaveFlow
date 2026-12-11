@@ -175,7 +175,7 @@ pub struct RenderDecision {
 }
 
 /// What the previous launch left behind.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct RenderState {
     /// Set once a **software** launch painted, and read by every launch
     /// after it. Absent means the default.
@@ -224,6 +224,12 @@ struct Active {
     /// instead of whatever the file says by then, so the duplicate's
     /// guess cannot outlive it.
     remembered: Option<RenderMode>,
+    /// The file as [`decide`] found it, when it held the marker of
+    /// another launch still starting up, which this one then armed over
+    /// (#755). A launch that stops on purpose before the single-instance
+    /// plugin is reached puts it back ([`disarm_for_deliberate_exit`]):
+    /// no instance is told of it, so nothing else would.
+    beside: Option<RenderState>,
 }
 
 static ACTIVE: std::sync::OnceLock<Active> = std::sync::OnceLock::new();
@@ -640,7 +646,9 @@ fn apply(mode: RenderMode) {
 pub fn decide(root: PathBuf) -> RenderDecision {
     let path = state_path(&root);
     let (previous, state_note) = read_state(&path);
+    let found = previous.clone();
     let (previous, concurrent_note) = without_live_marker(previous, launch_in_progress);
+    let beside = concurrent_note.is_some().then_some(found);
     let (forced, env_note) = override_from_env();
     let decision = decide_from(&previous, forced, SOFTWARE_AVAILABLE);
     let mut notes: Vec<String> = [env_note, state_note, concurrent_note]
@@ -680,6 +688,7 @@ pub fn decide(root: PathBuf) -> RenderDecision {
         decision,
         notes,
         remembered,
+        beside,
     });
     decision
 }
@@ -817,16 +826,44 @@ pub fn restore_after_duplicate_launch() {
 /// Reachable because the decision now runs *first*: it has to precede
 /// the logger, which the fatal paths need in order to explain
 /// themselves.
+///
+/// A launch that stops beside another one still starting up (a second
+/// launch leaving a database to the first, say) armed its marker over
+/// that launch's, and no instance callback will write it back: it puts
+/// the other's marker back instead of clearing it, so the launch that
+/// goes on is still covered if it fails to paint.
 pub fn disarm_for_deliberate_exit() {
     let Some(active) = ACTIVE.get() else {
         return;
     };
     locked(|| {
-        write_state_best_effort(
-            &active.path,
-            &RenderState::written_here(active.remembered, None),
-        );
+        let (current, _) = read_state(&active.path);
+        if let Some(state) = left_on_deliberate_exit(
+            &current,
+            active.beside.as_ref(),
+            active.remembered,
+            std::process::id(),
+        ) {
+            write_state_best_effort(&active.path, &state);
+        }
     });
+}
+
+/// What [`disarm_for_deliberate_exit`] writes, given the file as it is
+/// now and the marker [`decide`] armed over (`beside`); `None` leaves the
+/// file alone. Over another launch's marker, the file is put back only
+/// while it still holds this one's (`pid`): once the other has written
+/// again, what it wrote is newer than anything this launch knows.
+fn left_on_deliberate_exit(
+    current: &RenderState,
+    beside: Option<&RenderState>,
+    remembered: Option<RenderMode>,
+    pid: u32,
+) -> Option<RenderState> {
+    match beside {
+        Some(theirs) => (current.armed_by == Some(pid)).then(|| theirs.clone()),
+        None => Some(RenderState::written_here(remembered, None)),
+    }
 }
 
 /// Takes the marker down if `setup` does not reach its end.

@@ -291,3 +291,39 @@ fn executables_are_compared_by_name() {
         Path::new("/usr/bin/waveflow"),
     ));
 }
+
+/// A launch that stops on purpose beside another one still starting up
+/// (it left a database to it) puts that launch's marker back, so the one
+/// that goes on is still covered if it never paints.
+#[test]
+fn a_deliberate_exit_beside_another_launch_puts_its_marker_back() {
+    let ours = std::process::id();
+    let theirs = armed_by(ours.wrapping_add(1));
+    let current = RenderState::written_here(None, Some(RenderMode::Gpu));
+    assert_eq!(
+        left_on_deliberate_exit(&current, Some(&theirs), None, ours),
+        Some(theirs.clone())
+    );
+    // The other launch has written since: its state stays.
+    let painted = state(None, None);
+    assert_eq!(
+        left_on_deliberate_exit(&painted, Some(&theirs), None, ours),
+        None
+    );
+}
+
+/// Alone, a launch stopping on purpose takes its own marker down and
+/// keeps what was remembered.
+#[test]
+fn a_deliberate_exit_alone_clears_its_marker() {
+    let current = RenderState::written_here(None, Some(RenderMode::Software));
+    assert_eq!(
+        left_on_deliberate_exit(
+            &current,
+            None,
+            Some(RenderMode::Software),
+            std::process::id()
+        ),
+        Some(state(Some(RenderMode::Software), None))
+    );
+}
