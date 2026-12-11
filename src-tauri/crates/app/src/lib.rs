@@ -491,6 +491,8 @@ pub fn run() {
             commands::clip::get_track_clip,
             commands::clip::player_set_clip_open,
             commands::clip::get_clip_gain,
+            commands::clip_align::align_track_clip,
+            commands::clip_align::cancel_clip_alignment,
             commands::canvas::get_track_canvas,
             commands::canvas::set_track_canvas_from_file,
             commands::canvas::clear_track_canvas,

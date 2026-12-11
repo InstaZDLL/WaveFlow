@@ -115,6 +115,7 @@ pub(crate) fn setup(
     app.manage(desktop_lyrics::DesktopLyricsState::default());
     app.manage(crate::wavesync::WaveSync::default());
     app.manage(commands::spectrogram::SpectrogramJobs::default());
+    app.manage(commands::clip_align::ClipAlignJobs::default());
 
     // Artwork reaches the webview through `convertFileSrc`, which
     // the asset protocol gates on the static scope in
