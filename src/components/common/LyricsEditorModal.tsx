@@ -166,10 +166,20 @@ function LyricsEditorDialog({
   // would lose. Compared by identity, so undoing back to it is clean.
   const [savedDoc, setSavedDoc] = useState<LyricsDocument | null>(null);
   const dirty = savedDoc !== null && doc !== savedDoc;
+  // The player's speed when the editor opened, which closing it gives back
+  // (below). A page destroyed with the editor open never closes it, so it
+  // holds the window while the speed differs: the speed is the profile's,
+  // and would outlive the page.
+  const [openSpeed, setOpenSpeed] = useState<number | null>(null);
+  if (isOpen && openSpeed === null) setOpenSpeed(playbackSpeed);
+  if (!isOpen && openSpeed !== null) setOpenSpeed(null);
+  const speedChanged =
+    openSpeed !== null && Math.abs(playbackSpeed - openSpeed) > 0.001;
   // An edit not yet saved lives only in this page: close-to-tray keeps the
   // window hidden rather than letting its webview go while there is one,
-  // or while a save or an export is under way, which would stop half done.
-  const holdsWork = dirty || isSaving || isExporting;
+  // while a save or an export is under way, which would stop half done, or
+  // while the editor has the song at a speed of its own.
+  const holdsWork = dirty || isSaving || isExporting || speedChanged;
   useLayoutEffect(() => {
     if (!holdsWork) return;
     holdMainPageWork("lyrics-editor", true);
