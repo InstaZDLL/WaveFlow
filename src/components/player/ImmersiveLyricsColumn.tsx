@@ -25,7 +25,7 @@ import {
 } from "../../hooks/useLyricsHighlightColor";
 import { useLyricsLocalization } from "../../hooks/useLyricsLocalization";
 import { useLyricsExpressiveMotion } from "../../hooks/useLyricsExpressiveMotion";
-import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
+import { useReducedFollowMotion } from "../../hooks/usePrefersReducedMotion";
 import {
   LYRICS_WORD_LIFT_CLASS,
   LYRICS_WORD_LIFT_TRANSITION,
@@ -145,9 +145,10 @@ export function ImmersiveLyricsColumn({
   // the lyrics (#1096). Own refs so this scroller and the side panel
   // scroll independently.
   // Each sung word rises and stays up until its line ends, with the
-  // expressive motion on and the system not asking for less motion.
+  // expressive motion on and less motion not asked for (the system or
+  // reduced effects).
   const expressiveMotion = useLyricsExpressiveMotion();
-  const reducedMotion = usePrefersReducedMotion();
+  const reducedMotion = useReducedFollowMotion();
   const liftWords = expressiveMotion && !reducedMotion;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const follow = useLyricsFollow({

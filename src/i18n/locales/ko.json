@@ -8,7 +8,9 @@
     "open": "열기",
     "optional": "(선택 사항)",
     "viewArtwork": "커버 보기",
-    "loading": "불러오는 중…"
+    "loading": "불러오는 중…",
+    "playing": "재생 중",
+    "paused": "일시정지됨"
   },
   "lastfmReauth": {
     "title": "Last.fm 세션이 만료되었습니다",
@@ -829,7 +831,8 @@
       "requested": "분석을 시작했습니다. 상태 표시줄에서 확인하세요.",
       "alreadyRunning": "이미 분석이 진행 중입니다.",
       "requestFailed": "분석을 시작할 수 없습니다."
-    }
+    },
+    "alphabetIndex": "알파벳 색인"
   },
   "liked": {
     "badge": "컬렉션",

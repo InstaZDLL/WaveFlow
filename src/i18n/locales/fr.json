@@ -8,7 +8,9 @@
     "open": "Ouvrir",
     "optional": "(facultatif)",
     "viewArtwork": "Voir la pochette",
-    "loading": "Chargement…"
+    "loading": "Chargement…",
+    "playing": "En lecture",
+    "paused": "En pause"
   },
   "lastfmReauth": {
     "title": "Session Last.fm expirée",
@@ -865,7 +867,8 @@
       "requested": "Analyse lancée. Suivez-la dans la barre d’état.",
       "alreadyRunning": "Une analyse est déjà en cours.",
       "requestFailed": "Impossible de lancer l’analyse."
-    }
+    },
+    "alphabetIndex": "Index alphabétique"
   },
   "liked": {
     "badge": "Collection",

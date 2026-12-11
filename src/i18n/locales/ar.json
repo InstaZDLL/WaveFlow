@@ -8,7 +8,9 @@
     "open": "فتح",
     "optional": "(اختياري)",
     "viewArtwork": "عرض الغلاف",
-    "loading": "جارٍ التحميل…"
+    "loading": "جارٍ التحميل…",
+    "playing": "قيد التشغيل",
+    "paused": "متوقف مؤقتًا"
   },
   "lastfmReauth": {
     "title": "انتهت جلسة Last.fm",
@@ -943,7 +945,8 @@
       "requested": "بدأ التحليل. تابعه في شريط الحالة.",
       "alreadyRunning": "هناك تحليل قيد التشغيل بالفعل.",
       "requestFailed": "تعذّر بدء التحليل."
-    }
+    },
+    "alphabetIndex": "فهرس أبجدي"
   },
   "liked": {
     "badge": "المجموعة",

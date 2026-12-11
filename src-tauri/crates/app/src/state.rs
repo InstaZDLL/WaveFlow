@@ -585,6 +585,9 @@ impl AppState {
         if let Some(profile_id) = self.resolve_target_profile().await? {
             self.activate_profile(profile_id).await?;
         }
+        // A database the pre-flight settled for an open that did not come
+        // (the remembered profile changed in between) lets go of its lock.
+        db::pre_migration_backup::release_unclaimed();
 
         Ok(())
     }

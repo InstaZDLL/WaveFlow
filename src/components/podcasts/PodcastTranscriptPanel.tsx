@@ -7,7 +7,7 @@ import { FileText, Loader2, X } from "lucide-react";
 import { useEpisodeJump } from "../../hooks/useEpisodeJump";
 import { usePlayer } from "../../hooks/usePlayer";
 import { usePlayerPositionValue } from "../../hooks/usePlayerPosition";
-import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
+import { useReducedFollowMotion } from "../../hooks/usePrefersReducedMotion";
 import { lyricsLineClass } from "../../lib/lyricsLine";
 import { indexAtPosition } from "../../lib/podcastTimeline";
 import { podcastFailureMessage } from "../../lib/podcastWords";
@@ -175,7 +175,7 @@ function TranscriptLines({
   "use no memo";
   const { t } = useTranslation();
   const { jump, inPlayer } = useEpisodeJump();
-  const reducedMotion = usePrefersReducedMotion();
+  const reducedMotion = useReducedFollowMotion();
   const { lines, timed } = answer;
   const playing = inPlayer === episodeId;
   const [failed, setFailed] = useState<string | null>(null);

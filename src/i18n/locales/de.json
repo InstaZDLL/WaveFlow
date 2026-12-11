@@ -8,7 +8,9 @@
     "open": "Öffnen",
     "optional": "(optional)",
     "viewArtwork": "Cover anzeigen",
-    "loading": "Wird geladen…"
+    "loading": "Wird geladen…",
+    "playing": "Wird abgespielt",
+    "paused": "Pausiert"
   },
   "lastfmReauth": {
     "title": "Last.fm-Sitzung abgelaufen",
@@ -831,7 +833,8 @@
       "requested": "Analyse gestartet. Den Fortschritt zeigt die Statusleiste.",
       "alreadyRunning": "Es läuft bereits eine Analyse.",
       "requestFailed": "Die Analyse konnte nicht gestartet werden."
-    }
+    },
+    "alphabetIndex": "Alphabetischer Index"
   },
   "liked": {
     "badge": "Sammlung",

@@ -8,7 +8,9 @@
     "open": "Aç",
     "optional": "(isteğe bağlı)",
     "viewArtwork": "Kapağı görüntüle",
-    "loading": "Yükleniyor…"
+    "loading": "Yükleniyor…",
+    "playing": "Çalıyor",
+    "paused": "Duraklatıldı"
   },
   "lastfmReauth": {
     "title": "Last.fm oturumu sona erdi",
@@ -831,7 +833,8 @@
       "requested": "Analiz başladı. Durum çubuğundan izle.",
       "alreadyRunning": "Zaten bir analiz sürüyor.",
       "requestFailed": "Analiz başlatılamadı."
-    }
+    },
+    "alphabetIndex": "Alfabetik dizin"
   },
   "liked": {
     "badge": "Koleksiyon",

@@ -8,7 +8,9 @@
     "open": "Buka",
     "optional": "(opsional)",
     "viewArtwork": "Lihat sampul",
-    "loading": "Memuat…"
+    "loading": "Memuat…",
+    "playing": "Sedang diputar",
+    "paused": "Dijeda"
   },
   "lastfmReauth": {
     "title": "Sesi Last.fm kedaluwarsa",
@@ -829,7 +831,8 @@
       "requested": "Analisis dimulai. Ikuti di bilah status.",
       "alreadyRunning": "Analisis sudah berjalan.",
       "requestFailed": "Analisis tidak dapat dimulai."
-    }
+    },
+    "alphabetIndex": "Indeks alfabet"
   },
   "liked": {
     "badge": "Koleksi",

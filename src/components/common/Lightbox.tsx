@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { useModalA11y } from "../../hooks/useModalA11y";
 
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export function Lightbox({ src, alt, isOpen, onClose }: Props) {
+  const { t } = useTranslation();
   const dialogRef = useModalA11y<HTMLDivElement>(isOpen, onClose);
 
   if (!isOpen || !src) return null;
@@ -25,7 +27,7 @@ export function Lightbox({ src, alt, isOpen, onClose }: Props) {
       <button
         type="button"
         onClick={onClose}
-        aria-label="Close"
+        aria-label={t("common.close")}
         className="absolute top-4 end-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors"
       >
         <X size={20} />

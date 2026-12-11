@@ -8,7 +8,9 @@
     "open": "Open",
     "optional": "(optional)",
     "viewArtwork": "View artwork",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "playing": "Playing",
+    "paused": "Paused"
   },
   "lastfmReauth": {
     "title": "Last.fm session expired",
@@ -831,7 +833,8 @@
       "requested": "Analysis started. Follow it in the status bar.",
       "alreadyRunning": "An analysis is already running.",
       "requestFailed": "The analysis could not be started."
-    }
+    },
+    "alphabetIndex": "Alphabetical index"
   },
   "liked": {
     "badge": "Collection",
