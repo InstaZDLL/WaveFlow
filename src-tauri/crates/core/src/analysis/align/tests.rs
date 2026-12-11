@@ -192,10 +192,14 @@ fn an_unrelated_clip_is_not_trusted() {
 
 #[test]
 fn a_scene_in_the_middle_of_the_song_is_not_trusted() {
-    // The song stops halfway for 20 s of dialogue, then picks up: one
-    // offset holds for one half only.
+    // The song stops for 20 s of dialogue, then picks up: one offset holds
+    // for one part only. The cut is off-centre on purpose: at the middle,
+    // the two halves match equally well and the margin alone turns the
+    // match down, so the test would pass without the coverage check it is
+    // here for. At 85 s of 120, the first part wins by a clear margin and
+    // only the coverage (0.75) refuses it.
     let track = song(7, 120.0);
-    let half = (60.0 * RATE) as usize;
+    let half = (85.0 * RATE) as usize;
     let clip = concat(&[
         &noise(12, 8.0, 0.05),
         &remixed(&track[..half], 8),
