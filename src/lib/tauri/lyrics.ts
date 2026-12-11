@@ -1876,12 +1876,16 @@ function mergeReadings(
 }
 
 /**
- * A line as plain text: its words, then on a line of their own the
- * backing vocals sung over it, where a view without timing has nowhere
- * else to show them.
+ * A line as plain text: its words, then each on a line of its own, in the
+ * order the synced views draw them, the backing vocals sung over it and
+ * its companions (a translation or another reading on its stamp, #821),
+ * where a view without timing has nowhere else to show them. Lines read
+ * before the grouping have no companions yet, so nothing is said twice.
  */
 export function lineAsPlainText(line: LyricsLine): string {
-  return line.background ? `${line.text}\n${line.background.text}` : line.text;
+  return [line.text, line.background?.text, ...(line.companions ?? [])]
+    .filter((part): part is string => part !== undefined)
+    .join("\n");
 }
 
 /**
