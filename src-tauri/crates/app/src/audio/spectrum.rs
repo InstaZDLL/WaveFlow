@@ -232,7 +232,8 @@ impl SpectrumAnalyzer {
                         self.pending.len(),
                         channels,
                         sample_rate,
-                    ),
+                    )
+                    .saturating_add(shared.output_latency_ms()),
                 };
                 let _ = app.emit(EVENT_NAME, payload);
                 // The remainder carries over, so frames average one per
@@ -283,19 +284,20 @@ impl SpectrumAnalyzer {
 #[derive(Clone, serde::Serialize)]
 struct SpectrumPayload {
     bands: Vec<f32>,
-    /// How long until the middle of this frame's window is played.
+    /// How long until the middle of this frame's window is heard.
     delay_ms: u32,
 }
 
 /// How long until the middle of the window in `pending[..FFT_SIZE]` is
-/// played, in milliseconds.
+/// handed to the device, in milliseconds.
 ///
 /// The newest mono sample in `pending` is the last frame of the buffer
 /// being fed, which is pushed after everything the ring already holds:
 /// it plays `queued + this buffer` frames from now. The window's middle
 /// sits `pending_len - FFT_SIZE / 2` frames before it. The device's own
-/// buffer comes on top and is not counted — tens of milliseconds, under
-/// what an eye can pair with a beat.
+/// latency comes on top ([`SharedPlayback::output_latency_ms`]), added by
+/// the caller: tens of milliseconds on a wired output, but 150-250 ms on
+/// a Bluetooth one, which put every beat visibly ahead of the sound.
 fn delay_ms(
     queued_samples: u64,
     fed_samples: usize,
