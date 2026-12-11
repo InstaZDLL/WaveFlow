@@ -287,17 +287,42 @@ async fn prewarm_next(app: &AppHandle) {
 /// sleep.
 pub const WAKE_LEAD_MS: u64 = 30_000;
 
+/// Whether a [`wake`] is reading: one at a time, however many are asked for.
+static WAKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Read the head of the next track, `path`, on a thread of its own, so the
 /// disk it is on is awake when the decoder opens it
 /// ([`waveflow_core::playback::stream::wake`]). A track on a share read
-/// directly has its own fetch ahead ([`prewarm_soon`]), and is left to it.
+/// directly has its own fetch ahead ([`prewarm_soon`]), and is left to it;
+/// a guest's track, which WaveSync plays next instead of the queue's, has
+/// nothing on a local disk to wake.
+///
+/// One read at a time: a disk that does not answer holds its read as long
+/// as it does not, and the seeks that ask again meanwhile would otherwise
+/// pile threads up on it. A wake asked for while one reads is dropped; the
+/// disk that one is reading will be awake for it all the same, or the next
+/// track is opened as it always was.
 pub fn wake(path: String) {
-    if waveflow_core::network_locator::is_locator(&path) {
+    if waveflow_core::network_locator::is_locator(&path) || crate::wavesync::next_is_a_guests() {
         return;
+    }
+    if WAKING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    // Clears the flag however the read ends, a panic included.
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            WAKING.store(false, Ordering::Release);
+        }
     }
     let spawned = std::thread::Builder::new()
         .name("wf-wake-next".into())
         .spawn(move || {
+            let _done = Done;
             let started = std::time::Instant::now();
             match waveflow_core::playback::stream::wake(std::path::Path::new(&path)) {
                 Ok(_) => {
@@ -314,6 +339,7 @@ pub fn wake(path: String) {
             }
         });
     if let Err(err) = spawned {
+        WAKING.store(false, Ordering::Release);
         tracing::warn!(%err, "next track: wake thread failed");
     }
 }
