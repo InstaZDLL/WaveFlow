@@ -31,6 +31,7 @@ import { useWindowChrome } from "../../hooks/useWindowChrome";
 import { useWindowFrameColors } from "../../hooks/useWindowFrameColors";
 import { AppTitleBar } from "./AppTitleBar";
 import { useMainWindowBounds } from "../../hooks/useMainWindowBounds";
+import { useAnswerReleaseAsk } from "../../hooks/useAnswerReleaseAsk";
 import { AnimatePresence, motion } from "framer-motion";
 import { TopBar } from "./TopBar";
 import { QueuePanel } from "./QueuePanel";
@@ -455,6 +456,8 @@ export function AppLayout() {
   }
   // Kept for a rebuilt page while the setting is on, dropped when it is off.
   const releaseInTray = useReleaseWebviewInTray();
+  // Close-to-tray asks the page before its webview goes.
+  useAnswerReleaseAsk();
   useEffect(() => {
     if (releaseInTray === null) return;
     if (!releaseInTray) {

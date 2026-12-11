@@ -64,25 +64,21 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
             }
             let prefs = app.state::<commands::preferences::PreferencesState>();
             let minimize_to_tray = prefs.minimize_to_tray.load(Ordering::Acquire);
-            // The webview let go rather than hidden, when the user asked for
-            // it: the close goes through and `main_window` builds the window
-            // again on the way back. Not while a music video plays in it —
-            // its sound is the page's, and would stop with it — nor while
-            // the page holds work a rebuilt one would not have (the tag
-            // workshop's edits not yet applied).
-            if minimize_to_tray
-                && prefs.release_webview_in_tray.load(Ordering::Acquire)
-                && !crate::player_actions::clip_is_open()
-                && !main_window::page_holds_work()
-                && main_window::release(window)
-            {
-                return;
-            }
             if minimize_to_tray {
                 api.prevent_close();
                 let _ = window.hide();
                 if let Some(main) = app.get_webview_window("main") {
                     webview_memory::sync(&main);
+                }
+                // The webview let go as well, when the user asked for it:
+                // the page is asked first, and the window goes only if it
+                // holds nothing a rebuilt one would not have (a music video
+                // playing, the tag workshop's edits not yet applied);
+                // `main_window` builds it again on the way back.
+                if prefs.release_webview_in_tray.load(Ordering::Acquire)
+                    && !crate::player_actions::clip_is_open()
+                {
+                    main_window::ask_release(window);
                 }
             } else {
                 // Arm the quit gate so the impending Destroyed

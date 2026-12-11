@@ -31,10 +31,14 @@ export function showMainWindow(): Promise<void> {
   return invoke<void>("show_main_window");
 }
 
-/** The page holds work only it has (the tag workshop's edits not yet
- *  applied): close-to-tray keeps its webview until it has none. */
-export function setMainPageHoldsWork(holds: boolean): Promise<void> {
-  return invoke<void>("set_main_page_holds_work", { holds });
+/** The main page's answer to `main-window:release-ask` (`token`): whether
+ *  it holds work a rebuilt page would not have. The webview goes only on
+ *  `false`. */
+export function answerMainWindowRelease(
+  token: number,
+  holds: boolean,
+): Promise<void> {
+  return invoke<void>("main_window_release_answer", { token, holds });
 }
 
 export function getAutoStart(): Promise<boolean> {

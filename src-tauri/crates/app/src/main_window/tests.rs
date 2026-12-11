@@ -4,6 +4,14 @@ fn present() -> Lifecycle {
     Lifecycle::new()
 }
 
+/// Closed to the tray, and the page answered that it holds nothing.
+fn close_and_release(l: &mut Lifecycle, maximized: bool) -> bool {
+    match l.ask(maximized) {
+        Some(token) => l.release(token),
+        None => false,
+    }
+}
+
 #[test]
 fn a_present_window_is_shown_not_rebuilt() {
     let mut l = present();
@@ -14,7 +22,7 @@ fn a_present_window_is_shown_not_rebuilt() {
 #[test]
 fn released_then_shown_rebuilds_once() {
     let mut l = present();
-    assert!(l.release(false));
+    assert!(close_and_release(&mut l, false));
     assert!(l.keeps_app_alive());
     assert!(!l.destroyed(), "nobody asked for the window yet");
     assert!(l.keeps_app_alive());
@@ -31,7 +39,7 @@ fn released_then_shown_rebuilds_once() {
 #[test]
 fn a_show_before_destroyed_builds_at_destroyed() {
     let mut l = present();
-    assert!(l.release(false));
+    assert!(close_and_release(&mut l, false));
     assert_eq!(l.show(Instant::now()), ShowAction::Wait);
     assert_eq!(l.show(Instant::now()), ShowAction::Wait);
     assert!(l.destroyed(), "the pending show starts the build");
@@ -42,7 +50,7 @@ fn a_show_before_destroyed_builds_at_destroyed() {
 #[test]
 fn a_failed_rebuild_can_be_tried_again() {
     let mut l = present();
-    l.release(false);
+    close_and_release(&mut l, false);
     l.destroyed();
     assert_eq!(l.show(Instant::now()), ShowAction::Rebuild);
     assert!(l.rebuilt(false).is_some());
@@ -53,17 +61,44 @@ fn a_failed_rebuild_can_be_tried_again() {
 #[test]
 fn only_a_present_window_is_released() {
     let mut l = present();
-    assert!(l.release(true));
-    assert!(!l.release(true), "already on its way out");
+    assert!(close_and_release(&mut l, true));
+    assert!(!close_and_release(&mut l, true), "already on its way out");
     l.destroyed();
-    assert!(!l.release(false));
+    assert!(!close_and_release(&mut l, false));
     assert!(!l.destroyed(), "a second Destroyed changes nothing");
+}
+
+/// The page holds what it holds when it answers, not what it had said
+/// before: nothing goes until it answers, and a window shown again in
+/// between stays whatever the answer.
+#[test]
+fn the_window_goes_only_on_the_answer_to_the_pending_ask() {
+    let mut l = present();
+    let first = l.ask(false).unwrap();
+    assert!(!l.keeps_app_alive(), "hidden, still there");
+    let second = l.ask(false).unwrap();
+    assert!(!l.release(first), "a later close replaced that ask");
+    assert_eq!(l.show(Instant::now()), ShowAction::ShowExisting);
+    assert!(!l.release(second), "shown again before the answer");
+    let third = l.ask(true).unwrap();
+    assert!(l.release(third));
+    assert!(l.was_maximized);
+    assert!(!l.release(third), "answered once");
+}
+
+#[test]
+fn a_window_that_could_not_be_destroyed_is_still_present() {
+    let mut l = present();
+    assert!(close_and_release(&mut l, false));
+    l.release_failed();
+    assert!(!l.keeps_app_alive());
+    assert_eq!(l.show(Instant::now()), ShowAction::ShowExisting);
 }
 
 #[test]
 fn the_maximized_state_is_kept_until_the_rebuild_succeeds() {
     let mut l = present();
-    l.release(true);
+    close_and_release(&mut l, true);
     l.destroyed();
     l.show(Instant::now());
     l.rebuilt(false);

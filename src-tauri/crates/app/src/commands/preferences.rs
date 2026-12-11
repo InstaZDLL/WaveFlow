@@ -168,11 +168,24 @@ pub async fn show_main_window(app: tauri::AppHandle) -> AppResult<()> {
     }
 }
 
-/// The page has work that only it holds (the tag workshop's edits not yet
-/// applied): close-to-tray keeps its webview until it has none.
+/// The main page's answer to `main-window:release-ask`: whether it holds
+/// work a rebuilt page would not have (the tag workshop's edits not yet
+/// applied, a music video playing). The window goes only on `false`, and
+/// only while the setting is still on and no clip is open.
 #[tauri::command]
-pub fn set_main_page_holds_work(holds: bool) {
-    crate::main_window::set_page_holds_work(holds);
+pub fn main_window_release_answer(
+    app: tauri::AppHandle,
+    prefs: tauri::State<'_, PreferencesState>,
+    token: u64,
+    holds: bool,
+) {
+    if !prefs.release_webview_in_tray.load(Ordering::Acquire)
+        || !prefs.minimize_to_tray.load(Ordering::Acquire)
+        || crate::player_actions::clip_is_open()
+    {
+        return;
+    }
+    crate::main_window::answer_release(&app, token, holds);
 }
 
 const KEY_SORT_IGNORE_ARTICLES: &str = "library.sort_ignore_articles";

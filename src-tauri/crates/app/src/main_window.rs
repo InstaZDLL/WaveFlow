@@ -10,7 +10,9 @@
 //! the tray, scrobbling and the sleep timer all run without a page.
 //!
 //! Opt-in (`app.release_webview_in_tray`, off by default), and only on
-//! close-to-tray: the close is let through instead of turned into a hide.
+//! close-to-tray: the window is hidden as before, then destroyed once its
+//! page has said it holds nothing a rebuilt one would not have (see
+//! [Asking the page](#asking-the-page)).
 //! Every way back — the tray, a second launch, the mini-player, a file
 //! opened from the system — goes through [`show`], which shows the window
 //! when there is one and builds it again from its `tauri.conf.json`
@@ -31,6 +33,19 @@
 //! [`show`] that arrives before that only asks for the window, and
 //! [`on_destroyed`] builds it.
 //!
+//! ## Asking the page
+//!
+//! Some work lives only in the page: the tag workshop's edits not yet
+//! applied, a music video whose sound is the page's. A flag the page sends
+//! when it starts holding some arrives after the render that made it, and a
+//! close can land in between. So the close does not read a flag: it hides
+//! the window and asks the page ([`ask_release`], the `main-window:release-ask`
+//! event, with a token), and the page answers from what it holds at that
+//! moment (`main_window_release_answer`). Only an answer of nothing, to the
+//! ask still pending, destroys the window; a page that holds something, or
+//! does not answer, keeps it hidden, and a [`show`] in between withdraws the
+//! ask.
+//!
 //! ## Not quitting
 //!
 //! Tao asks to exit when the last window is destroyed
@@ -49,7 +64,6 @@
 //! window shows, as at launch, and a window that was maximized is
 //! maximized again. The time from the request to the reveal is logged.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -93,6 +107,11 @@ enum ShowAction {
 #[derive(Debug)]
 struct Lifecycle {
     phase: Phase,
+    /// The ask the page has not answered yet: its token, and whether the
+    /// window was maximized when it was closed.
+    asking: Option<(u64, bool)>,
+    /// The last token handed out.
+    asks: u64,
     /// A `show` arrived while the old window was still going away.
     show_when_gone: bool,
     /// The window was maximized when it was released.
@@ -105,18 +124,36 @@ impl Lifecycle {
     const fn new() -> Self {
         Self {
             phase: Phase::Present,
+            asking: None,
+            asks: 0,
             show_when_gone: false,
             was_maximized: false,
             requested_at: None,
         }
     }
 
-    /// The close is going through. `false` when the window is not the one
-    /// this lifecycle tracks as present, which leaves it alone.
-    fn release(&mut self, maximized: bool) -> bool {
+    /// The window was closed to the tray and hidden: the token to ask the
+    /// page with, or `None` when the window is not the one this lifecycle
+    /// tracks as present. A later ask replaces an earlier one.
+    fn ask(&mut self, maximized: bool) -> Option<u64> {
         if self.phase != Phase::Present {
+            return None;
+        }
+        self.asks += 1;
+        self.asking = Some((self.asks, maximized));
+        Some(self.asks)
+    }
+
+    /// The page answered `token` with nothing it holds: `true` when that is
+    /// the ask still pending, and the window goes.
+    fn release(&mut self, token: u64) -> bool {
+        let Some((pending, maximized)) = self.asking else {
+            return false;
+        };
+        if pending != token || self.phase != Phase::Present {
             return false;
         }
+        self.asking = None;
         self.phase = Phase::Releasing;
         self.show_when_gone = false;
         self.was_maximized = maximized;
@@ -137,9 +174,21 @@ impl Lifecycle {
         }
     }
 
+    /// The window could not be destroyed: it is still there, hidden.
+    fn release_failed(&mut self) {
+        if self.phase == Phase::Releasing {
+            self.phase = Phase::Present;
+            self.show_when_gone = false;
+        }
+    }
+
     fn show(&mut self, now: Instant) -> ShowAction {
         match self.phase {
-            Phase::Present => ShowAction::ShowExisting,
+            Phase::Present => {
+                // Back on screen: whatever the page answers now, it stays.
+                self.asking = None;
+                ShowAction::ShowExisting
+            }
             Phase::Releasing => {
                 self.show_when_gone = true;
                 self.requested_at.get_or_insert(now);
@@ -180,15 +229,43 @@ fn lifecycle() -> std::sync::MutexGuard<'static, Lifecycle> {
     LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Close-to-tray, with the webview let go: record the window's state and
-/// let the close through. `false` leaves the caller to hide it instead.
-pub fn release(window: &tauri::Window) -> bool {
+/// The page's question: the token to answer with.
+pub const RELEASE_ASK_EVENT: &str = "main-window:release-ask";
+
+/// Close-to-tray, with the webview to let go: the window is already hidden;
+/// ask its page whether it holds anything a rebuilt one would not have.
+pub fn ask_release(window: &tauri::Window) {
+    use tauri::Emitter;
     let maximized = window.is_maximized().unwrap_or(false);
-    let released = lifecycle().release(maximized);
-    if released {
-        tracing::info!("main window: released to the tray, webview let go");
+    let Some(token) = lifecycle().ask(maximized) else {
+        return;
+    };
+    if let Err(err) = window.app_handle().emit_to(LABEL, RELEASE_ASK_EVENT, token) {
+        // No answer will come: the window stays hidden, as without the
+        // setting.
+        tracing::warn!(%err, "main window: could not ask the page, kept hidden");
     }
-    released
+}
+
+/// The page's answer to [`ask_release`]: the window goes only when it holds
+/// nothing and `token` is the ask still pending.
+pub fn answer_release(app: &AppHandle, token: u64, holds: bool) {
+    if holds {
+        tracing::info!("main window: kept hidden, its page holds work");
+        return;
+    }
+    let Some(window) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    if !lifecycle().release(token) {
+        return;
+    }
+    if let Err(err) = window.destroy() {
+        tracing::warn!(%err, "main window: could not let it go, kept hidden");
+        lifecycle().release_failed();
+        return;
+    }
+    tracing::info!("main window: released to the tray, webview let go");
 }
 
 /// `WindowEvent::Destroyed` of the main window, outside a quit.
@@ -201,25 +278,10 @@ pub fn on_destroyed(app: &AppHandle) {
     // when the view closes; a page destroyed with the view open never does,
     // and the rebuilt one starts with it closed.
     crate::power::set_display_held(false);
-    // Nothing of the page's is left to keep.
-    PAGE_HOLDS_WORK.store(false, Ordering::Release);
     webview_memory::forget(LABEL);
     if lifecycle().destroyed() {
         spawn_rebuild(app);
     }
-}
-
-/// Work that lives only in the page and that a released webview would lose:
-/// the tag workshop's edits not yet applied. Set by the page while it has
-/// some; close-to-tray then hides the window as before.
-static PAGE_HOLDS_WORK: AtomicBool = AtomicBool::new(false);
-
-pub fn set_page_holds_work(holds: bool) {
-    PAGE_HOLDS_WORK.store(holds, Ordering::Release);
-}
-
-pub fn page_holds_work() -> bool {
-    PAGE_HOLDS_WORK.load(Ordering::Acquire)
 }
 
 /// Whether the run loop must refuse an exit asked for because the last
