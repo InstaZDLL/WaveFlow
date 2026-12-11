@@ -386,18 +386,8 @@ pub(super) fn render_period<T>(
         Mode::Play
     };
     let gain = shared.volume() * shared.normalize_gain();
-    let restart = shared.fade_restart.load(Ordering::Acquire);
     renderer.note_latency(latency);
-    let rendered = renderer.render(
-        consumer,
-        out,
-        Cue {
-            mode,
-            gain,
-            restart,
-        },
-        put,
-    );
+    let rendered = renderer.render(consumer, out, Cue { mode, gain }, &shared.fade_restart, put);
     if rendered.credited > 0 {
         shared
             .samples_played

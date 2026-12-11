@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use rtrb::{Consumer, Producer, RingBuffer};
@@ -15,16 +16,11 @@ fn play(gain: f32) -> Cue {
     Cue {
         mode: Mode::Play,
         gain,
-        restart: 0,
     }
 }
 
 fn cue(mode: Mode) -> Cue {
-    Cue {
-        mode,
-        gain: 1.0,
-        restart: 0,
-    }
+    Cue { mode, gain: 1.0 }
 }
 
 /// A ring holding `frames` frames of a full-scale stereo sine.
@@ -54,8 +50,19 @@ fn render(
     frames: usize,
     cue: Cue,
 ) -> (Vec<f32>, Rendered) {
+    render_moved(renderer, consumer, frames, cue, &AtomicU32::new(0))
+}
+
+/// [`render`] with the decoder's fade restart count at `restart`.
+fn render_moved(
+    renderer: &mut PeriodRenderer,
+    consumer: &mut Consumer<f32>,
+    frames: usize,
+    cue: Cue,
+    restart: &AtomicU32,
+) -> (Vec<f32>, Rendered) {
     let mut out = vec![f32::NAN; frames * CHANNELS];
-    let rendered = renderer.render(consumer, &mut out, cue, |slot, v| *slot = v);
+    let rendered = renderer.render(consumer, &mut out, cue, restart, |slot, v| *slot = v);
     (out, rendered)
 }
 
@@ -262,7 +269,6 @@ fn a_volume_move_with_a_pause_ramps_under_the_fade() {
     let pause = Cue {
         mode: Mode::Pause,
         gain: 0.5,
-        restart: 0,
     };
     let (out, _) = render(&mut renderer, &mut consumer, 480, pause);
     let left: Vec<f32> = out.iter().step_by(CHANNELS).copied().collect();
@@ -458,13 +464,43 @@ fn a_move_on_an_empty_ring_fades_in_from_silence() {
     // last sample at full gain, and the new position must not follow it
     // at full gain too.
     let (mut renderer, _producer, mut consumer) = emptied_on_the_last_sample();
-    let moved = Cue {
-        restart: 1,
-        ..play(1.0)
-    };
-    let (out, _) = render(&mut renderer, &mut consumer, 480, moved);
+    let moved = AtomicU32::new(1);
+    let (out, _) = render_moved(&mut renderer, &mut consumer, 480, play(1.0), &moved);
     assert!(out[0].abs() < 0.01, "first frame: {}", out[0]);
     assert!(largest_step(&out) < 0.01);
+}
+
+#[test]
+fn a_move_made_while_a_period_plays_fades_in_from_silence() {
+    // The decoder empties-checks, bumps and refills between two frames of
+    // the same period: the ring never runs dry, and the count read at the
+    // start of the period is already stale when the new position arrives.
+    const OLD: usize = 64;
+    let (mut producer, mut consumer) = RingBuffer::<f32>::new(4_096);
+    for _ in 0..(FADE_FRAMES + OLD) * CHANNELS {
+        producer.push(1.0).expect("ring has room");
+    }
+    let mut renderer = open_renderer(&mut consumer);
+    let restart = AtomicU32::new(0);
+    let mut written = 0;
+    let mut out = vec![f32::NAN; 2 * OLD * CHANNELS];
+    renderer.render(&mut consumer, &mut out, play(1.0), &restart, |slot, v| {
+        *slot = v;
+        written += 1;
+        if written == OLD * CHANNELS {
+            // The decoder's side, right after the last old sample left.
+            restart.fetch_add(1, Ordering::Release);
+            for _ in 0..OLD * CHANNELS {
+                producer.push(-1.0).expect("ring has room");
+            }
+        }
+    });
+    assert_eq!(out[OLD * CHANNELS - 1], 1.0);
+    let first_new = out[OLD * CHANNELS];
+    assert!(
+        first_new.abs() < 0.01,
+        "first frame of the move: {first_new}"
+    );
 }
 
 #[test]

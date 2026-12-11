@@ -22,6 +22,7 @@
 //! gain through them; and DoP, whose loops never come here — a gain on a
 //! DoP word is noise.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use rtrb::Consumer;
@@ -67,10 +68,6 @@ pub struct Cue {
     /// Volume × the normalize attenuation, to be reached by the end of
     /// the period.
     pub gain: f32,
-    /// [`SharedPlayback::fade_restart`](crate::audio::state::SharedPlayback::fade_restart)
-    /// as this period read it: a change means the ring now holds another
-    /// position, which fades in from silence.
-    pub restart: u32,
 }
 
 /// What one period did, for the caller to publish.
@@ -106,7 +103,7 @@ pub struct PeriodRenderer {
     queue: DeviceQueue,
     /// The mode of the last period.
     last_mode: Mode,
-    /// The fade restart count the last period saw.
+    /// The fade restart count the last frame with audio saw.
     restart: u32,
 }
 
@@ -227,11 +224,15 @@ impl PeriodRenderer {
 
     /// Fill `out` from the ring according to `cue`, writing each value
     /// through `put` (the caller's conversion to the device's format).
+    /// `restart` is [`SharedPlayback::fade_restart`](crate::audio::state::SharedPlayback::fade_restart):
+    /// a change means the ring now holds another position, which fades in
+    /// from silence.
     pub fn render<T>(
         &mut self,
         consumer: &mut Consumer<f32>,
         out: &mut [T],
         cue: Cue,
+        restart: &AtomicU32,
         mut put: impl FnMut(&mut T, f32),
     ) -> Rendered {
         let mut played: u64 = 0;
@@ -248,19 +249,10 @@ impl PeriodRenderer {
         if cue.mode == Mode::Play && self.last_mode == Mode::Drain {
             self.fade = 0;
         }
-        // The same goes for a move the decoder made on an empty ring: no
-        // drain ran, and the fade is still open if the last period took
-        // the last sample without running dry. The decoder bumps the count
-        // before it has decoded anything of the new position, so a period
-        // that read the old count meets an empty ring first and ends the
-        // fade itself.
-        if cue.restart != self.restart {
-            self.restart = cue.restart;
-            self.fade = 0;
-        }
         match cue.mode {
             Mode::Play => {
                 for (index, frame) in out.chunks_mut(self.channels).enumerate() {
+                    self.follow_restart(consumer, restart);
                     let gain = ramp(index);
                     if self.fade < self.fade_frames {
                         self.fade += 1;
@@ -293,6 +285,7 @@ impl PeriodRenderer {
             }
             Mode::Pause | Mode::Drain => {
                 for (index, frame) in out.chunks_mut(self.channels).enumerate() {
+                    self.follow_restart(consumer, restart);
                     if self.fade == 0 {
                         frame.iter_mut().for_each(|slot| put(slot, 0.0));
                         self.queue.push(false, frame.len() as u64);
@@ -337,6 +330,25 @@ impl PeriodRenderer {
         Rendered {
             credited: if cue.mode == Mode::Drain { 0 } else { played },
             in_flight: self.settle_queue(out.len() as u64),
+        }
+    }
+
+    /// End the fade if the decoder has moved since the last frame with
+    /// audio. A move made on an empty ring runs no drain, and the fade is
+    /// still open if the last period took the last sample without running
+    /// dry. Read once the ring is seen to hold a sample and before it is
+    /// played: the decoder bumps the count before pushing anything of the
+    /// new position, and the ring's write index is published with release
+    /// and read with acquire, so a sample of the new position is never
+    /// seen without its bump, however the two threads interleave.
+    fn follow_restart(&mut self, consumer: &Consumer<f32>, restart: &AtomicU32) {
+        if consumer.peek().is_err() {
+            return;
+        }
+        let count = restart.load(Ordering::Acquire);
+        if count != self.restart {
+            self.restart = count;
+            self.fade = 0;
         }
     }
 
