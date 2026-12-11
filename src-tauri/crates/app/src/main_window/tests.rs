@@ -86,7 +86,26 @@ fn the_rebuilt_address_says_it_was_restored() {
     );
     assert_eq!(app(restored_url(&url(""))), "index.html?restored=1");
     assert_eq!(
+        app(restored_url(&url("index.html?renderer=software"))),
+        "index.html?renderer=software&restored=1"
+    );
+}
+
+#[test]
+fn the_rebuilt_page_does_not_apply_safe_mode_again() {
+    let url = |s: &str| WebviewUrl::App(s.into());
+    let app = |u: WebviewUrl| match u {
+        WebviewUrl::App(p) => p.to_string_lossy().into_owned(),
+        _ => panic!("not an app address"),
+    };
+    assert_eq!(
         app(restored_url(&url("index.html?safe-mode=1"))),
-        "index.html?safe-mode=1&restored=1"
+        "index.html?restored=1"
+    );
+    assert_eq!(
+        app(restored_url(&url(
+            "index.html?safe-mode=1&renderer=software"
+        ))),
+        "index.html?renderer=software&restored=1"
     );
 }

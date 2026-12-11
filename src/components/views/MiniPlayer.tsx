@@ -22,7 +22,6 @@ import {
   Radio,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Window as TauriWindow } from "@tauri-apps/api/window";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { usePlayer } from "../../hooks/usePlayer";
 import { usePlayerPosition } from "../../hooks/usePlayerPosition";
@@ -450,15 +449,10 @@ export function MiniPlayer() {
   // handle, and opened on "No track playing" after a track change.
   const handleMaximize = async () => {
     try {
-      const main = await TauriWindow.getByLabel("main");
-      if (main) {
-        await main.show();
-        await main.unminimize();
-        await main.setFocus();
-      } else {
-        // Released to the tray: the backend builds it again.
-        await showMainWindow();
-      }
+      // Through the backend, which shows, unminimizes and focuses the
+      // window, or builds it again when it was released to the tray and
+      // reveals it once its page has rendered.
+      await showMainWindow();
       setParked(true);
       await getCurrentWindow().hide();
       void syncWebviewMemory().catch(() => {});
@@ -469,9 +463,7 @@ export function MiniPlayer() {
 
   const handleClose = async () => {
     try {
-      const main = await TauriWindow.getByLabel("main");
-      if (main) await main.show();
-      else await showMainWindow();
+      await showMainWindow();
       setParked(true);
       await getCurrentWindow().hide();
       void syncWebviewMemory().catch(() => {});

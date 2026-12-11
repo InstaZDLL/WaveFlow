@@ -306,18 +306,23 @@ async fn rebuild(app: &AppHandle) -> bool {
     app.get_webview_window(LABEL).is_some()
 }
 
-/// The declared address, with `restored=1` added to its query.
+/// The declared address, with `restored=1` added to its query and the
+/// launch's `safe-mode=1` taken out: the page applies safe mode by writing
+/// Studio over the profile's skin, which a skin chosen since the launch must
+/// not lose. The other parameters (`renderer=software`) still hold for the
+/// process and are kept.
 fn restored_url(url: &WebviewUrl) -> WebviewUrl {
     match url {
         WebviewUrl::App(path) => {
             let path = path.to_string_lossy();
-            let path = if path.is_empty() {
-                "index.html".into()
-            } else {
-                path
-            };
-            let separator = if path.contains('?') { '&' } else { '?' };
-            WebviewUrl::App(format!("{path}{separator}restored=1").into())
+            let (file, query) = path.split_once('?').unwrap_or((path.as_ref(), ""));
+            let file = if file.is_empty() { "index.html" } else { file };
+            let mut params: Vec<&str> = query
+                .split('&')
+                .filter(|param| !param.is_empty() && *param != "safe-mode=1")
+                .collect();
+            params.push("restored=1");
+            WebviewUrl::App(format!("{file}?{}", params.join("&")).into())
         }
         other => other.clone(),
     }
