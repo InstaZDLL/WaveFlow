@@ -95,6 +95,12 @@ Both funnel into `resume_last`, which holds a one-at-a-time guard (`AudioEngine:
 
 While a [music video](../features/ui.md#music-videos) is open, `play_and_wait` (and so `play`), `toggle_play_pause` and `player_actions::pause` (the overlay's separate Pause) hand the press to the clip as a `clip:control` event instead of driving the engine: the frontend raises the flag with `player_set_clip_open`. A new surface with a play or pause control goes through these three for that reason too, or its Pause would start the track under a playing video.
 
+### The main window's page may not exist while the music plays
+
+With "Free memory in the background" on ([ui.md](../features/ui.md#free-memory-in-the-background)), close-to-tray destroys the main window, and with it every timer, listener and piece of state its page held, while the engine plays on. Anything that must keep happening while the music plays — advancing, stopping, fading, recording, announcing — lives in the backend; a page only shows it and asks for it. The sleep timer was the one thing that did not, and moved to [`sleep_timer.rs`](../../src-tauri/crates/app/src/sleep_timer.rs) for that reason; a music video, whose sound is the page's, keeps the window hidden instead.
+
+On the backend side: a `get_webview_window("main")` may find nothing, and showing the main window goes through `main_window::show`, never a `show()` on what that lookup returns, which would leave a released window released. A window is built again under its label only after its `Destroyed`, as the desktop lyrics overlay already waited: Tauri forgets a window by label (`AppManager::on_window_close`), so an old window still on its way out takes the new one's entry, listeners and channel queue with it (#726).
+
 ---
 
 ## Database

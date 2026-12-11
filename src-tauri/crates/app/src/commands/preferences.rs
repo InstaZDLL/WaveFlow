@@ -39,17 +39,23 @@ use crate::{error::AppResult, state::AppState};
 /// unchanged for users who never open the new toggle.
 pub struct PreferencesState {
     pub minimize_to_tray: AtomicBool,
+    /// Mirror of `app.release_webview_in_tray`: close-to-tray lets the main
+    /// window go rather than hiding it (`main_window`). Read by the same
+    /// close handler, so it is an atomic as well. Default `false`.
+    pub release_webview_in_tray: AtomicBool,
 }
 
 impl PreferencesState {
-    pub fn new(minimize_to_tray: bool) -> Self {
+    pub fn new(minimize_to_tray: bool, release_webview_in_tray: bool) -> Self {
         Self {
             minimize_to_tray: AtomicBool::new(minimize_to_tray),
+            release_webview_in_tray: AtomicBool::new(release_webview_in_tray),
         }
     }
 }
 
 const KEY_MINIMIZE: &str = "app.minimize_to_tray";
+const KEY_RELEASE_WEBVIEW: &str = "app.release_webview_in_tray";
 
 /// Hydrate the close-to-tray flag from `app_setting` once at boot. Missing
 /// key → `true` (preserve the v1.0 default).
@@ -96,6 +102,58 @@ pub async fn set_minimize_to_tray(
     .execute(&state.app_db)
     .await?;
     Ok(())
+}
+
+/// Hydrate whether close-to-tray lets the main window's webview go, once at
+/// boot. Missing key → `false`: the window is hidden, as it always was.
+pub async fn load_release_webview_in_tray(app_db: &SqlitePool) -> bool {
+    sqlx::query_scalar::<_, String>("SELECT value FROM app_setting WHERE key = ?")
+        .bind(KEY_RELEASE_WEBVIEW)
+        .fetch_optional(app_db)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "true" || v == "1")
+}
+
+#[tauri::command]
+pub async fn get_release_webview_in_tray(
+    prefs: tauri::State<'_, PreferencesState>,
+) -> AppResult<bool> {
+    Ok(prefs.release_webview_in_tray.load(Ordering::Acquire))
+}
+
+#[tauri::command]
+pub async fn set_release_webview_in_tray(
+    state: tauri::State<'_, AppState>,
+    prefs: tauri::State<'_, PreferencesState>,
+    enabled: bool,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO app_setting (key, value, value_type, updated_at)
+         VALUES (?, ?, 'bool', ?)
+         ON CONFLICT(key) DO UPDATE
+            SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(KEY_RELEASE_WEBVIEW)
+    .bind(if enabled { "true" } else { "false" })
+    .bind(Utc::now().timestamp_millis())
+    .execute(&state.app_db)
+    .await?;
+    // After the write, so the switch never acts on a choice that was not
+    // kept.
+    prefs
+        .release_webview_in_tray
+        .store(enabled, Ordering::Release);
+    Ok(())
+}
+
+/// Bring the main window to the front, building it again when it was
+/// released to the tray. For the mini-player, whose own `show()` on the
+/// main window has nothing to act on then.
+#[tauri::command]
+pub fn show_main_window(app: tauri::AppHandle) {
+    crate::main_window::show(&app);
 }
 
 const KEY_SORT_IGNORE_ARTICLES: &str = "library.sort_ignore_articles";

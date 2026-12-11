@@ -2492,6 +2492,10 @@
       "title": "Minimizar a la bandeja del sistema",
       "subtitle": "Al cerrar la ventana, la aplicación se minimiza a la bandeja del sistema"
     },
+    "releaseWebviewInTray": {
+      "title": "Liberar memoria en segundo plano",
+      "subtitle": "En la bandeja del sistema, la interfaz se descarga en lugar de ocultarse. La música sigue sonando; la ventana se vuelve a cargar al abrirla de nuevo."
+    },
     "scanOnStart": {
       "title": "Escanear al iniciar",
       "subtitle": "Vuelve a escanear las bibliotecas automáticamente al iniciar"

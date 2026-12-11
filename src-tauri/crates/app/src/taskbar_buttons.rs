@@ -27,7 +27,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Deserialize;
@@ -87,9 +87,12 @@ impl Default for Labels {
 /// What other threads may touch. Everything else lives in [`WindowState`],
 /// on the window's thread.
 struct Shared {
-    /// The main window, as an integer so this struct is `Send`.
-    hwnd: isize,
+    /// The main window, as an integer so this struct is `Send`. Replaced
+    /// when the window is built again after it was released to the tray
+    /// (`main_window`), where a refresh sent to the old one would be lost.
+    hwnd: AtomicIsize,
     refresh_msg: u32,
+    taskbar_created_msg: u32,
     playing: AtomicBool,
     labels: Mutex<Labels>,
 }
@@ -100,7 +103,7 @@ impl Shared {
         // Only fails once the window is gone, when there is nothing to refresh.
         let _ = unsafe {
             PostMessageW(
-                Some(HWND(self.hwnd as *mut c_void)),
+                Some(HWND(self.hwnd.load(Ordering::Acquire) as *mut c_void)),
                 self.refresh_msg,
                 WPARAM(0),
                 LPARAM(0),
@@ -125,17 +128,6 @@ impl TaskbarButtons {
 /// `None` when a step fails: the buttons are a convenience, and playback
 /// never depends on them.
 pub fn init(app: &App) -> Option<TaskbarButtons> {
-    let window = app.get_webview_window("main")?;
-    let hwnd = match window.hwnd() {
-        // Tauri's `HWND` comes from another `windows` release; only the raw
-        // handle crosses over.
-        Ok(handle) => HWND(handle.0),
-        Err(err) => {
-            tracing::warn!(%err, "taskbar buttons: HWND lookup failed");
-            return None;
-        }
-    };
-
     let (taskbar_created_msg, refresh_msg) = unsafe {
         (
             RegisterWindowMessageW(w!("TaskbarButtonCreated")),
@@ -146,38 +138,18 @@ pub fn init(app: &App) -> Option<TaskbarButtons> {
         tracing::warn!("taskbar buttons: RegisterWindowMessageW failed");
         return None;
     }
-    // An elevated process only hears the unelevated taskbar if it lets these
-    // two messages through. Without elevation this changes nothing.
-    unsafe {
-        let _ = ChangeWindowMessageFilterEx(hwnd, taskbar_created_msg, MSGFLT_ALLOW, None);
-        let _ = ChangeWindowMessageFilterEx(hwnd, WM_COMMAND, MSGFLT_ALLOW, None);
-    }
 
     let playing = app
         .try_state::<Arc<AudioEngine>>()
         .is_some_and(|engine| matches!(engine.shared().state(), PlayerState::Playing));
     let shared = Arc::new(Shared {
-        hwnd: hwnd.0 as isize,
+        hwnd: AtomicIsize::new(0),
         refresh_msg,
+        taskbar_created_msg,
         playing: AtomicBool::new(playing),
         labels: Mutex::new(Labels::default()),
     });
-
-    let state = Box::into_raw(Box::new(WindowState {
-        app: app.handle().clone(),
-        shared: shared.clone(),
-        taskbar_created_msg,
-        taskbar: RefCell::new(None),
-        added: Cell::new(false),
-        icons: RefCell::new(None),
-    }));
-    // SAFETY: we are on the window's thread. `state` is reclaimed on
-    // `WM_NCDESTROY`, or right here if the subclass never went in.
-    if !unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, state as usize) }
-        .as_bool()
-    {
-        drop(unsafe { Box::from_raw(state) });
-        tracing::warn!("taskbar buttons: SetWindowSubclass failed");
+    if !subclass_main(app.handle(), &shared) {
         return None;
     }
 
@@ -198,6 +170,67 @@ pub fn init(app: &App) -> Option<TaskbarButtons> {
     });
 
     Some(TaskbarButtons(shared))
+}
+
+/// The main window was built again after it was released to the tray
+/// (`main_window`): the subclass went with the old window at
+/// `WM_NCDESTROY`, so the new one gets its own, before it is first shown —
+/// the taskbar announces its button then, and the toolbar goes on at that
+/// message. Queued on the event loop's thread, the window's.
+pub fn attach_to_main(app: &AppHandle) {
+    let Some(buttons) = app.try_state::<TaskbarButtons>() else {
+        return;
+    };
+    let shared = buttons.0.clone();
+    let handle = app.clone();
+    if let Err(err) = app.run_on_main_thread(move || {
+        subclass_main(&handle, &shared);
+    }) {
+        tracing::warn!(%err, "taskbar buttons: could not reach the main thread");
+    }
+}
+
+/// Hang [`subclass_proc`] on the current main window and point `shared` at
+/// it. On the window's thread. `false` when a step fails.
+fn subclass_main(app: &AppHandle, shared: &Arc<Shared>) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    let hwnd = match window.hwnd() {
+        // Tauri's `HWND` comes from another `windows` release; only the raw
+        // handle crosses over.
+        Ok(handle) => HWND(handle.0),
+        Err(err) => {
+            tracing::warn!(%err, "taskbar buttons: HWND lookup failed");
+            return false;
+        }
+    };
+    // An elevated process only hears the unelevated taskbar if it lets these
+    // two messages through. Without elevation this changes nothing.
+    unsafe {
+        let _ = ChangeWindowMessageFilterEx(hwnd, shared.taskbar_created_msg, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(hwnd, WM_COMMAND, MSGFLT_ALLOW, None);
+    }
+    shared.hwnd.store(hwnd.0 as isize, Ordering::Release);
+
+    let state = Box::into_raw(Box::new(WindowState {
+        app: app.clone(),
+        shared: shared.clone(),
+        taskbar_created_msg: shared.taskbar_created_msg,
+        taskbar: RefCell::new(None),
+        added: Cell::new(false),
+        icons: RefCell::new(None),
+    }));
+    // SAFETY: we are on the window's thread. `state` is reclaimed on
+    // `WM_NCDESTROY`, or right here if the subclass never went in.
+    if !unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, state as usize) }
+        .as_bool()
+    {
+        drop(unsafe { Box::from_raw(state) });
+        tracing::warn!("taskbar buttons: SetWindowSubclass failed");
+        return false;
+    }
+    true
 }
 
 #[derive(Deserialize)]

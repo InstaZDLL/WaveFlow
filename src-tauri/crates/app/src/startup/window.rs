@@ -49,7 +49,7 @@ fn bounds_on_screen(
 /// the splash — so gating the reveal on a *cosmetic* bounds failure could
 /// trap the user on the splash when `set_size` fails persistently. The
 /// saved size/position is a nice-to-have; escaping the splash is not.
-pub(super) async fn restore_bounds_and_reveal(app: AppHandle) -> bool {
+pub(crate) async fn restore_bounds_and_reveal(app: AppHandle) -> bool {
     let state = app.state::<AppState>();
     // Before the reveal, not after: the window is created hidden, so a
     // user who asked WaveFlow to draw its own frame never sees the
@@ -88,14 +88,10 @@ pub(super) async fn restore_bounds_and_reveal(app: AppHandle) -> bool {
 
 /// Bring the main window back to the front (used by the tray's left
 /// click and the "Ouvrir WaveFlow" menu item). No-op if the window
-/// already exists and is showing — `set_focus` handles that case.
+/// already exists and is showing — `set_focus` handles that case. A
+/// window released to the tray is built again (`main_window`).
 pub(super) fn show_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        webview_memory::sync(&window);
-    }
+    crate::main_window::show(app);
 }
 
 /// Reveal the main window and close the splash, in that order.

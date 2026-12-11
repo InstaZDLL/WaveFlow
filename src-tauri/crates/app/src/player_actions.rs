@@ -111,8 +111,8 @@ pub fn set_clip_open(open: bool) {
 
 /// Whether a music video is open, so something is audible while the track
 /// waits paused under it. Read by the Linux sink watch, which pauses the
-/// clip rather than nothing when the device under it goes away.
-#[cfg(target_os = "linux")]
+/// clip rather than nothing when the device under it goes away, and by
+/// close-to-tray, which keeps the webview the clip plays in.
 pub fn clip_is_open() -> bool {
     CLIP_OPEN.load(Ordering::Acquire)
 }

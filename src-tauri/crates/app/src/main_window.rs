@@ -1,0 +1,327 @@
+//! Letting the main window's webview go while it sits in the tray, and
+//! building it again when the user comes back.
+//!
+//! Hidden to the tray, the main window keeps its whole webview resident:
+//! on Windows its renderer and, when it is the only webview, WebView2's
+//! browser and GPU processes, hundreds of megabytes for a page nobody
+//! sees. `webview_memory` trims what WebView2 lets it trim; this goes
+//! further and destroys the window outright. Playback lives in the Rust
+//! engine and never notices: the engine, the queue, the media controls,
+//! the tray, scrobbling and the sleep timer all run without a page.
+//!
+//! Opt-in (`app.release_webview_in_tray`, off by default), and only on
+//! close-to-tray: the close is let through instead of turned into a hide.
+//! Every way back — the tray, a second launch, the mini-player, a file
+//! opened from the system — goes through [`show`], which shows the window
+//! when there is one and builds it again from its `tauri.conf.json`
+//! declaration when there is not.
+//!
+//! ## The same label, after `Destroyed`
+//!
+//! The new window takes the label `main` again, so the capability, every
+//! `get_webview_window("main")` and the frontend's role detection keep
+//! working unchanged. That is safe only once the old window is gone from
+//! Tauri's books: `AppManager::on_window_close` removes the entry *by
+//! label*, so an old window whose `Destroyed` lands after the new one is
+//! registered takes the new one's entry, listeners and channel queue with
+//! it (Tauri 2.13, `manager/mod.rs`). The mini-player hit exactly that
+//! when it was destroyed and re-created under one label in quick
+//! succession. Tauri runs `on_window_close` before the window's own event
+//! handlers, so by the time [`on_destroyed`] runs the old entry is gone; a
+//! [`show`] that arrives before that only asks for the window, and
+//! [`on_destroyed`] builds it.
+//!
+//! ## Not quitting
+//!
+//! Tao asks to exit when the last window is destroyed
+//! (`RunEvent::ExitRequested` with no code). While the main window is
+//! released, or on its way out or back, [`keeps_app_alive`] says so and the
+//! run loop refuses. The tray's Quit calls `AppHandle::exit`, which carries
+//! a code and is never refused. `WindowEvent::Destroyed` only shuts the
+//! engine down once the `QuitGate` is armed, which this close never does.
+//!
+//! ## Coming back
+//!
+//! The window is built hidden, with `restored=1` on its address so the page
+//! puts back the view it showed (`AppLayout`), and revealed once the page
+//! says it has rendered — the splash handoff's own signal — or after
+//! [`READY_WAIT`]. No splash: the bounds and frame are put back before the
+//! window shows, as at launch, and a window that was maximized is
+//! maximized again. The time from the request to the reveal is logged.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+
+use crate::webview_memory;
+
+/// The main window's label, declared in `tauri.conf.json`.
+pub const LABEL: &str = "main";
+
+/// How long a rebuilt window waits for its page before it is shown anyway.
+/// A cold WebView2 start measured well under this; the cap only keeps a
+/// page that never signals from leaving the user with nothing.
+const READY_WAIT: Duration = Duration::from_secs(8);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// A window exists, on screen or hidden.
+    Present,
+    /// The close went through; its `Destroyed` has not arrived yet.
+    Releasing,
+    /// No window.
+    Released,
+    /// A window is being built and has not been revealed yet.
+    Rebuilding,
+}
+
+/// What [`show`] should do.
+#[derive(Debug, PartialEq, Eq)]
+enum ShowAction {
+    /// Show the window that exists.
+    ShowExisting,
+    /// Build the window again.
+    Rebuild,
+    /// Nothing now: a build is under way, or will start at `Destroyed`.
+    Wait,
+}
+
+/// The window's lifecycle. Every transition happens under one lock, so a
+/// `show` racing a `Destroyed` starts exactly one build.
+#[derive(Debug)]
+struct Lifecycle {
+    phase: Phase,
+    /// A `show` arrived while the old window was still going away.
+    show_when_gone: bool,
+    /// The window was maximized when it was released.
+    was_maximized: bool,
+    /// When the build was asked for, for the log line.
+    requested_at: Option<Instant>,
+}
+
+impl Lifecycle {
+    const fn new() -> Self {
+        Self {
+            phase: Phase::Present,
+            show_when_gone: false,
+            was_maximized: false,
+            requested_at: None,
+        }
+    }
+
+    /// The close is going through. `false` when the window is not the one
+    /// this lifecycle tracks as present, which leaves it alone.
+    fn release(&mut self, maximized: bool) -> bool {
+        if self.phase != Phase::Present {
+            return false;
+        }
+        self.phase = Phase::Releasing;
+        self.show_when_gone = false;
+        self.was_maximized = maximized;
+        true
+    }
+
+    /// The old window is gone. `true` when a build should start now.
+    fn destroyed(&mut self) -> bool {
+        if self.phase != Phase::Releasing {
+            return false;
+        }
+        if std::mem::take(&mut self.show_when_gone) {
+            self.phase = Phase::Rebuilding;
+            true
+        } else {
+            self.phase = Phase::Released;
+            false
+        }
+    }
+
+    fn show(&mut self, now: Instant) -> ShowAction {
+        match self.phase {
+            Phase::Present => ShowAction::ShowExisting,
+            Phase::Releasing => {
+                self.show_when_gone = true;
+                self.requested_at.get_or_insert(now);
+                ShowAction::Wait
+            }
+            Phase::Released => {
+                self.phase = Phase::Rebuilding;
+                self.requested_at = Some(now);
+                ShowAction::Rebuild
+            }
+            Phase::Rebuilding => ShowAction::Wait,
+        }
+    }
+
+    /// The build ended: revealed (`true`), or failed and nothing exists.
+    fn rebuilt(&mut self, ok: bool) -> Option<Instant> {
+        if self.phase != Phase::Rebuilding {
+            return None;
+        }
+        self.phase = if ok { Phase::Present } else { Phase::Released };
+        if ok {
+            self.was_maximized = false;
+        }
+        self.requested_at.take()
+    }
+
+    fn keeps_app_alive(&self) -> bool {
+        self.phase != Phase::Present
+    }
+}
+
+static LIFECYCLE: Mutex<Lifecycle> = Mutex::new(Lifecycle::new());
+
+/// The page of the window being built signalled it has rendered.
+static READY: Mutex<Option<tokio::sync::oneshot::Sender<()>>> = Mutex::new(None);
+
+fn lifecycle() -> std::sync::MutexGuard<'static, Lifecycle> {
+    LIFECYCLE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Close-to-tray, with the webview let go: record the window's state and
+/// let the close through. `false` leaves the caller to hide it instead.
+pub fn release(window: &tauri::Window) -> bool {
+    let maximized = window.is_maximized().unwrap_or(false);
+    let released = lifecycle().release(maximized);
+    if released {
+        tracing::info!("main window: released to the tray, webview let go");
+    }
+    released
+}
+
+/// `WindowEvent::Destroyed` of the main window, outside a quit.
+pub fn on_destroyed(app: &AppHandle) {
+    // Out of sight now, for the theater view's display hold; and the
+    // memory bookkeeping forgets the window, so the rebuilt page loads at
+    // the normal level like the first one did.
+    crate::power::set_window_seen(false);
+    webview_memory::forget(LABEL);
+    if lifecycle().destroyed() {
+        spawn_rebuild(app);
+    }
+}
+
+/// Whether the run loop must refuse an exit asked for because the last
+/// window went away.
+pub fn keeps_app_alive() -> bool {
+    lifecycle().keeps_app_alive()
+}
+
+/// Bring the main window to the front, building it again if it was
+/// released.
+pub fn show(app: &AppHandle) {
+    let action = lifecycle().show(Instant::now());
+    match action {
+        ShowAction::ShowExisting => {
+            if let Some(window) = app.get_webview_window(LABEL) {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+                webview_memory::sync(&window);
+            }
+        }
+        ShowAction::Rebuild => spawn_rebuild(app),
+        ShowAction::Wait => {}
+    }
+}
+
+/// The frontend signalled its first render. Only a window being rebuilt is
+/// waiting for it; the launch's own handoff has its rendezvous in
+/// `commands::ready`.
+pub fn page_ready() {
+    if let Some(tx) = READY.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let _ = tx.send(());
+    }
+}
+
+fn spawn_rebuild(app: &AppHandle) {
+    let app = app.clone();
+    // Off the event loop's thread: building a webview window from inside
+    // one of its handlers deadlocks on Windows.
+    tauri::async_runtime::spawn(async move {
+        let ok = rebuild(&app).await;
+        let mut lifecycle = lifecycle();
+        let maximize = ok && lifecycle.was_maximized;
+        let requested_at = lifecycle.rebuilt(ok);
+        drop(lifecycle);
+        if maximize {
+            if let Some(window) = app.get_webview_window(LABEL) {
+                let _ = window.maximize();
+            }
+        }
+        if ok {
+            tracing::info!(
+                elapsed_ms = requested_at.map(|t| t.elapsed().as_millis()),
+                "main window: rebuilt and shown"
+            );
+        }
+    });
+}
+
+async fn rebuild(app: &AppHandle) -> bool {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+
+    let Some(mut config) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == LABEL)
+        .cloned()
+    else {
+        tracing::error!("main window: no declaration to rebuild it from");
+        return false;
+    };
+    // Hidden until the page has rendered, as at launch.
+    config.visible = false;
+    config.url = restored_url(&config.url);
+
+    let built = WebviewWindowBuilder::from_config(app, &config).and_then(|b| b.build());
+    if let Err(err) = built {
+        tracing::error!(%err, "main window: rebuild failed");
+        READY.lock().unwrap_or_else(|e| e.into_inner()).take();
+        return false;
+    }
+
+    // The thumbnail toolbar subclasses the window, which is a new one.
+    #[cfg(target_os = "windows")]
+    crate::taskbar_buttons::attach_to_main(app);
+
+    if tokio::time::timeout(READY_WAIT, rx).await.is_err() {
+        tracing::warn!("main window: no ready signal from the rebuilt page, showing it anyway");
+    }
+    // Bounds and frame first, then the reveal, as at the end of the splash.
+    // A few tries, as there: the window is shown or nothing is.
+    for attempt in 0..5 {
+        if crate::startup::restore_bounds_and_reveal(app.clone()).await {
+            return true;
+        }
+        tracing::warn!(attempt, "main window: reveal failed, retrying");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    // A window that exists but will not show is still a window: count it as
+    // present so the next request shows it rather than building another.
+    app.get_webview_window(LABEL).is_some()
+}
+
+/// The declared address, with `restored=1` added to its query.
+fn restored_url(url: &WebviewUrl) -> WebviewUrl {
+    match url {
+        WebviewUrl::App(path) => {
+            let path = path.to_string_lossy();
+            let path = if path.is_empty() {
+                "index.html".into()
+            } else {
+                path
+            };
+            let separator = if path.contains('?') { '&' } else { '?' };
+            WebviewUrl::App(format!("{path}{separator}restored=1").into())
+        }
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

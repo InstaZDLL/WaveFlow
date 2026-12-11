@@ -2429,6 +2429,10 @@
       "title": "Naar het systeemvak minimaliseren",
       "subtitle": "Het sluiten van het venster minimaliseert de app naar het systeemvak"
     },
+    "releaseWebviewInTray": {
+      "title": "Geheugen vrijmaken op de achtergrond",
+      "subtitle": "In het systeemvak wordt de interface ontladen in plaats van verborgen. De muziek blijft spelen; het venster wordt opnieuw geladen als je het weer opent."
+    },
     "scanOnStart": {
       "title": "Scannen bij opstart",
       "subtitle": "Bibliotheken automatisch opnieuw scannen bij het opstarten"

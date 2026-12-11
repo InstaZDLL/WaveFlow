@@ -84,6 +84,10 @@ const LibraryView = retryableLazy(() => {
 // same way Settings does.
 import type { SettingsCategory } from "../views/SettingsView";
 import type { SettingsGroupId } from "../views/settings/settingsCatalog";
+import {
+  rememberNavigation,
+  restoredNavigation,
+} from "../../lib/mainWindowRestore";
 
 const SettingsView = retryableLazy(() => {
   void import("../views/settings/sections").then((m) =>
@@ -220,6 +224,30 @@ type HistoryEntry =
       icon?: string | null;
     };
 
+type NavState = { history: HistoryEntry[]; index: number };
+
+/** What `mainWindowRestore` hands back has the shape of a navigation: a
+ *  history of entries with an id, and an index inside it. The ids are the
+ *  page's own, written by this same build. */
+function isNavState(value: unknown): value is NavState {
+  if (typeof value !== "object" || value === null) return false;
+  const { history, index } = value as { history?: unknown; index?: unknown };
+  return (
+    Array.isArray(history) &&
+    history.length > 0 &&
+    history.every(
+      (entry) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof (entry as { id?: unknown }).id === "string",
+    ) &&
+    typeof index === "number" &&
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index < history.length
+  );
+}
+
 /**
  * Where the page lands when another profile becomes active. Every id an
  * entry carries — an album, a playlist, a channel, a server's album — is
@@ -289,10 +317,18 @@ export function AppLayout() {
   // would let rapid back-to-back navigations queue setters that all read
   // the same stale index, losing entries and leaving `index` past
   // `history.length - 1`.
-  const [navState, setNavState] = useState<{
-    history: HistoryEntry[];
-    index: number;
-  }>({ history: [{ id: "home" }], index: 0 });
+  // A main window rebuilt after its webview was let go in the tray comes
+  // back where the user left it, history included (`mainWindowRestore`).
+  const [navState, setNavState] = useState<NavState>(
+    () =>
+      restoredNavigation(isNavState) ?? {
+        history: [{ id: "home" }],
+        index: 0,
+      },
+  );
+  useEffect(() => {
+    rememberNavigation(navState);
+  }, [navState]);
   const viewHistory = navState.history;
   const historyIndex = navState.index;
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);

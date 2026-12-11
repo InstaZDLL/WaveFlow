@@ -184,6 +184,7 @@ async fn handle_message(
         });
         if pause_after {
             tracing::info!("sleep-timer end-of-track armed: skipping the auto-advance");
+            crate::sleep_timer::track_end_reached(app);
             return Ok(());
         }
         // A guest's track the WaveSync host played: the shared queue moves on.
@@ -252,9 +253,9 @@ async fn handle_message(
             // Sleep-timer "end of current track" mode arms a flag
             // on SharedPlayback. Honour it BEFORE the auto-advance
             // step: skipping the queue::advance + LoadAndPlay leaves
-            // the queue cursor where it is, and the frontend's
-            // track-ended listener simultaneously fires the fade +
-            // pause. swap()'ing the flag means each arm is honoured
+            // the queue cursor where it is, and the sleep timer
+            // (`crate::sleep_timer`) is told its arm is spent.
+            // swap()'ing the flag means each arm is honoured
             // exactly once — the user can re-arm without it
             // sticking around forever.
             let engine = app.try_state::<std::sync::Arc<crate::audio::AudioEngine>>();
@@ -268,6 +269,7 @@ async fn handle_message(
                 .unwrap_or(false);
             if pause_after {
                 tracing::info!("sleep-timer end-of-track armed: skipping auto-advance");
+                crate::sleep_timer::track_end_reached(app);
             } else {
                 // Auto-advance.
                 // No engine means no claim to make and no one to send to:

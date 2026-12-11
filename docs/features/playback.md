@@ -900,6 +900,16 @@ Three commands cover the lifecycle: `player_set_ab_loop` (set one or both endpoi
 
 UI is a tri-state click cycle in [`AbLoopButton`](../../src/components/player/AbLoopButton.tsx) — idle → A captured (amber) → A+B armed (emerald) → clear — with an "A" / "AB" badge over the icon. The PlayerBar's [`ProgressBar`](../../src/components/player/ProgressBar.tsx) renders the endpoints as coloured pin markers (amber A, rose B) with a tinted region between them so the loop is legible at a glance. By default the button lives in the player-bar overflow ("⋯") menu wrapped as a labelled row; pinning it to a primary slot is a one-click toggle in Settings → Appearance → Player bar (`profile_setting['ui.show_ab_loop']`).
 
+## Sleep timer
+
+Two modes from the player bar: **in N minutes**, and **at the end of this track**. The timer is the backend's ([`sleep_timer.rs`](../../src-tauri/crates/app/src/sleep_timer.rs)), not the page's: the main window's webview can be gone while the music plays ([Free memory in the background](ui.md#free-memory-in-the-background)), and a timer that died with it would let the music play all night.
+
+- **In N minutes**: a task sleeps until the deadline, then fades the engine's volume to silence in 50 steps over 5 s (`AudioCmd::SetVolume`, announced on `player:volume-changed` so the sliders follow, never written to `player.volume`), pauses through `player_actions::pause` — the pause the tray sends, which an open music video or a WaveSync host takes over — and puts the volume it started from back. A cancel during the fade stops it and puts the volume back at once.
+- **At the end of this track**: the engine's one-shot `pause_after_current_track`, which the analytics worker consumes instead of advancing (library, remote and file queues alike); it then calls `sleep_timer::track_end_reached`, which turns the timer off.
+- **Every change bumps a generation**, so a task that slept through a cancel or a new arm stands down instead of acting on a timer that is no longer its own.
+- **The interface only shows it**: `sleep_timer_get` once, then `sleep-timer:changed` (`off` / `duration` with `remainingMs` and `totalMs` / `end-of-track` / `fading`); [`useSleepTimer`](../../src/hooks/useSleepTimer.ts) counts a duration down between two events. Arming goes through `sleep_timer_set_duration`, `sleep_timer_set_end_of_track` and `sleep_timer_cancel`, the only way to the engine's flag.
+- **Volatile**: nothing is stored, and a restart forgets it.
+
 ## Queue
 
 [`queue/`](../../src-tauri/crates/app/src/queue/mod.rs) — persistent SQLite-backed queue with shuffle (Fisher-Yates with seeded xorshift), repeat (off/all/one), auto-advance and drag-and-drop reorder.

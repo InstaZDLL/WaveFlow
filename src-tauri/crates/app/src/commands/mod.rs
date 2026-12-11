@@ -73,6 +73,7 @@ pub mod scan;
 pub mod share_image;
 pub mod sidebar_pins;
 pub mod similar;
+pub mod sleep_timer;
 pub mod smart_playlists;
 pub mod spectrogram;
 pub mod stats;

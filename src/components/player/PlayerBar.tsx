@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Menu,
@@ -52,8 +51,6 @@ export function PlayerBar({
     toggleDeviceMenu,
     currentTrack,
     currentRadioStation,
-    volume,
-    setVolume,
     immersiveOpen,
     immersiveInitialTab,
     immersiveStartsInTheater,
@@ -66,7 +63,8 @@ export function PlayerBar({
   // station-favorite ★ (a radio track has no library row to "like").
   const radioFavorites = useWebRadioFavorites();
 
-  const sleepTimer = useSleepTimer({ currentVolume: volume, setVolume });
+  // The timer runs in the backend; this only shows it and arms it.
+  const sleepTimer = useSleepTimer();
 
   // Per-profile player-bar layout: which optional buttons render in
   // the primary cluster, which fall through to the "⋯" overflow,
@@ -83,30 +81,6 @@ export function PlayerBar({
     skin.layout === "fluid" && skin.fluid?.progress !== "inline"
       ? (skin.fluid?.progress ?? null)
       : null;
-
-  // Subscribe to the backend's track-ended event so the sleep timer
-  // in "end of track" mode triggers when the current track finishes
-  // naturally (not when the user skips). Listening to the event is
-  // more reliable than diffing currentTrack.id because the player
-  // can flip directly from track A to track B without ever passing
-  // through null in the auto-advance path.
-  useEffect(() => {
-    let unlistenFn: (() => void) | null = null;
-    let cancelled = false;
-    (async () => {
-      const { listen } = await import("@tauri-apps/api/event");
-      const off = await listen("player:track-ended", () => {
-        sleepTimer.notifyTrackEnded();
-      });
-      if (cancelled) off();
-      else unlistenFn = off;
-    })();
-    return () => {
-      cancelled = true;
-      unlistenFn?.();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   // Liked ids: loaded on mount, refreshed when the track changes (the
   // user might have liked from a library view), and kept in step with

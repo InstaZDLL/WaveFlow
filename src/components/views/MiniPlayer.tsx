@@ -51,6 +51,7 @@ import { dominantColor, darken, rgb } from "../../lib/dominantColor";
 import { formatDuration } from "../../lib/tauri/track";
 import {
   setMiniPlayerBounds,
+  showMainWindow,
   syncWebviewMemory,
 } from "../../lib/tauri/preferences";
 import { resetMiniPlayerBounds } from "../../lib/miniPlayer";
@@ -454,6 +455,9 @@ export function MiniPlayer() {
         await main.show();
         await main.unminimize();
         await main.setFocus();
+      } else {
+        // Released to the tray: the backend builds it again.
+        await showMainWindow();
       }
       setParked(true);
       await getCurrentWindow().hide();
@@ -467,6 +471,7 @@ export function MiniPlayer() {
     try {
       const main = await TauriWindow.getByLabel("main");
       if (main) await main.show();
+      else await showMainWindow();
       setParked(true);
       await getCurrentWindow().hide();
       void syncWebviewMemory().catch(() => {});

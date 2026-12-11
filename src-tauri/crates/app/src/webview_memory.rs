@@ -69,6 +69,16 @@ fn remember(label: &str, idle: Option<bool>) -> bool {
     }
 }
 
+/// Forget a window that was destroyed. The next one built under its label
+/// is a page loading from scratch, left alone until it has been on screen,
+/// as the first one was.
+pub fn forget(label: &str) {
+    let mut applied = APPLIED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(applied) = applied.as_mut() {
+        applied.remove(label);
+    }
+}
+
 /// Re-evaluate `window` and set its WebView2 memory target to match:
 /// `Low` while minimized or hidden, `Normal` otherwise.
 #[cfg(windows)]

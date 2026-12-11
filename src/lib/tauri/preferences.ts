@@ -12,6 +12,24 @@ export function setMinimizeToTray(enabled: boolean): Promise<void> {
   );
 }
 
+/** Whether close-to-tray lets the main window's webview go instead of hiding
+ *  it (`app_setting['app.release_webview_in_tray']`, off by default). */
+export function getReleaseWebviewInTray(): Promise<boolean> {
+  return invoke<boolean>("get_release_webview_in_tray");
+}
+
+export function setReleaseWebviewInTray(enabled: boolean): Promise<void> {
+  return announceSettingWrite(
+    invoke<void>("set_release_webview_in_tray", { enabled }),
+  );
+}
+
+/** Bring the main window to the front, building it again when it was
+ *  released to the tray. */
+export function showMainWindow(): Promise<void> {
+  return invoke<void>("show_main_window");
+}
+
 export function getAutoStart(): Promise<boolean> {
   return invoke<boolean>("get_auto_start");
 }

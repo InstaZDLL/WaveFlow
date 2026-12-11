@@ -10,7 +10,8 @@ use tauri::{AppHandle, Manager, WindowEvent};
 use crate::audio::{AudioCmd, AudioEngine};
 use crate::QuitGate;
 use crate::{
-    commands, desktop_lyrics, error, launch_args, render_mode, skin_recovery, webview_memory,
+    commands, desktop_lyrics, error, launch_args, main_window, render_mode, skin_recovery,
+    webview_memory,
 };
 
 use super::resume_point::write_resume_point;
@@ -29,12 +30,8 @@ pub(crate) fn on_second_instance(app: &AppHandle, argv: Vec<String>, cwd: String
     // that knows the truth, so it writes it back.
     render_mode::restore_after_duplicate_launch();
     skin_recovery::restore_after_duplicate_launch();
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        webview_memory::sync(&window);
-    }
+    // Built again first if it was released to the tray.
+    main_window::show(app);
     // A file the turned-away launch was opened with plays here, and
     // a handoff it carried is taken over here.
     launch_args::open_when_ready(app, argv, Some(std::path::Path::new(&cwd)));
@@ -65,10 +62,19 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
             if window.label() != "main" {
                 return;
             }
-            let minimize_to_tray = app
-                .state::<commands::preferences::PreferencesState>()
-                .minimize_to_tray
-                .load(Ordering::Acquire);
+            let prefs = app.state::<commands::preferences::PreferencesState>();
+            let minimize_to_tray = prefs.minimize_to_tray.load(Ordering::Acquire);
+            // The webview let go rather than hidden, when the user asked for
+            // it: the close goes through and `main_window` builds the window
+            // again on the way back. Not while a music video plays in it —
+            // its sound is the page's, and would stop with it.
+            if minimize_to_tray
+                && prefs.release_webview_in_tray.load(Ordering::Acquire)
+                && !crate::player_actions::clip_is_open()
+                && main_window::release(window)
+            {
+                return;
+            }
             if minimize_to_tray {
                 api.prevent_close();
                 let _ = window.hide();
@@ -98,6 +104,8 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
             let app = window.app_handle().clone();
             let quitting = app.state::<QuitGate>().0.load(Ordering::Acquire);
             if !quitting {
+                // Not a quit: the close-to-tray that let the webview go.
+                main_window::on_destroyed(&app);
                 return;
             }
             let _ = tauri::async_runtime::block_on(async move {
@@ -152,6 +160,19 @@ pub(crate) fn on_run_event(app: &AppHandle, event: tauri::RunEvent) {
                 show_main_window(app);
             }
             launch_args::play_when_ready(app, paths);
+        }
+    }
+    // The last window went away, which tao takes for a quit. While the main
+    // window is released to the tray it is not one: the tray, the engine and
+    // everything else keep running until the tray's Quit, whose `exit`
+    // carries a code and is never refused here.
+    if let tauri::RunEvent::ExitRequested {
+        code: None, api, ..
+    } = &event
+    {
+        if main_window::keeps_app_alive() {
+            api.prevent_exit();
+            return;
         }
     }
     // Every way out lands here: the tray's "Quit" (which calls
