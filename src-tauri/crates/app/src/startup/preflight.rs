@@ -6,7 +6,7 @@ use crate::error::AppError;
 use crate::external_open;
 use crate::{backup_prompt, db, display_backend, paths, render_mode};
 
-use super::fatal::{exit_on_request, report_fatal_and_exit};
+use super::fatal::{exit_left_to_another_launch, exit_on_request, report_fatal_and_exit};
 
 /// Decide how the interface will be drawn, before anything can draw it.
 ///
@@ -245,6 +245,9 @@ pub(crate) fn preflight_schema_guard(identifier: &str) {
         None => {}
         // The user was just asked and chose to stop: no second dialog.
         Some(AppError::PreMigrationBackupDeclined { .. }) => exit_on_request(),
+        // Another launch has the database, and the user's answer about
+        // it: that one goes on, this one has nothing to show.
+        Some(AppError::DatabaseHeldByAnotherLaunch { .. }) => exit_left_to_another_launch(),
         Some(err) => report_fatal_and_exit(&err),
     }
 }

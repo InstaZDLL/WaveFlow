@@ -417,9 +417,9 @@ async fn a_second_launch_leaves_the_first_ones_copy_alone() {
         .unwrap();
 
     // The second launch's pre-flight, on a connection of its own, while
-    // the first is still at it.
+    // the first is still at it: past its wait it stops, copying nothing.
     let second = file_pool(&path).await;
-    settle_waiting_at_most(
+    let refusal = settle_waiting_at_most(
         &second,
         &migrator(),
         &path,
@@ -427,9 +427,14 @@ async fn a_second_launch_leaves_the_first_ones_copy_alone() {
         &never,
         std::time::Duration::from_millis(300),
     )
-    .await
-    .unwrap();
+    .await;
 
+    assert!(matches!(
+        refusal,
+        Err(AppError::DatabaseHeldByAnotherLaunch {
+            scope: DbScope::Profile
+        })
+    ));
     assert_eq!(kept_in_copy(&path, newest).await, "before");
 }
 
@@ -454,7 +459,7 @@ async fn the_preflight_keeps_the_lock_for_its_open() {
         .unwrap();
 
     let second = file_pool(&path).await;
-    settle_waiting_at_most(
+    let refusal = settle_waiting_at_most(
         &second,
         &migrator(),
         &path,
@@ -462,8 +467,13 @@ async fn the_preflight_keeps_the_lock_for_its_open() {
         &never,
         std::time::Duration::from_millis(300),
     )
-    .await
-    .unwrap();
+    .await;
+    assert!(matches!(
+        refusal,
+        Err(AppError::DatabaseHeldByAnotherLaunch {
+            scope: DbScope::App
+        })
+    ));
     assert_eq!(kept_in_copy(&path, newest).await, "before");
 
     // The open the pre-flight settled for gets its lock, copying nothing.

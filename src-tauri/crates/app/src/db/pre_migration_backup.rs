@@ -48,8 +48,10 @@
 //! waits for it, for [`PREFLIGHT_LOCK_WAIT`] at most: the launch holding
 //! it reaches the single-instance lock first, becomes the instance and
 //! migrates, and this one then finds nothing pending and is turned away.
-//! An open waits for it as long as it takes, then finds the migrations
-//! applied and copies nothing.
+//! Still taken past that wait, the database is left to its holder and this
+//! launch stops: it never reaches `setup` with a copy nobody can answer
+//! for. An open waits for it as long as it takes, then finds the
+//! migrations applied and copies nothing.
 
 use std::collections::HashSet;
 use std::fs::{File, TryLockError};
@@ -64,10 +66,11 @@ use super::schema_guard::DbScope;
 use crate::error::{AppError, AppResult};
 
 /// How long a pre-flight waits for another launch's [`MigrationLock`]
-/// before leaving the database to it. Longer than a copy of a large
-/// library takes; what holds it past that is a launch whose copy failed,
-/// waiting on the user's answer. Waiting longer would keep this launch,
-/// which has no window yet, out of sight for as long as the dialog is up.
+/// before leaving the database to it and stopping. Longer than a copy of
+/// a large library takes; what holds it past that is a launch whose copy
+/// failed, waiting on the user's answer. Waiting longer would keep this
+/// launch, which has no window yet, out of sight for as long as the
+/// dialog is up.
 /// The wait is per database: a launch holding both `app.db` and the
 /// profile keeps this one waiting twice as long at worst.
 const PREFLIGHT_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
@@ -298,8 +301,12 @@ async fn back_up_or_ask(
 /// get there first, become the instance and wait in `setup` for a lock
 /// the other kept while it tried to hand its arguments over to it.
 /// Past [`PREFLIGHT_LOCK_WAIT`] the database is left to the launch holding
-/// it; should this one be let through, its open waits for the lock and
-/// copies what is still pending then.
+/// it, and this one stops with [`AppError::DatabaseHeldByAnotherLaunch`].
+/// Going on would let it reach the single-instance lock before the
+/// holder, wait in `setup` for that lock, and copy there, where no dialog
+/// can ask: a copy that failed again would end it with
+/// [`Choice::Quit`], while the answer the user gave the holder left with
+/// the holder, turned away as the duplicate.
 pub async fn settle_before_launch(
     pool: &SqlitePool,
     migrator: &Migrator,
@@ -321,7 +328,7 @@ async fn settle_waiting_at_most(
 ) -> AppResult<()> {
     let Some(lock) = MigrationLock::acquire_within(path, wait).await else {
         tracing::warn!(db = %path.display(), "pre-migration backup: another launch still holds this database; leaving it to that launch");
-        return Ok(());
+        return Err(AppError::DatabaseHeldByAnotherLaunch { scope });
     };
     back_up_or_ask(pool, migrator, path, scope, ask).await?;
     if let Ok(Some(version)) = first_pending_version(pool, migrator).await {

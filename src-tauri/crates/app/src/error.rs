@@ -84,6 +84,21 @@ pub enum AppError {
         scope: crate::db::schema_guard::DbScope,
     },
 
+    /// Another launch still held a database's migration lock when the
+    /// pre-flight's wait ran out: it is copying the database, migrating
+    /// it, or waiting on the user's answer about a copy that failed. This
+    /// launch stops and leaves the database, and the user's answer, to
+    /// that one. Raised by
+    /// [`crate::db::pre_migration_backup::settle_before_launch`].
+    #[error(
+        "{} is being updated by another launch of WaveFlow, so this one stopped",
+        scope.label()
+    )]
+    DatabaseHeldByAnotherLaunch {
+        /// Which database the other launch holds.
+        scope: crate::db::schema_guard::DbScope,
+    },
+
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 
