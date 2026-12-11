@@ -348,13 +348,19 @@ pub enum Source {
 }
 
 /// Decode `path`'s audio and read its [`Features`], up to [`MAX_SECS`].
-/// `keep_going` is asked after every packet; `false` stops with
-/// [`AlignError::Cancelled`].
+/// `keep_going` is asked before the file is opened and after every packet;
+/// `false` stops with [`AlignError::Cancelled`]. A packet the decoder
+/// refuses is read as silence for its duration, so what follows keeps its
+/// place in time; one whose duration cannot be read fails the file.
 pub fn features_file(
     path: &Path,
     source: Source,
     mut keep_going: impl FnMut() -> bool,
 ) -> Result<Features, AlignError> {
+    // Stopped while waiting for a thread: the file is not even opened.
+    if !keep_going() {
+        return Err(AlignError::Cancelled);
+    }
     let probe = match source {
         Source::Track => crate::audio_format::probe(),
         Source::Clip => crate::audio_format::clip_probe(),
@@ -382,6 +388,9 @@ pub fn features_file(
     let mut stride = 1usize;
     let mut group_sum = 0.0f32;
     let mut group_len = 0usize;
+    // Seconds of the sound refused by the decoder and not yet in the
+    // extractor (which a refusal before the first decoded packet precedes).
+    let mut skipped_secs = 0.0f64;
 
     loop {
         if !keep_going() {
@@ -405,7 +414,19 @@ pub fn features_file(
         let decoded = match decoder.decode(&packet) {
             Ok(d) => d,
             Err(SymphoniaError::DecodeError(e)) => {
-                tracing::warn!(error = %e, "clip alignment: decode error, skipping packet");
+                tracing::warn!(error = %e, "clip alignment: decode error, packet read as silence");
+                let lost = time_bases
+                    .get(&track_id)
+                    .and_then(|base| base.calc_duration(packet.dur))
+                    .map(|time| time.as_secs_f64())
+                    .filter(|secs| secs.is_finite());
+                let Some(lost) = lost else {
+                    return Err(AlignError::Failed(
+                        "a refused packet of unknown length".into(),
+                    ));
+                };
+                // Past the read's end anyway: no more than that is kept.
+                skipped_secs = (skipped_secs + lost).min(MAX_SECS);
                 continue;
             }
             Err(SymphoniaError::ResetRequired) => break,
@@ -430,6 +451,10 @@ pub fn features_file(
             }
         }
         if let Some(extractor) = extractor.as_mut() {
+            if skipped_secs > 0.0 {
+                extractor.push(&vec![0.0; silence_len(skipped_secs, extractor.rate)]);
+                skipped_secs = 0.0;
+            }
             extractor.push(&mono);
             if extractor.is_full() {
                 break;
@@ -445,6 +470,11 @@ pub fn features_file(
         None => features.origin_known = false,
     }
     Ok(features)
+}
+
+/// Samples of silence standing for `secs` of sound at `rate`.
+fn silence_len(secs: f64, rate: f64) -> usize {
+    (secs * rate).round().max(0.0) as usize
 }
 
 /// How long after the earliest track of the file its sound starts, from

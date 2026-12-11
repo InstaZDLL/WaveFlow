@@ -286,6 +286,26 @@ fn a_lead_is_measured_from_the_earliest_track() {
 }
 
 #[test]
+fn a_refused_packet_keeps_its_time_as_silence() {
+    // 1152 frames at 44.1 kHz, read at 44.1 kHz / 4.
+    assert_eq!(silence_len(1152.0 / 44_100.0, 44_100.0 / 4.0), 288);
+    assert_eq!(silence_len(0.0, 11_025.0), 0);
+    // The silence keeps what follows in place: a song with a gap read as
+    // silence still sits where the gap-less clip puts it.
+    let track = song(21, 60.0);
+    let mut gapped = track.clone();
+    let gap = (20.0 * RATE) as usize..(20.5 * RATE) as usize;
+    gapped[gap].iter_mut().for_each(|v| *v = 0.0);
+    let clip = concat(&[&noise(22, 6.0, 0.05), &remixed(&track, 23)]);
+    let found = align(&features(&gapped), &features(&clip)).expect("matched");
+    assert!(
+        (found.offset_secs - 6.0).abs() <= 0.05,
+        "offset {}",
+        found.offset_secs
+    );
+}
+
+#[test]
 fn a_clip_whose_sound_cannot_be_placed_is_not_trusted() {
     // The same pair as an intro found with confidence, but the clip's
     // sound starts at a time that cannot be a lead-in.
