@@ -2429,6 +2429,10 @@
       "title": "Minimalkan ke baki sistem",
       "subtitle": "Menutup jendela akan meminimalkan aplikasi ke baki sistem"
     },
+    "releaseWebviewInTray": {
+      "title": "Kosongkan memori di latar belakang",
+      "subtitle": "Di baki sistem, antarmuka dibongkar alih-alih disembunyikan. Musik tetap diputar; jendela dimuat ulang saat Anda membukanya lagi."
+    },
     "scanOnStart": {
       "title": "Pindai saat mulai",
       "subtitle": "Pindai ulang pustaka secara otomatis saat aplikasi dimulai"

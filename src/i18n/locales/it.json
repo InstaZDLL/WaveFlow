@@ -2498,6 +2498,10 @@
       "title": "Riduci nell'area di notifica",
       "subtitle": "Chiudendo la finestra l'app viene ridotta nell'area di notifica"
     },
+    "releaseWebviewInTray": {
+      "title": "Libera memoria in background",
+      "subtitle": "Nell'area di notifica l'interfaccia viene scaricata invece di essere nascosta. La musica continua; la finestra si ricarica quando la riapri."
+    },
     "scanOnStart": {
       "title": "Scansiona all'avvio",
       "subtitle": "Riscansiona automaticamente le librerie all'avvio"

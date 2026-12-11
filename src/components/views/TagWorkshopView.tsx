@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -57,6 +64,7 @@ import {
 import { EmptyState } from "../common/EmptyState";
 import { WorkshopPreviewModal } from "./tagWorkshop/WorkshopPreviewModal";
 import { backendErrorText } from "../../lib/backendError";
+import { holdMainPageWork } from "../../lib/mainPageWork";
 
 type Group = "tags" | "numbers" | "ids";
 
@@ -304,6 +312,20 @@ export function TagWorkshopView({
     }
     return out;
   }, [editable, edits]);
+
+  // Edits not yet applied live only in this page, and so does a MusicBrainz
+  // match shown or taken and not yet written: while there is any, the page
+  // answers close-to-tray's question that it holds work, and the window is
+  // hidden rather than let go ("Free memory in the background"), which
+  // would lose it. A layout effect, so it is set by the time the render
+  // that made it has committed.
+  const holdsWork =
+    changes.length > 0 || writing || proposal !== null || taken !== null;
+  useLayoutEffect(() => {
+    if (!holdsWork) return;
+    holdMainPageWork("tag-workshop", true);
+    return () => holdMainPageWork("tag-workshop", false);
+  }, [holdsWork]);
 
   const visibleFields = useMemo(
     () =>

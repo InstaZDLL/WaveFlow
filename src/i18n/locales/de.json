@@ -2432,6 +2432,10 @@
       "title": "In den Infobereich minimieren",
       "subtitle": "Beim Schließen des Fensters wird die App in den Infobereich minimiert"
     },
+    "releaseWebviewInTray": {
+      "title": "Speicher im Hintergrund freigeben",
+      "subtitle": "Im Infobereich wird die Oberfläche entladen statt nur ausgeblendet. Die Musik läuft weiter; das Fenster wird beim erneuten Öffnen neu geladen."
+    },
     "scanOnStart": {
       "title": "Beim Start scannen",
       "subtitle": "Bibliotheken beim Start automatisch erneut scannen"

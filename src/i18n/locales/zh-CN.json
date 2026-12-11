@@ -2408,6 +2408,10 @@
       "title": "最小化到系统托盘",
       "subtitle": "关闭窗口会将应用程序最小化到系统托盘"
     },
+    "releaseWebviewInTray": {
+      "title": "在后台释放内存",
+      "subtitle": "在系统托盘中时，界面会被卸载而不只是隐藏。音乐继续播放；再次打开窗口时会重新加载。"
+    },
     "scanOnStart": {
       "title": "启动时扫描",
       "subtitle": "启动时自动重新扫描音乐库"

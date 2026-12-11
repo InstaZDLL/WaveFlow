@@ -20,6 +20,7 @@ mod error;
 mod external_open;
 mod global_shortcuts;
 mod logging;
+mod main_window;
 mod media_controls;
 mod media_loopback;
 mod metadata_artwork;
@@ -51,6 +52,7 @@ mod remote_playback;
 mod remote;
 mod scrobbler;
 mod skin_recovery;
+mod sleep_timer;
 mod smart_playlists;
 mod startup;
 mod state;
@@ -682,6 +684,14 @@ pub fn run() {
             commands::wavesync::wavesync_dismiss_hand_over,
             commands::preferences::get_minimize_to_tray,
             commands::preferences::set_minimize_to_tray,
+            commands::preferences::get_release_webview_in_tray,
+            commands::preferences::set_release_webview_in_tray,
+            commands::preferences::show_main_window,
+            commands::preferences::main_window_release_answer,
+            commands::sleep_timer::sleep_timer_get,
+            commands::sleep_timer::sleep_timer_set_duration,
+            commands::sleep_timer::sleep_timer_set_end_of_track,
+            commands::sleep_timer::sleep_timer_cancel,
             commands::preferences::get_sort_ignore_articles,
             commands::preferences::set_sort_ignore_articles,
             commands::preferences::get_auto_start,
@@ -737,7 +747,6 @@ pub fn run() {
             commands::lyrics::cancel_lyrics_prefetch,
             commands::player::player_get_state,
             commands::player::player_pause,
-            commands::player::player_set_pause_after_track,
             commands::player::player_set_ab_loop,
             commands::player::player_clear_ab_loop,
             commands::player::player_get_ab_loop,

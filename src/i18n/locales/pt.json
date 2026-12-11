@@ -2508,6 +2508,10 @@
       "title": "Minimizar para a área de notificação",
       "subtitle": "Fechar a janela minimiza a aplicação na área de notificação"
     },
+    "releaseWebviewInTray": {
+      "title": "Libertar memória em segundo plano",
+      "subtitle": "Na área de notificação, a interface é descarregada em vez de ocultada. A música continua; a janela é recarregada quando a voltar a abrir."
+    },
     "scanOnStart": {
       "title": "Analisar no arranque",
       "subtitle": "Voltar a analisar automaticamente as bibliotecas ao iniciar"

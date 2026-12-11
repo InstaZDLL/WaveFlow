@@ -12,6 +12,35 @@ export function setMinimizeToTray(enabled: boolean): Promise<void> {
   );
 }
 
+/** Whether close-to-tray lets the main window's webview go instead of hiding
+ *  it (`app_setting['app.release_webview_in_tray']`, off by default). */
+export function getReleaseWebviewInTray(): Promise<boolean> {
+  return invoke<boolean>("get_release_webview_in_tray");
+}
+
+export function setReleaseWebviewInTray(enabled: boolean): Promise<void> {
+  return announceSettingWrite(
+    invoke<void>("set_release_webview_in_tray", { enabled }),
+  );
+}
+
+/** Bring the main window to the front, building it again when it was
+ *  released to the tray. Resolves once it is on screen, rejects when it
+ *  did not come back. */
+export function showMainWindow(): Promise<void> {
+  return invoke<void>("show_main_window");
+}
+
+/** The main page's answer to `main-window:release-ask` (`token`): whether
+ *  it holds work a rebuilt page would not have. The webview goes only on
+ *  `false`. */
+export function answerMainWindowRelease(
+  token: number,
+  holds: boolean,
+): Promise<void> {
+  return invoke<void>("main_window_release_answer", { token, holds });
+}
+
 export function getAutoStart(): Promise<boolean> {
   return invoke<boolean>("get_auto_start");
 }

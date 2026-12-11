@@ -2575,6 +2575,10 @@
       "title": "Réduire dans la barre système",
       "subtitle": "La fermeture de la fenêtre réduit l'application dans la barre système."
     },
+    "releaseWebviewInTray": {
+      "title": "Libérer la mémoire en arrière-plan",
+      "subtitle": "Dans la barre système, l'interface est déchargée au lieu d'être masquée. La musique continue ; la fenêtre se recharge quand vous la rouvrez."
+    },
     "scanOnStart": {
       "title": "Scanner au démarrage",
       "subtitle": "Rescanner automatiquement les bibliothèques à l'ouverture"

@@ -39,17 +39,23 @@ use crate::{error::AppResult, state::AppState};
 /// unchanged for users who never open the new toggle.
 pub struct PreferencesState {
     pub minimize_to_tray: AtomicBool,
+    /// Mirror of `app.release_webview_in_tray`: close-to-tray lets the main
+    /// window go rather than hiding it (`main_window`). Read by the same
+    /// close handler, so it is an atomic as well. Default `false`.
+    pub release_webview_in_tray: AtomicBool,
 }
 
 impl PreferencesState {
-    pub fn new(minimize_to_tray: bool) -> Self {
+    pub fn new(minimize_to_tray: bool, release_webview_in_tray: bool) -> Self {
         Self {
             minimize_to_tray: AtomicBool::new(minimize_to_tray),
+            release_webview_in_tray: AtomicBool::new(release_webview_in_tray),
         }
     }
 }
 
 const KEY_MINIMIZE: &str = "app.minimize_to_tray";
+const KEY_RELEASE_WEBVIEW: &str = "app.release_webview_in_tray";
 
 /// Hydrate the close-to-tray flag from `app_setting` once at boot. Missing
 /// key → `true` (preserve the v1.0 default).
@@ -96,6 +102,90 @@ pub async fn set_minimize_to_tray(
     .execute(&state.app_db)
     .await?;
     Ok(())
+}
+
+/// Hydrate whether close-to-tray lets the main window's webview go, once at
+/// boot. Missing key → `false`: the window is hidden, as it always was.
+pub async fn load_release_webview_in_tray(app_db: &SqlitePool) -> bool {
+    sqlx::query_scalar::<_, String>("SELECT value FROM app_setting WHERE key = ?")
+        .bind(KEY_RELEASE_WEBVIEW)
+        .fetch_optional(app_db)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "true" || v == "1")
+}
+
+#[tauri::command]
+pub async fn get_release_webview_in_tray(
+    prefs: tauri::State<'_, PreferencesState>,
+) -> AppResult<bool> {
+    Ok(prefs.release_webview_in_tray.load(Ordering::Acquire))
+}
+
+#[tauri::command]
+pub async fn set_release_webview_in_tray(
+    state: tauri::State<'_, AppState>,
+    prefs: tauri::State<'_, PreferencesState>,
+    enabled: bool,
+) -> AppResult<()> {
+    // One write at a time, kept and mirrored together: two racing calls
+    // would otherwise leave the switch acting on the one that lost in the
+    // database.
+    static WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _write = WRITE.lock().await;
+    sqlx::query(
+        "INSERT INTO app_setting (key, value, value_type, updated_at)
+         VALUES (?, ?, 'bool', ?)
+         ON CONFLICT(key) DO UPDATE
+            SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(KEY_RELEASE_WEBVIEW)
+    .bind(if enabled { "true" } else { "false" })
+    .bind(Utc::now().timestamp_millis())
+    .execute(&state.app_db)
+    .await?;
+    // After the write, so the switch never acts on a choice that was not
+    // kept.
+    prefs
+        .release_webview_in_tray
+        .store(enabled, Ordering::Release);
+    Ok(())
+}
+
+/// Bring the main window to the front, building it again when it was
+/// released to the tray, and answer once it is on screen. For the
+/// mini-player, which hides itself only then: a failed rebuild must not
+/// leave neither window to see.
+#[tauri::command]
+pub async fn show_main_window(app: tauri::AppHandle) -> AppResult<()> {
+    if crate::main_window::show_and_wait(&app).await {
+        Ok(())
+    } else {
+        Err(crate::error::AppError::Other(
+            "the main window did not come back".into(),
+        ))
+    }
+}
+
+/// The main page's answer to `main-window:release-ask`: whether it holds
+/// work a rebuilt page would not have (the tag workshop's edits not yet
+/// applied, a music video playing). The window goes only on `false`, and
+/// only while the setting is still on and no clip is open.
+#[tauri::command]
+pub fn main_window_release_answer(
+    app: tauri::AppHandle,
+    prefs: tauri::State<'_, PreferencesState>,
+    token: u64,
+    holds: bool,
+) {
+    if !prefs.release_webview_in_tray.load(Ordering::Acquire)
+        || !prefs.minimize_to_tray.load(Ordering::Acquire)
+        || crate::player_actions::clip_is_open()
+    {
+        return;
+    }
+    crate::main_window::answer_release(&app, token, holds);
 }
 
 const KEY_SORT_IGNORE_ARTICLES: &str = "library.sort_ignore_articles";

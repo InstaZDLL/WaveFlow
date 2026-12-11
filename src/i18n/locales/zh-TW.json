@@ -2408,6 +2408,10 @@
       "title": "最小化至系統列",
       "subtitle": "關閉視窗會將應用程式最小化至系統列"
     },
+    "releaseWebviewInTray": {
+      "title": "在背景釋放記憶體",
+      "subtitle": "在系統列中時，介面會被卸載而不只是隱藏。音樂繼續播放；再次開啟視窗時會重新載入。"
+    },
     "scanOnStart": {
       "title": "啟動時掃描",
       "subtitle": "啟動時自動重新掃描音樂庫"

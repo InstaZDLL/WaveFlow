@@ -2432,6 +2432,10 @@
       "title": "Sistem tepsisine küçült",
       "subtitle": "Pencereyi kapatınca uygulama sistem tepsisine küçülür"
     },
+    "releaseWebviewInTray": {
+      "title": "Arka planda belleği boşalt",
+      "subtitle": "Sistem tepsisindeyken arayüz gizlenmek yerine kaldırılır. Müzik çalmaya devam eder; pencere yeniden açıldığında tekrar yüklenir."
+    },
     "scanOnStart": {
       "title": "Başlangıçta tara",
       "subtitle": "Başlangıçta kütüphaneleri otomatik olarak yeniden tara"
