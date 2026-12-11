@@ -161,8 +161,11 @@ export function ImmersiveView({
   const clipShown = openClip !== null;
   // The track's music video, when one is open over it: whether its lyrics
   // can follow it, and the clock they follow — the song's moment in the
-  // clip, not the paused track's position.
-  const clipSync = useClipLyricsSync(currentTrack);
+  // clip, not the paused track's position. Aligned only while the clip is
+  // shown beside the lyrics, which is known further down, once the lyrics
+  // are: kept in state and updated during the render that learns it.
+  const [alignWanted, setAlignWanted] = useState(false);
+  const clipSync = useClipLyricsSync(currentTrack, alignWanted);
   const lyrics = useTrackLyrics({ clock: clipSync.clock });
   // What the lyrics surfaces draw: followed on the clip, or shown without
   // being followed when no mapping is trusted (yet).
@@ -259,15 +262,24 @@ export function ImmersiveView({
   // as before (`ClipStage`), and shrinking it brings it back here. Without
   // lyrics, or for another track's clip, the clip covers the view.
   const [expandedClip, setExpandedClip] = useState<number | null>(null);
+  // The frame takes the focus when Shrink, which had it, gives way to it.
+  const [shrunkClip, setShrunkClip] = useState<number | null>(null);
+  // Lyrics still being looked up count as lyrics: the view opened from the
+  // panel's Enlarge, the clip already playing, would otherwise cover the
+  // view for the moment the lookup takes, then fold into the frame.
+  const lyricsPending =
+    lyrics.payload == null && lyrics.error == null && lyrics.isFetching;
   const clipHasLyrics =
-    lyrics.payload != null &&
-    lyrics.payload.content.trim() !== "" &&
-    lyrics.excludedGenre == null &&
-    lyrics.error == null;
+    lyricsPending ||
+    (lyrics.payload != null &&
+      lyrics.payload.content.trim() !== "" &&
+      lyrics.excludedGenre == null &&
+      lyrics.error == null);
   const clipBesideLyrics =
     clipSync.sync.status !== "none" && clipHasLyrics && !narrow;
   const clipFramed =
     clipBesideLyrics && openClip !== null && expandedClip !== openClip.session;
+  if (alignWanted !== clipBesideLyrics) setAlignWanted(clipBesideLyrics);
 
   // Two genuinely distinct interfaces, chosen by the merged pref (and
   // forced to the classic one on narrow windows where two columns don't
@@ -763,7 +775,10 @@ export function ImmersiveView({
                   onToggleLike={onToggleLike}
                   clipFrame={
                     clipFramed && openClip
-                      ? { onEnlarge: () => setExpandedClip(openClip.session) }
+                      ? {
+                          onEnlarge: () => setExpandedClip(openClip.session),
+                          focusEnlarge: shrunkClip === openClip.session,
+                        }
                       : null
                   }
                 />
@@ -832,7 +847,14 @@ export function ImmersiveView({
           lyrics, where Shrink brings it back to. */}
       {!clipFramed && (
         <ClipStage
-          onShrink={clipBesideLyrics ? () => setExpandedClip(null) : undefined}
+          onShrink={
+            clipBesideLyrics
+              ? () => {
+                  setShrunkClip(openClip?.session ?? null);
+                  setExpandedClip(null);
+                }
+              : undefined
+          }
         />
       )}
 

@@ -123,7 +123,9 @@ export function useTrackLyrics(
   const { currentTrack, seek } = usePlayer();
 
   const [payload, setPayload] = useState<LyricsPayload | null>(null);
-  const [isFetching, setIsFetching] = useState(false);
+  // A track to look up at mount is being looked up: until the fetch
+  // effect has run, "nothing fetched yet" is not "no lyrics".
+  const [isFetching, setIsFetching] = useState(() => currentTrack != null);
   const [error, setError] = useState<string | null>(null);
   const [excludedGenre, setExcludedGenre] = useState<string | null>(null);
   // Bumped by a refetch. The automatic fetch reads it when it starts and

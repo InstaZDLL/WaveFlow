@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Maximize2, Music, VolumeX } from "lucide-react";
 
@@ -28,12 +29,22 @@ const DEFAULT_ASPECT = 16 / 9;
 export function ImmersiveClipFrame({
   stacked,
   onEnlarge,
+  focusEnlarge = false,
 }: {
   /** The panel is docked below: the column is a size container. */
   stacked: boolean;
   onEnlarge: () => void;
+  /** Coming back from the enlarged clip, whose Shrink button had the
+   *  focus and is gone: the focus goes to Enlarge, where it came from. */
+  focusEnlarge?: boolean;
 }) {
   const { t } = useTranslation();
+  const enlargeRef = useRef<HTMLButtonElement>(null);
+  // At mount only: a frame that stays does not pull the focus back.
+  const focusAtMount = useRef(focusEnlarge);
+  useEffect(() => {
+    if (focusAtMount.current) enlargeRef.current?.focus();
+  }, []);
   const { outputMode } = usePlayer();
   const { aspect, failed } = useClipState();
   const ratio = aspect && aspect > 0 ? aspect : DEFAULT_ASPECT;
@@ -63,6 +74,7 @@ export function ImmersiveClipFrame({
           <Music size={16} />
         </button>
         <button
+          ref={enlargeRef}
           type="button"
           onClick={onEnlarge}
           aria-label={t("clip.expand")}

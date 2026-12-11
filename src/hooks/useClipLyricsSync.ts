@@ -39,6 +39,13 @@ const PENDING: ClipLyricsSync = { status: "pending" };
 const UNSYNCED: ClipLyricsSync = { status: "unsynced" };
 const SAME_TIME: ClipLyricsSync = { status: "synced", offsetMs: 0, speed: 1 };
 
+/** An id for each alignment request, so a cancel stops its own request
+ *  only. Random rather than counted: a reloaded page starts counting again
+ *  while the backend may still hold a cancel for an old id. */
+function nextRequest(): number {
+  return crypto.getRandomValues(new Uint32Array(1))[0];
+}
+
 /**
  * Whether, and how, the lyrics of `track` follow the music video open over
  * it (the immersive view, where the clip plays in the cover's place beside
@@ -53,11 +60,19 @@ const SAME_TIME: ClipLyricsSync = { status: "synced", offsetMs: 0, speed: 1 };
  *   file, is not aligned — reading the whole file to match it would mean
  *   downloading it — and a clip of another length there is not followed.
  *
+ * The backend is asked only while `wanted` (the view shows the clip beside
+ * lyrics): a decode of both files is not spent on a clip that covers the
+ * view. Until it answers, and after an alignment stopped from the status
+ * bar, the answer is `pending`.
+ *
  * Returns that answer, the {@link LyricsClock} the lyrics follow when it is
  * a mapping, and a seek that puts the clip at a moment of the song (a lyric
  * line picked), the track itself waiting paused under the clip.
  */
-export function useClipLyricsSync(track: Track | null): {
+export function useClipLyricsSync(
+  track: Track | null,
+  wanted: boolean,
+): {
   sync: ClipLyricsSync;
   clock: LyricsClock | null;
   seekToSong: (songMs: number) => void;
@@ -79,7 +94,7 @@ export function useClipLyricsSync(track: Track | null): {
     known = SAME_TIME;
   else if (!alignable) known = UNSYNCED;
   else known = null;
-  const ask = known === null && session !== null;
+  const ask = known === null && session !== null && wanted;
   const trackId = clip?.trackId ?? null;
 
   const [answer, setAnswer] = useState<{
@@ -90,13 +105,15 @@ export function useClipLyricsSync(track: Track | null): {
     if (!ask || session === null || trackId === null || localPath === null)
       return;
     let active = true;
-    alignTrackClip(trackId, localPath)
+    const request = nextRequest();
+    alignTrackClip(trackId, localPath, request)
       .then((found) => {
-        if (!active) return;
+        // `null`: stopped. Nothing is known, and nothing said.
+        if (!active || found === null) return;
         setAnswer({
           session,
           sync:
-            found?.confident === true &&
+            found.confident &&
             Number.isFinite(found.offsetMs) &&
             Number.isFinite(found.speed) &&
             found.speed > 0
@@ -114,9 +131,10 @@ export function useClipLyricsSync(track: Track | null): {
       });
     return () => {
       active = false;
-      // The clip closed or changed before the answer: the decode for it is
-      // stopped. Nothing happens to an alignment already finished.
-      void cancelClipAlignment().catch(() => undefined);
+      // The clip closed or changed before the answer, or is no longer shown
+      // beside the lyrics: this request's decode is stopped. Nothing
+      // happens to an alignment already finished.
+      void cancelClipAlignment(request).catch(() => undefined);
     };
   }, [ask, session, trackId, localPath]);
 
@@ -136,12 +154,16 @@ export function useClipLyricsSync(track: Track | null): {
     };
   }, [offsetMs, speed, paused]);
 
+  // A line the clip does not reach (a clip that ends before the song) is
+  // not sought: the clip would end there, and close.
   const seekToSong = useCallback(
     (songMs: number) => {
       if (offsetMs === null || speed === null) return;
-      seekClip(Math.max(0, songMs / speed + offsetMs));
+      const target = Math.max(0, songMs / speed + offsetMs);
+      if (durationMs > 0 && target >= durationMs) return;
+      seekClip(target);
     },
-    [offsetMs, speed],
+    [offsetMs, speed, durationMs],
   );
 
   return { sync, clock, seekToSong };

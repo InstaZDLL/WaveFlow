@@ -45,7 +45,7 @@ interface ImmersiveNowPlayingProps {
   stacked?: boolean;
   /** The track's music video plays in the cover's place, beside the lyrics
    *  that follow it; `onEnlarge` shows it over the whole view. */
-  clipFrame?: { onEnlarge: () => void } | null;
+  clipFrame?: { onEnlarge: () => void; focusEnlarge?: boolean } | null;
 }
 
 /** The cover's cap. `42vh` assumes the column has the whole height; docked
@@ -194,7 +194,11 @@ export function ImmersiveNowPlaying({
     >
       {trackMenu.render()}
       {clipFrame ? (
-        <ImmersiveClipFrame stacked={stacked} onEnlarge={clipFrame.onEnlarge} />
+        <ImmersiveClipFrame
+          stacked={stacked}
+          onEnlarge={clipFrame.onEnlarge}
+          focusEnlarge={clipFrame.focusEnlarge}
+        />
       ) : (
         <div
           className={`relative w-full ${stacked ? STACKED_COVER_CAP : COVER_CAP} aspect-square shrink-0`}

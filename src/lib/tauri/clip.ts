@@ -104,23 +104,27 @@ export interface ClipAlignment {
 
 /**
  * Put library track `trackId` on its music video at `clipPath` (the path its
- * lookup handed out), by matching the two sounds. `null` when there is
- * nothing to align: not a local library track, a clip that is not the one
- * the lookup finds, a file that could not be decoded, or an alignment
- * stopped ({@link cancelClipAlignment}, another one asked for, the status
- * bar).
+ * lookup handed out), by matching the two sounds, as request `request` (any
+ * id unlikely to repeat, for {@link cancelClipAlignment}). `null` only when
+ * the request was stopped (cancelled, or from the status bar); with nothing
+ * to align — not a local library track, a clip that is not the one the
+ * lookup finds, a file that could not be decoded — an alignment not to
+ * follow.
  */
 export function alignTrackClip(
   trackId: number,
   clipPath: string,
+  request: number,
 ): Promise<ClipAlignment | null> {
   return invoke<ClipAlignment | null>("align_track_clip", {
     trackId,
     clipPath,
+    request,
   });
 }
 
-/** Stop the alignment in flight: the clip it was for has closed. */
-export function cancelClipAlignment(): Promise<void> {
-  return invoke<void>("cancel_clip_alignment");
+/** Stop alignment request `request`, even one the backend has not received
+ *  yet: the clip it was for has closed, or it is no longer wanted. */
+export function cancelClipAlignment(request: number): Promise<void> {
+  return invoke<void>("cancel_clip_alignment", { request });
 }
