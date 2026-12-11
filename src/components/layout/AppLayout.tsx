@@ -439,7 +439,9 @@ export function AppLayout() {
   const [awaitingProfile, setAwaitingProfile] = useState(
     () => restored !== null && profileId === null,
   );
-  if (awaitingProfile && profileId !== null) setAwaitingProfile(false);
+  if (awaitingProfile && (profileId !== null || !isProfileLoading)) {
+    setAwaitingProfile(false);
+  }
   const [profileSwitches, setProfileSwitches] = useState(0);
   if (!awaitingProfile && navProfileId !== profileId) {
     setNavProfileId(profileId);
@@ -1287,7 +1289,10 @@ export function AppLayout() {
                           exit={{ opacity: 0, y: -4 }}
                           transition={{ duration: 0.18, ease: "easeOut" }}
                         >
-                          {renderView()}
+                          {/* A restored view waits for its profile to be
+                              known: mounted earlier, it would ask the
+                              active profile for the other one's ids. */}
+                          {awaitingProfile ? null : renderView()}
                         </motion.div>
                       </AnimatePresence>
                     </Suspense>

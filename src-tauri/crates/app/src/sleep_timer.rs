@@ -80,7 +80,10 @@ struct Timer {
     /// fade starting while an older one has not yet put its level back
     /// starts from that level, not from the older fade's lowered one.
     fades: u32,
-    fading_from: Option<f32>,
+    /// That level, and the count of the user's volume writes when it was
+    /// taken: a level the user set since is newer, and a fade starting then
+    /// starts from it instead.
+    fading_from: Option<(f32, u64)>,
 }
 
 static TIMER: Mutex<Timer> = Mutex::new(Timer {
@@ -117,6 +120,16 @@ fn status_of(mode: Mode, now: Instant) -> Status {
         },
         Mode::EndOfTrack => Status::EndOfTrack,
         Mode::Fading => Status::Fading,
+    }
+}
+
+/// Run `write` unless a fade holds the engine's volume, under the timer's
+/// lock, which every fade step takes too: a page reading the player's state
+/// meanwhile must not put the stored level back under it.
+pub fn unless_fading(write: impl FnOnce()) {
+    let timer = timer();
+    if timer.fades == 0 && !matches!(timer.mode, Mode::Fading) {
+        write();
     }
 }
 
@@ -281,9 +294,14 @@ async fn fade_out_and_pause(app: &AppHandle, generation: u64) {
         let mut timer = timer();
         let writes = crate::player_actions::volume_writes();
         timer.fades += 1;
-        let start = *timer
-            .fading_from
-            .get_or_insert_with(|| engine.shared().volume());
+        let start = match timer.fading_from {
+            Some((level, at)) if at == *writes => level,
+            _ => {
+                let level = engine.shared().volume();
+                timer.fading_from = Some((level, *writes));
+                level
+            }
+        };
         (start, *writes)
     };
     let step_time = FADE / FADE_STEPS;

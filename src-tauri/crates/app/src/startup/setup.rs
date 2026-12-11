@@ -244,7 +244,12 @@ pub(crate) fn setup(
     tauri::async_runtime::block_on(async {
         let state = app.state::<AppState>();
         if let Ok(pool) = state.require_profile_pool().await {
-            commands::player::restore_profile_audio_settings(&pool, &engine).await;
+            commands::player::restore_profile_audio_settings(
+                &pool,
+                &engine,
+                commands::player::VolumeRestore::Activate,
+            )
+            .await;
         }
     });
     app.manage(engine);

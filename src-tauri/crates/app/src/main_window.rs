@@ -295,6 +295,10 @@ fn spawn_rebuild(app: &AppHandle) {
                 elapsed_ms = requested_at.map(|t| t.elapsed().as_millis()),
                 "main window: rebuilt and shown"
             );
+        } else {
+            // Released again: the next way back (the tray, a second
+            // launch) builds it anew.
+            tracing::warn!("main window: rebuild failed, the next request tries again");
         }
     });
 }

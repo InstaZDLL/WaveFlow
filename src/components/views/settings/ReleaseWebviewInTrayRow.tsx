@@ -26,18 +26,20 @@ export function ReleaseWebviewInTrayRow({
   const loaded = stored !== null;
   const enabled =
     stored ?? SETTINGS["app.release_webview_in_tray"].defaultValue;
-  // The switch moves once the choice is saved, so a second click before
-  // then would flip from the same value; it waits instead.
-  const [saving, setSaving] = useState(false);
+  // The value asked for, until the backend reads it back: a second click
+  // before then would flip from the old value, so it waits instead.
+  const [pending, setPending] = useState<boolean | null>(null);
+  if (pending !== null && stored === pending) setPending(null);
+  const saving = pending !== null;
 
   const toggle = useCallback(() => {
     if (saving || !loaded) return;
-    setSaving(true);
-    setReleaseWebviewInTray(!enabled)
-      .catch((err) =>
-        console.error("[Settings] set release_webview_in_tray failed", err),
-      )
-      .finally(() => setSaving(false));
+    const next = !enabled;
+    setPending(next);
+    setReleaseWebviewInTray(next).catch((err) => {
+      console.error("[Settings] set release_webview_in_tray failed", err);
+      setPending(null);
+    });
   }, [enabled, loaded, saving]);
 
   return (

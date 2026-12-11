@@ -264,7 +264,24 @@ pub(super) async fn read_bool_setting(pool: &sqlx::SqlitePool, key: &str, defaul
 /// than left to whichever `player_get_state` the frontend makes
 /// next — because every getter reads these atomics and nothing
 /// orders those reads against that call.
-pub(crate) async fn restore_profile_audio_settings(pool: &sqlx::SqlitePool, engine: &AudioEngine) {
+/// Whose volume [`restore_profile_audio_settings`] puts back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VolumeRestore {
+    /// A launch or a profile switch: the profile's level, whatever the
+    /// sleep timer's fade is doing, and counted as a level the user chose,
+    /// so a fade under way leaves it alone and does not restore over it.
+    Activate,
+    /// A page reading the player's state (a main window rebuilt from the
+    /// tray, the mini-player): not under a fade, which holds the volume
+    /// and puts the level back itself.
+    Rehydrate,
+}
+
+pub(crate) async fn restore_profile_audio_settings(
+    pool: &sqlx::SqlitePool,
+    engine: &AudioEngine,
+    restore: VolumeRestore,
+) {
     // Volume first, and unconditionally: a profile that never moved the
     // knob is at full volume, not at the level the profile before it
     // chose. `1.0` is what `SharedPlayback::new` starts from. Read here
@@ -276,7 +293,18 @@ pub(crate) async fn restore_profile_audio_settings(pool: &sqlx::SqlitePool, engi
         .and_then(|v| v.parse::<i64>().ok())
         .map(|v| (v.clamp(0, 100) as f32) / 100.0)
         .unwrap_or(1.0);
-    engine.shared().set_volume(volume);
+    match restore {
+        VolumeRestore::Activate => {
+            let mut writes = crate::player_actions::volume_writes();
+            engine.shared().set_volume(volume);
+            *writes += 1;
+        }
+        // Checked and written in one hold of the timer's lock, which every
+        // fade step also takes.
+        VolumeRestore::Rehydrate => {
+            crate::sleep_timer::unless_fading(|| engine.shared().set_volume(volume));
+        }
+    }
     // Restore audio settings (normalize, mono, crossfade). Each
     // one resolves to its boot default when the row is missing
     // or unparseable and is stored either way — see the block
