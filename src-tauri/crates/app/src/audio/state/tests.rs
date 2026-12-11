@@ -221,7 +221,7 @@ fn the_finished_tracks_tail_is_not_the_new_tracks_after_a_gapless_swap() {
     s.sample_rate.store(44_100, Ordering::Relaxed);
     s.channels.store(2, Ordering::Relaxed);
     let tail = 44_100 * 2;
-    s.restart_clock(0, tail, true);
+    s.hand_off_clock(0, tail, true);
     assert_eq!(s.decoded_position_ms(tail), 0);
 
     // Half a second of the new track written behind the tail.
@@ -244,7 +244,7 @@ fn crossfade_restart_counts_the_fade_and_not_the_queued_tail() {
     s.sample_rate.store(44_100, Ordering::Relaxed);
     s.channels.store(2, Ordering::Relaxed);
     let queued = 11_025 * 2; // 250 ms of interleaved stereo
-    s.restart_clock(5_000, queued, false);
+    s.hand_off_clock(5_000, queued, false);
     assert_eq!(s.current_position_ms(), 4_750);
     assert_eq!(s.session_listened_ms(), 0);
 
@@ -268,7 +268,7 @@ fn gapless_restart_holds_at_zero_while_the_previous_tail_plays() {
     s.sample_rate.store(48_000, Ordering::Relaxed);
     s.channels.store(8, Ordering::Relaxed);
     let queued = 12_000 * 8; // 250 ms at 48 kHz, 8 channels
-    s.restart_clock(0, queued, true);
+    s.hand_off_clock(0, queued, true);
     s.samples_played.store(queued / 2, Ordering::Relaxed);
     assert_eq!(s.current_position_ms(), 0);
     assert_eq!(s.session_listened_ms(), 0);
@@ -286,7 +286,7 @@ fn a_seek_after_a_hand_off_clears_the_lead_in() {
     let s = SharedPlayback::new();
     s.sample_rate.store(44_100, Ordering::Relaxed);
     s.channels.store(2, Ordering::Relaxed);
-    s.restart_clock(5_000, 44_100, false);
+    s.hand_off_clock(5_000, 44_100, false);
     s.restart_clock(30_000, 0, false);
     assert_eq!(s.current_position_ms(), 30_000);
 }
@@ -298,7 +298,7 @@ fn speed_change_during_the_lead_in_keeps_the_position() {
     let s = SharedPlayback::new();
     s.sample_rate.store(44_100, Ordering::Relaxed);
     s.channels.store(2, Ordering::Relaxed);
-    s.restart_clock(5_000, 11_025 * 2, false);
+    s.hand_off_clock(5_000, 11_025 * 2, false);
     s.set_playback_speed(1.5);
     assert_eq!(s.current_position_ms(), 4_750);
 }
@@ -342,7 +342,7 @@ fn after_a_hand_off_what_the_device_holds_plays_before_the_lead_in() {
     s.sample_rate.store(48_000, Ordering::Relaxed);
     s.channels.store(2, Ordering::Relaxed);
     // Clock restarted with 500 ms of the old track still queued.
-    s.restart_clock(0, 48_000, true);
+    s.hand_off_clock(0, 48_000, true);
     s.output_in_flight.store(19_200, Ordering::Relaxed);
     // 800 ms handed over since: 300 ms of the new track, of which the
     // last 200 ms are still in the device.
@@ -368,6 +368,46 @@ fn a_speed_change_restarts_the_clock_where_the_decoder_left_off() {
     // position does not jump to it, and moves back by no more than that
     // stretch counted at the new speed (300 ms of track for 200 of time).
     assert_eq!(s.current_position_ms(), 10_700);
+}
+
+#[test]
+fn a_speed_command_right_after_a_seek_still_waits_at_the_seek() {
+    // The device still holds the old position's audio: a rebase that
+    // comes before it has played out must not read back past the seek.
+    let s = SharedPlayback::new();
+    s.sample_rate.store(48_000, Ordering::Relaxed);
+    s.channels.store(2, Ordering::Relaxed);
+    s.restart_clock(30_000, 0, false);
+    s.output_in_flight.store(19_200, Ordering::Relaxed);
+    s.set_playback_speed(1.0);
+    assert_eq!(s.current_position_ms(), 30_000);
+}
+
+#[test]
+fn a_crossfade_whose_ring_is_already_empty_still_takes_off_the_device() {
+    // The output may play the ring out before the hand-off: what the
+    // device holds is still the new track just before `faded_ms`.
+    let s = SharedPlayback::new();
+    s.sample_rate.store(48_000, Ordering::Relaxed);
+    s.channels.store(2, Ordering::Relaxed);
+    s.output_in_flight.store(19_200, Ordering::Relaxed);
+    s.hand_off_clock(5_000, 0, false);
+    assert_eq!(s.current_position_ms(), 4_800);
+}
+
+#[test]
+fn the_end_of_an_episode_keeps_the_heard_position() {
+    let s = SharedPlayback::new();
+    s.sample_rate.store(48_000, Ordering::Relaxed);
+    s.channels.store(2, Ordering::Relaxed);
+    s.hold_episode_speed(1.0);
+    s.restart_clock(10_000, 0, false);
+    s.samples_played.store(96_000, Ordering::Relaxed);
+    s.output_in_flight.store(19_200, Ordering::Relaxed);
+    assert_eq!(s.current_position_ms(), 10_800);
+    s.release_episode_speed();
+    assert_eq!(s.current_position_ms(), 10_800);
+    assert_eq!(s.written_position_ms(), 11_000);
 }
 
 #[test]

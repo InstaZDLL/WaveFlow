@@ -678,7 +678,7 @@ pub(super) fn play_track(
                 // the end of it is still in the ring: the clock starts
                 // there and reaches `faded_ms` once the output has played
                 // what is queued.
-                shared.restart_clock(faded_ms, queued_samples(producer), false);
+                shared.hand_off_clock(faded_ms, queued_samples(producer), false);
                 // What an output rebuild puts back is now this track, from
                 // where its clock stands (#1103).
                 shared.record_handed_off_load(&stream, faded_ms);
@@ -754,7 +754,7 @@ pub(super) fn play_track(
                     // What is still in the ring is the end of the track
                     // that just finished: the new one starts at 0 only
                     // once the output has played it.
-                    shared.restart_clock(0, queued_samples(producer), true);
+                    shared.hand_off_clock(0, queued_samples(producer), true);
                     // As at the end of a fade: a rebuild resumes this
                     // track now, not the one the session started on (#1103).
                     shared.record_handed_off_load(&stream, 0);

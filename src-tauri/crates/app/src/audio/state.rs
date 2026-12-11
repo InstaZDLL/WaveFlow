@@ -107,6 +107,17 @@ impl PlayerState {
 /// How far the pitch can be transposed, each way, in semitones.
 pub const MAX_PITCH_SEMITONES: i32 = 12;
 
+/// What a clock restart does with [`SharedPlayback`]'s position floor.
+#[derive(Debug, Clone, Copy)]
+enum Floor {
+    /// A seek or a load: the position waits at the new start.
+    Base,
+    /// A hand-off: the position may read back before the new start.
+    Open,
+    /// A change of speed or pitch: the floor stays where it was.
+    Keep,
+}
+
 /// Lock-free state block shared between threads.
 ///
 /// Layout invariants:
@@ -135,7 +146,10 @@ pub const MAX_PITCH_SEMITONES: i32 = 12;
 ///   seek empties the ring first, so it is 0 there; a track change that
 ///   does not (a crossfade or gapless hand-off) leaves the ring full of
 ///   audio the new clock must not count as its own. Every reset of the
-///   three goes through [`SharedPlayback::restart_clock`].
+///   three goes through [`SharedPlayback::restart_clock`] (a seek or a
+///   load), [`SharedPlayback::hand_off_clock`] (a track change that keeps
+///   the ring) or [`SharedPlayback::rebase_clock`] (a change of speed or
+///   pitch).
 pub struct SharedPlayback {
     pub state: AtomicU8,
     /// When the state last became `Paused` (#1158), in nanoseconds since
@@ -216,11 +230,14 @@ pub struct SharedPlayback {
     /// gapless hand-off), which the new track's listening time must not
     /// count, rather than the end of a fade it is already playing in.
     pub lead_in_is_previous_track: AtomicBool,
-    /// Whether the last clock restart kept playing what the device held:
-    /// a change of speed or pitch ([`SharedPlayback::rebase_clock`]), where
-    /// that audio is the stretch just before `base_offset_ms`, rather than
-    /// a seek or a load, where it is the old position's.
-    clock_continues: AtomicBool,
+    /// The lowest position [`SharedPlayback::current_position_ms`] reads.
+    /// A seek or a load puts it at its start: what the device still holds
+    /// then is the old position's audio, and the position waits there
+    /// while it plays out rather than reading back past it. A hand-off
+    /// opens it, since that audio is the stretch just before the new
+    /// start; a change of speed or pitch leaves it where it was, so one
+    /// right after a seek still waits for the old audio to clear.
+    position_floor_ms: AtomicU64,
     /// ID of the track currently loaded in the decoder (0 = none).
     /// Written by the decoder thread at `LoadAndPlay` time, read by
     /// the shutdown hook so it can persist the resume point.
@@ -557,7 +574,7 @@ impl SharedPlayback {
             base_offset_ms: AtomicU64::new(0),
             clock_lead_in: AtomicU64::new(0),
             lead_in_is_previous_track: AtomicBool::new(false),
-            clock_continues: AtomicBool::new(false),
+            position_floor_ms: AtomicU64::new(0),
             current_track_id: AtomicI64::new(0),
             track_finished: AtomicBool::new(false),
             loads_started: AtomicU64::new(0),
@@ -817,7 +834,9 @@ impl SharedPlayback {
     pub fn release_episode_speed(&self) {
         let _writing = self.lock_speed_writers();
         let position_ms = self.written_position_ms();
-        self.restart_clock(position_ms, 0, false);
+        // Where the decoder left off, as for a change of speed: what the
+        // device holds plays out before it, so the floor stays.
+        self.reset_clock(position_ms, 0, false, Floor::Keep);
         self.episode_speed_held.store(false, Ordering::Release);
         let speed = if self.session_time_held.load(Ordering::Acquire) {
             1.0_f32.to_bits()
@@ -1295,21 +1314,12 @@ impl SharedPlayback {
         let ch = self.channels.load(Ordering::Relaxed).max(1) as i64;
         let played = self.samples_played.load(Ordering::Relaxed) as i64;
         let lead_in = self.clock_lead_in.load(Ordering::Relaxed) as i64;
-        // With no lead-in the ring was emptied when the clock restarted:
-        // after a seek or a load, what the device holds belongs to the
-        // clock before, and the position waits at its start rather than
-        // reading back past it. After a change of speed or pitch it is the
-        // audio just before the restart, still playing, and is taken off.
-        let heard = if lead_in == 0 && !self.clock_continues.load(Ordering::Relaxed) {
-            (played - in_flight).max(0)
-        } else {
-            played - in_flight
-        };
-        let wall_delta_ms = ((heard - lead_in) * 1000) / (sr * ch);
+        let wall_delta_ms = ((played - in_flight - lead_in) * 1000) / (sr * ch);
         let speed = self.playback_speed();
         let track_delta_ms = (wall_delta_ms as f32 * speed) as i64;
         let base = self.base_offset_ms.load(Ordering::Relaxed) as i64;
-        (base + track_delta_ms).max(0) as u64
+        let floor = self.position_floor_ms.load(Ordering::Relaxed) as i64;
+        (base + track_delta_ms).max(floor).max(0) as u64
     }
 
     /// Where the decoder is in the track: the position heard, plus the
@@ -1350,22 +1360,14 @@ impl SharedPlayback {
     /// milliseconds on a wired output.
     pub fn rebase_clock(&self, base_ms: u64) {
         let heard = self.session_listened_ms();
-        self.reset_clock(base_ms, 0, false, true);
+        self.reset_clock(base_ms, 0, false, Floor::Keep);
         self.listened_carry_ms.store(heard, Ordering::Relaxed);
     }
 
-    /// Restart the position clock at `base_ms`, with `lead_in_samples`
-    /// still queued in the ring ahead of that point. `lead_in_is_previous_track`
-    /// says whose audio those samples are: the finished track's tail after
-    /// a gapless hand-off (not part of this track's listening time), or the
-    /// end of a fade the new track already plays in (part of it).
-    ///
-    /// A load or a seek has emptied the ring, so it passes 0. A track
-    /// change that keeps the ring running passes what is still queued:
-    /// the output plays those samples *after* this call, and counting them
-    /// as the new track's is what left the clock one fade behind the audio
-    /// after every crossfade, and one ring's worth ahead after a gapless
-    /// hand-off.
+    /// Restart the position clock at `base_ms` for a seek or a load, which
+    /// has emptied the ring: `lead_in_samples` is 0 there, and the position
+    /// never reads before `base_ms` while the device plays out the old
+    /// position's audio.
     ///
     /// Callers bump `seek_generation` themselves where they did before.
     pub fn restart_clock(
@@ -1374,21 +1376,58 @@ impl SharedPlayback {
         lead_in_samples: u64,
         lead_in_is_previous_track: bool,
     ) {
-        self.reset_clock(base_ms, lead_in_samples, lead_in_is_previous_track, false);
+        self.reset_clock(
+            base_ms,
+            lead_in_samples,
+            lead_in_is_previous_track,
+            Floor::Base,
+        );
     }
 
-    /// Both restarts, `continues` written with the rest before the base,
-    /// so a reader never takes a rebase for a seek in between.
+    /// Restart the position clock at `base_ms` for a track change that
+    /// keeps the ring running (a crossfade or a gapless hand-off), with
+    /// `lead_in_samples` still queued in the ring ahead of that point.
+    /// `lead_in_is_previous_track` says whose audio those samples are: the
+    /// finished track's tail after a gapless hand-off (not part of this
+    /// track's listening time), or the end of a fade the new track already
+    /// plays in (part of it).
+    ///
+    /// The output plays those samples *after* this call, and counting them
+    /// as the new track's is what left the clock one fade behind the audio
+    /// after every crossfade, and one ring's worth ahead after a gapless
+    /// hand-off. What the device holds plays just before them, so the
+    /// position reads back by that much too, even with the ring already
+    /// empty.
+    pub fn hand_off_clock(
+        &self,
+        base_ms: u64,
+        lead_in_samples: u64,
+        lead_in_is_previous_track: bool,
+    ) {
+        self.reset_clock(
+            base_ms,
+            lead_in_samples,
+            lead_in_is_previous_track,
+            Floor::Open,
+        );
+    }
+
+    /// Every restart, the floor written with the rest before the base, so
+    /// a reader never pairs one restart's base with another's floor.
     fn reset_clock(
         &self,
         base_ms: u64,
         lead_in_samples: u64,
         lead_in_is_previous_track: bool,
-        continues: bool,
+        floor: Floor,
     ) {
         self.samples_played.store(0, Ordering::Relaxed);
         self.listened_carry_ms.store(0, Ordering::Relaxed);
-        self.clock_continues.store(continues, Ordering::Relaxed);
+        match floor {
+            Floor::Base => self.position_floor_ms.store(base_ms, Ordering::Relaxed),
+            Floor::Open => self.position_floor_ms.store(0, Ordering::Relaxed),
+            Floor::Keep => {}
+        }
         self.clock_lead_in.store(lead_in_samples, Ordering::Relaxed);
         self.lead_in_is_previous_track
             .store(lead_in_is_previous_track, Ordering::Relaxed);
