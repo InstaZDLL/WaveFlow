@@ -1458,6 +1458,38 @@ fn a_file_opened_again_for_another_stream_is_not_used() {
     assert!(first.apply_reopened(for_first));
 }
 
+/// A seek past the end asked for while the file is away lands on the end,
+/// not past it: a reopen there still opens, and the track ends.
+#[test]
+fn a_seek_past_the_end_while_the_file_is_away_lands_on_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tone.wav");
+    write_sine_wav(&path, 440.0, 3.0);
+
+    let mut stream = open_flaky(&path, 300_000, 1, std::io::ErrorKind::Other, 3_000);
+    let (mut out, mut scratch) = (Vec::new(), Vec::new());
+    let err = loop {
+        match stream.decode_next(&mut out, &mut scratch, 44_100, &stereo()) {
+            Ok(done) => assert!(!done, "the read fails before the end"),
+            Err(err) => break err,
+        }
+    };
+    assert!(stream.can_resume_after(&err));
+    let landed = stream.seek_when_reopened_ms(60_000);
+    assert!((2_900..=3_000).contains(&landed), "landed at {landed} ms");
+    stream.reopen().unwrap();
+    out.clear();
+    while !stream
+        .decode_next(&mut out, &mut scratch, 44_100, &stereo())
+        .unwrap()
+    {}
+    assert!(
+        out.len() / 2 < 4_410,
+        "{} frames past the end",
+        out.len() / 2
+    );
+}
+
 /// A seek asked for while the file is away reads nothing: the place is
 /// where the reopened file carries on from, to the frame.
 #[test]

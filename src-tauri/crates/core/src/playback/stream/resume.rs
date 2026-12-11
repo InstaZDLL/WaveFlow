@@ -148,6 +148,12 @@ impl ActiveStream {
     /// through it (an MP3 reading its way to the place, a WavPack locating
     /// its block) could hang on the share as long as the share hangs, and
     /// with it the commands. Returns the position the track will play from.
+    ///
+    /// A place past the declared end is brought back to it: a reader can
+    /// refuse a target past its end (a WavPack past its declared frames),
+    /// and a reopen landing there, and a few packets before it, would fail
+    /// each try. From the end, the reopened file ends the track as a seek
+    /// to its end does.
     pub fn seek_when_reopened_ms(&mut self, ms: u64) -> u64 {
         self.tail_flushed = false;
         match &mut self.backend {
@@ -160,16 +166,23 @@ impl ActiveStream {
             } => {
                 *resume_at = None;
                 let time = Time::try_from_secs_f64(ms as f64 / 1000.0).unwrap_or_default();
-                let asked = format
+                let time_base = format
                     .tracks()
                     .iter()
                     .find(|t| t.id == *symphonia_track_id)
-                    .and_then(|t| t.time_base)
-                    .and_then(|tb| tb.calc_timestamp(time));
-                if let Some(ts) = asked {
-                    extent.seeked(ts.get());
+                    .and_then(|t| t.time_base);
+                let Some(asked) = time_base.and_then(|tb| tb.calc_timestamp(time)) else {
+                    return ms;
+                };
+                let landed = extent.within_declared(asked.get());
+                extent.seeked(landed);
+                if landed == asked.get() {
+                    return ms;
                 }
-                ms
+                time_base
+                    .and_then(|tb| tb.calc_time(Timestamp::new(landed)))
+                    .map_or(ms, |t| (t.as_micros() / 1000) as u64)
+                    .min(ms)
             }
             StreamBackend::Dsd {
                 layout, bytes_read, ..

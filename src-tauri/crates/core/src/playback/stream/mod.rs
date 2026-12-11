@@ -103,6 +103,12 @@ impl StreamExtent {
         self.decoded_to = ts;
     }
 
+    /// `ts`, brought back to the declared end when it lies past it: what a
+    /// reader refusing a target past its end would still land on.
+    fn within_declared(&self, ts: i64) -> i64 {
+        self.declared_end.map_or(ts, |end| ts.min(end))
+    }
+
     /// Whether an unexpected end of file here is the end of the track.
     ///
     /// Within one packet either side: a container that declares less than
