@@ -8,7 +8,9 @@
     "open": "Openen",
     "optional": "(optioneel)",
     "viewArtwork": "Albumhoes bekijken",
-    "loading": "Laden…"
+    "loading": "Laden…",
+    "playing": "Speelt af",
+    "paused": "Gepauzeerd"
   },
   "lastfmReauth": {
     "title": "Last.fm-sessie verlopen",
@@ -831,7 +833,8 @@
       "requested": "Analyse gestart. Volg haar in de statusbalk.",
       "alreadyRunning": "Er loopt al een analyse.",
       "requestFailed": "De analyse kon niet worden gestart."
-    }
+    },
+    "alphabetIndex": "Alfabetische index"
   },
   "liked": {
     "badge": "Verzameling",

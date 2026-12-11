@@ -25,6 +25,8 @@ import { shownLyricsSourcePage } from "../../lib/lyricsSourcePage";
  *   sibling of the card, never inside it: the card is a button already.
  * - `mini`: an icon in a corner of the mini-player's lyrics, which has no
  *   room for a label.
+ * - `dialog`: the site's name and the icon, under the preview of the
+ *   lyrics share dialog, in its muted text.
  */
 export function LyricsSourceLink({
   payload,
@@ -37,7 +39,7 @@ export function LyricsSourceLink({
   trackId: number | null | undefined;
   /** The last load's error: the payload still held is not what is shown. */
   error: string | null | undefined;
-  variant: "panel" | "immersive" | "card" | "mini";
+  variant: "panel" | "immersive" | "card" | "mini" | "dialog";
 }) {
   const { t } = useTranslation();
   const page = shownLyricsSourcePage(payload, trackId, error);
@@ -71,6 +73,19 @@ export function LyricsSourceLink({
         className="shrink-0 p-1 rounded-full bg-black/40 text-white/60 hover:text-white transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/70"
       >
         <ExternalLink size={11} aria-hidden="true" />
+      </button>
+    );
+  }
+  if (variant === "dialog") {
+    return (
+      <button
+        type="button"
+        onClick={open}
+        title={label}
+        className="inline-flex items-center gap-1.5 rounded text-xs text-zinc-500 transition-colors hover:text-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 dark:text-zinc-400 dark:hover:text-zinc-200"
+      >
+        {label}
+        <ExternalLink size={12} aria-hidden="true" />
       </button>
     );
   }

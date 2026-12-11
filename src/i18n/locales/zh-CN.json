@@ -8,7 +8,9 @@
     "open": "打开",
     "optional": "（可选）",
     "viewArtwork": "查看封面",
-    "loading": "加载中…"
+    "loading": "加载中…",
+    "playing": "正在播放",
+    "paused": "已暂停"
   },
   "lastfmReauth": {
     "title": "Last.fm 会话已过期",
@@ -829,7 +831,8 @@
       "requested": "分析已开始，可在状态栏查看进度。",
       "alreadyRunning": "已有分析正在进行。",
       "requestFailed": "无法开始分析。"
-    }
+    },
+    "alphabetIndex": "字母索引"
   },
   "liked": {
     "badge": "收藏",

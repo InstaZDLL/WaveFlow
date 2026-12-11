@@ -206,7 +206,8 @@ The site's HTML search, which this provider used to scrape, answers `410 Gone` s
 - in the lyrics panel, both layouts, as an icon beside the source label that already names Megalobiz;
 - in the immersive view, under the lyrics, as "View lyrics on Megalobiz", hidden with the rest of the chrome while the theater view is idle;
 - in the mini-player's lyrics, as an icon in the bottom corner, over the faded edge of the lines, shown only while lyrics are (not over a loading or error message);
-- under the lyrics preview card in the Fluid Now Playing panel's Details tab, as "View lyrics on Megalobiz". The card is a button that opens the Lyrics tab, so the link sits beside it as a control of its own, never inside it: a button in a button is invalid and out of reach of the keyboard.
+- under the lyrics preview card in the Fluid Now Playing panel's Details tab, as "View lyrics on Megalobiz". The card is a button that opens the Lyrics tab, so the link sits beside it as a control of its own, never inside it: a button in a button is invalid and out of reach of the keyboard;
+- in the [lyrics excerpt share dialog](ui.md#lyrics-excerpt-share-card), under the card's preview, as "View lyrics on Megalobiz"; and on the card itself, whose image cannot hold a link, as the page's address without its scheme (`megalobiz.com/lrc/…`) above the footer, so an excerpt shared elsewhere still says where its lines come from.
 
 Each surface links only the playing track's own lyrics, loaded without error ([`shownLyricsSourcePage`](../../src/lib/lyricsSourcePage.ts): the payload's `track_id` against the playing track, and the last load's error). A library track keeps the previous track's payload while the next one loads and after that load fails, so without the check the link would have opened the previous song's page under the new one's error.
 

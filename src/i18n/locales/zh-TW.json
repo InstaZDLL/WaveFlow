@@ -8,7 +8,9 @@
     "open": "開啟",
     "optional": "（可選）",
     "viewArtwork": "查看封面",
-    "loading": "載入中…"
+    "loading": "載入中…",
+    "playing": "正在播放",
+    "paused": "已暫停"
   },
   "lastfmReauth": {
     "title": "Last.fm 工作階段已過期",
@@ -829,7 +831,8 @@
       "requested": "分析已開始，可在狀態列查看進度。",
       "alreadyRunning": "已有分析正在進行。",
       "requestFailed": "無法開始分析。"
-    }
+    },
+    "alphabetIndex": "字母索引"
   },
   "liked": {
     "badge": "收藏",

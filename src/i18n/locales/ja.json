@@ -8,7 +8,9 @@
     "open": "開く",
     "optional": "（任意）",
     "viewArtwork": "アートワークを表示",
-    "loading": "読み込み中…"
+    "loading": "読み込み中…",
+    "playing": "再生中",
+    "paused": "一時停止中"
   },
   "lastfmReauth": {
     "title": "Last.fmのセッションが期限切れになりました",
@@ -829,7 +831,8 @@
       "requested": "解析を開始しました。ステータスバーで進行を確認できます。",
       "alreadyRunning": "すでに解析が実行中です。",
       "requestFailed": "解析を開始できませんでした。"
-    }
+    },
+    "alphabetIndex": "アルファベット索引"
   },
   "liked": {
     "badge": "コレクション",

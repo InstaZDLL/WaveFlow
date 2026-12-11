@@ -670,6 +670,7 @@ export function ImmersiveView({
               // linger until the new ones land.
               lyricLines={lyrics.isFetching ? [] : shareableLyricLines(lyrics)}
               activeLyricIndex={lyrics.activeIndex}
+              lyricsSource={{ payload: lyrics.payload, error: lyrics.error }}
             />
           )}
           <button
