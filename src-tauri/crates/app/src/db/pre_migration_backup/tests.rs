@@ -639,3 +639,19 @@ async fn a_brand_new_open_takes_the_lock() {
     assert!(MigrationLock::try_acquire(&path).is_none());
     drop(lock);
 }
+
+/// A database the pre-flight settled and startup never opened lets go of
+/// its lock, so a later launch's pre-flight does not wait on it for as
+/// long as this one runs.
+#[tokio::test]
+async fn an_unclaimed_settled_lock_is_let_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.db");
+    let lock = MigrationLock::try_acquire(&path).expect("the lock is free");
+    let mut settled: Vec<Settled> = vec![(path.clone(), 1, lock)];
+    assert!(MigrationLock::try_acquire(&path).is_none());
+
+    assert_eq!(release_all(&mut settled), vec![path.clone()]);
+    assert!(settled.is_empty());
+    assert!(MigrationLock::try_acquire(&path).is_some());
+}

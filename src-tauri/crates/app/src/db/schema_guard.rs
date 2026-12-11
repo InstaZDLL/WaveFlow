@@ -235,14 +235,24 @@ pub async fn preflight(
     let app_pool = open_existing(&paths.app_db).await?;
 
     let app_migrator = sqlx::migrate!("../../migrations/app");
-    let mut verdict = match vet(&app_pool, &app_migrator, DbScope::App).await {
-        Ok(()) => back_up(&app_pool, &app_migrator, &paths.app_db, DbScope::App, ask).await,
-        Err(refusal) => refusal,
+    let (mut verdict, app_settled) = match vet(&app_pool, &app_migrator, DbScope::App).await {
+        Ok(()) => match back_up(&app_pool, &app_migrator, &paths.app_db, DbScope::App, ask).await {
+            Ok(settled) => (None, settled),
+            Err(refusal) => (Some(refusal), false),
+        },
+        Err(refusal) => (refusal, false),
     };
 
+    // Every launch takes `app.db`'s lock before its profile's. With
+    // `app.db` neither settled nor found up to date, the open in `setup`
+    // may still wait for its lock, and a profile lock kept here would be
+    // held all that time: another launch holding `app.db`'s while it waits
+    // for the profile's would leave both stuck. The profile is then vetted
+    // but not copied here: its open copies it, as it does a database this
+    // pass cannot read.
     if verdict.is_none() {
         verdict = match crate::state::resolve_target_profile(&app_pool).await {
-            Ok(Some(profile_id)) => vet_profile(paths, profile_id, ask).await,
+            Ok(Some(profile_id)) => vet_profile(paths, profile_id, app_settled, ask).await,
             Ok(None) => None,
             Err(err) => {
                 tracing::warn!(%err, "startup pre-flight: could not resolve the target profile");
@@ -255,17 +265,27 @@ pub async fn preflight(
     verdict
 }
 
-/// Vet one profile's `data.db`, then copy it if it is about to migrate.
+/// Vet one profile's `data.db`, then, when `copy` allows it, copy it if
+/// it is about to migrate.
 async fn vet_profile(
     paths: &AppPaths,
     profile_id: i64,
+    copy: bool,
     ask: &pre_migration_backup::Prompt<'_>,
 ) -> Option<AppError> {
     let path = paths.profile_db(profile_id);
     let pool = open_existing(&path).await?;
     let migrator = sqlx::migrate!("../../migrations/profile");
     let verdict = match vet(&pool, &migrator, DbScope::Profile).await {
-        Ok(()) => back_up(&pool, &migrator, &path, DbScope::Profile, ask).await,
+        Ok(()) if copy => back_up(&pool, &migrator, &path, DbScope::Profile, ask)
+            .await
+            .err(),
+        Ok(()) => {
+            tracing::warn!(
+                "startup pre-flight: app.db not settled; leaving the profile's copy to its open"
+            );
+            None
+        }
         Err(refusal) => refusal,
     };
     pool.close().await;
@@ -274,17 +294,16 @@ async fn vet_profile(
 
 /// [`pre_migration_backup::settle_before_launch`]: the user's refusal is
 /// the one answer to report, and the open downstream will not ask again
-/// for a database settled here.
+/// for a database settled here. `Ok(false)` when the database could not
+/// be settled, its lock not kept.
 async fn back_up(
     pool: &SqlitePool,
     migrator: &Migrator,
     path: &Path,
     scope: DbScope,
     ask: &pre_migration_backup::Prompt<'_>,
-) -> Option<AppError> {
-    pre_migration_backup::settle_before_launch(pool, migrator, path, scope, ask)
-        .await
-        .err()
+) -> Result<bool, AppError> {
+    pre_migration_backup::settle_before_launch(pool, migrator, path, scope, ask).await
 }
 
 /// [`ensure_not_from_the_future`] reduced to the one answer the

@@ -281,21 +281,34 @@ async fn back_up_or_ask(
 /// one get there first, become the instance and wait in `setup` for a
 /// lock the other kept while it tried to hand its arguments over to it;
 /// giving up after a while and quitting lost those arguments.
+///
+/// `Ok(true)` when the database is settled, its lock kept, or found with
+/// nothing pending; `Ok(false)` when its state could not be read after
+/// the copy, so nothing is kept and the open in `setup` will lock it
+/// again: the pre-flight then goes no further than this database, since
+/// a lock kept on the next one would be held while that open waits.
 pub async fn settle_before_launch(
     pool: &SqlitePool,
     migrator: &Migrator,
     path: &Path,
     scope: DbScope,
     ask: &Prompt<'_>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let lock = MigrationLock::acquire(path).await;
     back_up_or_ask(pool, migrator, path, scope, ask).await?;
-    if let Ok(Some(version)) = first_pending_version(pool, migrator).await {
-        let mut settled = settled().lock().unwrap_or_else(|e| e.into_inner());
-        settled.retain(|(p, _, _)| p != path);
-        settled.push((path.to_path_buf(), version, lock));
+    match first_pending_version(pool, migrator).await {
+        Ok(Some(version)) => {
+            let mut settled = settled().lock().unwrap_or_else(|e| e.into_inner());
+            settled.retain(|(p, _, _)| p != path);
+            settled.push((path.to_path_buf(), version, lock));
+            Ok(true)
+        }
+        Ok(None) => Ok(true),
+        Err(e) => {
+            tracing::warn!(db = %path.display(), error = %e, "pre-migration backup: cannot read migration state after the copy; not keeping the lock");
+            Ok(false)
+        }
     }
-    Ok(())
 }
 
 /// A database settled by the pre-flight: its path, the first pending
@@ -317,6 +330,25 @@ fn take_settled(path: &Path) -> Option<(i64, MigrationLock)> {
     let index = settled.iter().position(|(p, _, _)| p == path)?;
     let (_, version, lock) = settled.swap_remove(index);
     Some((version, lock))
+}
+
+/// Let go of every database the pre-flight settled and no open took:
+/// `setup` opened another profile than the one the pre-flight vetted (the
+/// remembered profile changed in between), or none at all. Kept, its lock
+/// would hold every later launch in its pre-flight, unable to hand its
+/// arguments over, for as long as this one runs; a later open of that
+/// database copies it, or asks, as any open does. Called once the startup
+/// opens are done.
+pub fn release_unclaimed() {
+    let mut settled = settled().lock().unwrap_or_else(|e| e.into_inner());
+    for path in release_all(&mut settled) {
+        tracing::info!(db = %path.display(), "pre-migration backup: startup did not open a database the pre-flight settled; letting go of it");
+    }
+}
+
+/// Empty `settled`, dropping its locks; returns the paths let go of.
+fn release_all(settled: &mut Vec<Settled>) -> Vec<PathBuf> {
+    settled.drain(..).map(|(path, _, _)| path).collect()
 }
 
 /// The question the opens ask once the app is running. Unset until
