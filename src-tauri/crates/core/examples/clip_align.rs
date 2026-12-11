@@ -2,20 +2,23 @@
 //! the lyrics on a clip (`analysis::align`), and say how long it took.
 //!
 //! ```text
-//! cargo run --release -p waveflow-core --example clip_align -- <track> <clip>
+//! cargo run --release --manifest-path src-tauri/Cargo.toml -p waveflow-core \
+//!     --example clip_align -- <track> <clip>
 //! ```
 //!
 //! Prints the mapping (`song = (clip − offset) × speed`), its score, margin
 //! and coverage, whether it is trusted, and where a few moments of the song
 //! fall in the clip — to check by ear against the video.
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::time::Instant;
 
 use waveflow_core::analysis::align::{align, features_file, Source};
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // As the system gives them: a file name need not be UTF-8.
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let [track, clip] = args.as_slice() else {
         eprintln!("usage: clip_align <track> <clip>");
         std::process::exit(2);
@@ -36,7 +39,7 @@ fn main() {
         (total - decoded_clip).as_secs_f64(),
     );
     match found {
-        None => println!("too short to match"),
+        None => println!("no alignment: a file under ten seconds, or no sound to match"),
         Some(a) => {
             println!(
                 "offset {:.3} s, speed {:.5}, score {:.3}, margin {:.3}, coverage {:.2}, confident {}",

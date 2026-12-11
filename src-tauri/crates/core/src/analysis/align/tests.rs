@@ -281,6 +281,17 @@ fn a_lead_is_measured_from_the_earliest_track() {
 }
 
 #[test]
+fn a_speed_that_leaves_less_than_the_overlap_asked_for_is_not_scored() {
+    let track = features(&song(17, 10.5));
+    let clip = features(&song(17, 15.0));
+    let min_overlap = track.len() - 10;
+    let side = ClipSide::new(&clip, 4096);
+    assert!(side.correlate(&track, 1.0, min_overlap).is_some());
+    // At 25/24 the song is 4 % shorter than itself: under the overlap.
+    assert!(side.correlate(&track, 25.0 / 24.0, min_overlap).is_none());
+}
+
+#[test]
 fn a_rate_whose_frames_are_further_apart_than_their_length_is_read() {
     // At 96 kHz a frame starts every 960 samples, past the 512 it reads:
     // the next one can start beyond a piece handed over.

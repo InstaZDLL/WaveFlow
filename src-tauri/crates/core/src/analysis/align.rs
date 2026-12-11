@@ -573,6 +573,11 @@ impl ClipSide {
         if t_len == 0 || t_len + self.len > self.n {
             return None;
         }
+        // A song sped up below the overlap asked for, or a clip shorter
+        // than it, has no lag where the two overlap that much.
+        if t_len < min_overlap || self.len < min_overlap {
+            return None;
+        }
         let mut sum = vec![Complex::new(0.0f32, 0.0); self.n / 2 + 1];
         for (row, clip_spectrum) in t.iter().zip(&self.spectra) {
             let s = spectrum_of(&self.forward, row, self.n);

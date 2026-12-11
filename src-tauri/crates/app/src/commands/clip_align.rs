@@ -230,6 +230,9 @@ pub async fn align_track_clip(
     let found = tokio::task::spawn_blocking(move || lookup(PathBuf::from(file_path), &clip_path))
         .await
         .map_err(|e| AppError::Other(format!("clip alignment task panicked: {e}")))?;
+    if slot.cancelled() {
+        return Ok(None);
+    }
     let Some((key, same_file)) = found else {
         return Ok(Some(ClipAlignment::NOT_FOLLOWED));
     };
@@ -238,9 +241,6 @@ pub async fn align_track_clip(
     }
     if let Some(found) = jobs.cached(&key) {
         return Ok(Some(found));
-    }
-    if slot.cancelled() {
-        return Ok(None);
     }
 
     let flag = slot.flag.clone();
@@ -266,6 +266,10 @@ pub async fn align_track_clip(
     .await
     .map_err(|e| AppError::Other(format!("clip alignment task panicked: {e}")));
     drop(task);
+    // A stop asked for once the decodes were over (the matching itself is
+    // not interrupted) still stops the request: its answer is kept for the
+    // next opening, not handed back.
+    let stopped = slot.cancelled();
     drop(slot);
 
     let found = match result? {
@@ -274,14 +278,14 @@ pub async fn align_track_clip(
         // try would change.
         Ok(None) => {
             jobs.remember(key, ClipAlignment::NOT_FOLLOWED);
-            return Ok(Some(ClipAlignment::NOT_FOLLOWED));
+            return Ok((!stopped).then_some(ClipAlignment::NOT_FOLLOWED));
         }
         Err(AlignError::Cancelled) => return Ok(None),
         // Not remembered: a file that a moment's read error kept from
         // decoding may decode at the next opening.
         Err(AlignError::Failed(message)) => {
             tracing::warn!(%message, "clip alignment: decode failed");
-            return Ok(Some(ClipAlignment::NOT_FOLLOWED));
+            return Ok((!stopped).then_some(ClipAlignment::NOT_FOLLOWED));
         }
     };
     tracing::info!(
@@ -299,7 +303,7 @@ pub async fn align_track_clip(
         confident: found.confident,
     };
     jobs.remember(key, answer);
-    Ok(Some(answer))
+    Ok((!stopped).then_some(answer))
 }
 
 /// Stop alignment request `request`, running or still to arrive: the clip

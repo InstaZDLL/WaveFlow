@@ -161,9 +161,10 @@ export function ImmersiveView({
   const clipShown = openClip !== null;
   // The track's music video, when one is open over it: whether its lyrics
   // can follow it, and the clock they follow — the song's moment in the
-  // clip, not the paused track's position. Aligned only while the clip is
-  // shown beside the lyrics, which is known further down, once the lyrics
-  // are: kept in state and updated during the render that learns it.
+  // clip, not the paused track's position. Aligned only while the clip
+  // plays in the frame beside the lyrics, which is known further down,
+  // once the lyrics are: kept in state and updated during the render that
+  // learns it.
   const [alignWanted, setAlignWanted] = useState(false);
   const clipSync = useClipLyricsSync(currentTrack, alignWanted);
   const lyrics = useTrackLyrics({ clock: clipSync.clock });
@@ -279,7 +280,9 @@ export function ImmersiveView({
     clipSync.sync.status !== "none" && clipHasLyrics && !narrow;
   const clipFramed =
     clipBesideLyrics && openClip !== null && expandedClip !== openClip.session;
-  if (alignWanted !== clipBesideLyrics) setAlignWanted(clipBesideLyrics);
+  // Enlarged, the clip covers the lyrics: nothing to align for until it
+  // is back in the frame.
+  if (alignWanted !== clipFramed) setAlignWanted(clipFramed);
 
   // Two genuinely distinct interfaces, chosen by the merged pref (and
   // forced to the classic one on narrow windows where two columns don't

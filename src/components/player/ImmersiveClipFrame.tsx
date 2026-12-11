@@ -35,15 +35,21 @@ export function ImmersiveClipFrame({
   stacked: boolean;
   onEnlarge: () => void;
   /** Coming back from the enlarged clip, whose Shrink button had the
-   *  focus and is gone: the focus goes to Enlarge, where it came from. */
+   *  focus and is gone: the focus goes to Enlarge, where it came from.
+   *  It goes there too when the control that had it went with the cover
+   *  (the clapperboard, opening the clip from the keyboard). */
   focusEnlarge?: boolean;
 }) {
   const { t } = useTranslation();
   const enlargeRef = useRef<HTMLButtonElement>(null);
-  // At mount only: a frame that stays does not pull the focus back.
+  // At mount only: a frame that stays does not pull the focus back, and
+  // focus that is still somewhere is left there.
   const focusAtMount = useRef(focusEnlarge);
   useEffect(() => {
-    if (focusAtMount.current) enlargeRef.current?.focus();
+    const lost =
+      document.activeElement === null ||
+      document.activeElement === document.body;
+    if (focusAtMount.current || lost) enlargeRef.current?.focus();
   }, []);
   const { outputMode } = usePlayer();
   const { aspect, failed } = useClipState();
