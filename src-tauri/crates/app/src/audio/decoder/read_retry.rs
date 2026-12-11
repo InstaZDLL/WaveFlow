@@ -26,6 +26,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use waveflow_core::playback::stream::{ActiveStream, DecodeError, Reopened};
@@ -71,7 +72,10 @@ struct Running {
 
 /// How many tries at opening a file again may be alive at once, in the whole
 /// process: one left behind by [`TRY_DEADLINE`] lives on until the share lets
-/// it go, and the tracks after it must not pile more on.
+/// it go, and the tracks after it must not pile more on. A try is alive until
+/// nothing of it runs: its thread, and the transfer into RAM it started for a
+/// file on a share, which a read stuck on the share keeps going (and its
+/// buffer with it) after the try has given up.
 const MAX_TRIES_ALIVE: usize = 3;
 
 /// Tries alive now, counted down when each one's thread ends.
@@ -204,6 +208,16 @@ impl ReadRetry {
         if !self.is_due(now) {
             return RetryStep::Waiting;
         }
+        // The series follows the place the file is opened again at: after a
+        // seek, that place, not where the read failed, with tries of its
+        // own, since the ones spent where the read failed say nothing of it.
+        // Before anything below can count a failure, which is then the new
+        // place's first.
+        let mark = source.read_mark();
+        if mark != self.mark {
+            self.tries = 0;
+        }
+        self.mark = mark;
         let job = match source.reopen_job() {
             Ok(job) => job,
             Err(err) => return self.step_after_failure(source, &err, now),
@@ -212,7 +226,8 @@ impl ReadRetry {
             TRIES_ALIVE.fetch_sub(1, Ordering::AcqRel);
             return self.step_after_failure(source, "earlier tries still hang", now);
         }
-        // Counts the try down however its thread ends, a panic included.
+        // Counts the try down once its thread and the transfer it may have
+        // started have both ended, however they end, a panic included.
         struct Alive;
         impl Drop for Alive {
             fn drop(&mut self) {
@@ -223,21 +238,18 @@ impl ReadRetry {
         let spawned = std::thread::Builder::new()
             .name("wf-reopen".into())
             .spawn(move || {
-                let _alive = Alive;
+                let alive: Arc<dyn Send + Sync> = Arc::new(Alive);
                 // The wait may have ended meanwhile: nobody to tell.
-                let _ = send.send(job.run());
+                let _ = send.send(job.run(Some(alive)));
             });
         if let Err(err) = spawned {
             TRIES_ALIVE.fetch_sub(1, Ordering::AcqRel);
             return self.step_after_failure(source, &format!("no thread: {err}"), now);
         }
-        // The series follows the place the file is opened again at: after a
-        // seek, that place, not where the read failed.
-        self.mark = source.read_mark();
         self.running = Some(Running {
             result,
             deadline: now + TRY_DEADLINE,
-            from: self.mark,
+            from: mark,
         });
         RetryStep::Waiting
     }

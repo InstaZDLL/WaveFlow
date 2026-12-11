@@ -126,6 +126,20 @@ impl ReadAhead {
         direct: Option<Box<dyn RandomAccess>>,
         len: u64,
     ) -> io::Result<Self> {
+        Self::spawn_holding(reader, direct, len, None)
+    }
+
+    /// [`Self::spawn`], with `hold` kept by the transfer's thread until the
+    /// transfer ends, which can be long after this source is dropped: a
+    /// read stuck on a share only sees [`Drop`]'s flag once it returns. A
+    /// caller that bounds how many transfers may be alive counts them down
+    /// when `hold` goes.
+    pub fn spawn_holding(
+        reader: impl Read + Send + 'static,
+        direct: Option<Box<dyn RandomAccess>>,
+        len: u64,
+        hold: Option<Arc<dyn Send + Sync>>,
+    ) -> io::Result<Self> {
         let shared = Arc::new(Shared {
             filled: Mutex::new(Filled {
                 data: Vec::with_capacity(usize::try_from(len).unwrap_or(0)),
@@ -140,7 +154,10 @@ impl ReadAhead {
         let worker = Arc::clone(&shared);
         std::thread::Builder::new()
             .name("wf-read-ahead".into())
-            .spawn(move || fill(reader, &worker))?;
+            .spawn(move || {
+                let _hold = hold;
+                fill(reader, &worker);
+            })?;
         Ok(Self {
             shared,
             direct,

@@ -14,6 +14,7 @@
 use std::fmt;
 use std::fs::File;
 use std::io::{ErrorKind, Seek, SeekFrom};
+use std::sync::Arc;
 
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
@@ -21,7 +22,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, Timestamp};
 
-use super::{open_file_source, ActiveStream, StreamBackend};
+use super::{open_file_source_holding, ActiveStream, StreamBackend};
 
 /// Why [`ActiveStream::decode_next`] stopped short of the end.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,7 +134,7 @@ impl ActiveStream {
     /// play loop runs the job on a thread of its own instead, since opening
     /// a file on a share that hangs can take as long as the share does.
     pub fn reopen(&mut self) -> Result<(), String> {
-        let reopened = self.reopen_job()?.run()?;
+        let reopened = self.reopen_job()?.run(None)?;
         if self.apply_reopened(reopened) {
             Ok(())
         } else {
@@ -221,7 +222,11 @@ impl ActiveStream {
                 read: *bytes_read,
             },
         };
-        Ok(ReopenJob { path, at })
+        Ok(ReopenJob {
+            path,
+            track_id: self.track_id,
+            at,
+        })
     }
 
     /// Put the reader a [`ReopenJob`] opened in place of the old one.
@@ -235,9 +240,15 @@ impl ActiveStream {
     /// `false`, and nothing changed, when the stream is no longer where the
     /// job was made from (a seek asked for while the file was away): the
     /// reader would land in the wrong place, and the job is to be made
-    /// again.
+    /// again. `false` too for a job made from another stream, which could
+    /// stand at the same place (two tracks failing at their first read).
     pub fn apply_reopened(&mut self, reopened: Reopened) -> bool {
-        match (&mut self.backend, reopened.0) {
+        if reopened.track_id != self.track_id
+            || self.source_path.as_deref() != Some(reopened.path.as_path())
+        {
+            return false;
+        }
+        match (&mut self.backend, reopened.opened) {
             (
                 StreamBackend::Symphonia {
                     format,
@@ -309,12 +320,19 @@ enum Landing {
 /// thread.
 pub struct ReopenJob {
     path: std::path::PathBuf,
+    /// The stream the job was made from, with `path`: what
+    /// [`ActiveStream::apply_reopened`] checks its result against.
+    track_id: i64,
     at: Landing,
 }
 
 /// A file opened again and placed where decoding stood, for
 /// [`ActiveStream::apply_reopened`].
-pub struct Reopened(Opened);
+pub struct Reopened {
+    path: std::path::PathBuf,
+    track_id: i64,
+    opened: Opened,
+}
 
 enum Opened {
     Format {
@@ -336,15 +354,28 @@ impl ReopenJob {
     /// ahead into RAM when it lives on a network share, the same probe),
     /// and seek it to where decoding stood. As slow as the disk or the
     /// share.
-    pub fn run(self) -> Result<Reopened, String> {
-        let path = self.path;
-        match self.at {
+    ///
+    /// `hold` is kept until the job returns, and past that by the transfer
+    /// into RAM of a file on a share, if one starts, until that transfer
+    /// ends ([`super::read_ahead::ReadAhead::spawn_holding`]): a caller that
+    /// bounds the tries alive counts each down only when nothing of it is
+    /// left running.
+    pub fn run(self, hold: Option<Arc<dyn Send + Sync>>) -> Result<Reopened, String> {
+        let Self {
+            path,
+            track_id: stream_id,
+            at,
+        } = self;
+        let opened = match at {
             Landing::Timestamp { at, preroll } => {
                 let mut hint = Hint::new();
                 if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
                     hint.with_extension(&ext.to_ascii_lowercase());
                 }
-                let mss = MediaSourceStream::new(open_file_source(&path)?, Default::default());
+                let mss = MediaSourceStream::new(
+                    open_file_source_holding(&path, hold.clone())?,
+                    Default::default(),
+                );
                 let mut reader = crate::audio_format::probe()
                     .probe(
                         &hint,
@@ -382,20 +413,26 @@ impl ReopenJob {
                         landed_ahead = true;
                     }
                 }
-                Ok(Reopened(Opened::Format {
+                Opened::Format {
                     reader,
                     track_id,
                     at,
                     landed_ahead,
-                }))
+                }
             }
             Landing::Byte { offset, read } => {
                 let mut file = File::open(&path).map_err(|e| format!("open: {e}"))?;
                 file.seek(SeekFrom::Start(offset))
                     .map_err(|e| format!("dsd seek: {e}"))?;
-                Ok(Reopened(Opened::File { file, read }))
+                Opened::File { file, read }
             }
-        }
+        };
+        drop(hold);
+        Ok(Reopened {
+            path,
+            track_id: stream_id,
+            opened,
+        })
     }
 }
 

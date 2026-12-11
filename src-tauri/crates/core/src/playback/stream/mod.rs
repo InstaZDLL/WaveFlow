@@ -10,6 +10,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Arc;
 
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::formats::probe::Hint;
@@ -386,7 +387,9 @@ fn is_network_path(path: &Path) -> bool {
 /// ([`ReadAhead`]). `None` (→ the caller streams it) when the file cannot
 /// be opened, its size is unknown, or it is larger than
 /// [`MAX_PRELOAD_BYTES`].
-fn read_ahead(path: &Path) -> Option<ReadAhead> {
+///
+/// `hold` stays with the transfer until it ends ([`ReadAhead::spawn_holding`]).
+fn read_ahead(path: &Path, hold: Option<Arc<dyn Send + Sync>>) -> Option<ReadAhead> {
     let file = match File::open(path) {
         Ok(f) => f,
         Err(e) => {
@@ -409,7 +412,7 @@ fn read_ahead(path: &Path) -> Option<ReadAhead> {
         .map(|f| Box::new(f) as Box<dyn super::read_ahead::RandomAccess>);
     // Exactly the length announced as the source's, even if the file
     // grows meanwhile.
-    match ReadAhead::spawn(file.take(len), direct, len) {
+    match ReadAhead::spawn_holding(file.take(len), direct, len, hold) {
         Ok(source) => Some(source),
         Err(e) => {
             tracing::warn!(path = %path.display(), error = %e, "network pre-load thread failed");
@@ -428,8 +431,17 @@ fn read_ahead(path: &Path) -> Option<ReadAhead> {
 /// header is in, and decode from that buffer as it fills. Best-effort: any
 /// failure / oversize falls through to ordinary streaming.
 fn open_file_source(path: &Path) -> Result<Box<dyn MediaSource>, String> {
+    open_file_source_holding(path, None)
+}
+
+/// [`open_file_source`], with `hold` kept by the transfer into RAM, if one
+/// starts, until it ends.
+fn open_file_source_holding(
+    path: &Path,
+    hold: Option<Arc<dyn Send + Sync>>,
+) -> Result<Box<dyn MediaSource>, String> {
     if is_network_path(path) {
-        if let Some(source) = read_ahead(path) {
+        if let Some(source) = read_ahead(path, hold) {
             tracing::debug!(path = %path.display(), "network path — reading ahead into RAM");
             return Ok(Box::new(source));
         }
@@ -898,14 +910,17 @@ impl ActiveStream {
                         // A read that failed under the seek leaves the file
                         // to be opened again ([`Self::reopen`]), which carries
                         // on from here: the position asked for, not the one
-                        // the stream had before.
+                        // the stream had before. A target the reader refused
+                        // without reading (past a WavPack's declared end)
+                        // leaves it where it was, and the reopen with it.
+                        let read_failed = matches!(err, symphonia::core::errors::Error::IoError(_));
                         let asked = format
                             .tracks()
                             .iter()
                             .find(|t| t.id == *symphonia_track_id)
                             .and_then(|t| t.time_base)
                             .and_then(|tb| tb.calc_timestamp(time));
-                        if let Some(ts) = asked {
+                        if let Some(ts) = asked.filter(|_| read_failed) {
                             extent.seeked(ts.get());
                         }
                         ms

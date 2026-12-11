@@ -221,13 +221,15 @@ fn a_try_that_hangs_counts_as_failed_at_its_deadline() {
     assert!(!retry.is_trying(), "the try is given up");
     assert!(!retry.is_due(deadline + REOPEN_DELAYS[1] - Duration::from_millis(1)));
     assert!(retry.is_due(deadline + REOPEN_DELAYS[1]), "and counted");
-    let answer = stream.reopen_job().unwrap().run();
+    let answer = stream.reopen_job().unwrap().run(None);
     assert!(late.send(answer).is_err(), "nobody hears the late answer");
 }
 
 /// A seek while a try is under way drops the try, whatever it answers or
 /// does not, and makes the next one at once from the new place, without
-/// counting it: a seek during the last try does not end the track.
+/// counting it: a seek during the last try does not end the track. The new
+/// place has tries of its own: a read failing there right after is not the
+/// end of the series spent where the first one failed.
 #[test]
 fn a_seek_during_a_try_drops_it_uncounted() {
     let _tries = one_at_a_time();
@@ -254,6 +256,12 @@ fn a_seek_during_a_try_drops_it_uncounted() {
     let at = now + TRY_DEADLINE;
     assert_eq!(retry.poll(&mut stream, at), RetryStep::Waiting);
     assert_eq!(settle(&mut retry, &mut stream, at), RetryStep::Back);
+
+    let mut spent = Some(retry.succeeded(&stream));
+    let again = ReadRetry::start(&stream, gone(), false, &mut spent, at)
+        .expect("the new place's own series, one try spent");
+    assert!(!again.is_due(at + REOPEN_DELAYS[1] - Duration::from_millis(1)));
+    assert!(again.is_due(at + REOPEN_DELAYS[1]));
 }
 
 /// What a reopen cannot mend fails the track at once, with its message.

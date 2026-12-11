@@ -1407,13 +1407,13 @@ fn a_file_opened_again_before_a_seek_is_not_used_after_it() {
     assert!(stream.can_resume_after(&err));
     let stale = stream.reopen_job().unwrap();
     stream.seek_ms(2_000);
-    let stale = std::thread::spawn(move || stale.run())
+    let stale = std::thread::spawn(move || stale.run(None))
         .join()
         .unwrap()
         .unwrap();
     assert!(!stream.apply_reopened(stale), "the stream moved since");
 
-    let fresh = stream.reopen_job().unwrap().run().unwrap();
+    let fresh = stream.reopen_job().unwrap().run(None).unwrap();
     assert!(stream.apply_reopened(fresh));
     out.clear();
     while !stream
@@ -1423,6 +1423,39 @@ fn a_file_opened_again_before_a_seek_is_not_used_after_it() {
     // About the last second, from the place the seek asked for.
     let frames = out.len() / 2;
     assert!((40_000..=48_000).contains(&frames), "{frames} frames");
+}
+
+/// A file opened again for one stream is never put in another, even one
+/// standing at the same place: two tracks that failed at the same frame
+/// would otherwise swap files, the second decoding the first's under its
+/// own id.
+#[test]
+fn a_file_opened_again_for_another_stream_is_not_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
+    write_sine_wav(&a, 440.0, 3.0);
+    write_sine_wav(&b, 440.0, 3.0);
+
+    let fail = |path: &std::path::Path| {
+        let mut stream = open_flaky(path, 300_000, 1, std::io::ErrorKind::Other, 3_000);
+        let (mut out, mut scratch) = (Vec::new(), Vec::new());
+        let err = loop {
+            match stream.decode_next(&mut out, &mut scratch, 44_100, &stereo()) {
+                Ok(done) => assert!(!done, "the read fails before the end"),
+                Err(err) => break err,
+            }
+        };
+        assert!(stream.can_resume_after(&err));
+        stream
+    };
+    let mut first = fail(&a);
+    let second = fail(&b);
+    assert_eq!(first.read_mark(), second.read_mark(), "the same place");
+
+    let for_second = second.reopen_job().unwrap().run(None).unwrap();
+    assert!(!first.apply_reopened(for_second), "another stream's file");
+    let for_first = first.reopen_job().unwrap().run(None).unwrap();
+    assert!(first.apply_reopened(for_first));
 }
 
 /// A seek asked for while the file is away reads nothing: the place is

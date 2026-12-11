@@ -466,15 +466,24 @@ pub(super) fn play_track(
         let sleep_armed = shared.pause_after_current_track.load(Ordering::Relaxed);
         // The next track's disk, woken some time before the earliest the
         // next track can be asked for (the crossfade's length and AutoMix's
-        // lead), so that opening it then does not wait on a disk spinning up
-        // (`next_track::wake`). Whatever the transition: a plain advance
-        // opens it too.
+        // lead, or AutoMix's cue when it has placed one, which can come long
+        // before: a last beat well before the end), so that opening it then
+        // does not wait on a disk spinning up (`next_track::wake`). Whatever
+        // the transition: a plain advance opens it too.
         if !wake_sent && !mix_active && !sleep_armed && stream.duration_ms > 0 {
             let pos = shared.decoded_position_ms(queued_samples(producer));
-            let ahead = super::super::next_track::WAKE_LEAD_MS
+            let lead = super::super::next_track::WAKE_LEAD_MS;
+            let ahead = lead
                 + u64::from(shared.transition_crossfade_ms())
                 + super::super::next_track::AUTOMIX_PREFETCH_LEAD_MS;
-            if stream.duration_ms.saturating_sub(pos) <= ahead {
+            // Under the same conditions as the AutoMix cue below.
+            let cue_near = shared.transition_automix()
+                && (stream.track_id > 0 || shared.followed.on.load(Ordering::Relaxed))
+                && shared
+                    .automix
+                    .prefetch_at_ms(stream.track_id)
+                    .is_some_and(|at| pos.saturating_add(lead) >= at);
+            if stream.duration_ms.saturating_sub(pos) <= ahead || cue_near {
                 let _ = analytics_tx.send(AnalyticsMsg::WakeNext);
                 wake_sent = true;
             }
