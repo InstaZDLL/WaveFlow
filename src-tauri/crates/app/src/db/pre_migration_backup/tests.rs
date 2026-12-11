@@ -404,11 +404,10 @@ async fn a_second_launch_leaves_the_first_ones_copy_alone() {
         .execute(&first)
         .await
         .unwrap();
-    let never = |_: DbScope, _: &SnapshotFailure| -> Choice { panic!("nothing to ask") };
 
     // The first launch's open: the copy, then the migration under way,
     // whose writes land before its version is recorded.
-    let _migrating = ensure_backed_up(&first, &migrator(), &path, DbScope::Profile, &never)
+    let migrating = ensure_backed_up(&first, &migrator(), &path, DbScope::Profile, &never_asked)
         .await
         .unwrap();
     sqlx::query("UPDATE kept SET v = 'migrating'")
@@ -417,24 +416,27 @@ async fn a_second_launch_leaves_the_first_ones_copy_alone() {
         .unwrap();
 
     // The second launch's pre-flight, on a connection of its own, while
-    // the first is still at it: past its wait it stops, copying nothing.
+    // the first is still at it: it waits, copying nothing.
     let second = file_pool(&path).await;
-    let refusal = settle_waiting_at_most(
-        &second,
-        &migrator(),
-        &path,
-        DbScope::Profile,
-        &never,
-        std::time::Duration::from_millis(300),
-    )
-    .await;
+    let second_path = path.clone();
+    let waiting = tokio::spawn(async move {
+        settle_before_launch(
+            &second,
+            &migrator(),
+            &second_path,
+            DbScope::Profile,
+            &never_asked,
+        )
+        .await
+        .unwrap();
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "the pre-flight waits for the lock");
+    assert_eq!(kept_in_copy(&path, newest).await, "before");
 
-    assert!(matches!(
-        refusal,
-        Err(AppError::DatabaseHeldByAnotherLaunch {
-            scope: DbScope::Profile
-        })
-    ));
+    finish_migration(&first, newest).await;
+    drop(migrating);
+    waiting.await.unwrap();
     assert_eq!(kept_in_copy(&path, newest).await, "before");
 }
 
@@ -449,8 +451,7 @@ async fn the_preflight_keeps_the_lock_for_its_open() {
         .execute(&first)
         .await
         .unwrap();
-    let never = |_: DbScope, _: &SnapshotFailure| -> Choice { panic!("nothing to ask") };
-    settle_before_launch(&first, &migrator(), &path, DbScope::App, &never)
+    settle_before_launch(&first, &migrator(), &path, DbScope::App, &never_asked)
         .await
         .unwrap();
     sqlx::query("UPDATE kept SET v = 'later'")
@@ -459,30 +460,32 @@ async fn the_preflight_keeps_the_lock_for_its_open() {
         .unwrap();
 
     let second = file_pool(&path).await;
-    let refusal = settle_waiting_at_most(
-        &second,
-        &migrator(),
-        &path,
-        DbScope::App,
-        &never,
-        std::time::Duration::from_millis(300),
-    )
-    .await;
-    assert!(matches!(
-        refusal,
-        Err(AppError::DatabaseHeldByAnotherLaunch {
-            scope: DbScope::App
-        })
-    ));
+    let second_path = path.clone();
+    let waiting = tokio::spawn(async move {
+        settle_before_launch(
+            &second,
+            &migrator(),
+            &second_path,
+            DbScope::App,
+            &never_asked,
+        )
+        .await
+        .unwrap();
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "the pre-flight waits for the lock");
     assert_eq!(kept_in_copy(&path, newest).await, "before");
 
     // The open the pre-flight settled for gets its lock, copying nothing.
-    let lock = ensure_backed_up(&first, &migrator(), &path, DbScope::App, &never)
+    let lock = ensure_backed_up(&first, &migrator(), &path, DbScope::App, &never_asked)
         .await
         .unwrap();
     assert!(MigrationLock::try_acquire(&path).is_none());
     assert_eq!(kept_in_copy(&path, newest).await, "before");
+    finish_migration(&first, newest).await;
     drop(lock);
+    waiting.await.unwrap();
+    assert_eq!(kept_in_copy(&path, newest).await, "before");
     assert!(MigrationLock::try_acquire(&path).is_some());
 }
 
@@ -574,13 +577,12 @@ async fn a_preflight_waits_for_the_launch_migrating_the_database() {
     let second = file_pool(&path).await;
     let second_path = path.clone();
     let waiting = tokio::spawn(async move {
-        settle_waiting_at_most(
+        settle_before_launch(
             &second,
             &migrator(),
             &second_path,
             DbScope::Profile,
             &never_asked,
-            std::time::Duration::from_secs(30),
         )
         .await
         .unwrap();

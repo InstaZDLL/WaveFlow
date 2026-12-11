@@ -12,19 +12,6 @@ pub(super) fn exit_on_request() -> ! {
     std::process::exit(0);
 }
 
-/// Stop because another launch has the database this one was to open:
-/// it is copying or migrating it, or asking the user about a copy that
-/// failed. Nothing to tell the user here, who sees that launch.
-pub(super) fn exit_left_to_another_launch() -> ! {
-    tracing::info!(
-        "quitting: another launch is updating the database, before any database was migrated here"
-    );
-    render_mode::disarm_for_deliberate_exit();
-    skin_recovery::graceful_exit();
-    logging::flush();
-    std::process::exit(0);
-}
-
 /// Tell the user why WaveFlow is stopping, then stop.
 ///
 /// One startup failure has a remedy the user can act on: the database

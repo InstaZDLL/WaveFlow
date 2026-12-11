@@ -227,9 +227,7 @@ pub async fn ensure_no_foreign_migration(
 /// copy that fails needs the user's answer and this is where a dialog can
 /// ask: `ask` is that dialog. A refusal comes back as
 /// [`AppError::PreMigrationBackupDeclined`]. A database another launch
-/// keeps locked past the pre-flight's wait is not copied here: it is left
-/// to that launch, and [`AppError::DatabaseHeldByAnotherLaunch`] stops
-/// this one.
+/// is copying or migrating is waited for until that launch lets go of it.
 pub async fn preflight(
     paths: &AppPaths,
     ask: &pre_migration_backup::Prompt<'_>,
