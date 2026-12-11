@@ -687,6 +687,7 @@ pub fn run() {
             commands::preferences::get_release_webview_in_tray,
             commands::preferences::set_release_webview_in_tray,
             commands::preferences::show_main_window,
+            commands::preferences::set_main_page_holds_work,
             commands::sleep_timer::sleep_timer_get,
             commands::sleep_timer::sleep_timer_set_duration,
             commands::sleep_timer::sleep_timer_set_end_of_track,

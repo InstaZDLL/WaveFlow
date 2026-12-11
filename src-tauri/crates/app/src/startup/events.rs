@@ -67,10 +67,13 @@ pub(crate) fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
             // The webview let go rather than hidden, when the user asked for
             // it: the close goes through and `main_window` builds the window
             // again on the way back. Not while a music video plays in it —
-            // its sound is the page's, and would stop with it.
+            // its sound is the page's, and would stop with it — nor while
+            // the page holds work a rebuilt one would not have (the tag
+            // workshop's edits not yet applied).
             if minimize_to_tray
                 && prefs.release_webview_in_tray.load(Ordering::Acquire)
                 && !crate::player_actions::clip_is_open()
+                && !main_window::page_holds_work()
                 && main_window::release(window)
             {
                 return;

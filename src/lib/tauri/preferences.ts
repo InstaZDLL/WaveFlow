@@ -25,9 +25,16 @@ export function setReleaseWebviewInTray(enabled: boolean): Promise<void> {
 }
 
 /** Bring the main window to the front, building it again when it was
- *  released to the tray. */
+ *  released to the tray. Resolves once it is on screen, rejects when it
+ *  did not come back. */
 export function showMainWindow(): Promise<void> {
   return invoke<void>("show_main_window");
+}
+
+/** The page holds work only it has (the tag workshop's edits not yet
+ *  applied): close-to-tray keeps its webview until it has none. */
+export function setMainPageHoldsWork(holds: boolean): Promise<void> {
+  return invoke<void>("set_main_page_holds_work", { holds });
 }
 
 export function getAutoStart(): Promise<boolean> {

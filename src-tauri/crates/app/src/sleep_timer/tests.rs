@@ -65,3 +65,12 @@ fn the_status_serializes_as_the_interface_reads_it() {
         serde_json::json!({ "kind": "duration", "remainingMs": 5, "totalMs": 9 })
     );
 }
+
+#[test]
+fn a_duration_is_held_to_what_the_menus_offer() {
+    assert_eq!(duration_of(30.0), Duration::from_secs(30 * 60));
+    assert_eq!(duration_of(10_000.0), Duration::from_secs(720 * 60));
+    assert_eq!(duration_of(-5.0), Duration::from_millis(1));
+    assert_eq!(duration_of(f64::NAN), Duration::from_millis(1));
+    assert_eq!(duration_of(f64::INFINITY), Duration::from_millis(1));
+}

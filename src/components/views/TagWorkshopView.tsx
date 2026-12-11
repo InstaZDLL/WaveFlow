@@ -57,6 +57,7 @@ import {
 import { EmptyState } from "../common/EmptyState";
 import { WorkshopPreviewModal } from "./tagWorkshop/WorkshopPreviewModal";
 import { backendErrorText } from "../../lib/backendError";
+import { setMainPageHoldsWork } from "../../lib/tauri/preferences";
 
 type Group = "tags" | "numbers" | "ids";
 
@@ -304,6 +305,18 @@ export function TagWorkshopView({
     }
     return out;
   }, [editable, edits]);
+
+  // Edits not yet applied live only in this page: while there are some,
+  // close-to-tray hides the window rather than letting its webview go
+  // ("Free memory in the background"), which would lose them.
+  const holdsWork = changes.length > 0 || writing;
+  useEffect(() => {
+    if (!holdsWork) return;
+    void setMainPageHoldsWork(true).catch(() => {});
+    return () => {
+      void setMainPageHoldsWork(false).catch(() => {});
+    };
+  }, [holdsWork]);
 
   const visibleFields = useMemo(
     () =>

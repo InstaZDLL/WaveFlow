@@ -33,6 +33,8 @@ use crate::audio::{AudioCmd, AudioEngine};
 const FADE: Duration = Duration::from_secs(5);
 /// Steps of the fade: 50 × 100 ms, smooth enough to hear as one slope.
 const FADE_STEPS: u32 = 50;
+/// The longest duration, as the menus offer it; a longer ask is held to it.
+const MAX_MINUTES: f64 = 720.0;
 
 /// The event every webview follows.
 pub const EVENT: &str = "sleep-timer:changed";
@@ -64,19 +66,46 @@ enum Mode {
 
 struct Timer {
     mode: Mode,
-    /// Bumped by every change, so a task that slept through one stands
-    /// down instead of acting on a timer that is no longer the one it
-    /// waited for.
+    /// Bumped by every arming, cancel and end, so a task that slept through
+    /// one stands down instead of acting on a timer that is no longer the
+    /// one it waited for. The move to `Fading` keeps it: the fade is that
+    /// same timer's.
     generation: u64,
+    /// The task sleeping until a duration's deadline, aborted when the
+    /// timer changes so a replaced one does not linger for hours. Taken out
+    /// when the deadline comes: a fade under way is never aborted, since it
+    /// has a volume to put back.
+    sleeper: Option<tauri::async_runtime::JoinHandle<()>>,
+    /// Fades under way, and the level the first of them started from: a
+    /// fade starting while an older one has not yet put its level back
+    /// starts from that level, not from the older fade's lowered one.
+    fades: u32,
+    fading_from: Option<f32>,
 }
 
 static TIMER: Mutex<Timer> = Mutex::new(Timer {
     mode: Mode::Off,
     generation: 0,
+    sleeper: None,
+    fades: 0,
+    fading_from: None,
 });
 
 fn timer() -> std::sync::MutexGuard<'static, Timer> {
     TIMER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Timer {
+    /// A new state of the timer: a new generation, and the sleeping task
+    /// of the one it replaces stopped.
+    fn change(&mut self, mode: Mode) -> u64 {
+        self.generation += 1;
+        self.mode = mode;
+        if let Some(sleeper) = self.sleeper.take() {
+            sleeper.abort();
+        }
+        self.generation
+    }
 }
 
 fn status_of(mode: Mode, now: Instant) -> Status {
@@ -121,36 +150,49 @@ fn set_pause_after_track(engine: Option<&Arc<AudioEngine>>, armed: bool) {
     }
 }
 
+/// How long `minutes` asks for, held to `0..=MAX_MINUTES` (at least 1 ms;
+/// not a number counts as none).
+fn duration_of(minutes: f64) -> Duration {
+    let minutes = if minutes.is_finite() {
+        minutes.clamp(0.0, MAX_MINUTES)
+    } else {
+        0.0
+    };
+    Duration::from_millis((minutes * 60_000.0).round().max(1.0) as u64)
+}
+
 /// Stop in `minutes`. Replaces whatever was armed.
 pub fn set_duration(app: &AppHandle, minutes: f64) {
-    let total = Duration::from_millis((minutes.max(0.0) * 60_000.0).round().max(1.0) as u64);
+    let total = duration_of(minutes);
     let engine = pause_after_track_flag(app);
     let deadline = Instant::now() + total;
-    let generation = {
-        let mut timer = timer();
-        timer.generation += 1;
-        timer.mode = Mode::Duration { deadline, total };
+    {
+        let mut state = timer();
+        let generation = state.change(Mode::Duration { deadline, total });
         // From end-of-track to a duration: the next natural end must advance.
         set_pause_after_track(engine.as_ref(), false);
-        timer.generation
-    };
-    publish(app);
-
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        // The deadline the views count down to, not `total` from whenever
-        // this task first runs.
-        tokio::time::sleep_until(deadline.into()).await;
-        {
-            let mut timer = timer();
-            if timer.generation != generation {
-                return;
+        // Spawned and kept in the same hold of the lock as the change: the
+        // task's first act after its sleep is to take this lock, so no
+        // change can come between and abort a task already fading.
+        let app = app.clone();
+        state.sleeper = Some(tauri::async_runtime::spawn(async move {
+            // The deadline the views count down to, not `total` from
+            // whenever this task first runs.
+            tokio::time::sleep_until(deadline.into()).await;
+            {
+                let mut timer = timer();
+                if timer.generation != generation {
+                    return;
+                }
+                timer.mode = Mode::Fading;
+                // The fade is not aborted: it has a volume to put back.
+                timer.sleeper = None;
             }
-            timer.mode = Mode::Fading;
-        }
-        publish(&app);
-        fade_out_and_pause(&app, generation).await;
-    });
+            publish(&app);
+            fade_out_and_pause(&app, generation).await;
+        }));
+    }
+    publish(app);
 }
 
 /// Pause when the current track ends. Replaces whatever was armed.
@@ -158,8 +200,7 @@ pub fn set_end_of_track(app: &AppHandle) {
     let engine = pause_after_track_flag(app);
     {
         let mut timer = timer();
-        timer.generation += 1;
-        timer.mode = Mode::EndOfTrack;
+        timer.change(Mode::EndOfTrack);
         set_pause_after_track(engine.as_ref(), true);
     }
     publish(app);
@@ -170,8 +211,7 @@ pub fn cancel(app: &AppHandle) {
     let engine = pause_after_track_flag(app);
     {
         let mut timer = timer();
-        timer.generation += 1;
-        timer.mode = Mode::Off;
+        timer.change(Mode::Off);
         set_pause_after_track(engine.as_ref(), false);
     }
     publish(app);
@@ -182,6 +222,10 @@ pub fn cancel(app: &AppHandle) {
 /// the flag is armed again, by an arming that landed between the worker's
 /// consuming it and this call, which stays armed and shown.
 pub fn track_end_reached(app: &AppHandle) {
+    // A guest following a WaveSync host stopped advancing on its own, but
+    // the host plays on and the guest would follow it to the next track:
+    // the pause goes to the host, as the player bar's pause would.
+    crate::wavesync::forward_if_following(app, crate::wavesync::Control::Pause);
     let engine = pause_after_track_flag(app);
     let changed = {
         let mut timer = timer();
@@ -192,8 +236,7 @@ pub fn track_end_reached(app: &AppHandle) {
                 .load(Ordering::Acquire)
         });
         if matches!(timer.mode, Mode::EndOfTrack) && !rearmed {
-            timer.generation += 1;
-            timer.mode = Mode::Off;
+            timer.change(Mode::Off);
             true
         } else {
             false
@@ -212,22 +255,19 @@ fn fade_volume(start: f32, step: u32) -> f32 {
 
 /// Set the engine's volume for the fade without storing it: the stored
 /// level is the one the fade restores. Announced, so the sliders follow.
-/// Returns the level the engine now holds, as it reads it back.
-fn apply_volume(app: &AppHandle, engine: &AudioEngine, volume: f32) -> f32 {
+/// Called with the user's volume writes locked (`player_actions`).
+fn apply_volume(app: &AppHandle, engine: &AudioEngine, volume: f32) {
     if engine.send(AudioCmd::SetVolume(volume)).is_ok() {
         engine.shared().set_volume(volume);
-        let _ = app.emit(
-            "player:volume-changed",
-            crate::commands::player::VolumeChangedPayload { volume },
-        );
+        announce_volume(app, volume);
     }
-    engine.shared().volume()
 }
 
-/// Whether the volume was set by someone else since the fade last set it:
-/// the user moved a slider, or the media keys did.
-fn volume_taken_over(engine: &AudioEngine, last: f32) -> bool {
-    (engine.shared().volume() - last).abs() > 1e-4
+fn announce_volume(app: &AppHandle, volume: f32) {
+    let _ = app.emit(
+        "player:volume-changed",
+        crate::commands::player::VolumeChangedPayload { volume },
+    );
 }
 
 async fn fade_out_and_pause(app: &AppHandle, generation: u64) {
@@ -235,44 +275,71 @@ async fn fade_out_and_pause(app: &AppHandle, generation: u64) {
         return;
     };
     let engine = engine.inner().clone();
-    let start = engine.shared().volume();
+    // The level to come back to, and how many levels the user had set by
+    // then: one more, and the volume is theirs again.
+    let (start, user_writes) = {
+        let mut timer = timer();
+        let writes = crate::player_actions::volume_writes();
+        timer.fades += 1;
+        let start = *timer
+            .fading_from
+            .get_or_insert_with(|| engine.shared().volume());
+        (start, *writes)
+    };
     let step_time = FADE / FADE_STEPS;
-    // The level the fade last set; `None` once the user set one of their
-    // own, which the fade then leaves alone, and does not restore over.
-    let mut last = Some(start);
+    let mut paused = false;
     for step in 1..=FADE_STEPS {
         tokio::time::sleep(step_time).await;
         // Checked and acted on under the timer's lock, so a cancel lands
-        // either before the step, which then does nothing, or after it.
+        // either before the step, which then does nothing, or after it; and
+        // under the volume writes' lock, so a level the user sets lands
+        // either before the step, which then leaves it, or after it.
         let timer = timer();
         if timer.generation != generation {
             break;
         }
-        if let Some(level) = last {
-            last = if volume_taken_over(&engine, level) {
-                None
-            } else {
-                Some(apply_volume(app, &engine, fade_volume(start, step)))
-            };
+        {
+            let writes = crate::player_actions::volume_writes();
+            if *writes == user_writes {
+                apply_volume(app, &engine, fade_volume(start, step));
+            }
         }
         if step == FADE_STEPS {
             // Silent, the last step: the same pause the tray and the media
             // keys send, which an open music video or a WaveSync host
             // takes over.
             crate::player_actions::pause(app);
+            paused = true;
         }
     }
     // Back to where the user had it, paused or cancelled alike: a cancel
     // mid-fade must not leave the music half as loud. A level the user set
     // during the fade is theirs and stays.
-    if last.is_some_and(|level| !volume_taken_over(&engine, level)) {
-        apply_volume(app, &engine, start);
+    let mut state = timer();
+    let writes = crate::player_actions::volume_writes();
+    state.fades -= 1;
+    if state.fades == 0 {
+        state.fading_from = None;
     }
+    if *writes == user_writes {
+        if paused {
+            // Through the decoder only, after the pause in its queue: the
+            // output applies the shared volume to what is left in the ring,
+            // and setting it now would play those last milliseconds at the
+            // full level before the pause silences them.
+            if engine.send(AudioCmd::SetVolume(start)).is_ok() {
+                announce_volume(app, start);
+            }
+        } else {
+            apply_volume(app, &engine, start);
+        }
+    }
+    drop(writes);
+    drop(state);
     let finished = {
         let mut timer = timer();
         if timer.generation == generation {
-            timer.generation += 1;
-            timer.mode = Mode::Off;
+            timer.change(Mode::Off);
             true
         } else {
             false

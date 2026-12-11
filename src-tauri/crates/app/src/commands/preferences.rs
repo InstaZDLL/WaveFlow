@@ -129,6 +129,11 @@ pub async fn set_release_webview_in_tray(
     prefs: tauri::State<'_, PreferencesState>,
     enabled: bool,
 ) -> AppResult<()> {
+    // One write at a time, kept and mirrored together: two racing calls
+    // would otherwise leave the switch acting on the one that lost in the
+    // database.
+    static WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _write = WRITE.lock().await;
     sqlx::query(
         "INSERT INTO app_setting (key, value, value_type, updated_at)
          VALUES (?, ?, 'bool', ?)
@@ -149,11 +154,25 @@ pub async fn set_release_webview_in_tray(
 }
 
 /// Bring the main window to the front, building it again when it was
-/// released to the tray. For the mini-player, whose own `show()` on the
-/// main window has nothing to act on then.
+/// released to the tray, and answer once it is on screen. For the
+/// mini-player, which hides itself only then: a failed rebuild must not
+/// leave neither window to see.
 #[tauri::command]
-pub fn show_main_window(app: tauri::AppHandle) {
-    crate::main_window::show(&app);
+pub async fn show_main_window(app: tauri::AppHandle) -> AppResult<()> {
+    if crate::main_window::show_and_wait(&app).await {
+        Ok(())
+    } else {
+        Err(crate::error::AppError::Other(
+            "the main window did not come back".into(),
+        ))
+    }
+}
+
+/// The page has work that only it holds (the tag workshop's edits not yet
+/// applied): close-to-tray keeps its webview until it has none.
+#[tauri::command]
+pub fn set_main_page_holds_work(holds: bool) {
+    crate::main_window::set_page_holds_work(holds);
 }
 
 const KEY_SORT_IGNORE_ARTICLES: &str = "library.sort_ignore_articles";

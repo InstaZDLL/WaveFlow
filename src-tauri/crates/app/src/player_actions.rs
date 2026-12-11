@@ -585,6 +585,18 @@ pub async fn previous(app: &AppHandle, label: &str) -> Moved {
     step(app, Direction::Previous, label).await
 }
 
+/// Every volume the user set, counted. The sleep timer's fade sets the
+/// engine's volume too, holding this lock for each step; a count that moved
+/// since the fade began means the user chose a level, which the fade then
+/// leaves alone. A count, not a comparison of levels: the decoder applies
+/// queued volume commands late, so a level read back can be the fade's own.
+static VOLUME_WRITES: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+/// The user's volume writes, locked. Never held across an await.
+pub(crate) fn volume_writes() -> std::sync::MutexGuard<'static, u64> {
+    VOLUME_WRITES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Set the playback volume (`0.0..=1.0`, saturated) and tell every
 /// window. Returns the value the engine was given.
 ///
@@ -596,14 +608,19 @@ pub async fn previous(app: &AppHandle, label: &str) -> Moved {
 /// profile pool that is gone does not undo the change.
 pub async fn set_volume(app: &AppHandle, value: f32) -> AppResult<f32> {
     let engine = app.state::<Arc<AudioEngine>>();
-    engine.send(AudioCmd::SetVolume(value))?;
-
     let clamped = value.clamp(0.0, 1.0);
-    // Published now as well as by the decoder when it drains the command
-    // (the same plain store): a second nudge read before that — during a
-    // slow track open, say — would otherwise start from the old value and
-    // three presses would move the volume one step.
-    engine.shared().set_volume(clamped);
+    {
+        // Counted under the lock the sleep timer's fade writes under, so
+        // the fade sees this choice before its next step and leaves it.
+        let mut writes = volume_writes();
+        engine.send(AudioCmd::SetVolume(value))?;
+        // Published now as well as by the decoder when it drains the
+        // command (the same plain store): a second nudge read before that
+        // — during a slow track open, say — would otherwise start from the
+        // old value and three presses would move the volume one step.
+        engine.shared().set_volume(clamped);
+        *writes += 1;
+    }
     // Emitted after the clamp so every listener adopts the value the
     // engine really got.
     let _ = app.emit(

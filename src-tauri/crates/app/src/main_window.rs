@@ -49,6 +49,7 @@
 //! window shows, as at launch, and a window that was maximized is
 //! maximized again. The time from the request to the reveal is logged.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -196,10 +197,29 @@ pub fn on_destroyed(app: &AppHandle) {
     // memory bookkeeping forgets the window, so the rebuilt page loads at
     // the normal level like the first one did.
     crate::power::set_window_seen(false);
+    // The theater view's display hold is the page's, which gives it back
+    // when the view closes; a page destroyed with the view open never does,
+    // and the rebuilt one starts with it closed.
+    crate::power::set_display_held(false);
+    // Nothing of the page's is left to keep.
+    PAGE_HOLDS_WORK.store(false, Ordering::Release);
     webview_memory::forget(LABEL);
     if lifecycle().destroyed() {
         spawn_rebuild(app);
     }
+}
+
+/// Work that lives only in the page and that a released webview would lose:
+/// the tag workshop's edits not yet applied. Set by the page while it has
+/// some; close-to-tray then hides the window as before.
+static PAGE_HOLDS_WORK: AtomicBool = AtomicBool::new(false);
+
+pub fn set_page_holds_work(holds: bool) {
+    PAGE_HOLDS_WORK.store(holds, Ordering::Release);
+}
+
+pub fn page_holds_work() -> bool {
+    PAGE_HOLDS_WORK.load(Ordering::Acquire)
 }
 
 /// Whether the run loop must refuse an exit asked for because the last
@@ -223,6 +243,26 @@ pub fn show(app: &AppHandle) {
         }
         ShowAction::Rebuild => spawn_rebuild(app),
         ShowAction::Wait => {}
+    }
+}
+
+/// [`show`], then wait until the window is on screen, for a caller that
+/// hides itself in its place (the mini-player): `false` when it is not
+/// within the rebuild's own wait and a margin, the rebuild having failed.
+pub async fn show_and_wait(app: &AppHandle) -> bool {
+    show(app);
+    let give_up = Instant::now() + READY_WAIT + Duration::from_secs(3);
+    loop {
+        let visible = app
+            .get_webview_window(LABEL)
+            .is_some_and(|window| window.is_visible().unwrap_or(false));
+        if visible && !lifecycle().keeps_app_alive() {
+            return true;
+        }
+        if Instant::now() >= give_up {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
