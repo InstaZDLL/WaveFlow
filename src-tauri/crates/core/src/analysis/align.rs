@@ -41,12 +41,14 @@
 //! Blocking and CPU-bound, like the rest of the analysis: a full decode of
 //! both files, then a few hundred FFTs.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use realfft::num_complex::Complex;
 use realfft::{RealFftPlanner, RealToComplex};
 use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::units::TimeBase;
 
 /// Feature frames per second, the same grid for both files whatever their
 /// rates: a frame starts every 10 ms from the first sample.
@@ -70,6 +72,9 @@ const TREND_HALF_FRAMES: usize = 50;
 pub const MAX_SECS: f64 = 1200.0;
 /// Shortest file worth matching.
 const MIN_SECS: f64 = 10.0;
+/// The longest a clip's sound is taken to start after its picture. Beyond,
+/// the tracks' timestamps are taken not to share an origin.
+const MAX_LEAD_SECS: f64 = 60.0;
 
 /// The speeds tried first: as recorded, NTSC's 1000/1001 either way, and
 /// a 24-frame film shown at 25 (or the reverse).
@@ -112,6 +117,9 @@ const COVERAGE_RELATIVE: f64 = 0.4;
 pub struct Features {
     /// `BANDS` rows of one value per frame, each scaled to unit power.
     bands: Vec<Vec<f32>>,
+    /// Where frame 0 falls in the file's own timeline, in seconds: a clip
+    /// whose sound starts after its picture, or an excerpt.
+    lead_secs: f64,
 }
 
 impl Features {
@@ -130,7 +138,8 @@ impl Features {
     }
 
     /// The stretch from `start_secs`, `secs` long (shorter at the end), to
-    /// match a part on its own.
+    /// match a part on its own. It keeps its place in the file: an
+    /// alignment of the part is still in the file's time.
     pub fn excerpt(&self, start_secs: f64, secs: f64) -> Features {
         let start = ((start_secs * FRAMES_PER_SEC) as usize).min(self.len());
         let end = (((start_secs + secs) * FRAMES_PER_SEC) as usize).clamp(start, self.len());
@@ -140,6 +149,7 @@ impl Features {
                 .iter()
                 .map(|row| row[start..end].to_vec())
                 .collect(),
+            lead_secs: self.lead_secs + start as f64 / FRAMES_PER_SEC,
         }
     }
 }
@@ -231,10 +241,13 @@ impl FeatureExtractor {
             self.process(at);
             self.next_frame += 1;
         }
-        // Keep only what the next frame still needs.
+        // Keep only what the next frame still needs. At a rate above
+        // `FFT_LEN` × `FRAMES_PER_SEC` the next frame can start past what
+        // has arrived: drop what is held, and no more.
         let keep_from = self
             .frame_start(self.next_frame)
-            .saturating_sub(self.origin);
+            .saturating_sub(self.origin)
+            .min(self.buffer.len());
         if keep_from >= 8 * FFT_LEN {
             self.buffer.drain(..keep_from);
             self.origin += keep_from;
@@ -288,7 +301,10 @@ impl FeatureExtractor {
                 row
             })
             .collect();
-        Features { bands }
+        Features {
+            bands,
+            lead_secs: 0.0,
+        }
     }
 }
 
@@ -344,6 +360,15 @@ pub fn features_file(
         ..
     } = super::open_audio_with(path, probe).map_err(AlignError::Failed)?;
 
+    // Each track's time base, to read where its first packet sits: a clip's
+    // sound can start after its picture, and the webview plays it there.
+    let time_bases: HashMap<u32, TimeBase> = format
+        .tracks()
+        .iter()
+        .filter_map(|t| Some((t.id, t.time_base?)))
+        .collect();
+    let mut first_secs: HashMap<u32, f64> = HashMap::new();
+
     let mut interleaved: Vec<f32> = Vec::new();
     let mut mono: Vec<f32> = Vec::new();
     let mut extractor: Option<FeatureExtractor> = None;
@@ -362,6 +387,12 @@ pub fn features_file(
             Err(SymphoniaError::ResetRequired) => break,
             Err(e) => return Err(AlignError::Failed(format!("next_packet: {e}"))),
         };
+        if source == Source::Clip && !first_secs.contains_key(&packet.track_id) {
+            if let Some(base) = time_bases.get(&packet.track_id) {
+                let at = base.calc_time_saturating(packet.pts).as_secs_f64();
+                first_secs.insert(packet.track_id, at);
+            }
+        }
         if packet.track_id != track_id {
             continue;
         }
@@ -399,10 +430,29 @@ pub fn features_file(
             }
         }
     }
-    extractor
+    let mut features = extractor
         .map(FeatureExtractor::finish)
         .filter(|f| !f.is_empty())
-        .ok_or_else(|| AlignError::Failed("no samples decoded".into()))
+        .ok_or_else(|| AlignError::Failed("no samples decoded".into()))?;
+    features.lead_secs = sound_lead(&first_secs, track_id);
+    Ok(features)
+}
+
+/// How long after the earliest track of the file its sound starts, from
+/// each track's first packet. Zero when the sound starts first (a codec's
+/// priming), and when the answer is too large to be a lead-in rather than
+/// timestamps that do not share an origin.
+fn sound_lead(first_secs: &HashMap<u32, f64>, sound: u32) -> f64 {
+    let Some(&start) = first_secs.get(&sound) else {
+        return 0.0;
+    };
+    let origin = first_secs.values().copied().fold(start, f64::min);
+    let lead = start - origin;
+    if lead.is_finite() && lead <= MAX_LEAD_SECS {
+        lead
+    } else {
+        0.0
+    }
 }
 
 /// The mapping found by [`align`]:
@@ -663,7 +713,10 @@ pub fn align(song: &Features, clip: &Features) -> Option<Alignment> {
     let score = f64::from(score);
     let coverage = coverage(song, clip, curve.speed, lag, score);
     Some(Alignment {
-        offset_secs: (lag as f64 + fraction) / FRAMES_PER_SEC,
+        // The lag is between the first frames read; each file's lead puts
+        // it back on the file's own time.
+        offset_secs: (lag as f64 + fraction) / FRAMES_PER_SEC + clip.lead_secs
+            - song.lead_secs / curve.speed,
         speed: curve.speed,
         score,
         margin,

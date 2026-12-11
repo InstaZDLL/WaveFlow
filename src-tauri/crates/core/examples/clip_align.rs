@@ -58,11 +58,13 @@ fn main() {
         let mut start = 0.0;
         while start + 15.0 < song.secs() {
             let part = song.excerpt(start, 30.0);
+            // The part keeps its place in the song: the offset is the
+            // song's, and the part starts at `start / speed + offset`.
             if let Some(a) = align(&part, &video) {
                 println!(
                     "  part {start:>5.1} s at clip {:>6.2} s: offset {:.3} s, score {:.3}, margin {:.3}",
+                    start / a.speed + a.offset_secs,
                     a.offset_secs,
-                    a.offset_secs - start / a.speed,
                     a.score,
                     a.margin
                 );

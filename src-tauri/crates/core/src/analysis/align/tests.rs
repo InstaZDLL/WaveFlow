@@ -235,3 +235,69 @@ fn the_grid_is_the_same_at_any_rate() {
     };
     assert_eq!(at(11_025.0), at(12_000.0));
 }
+
+#[test]
+fn a_clip_whose_sound_starts_after_its_picture_keeps_that_lead() {
+    // The sound starts 4 s into the video: the webview plays the song's
+    // start at 4 s + where it lies in the sound.
+    let track = song(11, 60.0);
+    let clip = concat(&[&noise(12, 6.0, 0.05), &remixed(&track, 13)]);
+    let mut clip = features(&clip);
+    clip.lead_secs = 4.0;
+    let found = align(&features(&track), &clip).expect("matched");
+    assert!(
+        (found.offset_secs - 10.0).abs() <= 0.05,
+        "offset {}",
+        found.offset_secs
+    );
+    assert!(found.confident, "{found:?}");
+}
+
+#[test]
+fn an_excerpt_is_aligned_in_its_file_s_time() {
+    let track = song(14, 90.0);
+    let clip = concat(&[&noise(15, 7.5, 0.05), &remixed(&track, 16)]);
+    let part = features(&track).excerpt(30.0, 30.0);
+    let found = align(&part, &features(&clip)).expect("matched");
+    assert!(
+        (found.offset_secs - 7.5).abs() <= 0.05,
+        "offset {}",
+        found.offset_secs
+    );
+}
+
+#[test]
+fn a_lead_is_measured_from_the_earliest_track() {
+    let firsts = HashMap::from([(1, 0.0), (2, 3.5)]);
+    assert!((sound_lead(&firsts, 2) - 3.5).abs() < 1e-9);
+    // Sound first (an encoder's priming): no lead.
+    let firsts = HashMap::from([(1, 0.02), (2, -0.02)]);
+    assert_eq!(sound_lead(&firsts, 2), 0.0);
+    // Timestamps that cannot share an origin: not trusted.
+    let firsts = HashMap::from([(1, 0.0), (2, 3600.0)]);
+    assert_eq!(sound_lead(&firsts, 2), 0.0);
+    // Nothing seen of the sound.
+    assert_eq!(sound_lead(&HashMap::new(), 2), 0.0);
+}
+
+#[test]
+fn a_rate_whose_frames_are_further_apart_than_their_length_is_read() {
+    // At 96 kHz a frame starts every 960 samples, past the 512 it reads:
+    // the next one can start beyond a piece handed over.
+    let rate = 96_000.0;
+    let secs = 12.0;
+    let signal: Vec<f32> = (0..(secs * rate) as usize)
+        .map(|i| (i as f32 * 0.01).sin())
+        .collect();
+    let mut extractor = FeatureExtractor::new(rate);
+    for chunk in signal.chunks(8192) {
+        extractor.push(chunk);
+    }
+    let read = extractor.finish();
+    let expected = (secs * FRAMES_PER_SEC) as usize;
+    assert!(
+        read.len().abs_diff(expected) <= 1,
+        "{} frames for {expected}",
+        read.len()
+    );
+}
