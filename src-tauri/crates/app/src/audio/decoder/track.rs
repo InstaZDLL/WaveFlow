@@ -387,14 +387,15 @@ pub(super) fn play_track(
             primary_resampled.clear();
             secondary_resampled.clear();
             // What the ring and those buffers held was the audio right after
-            // what has been heard. The clock stays there, so the file goes
-            // back there: decoding on from where it had got to skipped that
-            // audio, up to a ring's worth per change, and left the clock
+            // what has been handed to the device, which plays out what it
+            // holds. The clock stays there, so the file goes back there:
+            // decoding on from where it had got to skipped that audio, up to
+            // a ring's worth per change, and left the clock
             // behind what played, lyrics with it. Not during a fade, which
             // the swap at its end puts right, nor on a live stream, which has
             // nowhere to go back to.
             if !mix_active && stream.duration_ms > 0 {
-                let ms = shared.current_position_ms();
+                let ms = shared.written_position_ms();
                 primary_at_eof = false;
                 tail_drain = None;
                 primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
@@ -403,7 +404,14 @@ pub(super) fn play_track(
                 spectrum_analyzer.discard_pending();
                 stream.reset_decoder();
                 drain_ring_silent(producer, shared);
-                let _ = app.emit(EVENT_POSITION, PositionPayload { ms });
+                // The heard position, which the rebase left where it was:
+                // `ms` is the device's latency ahead of it.
+                let _ = app.emit(
+                    EVENT_POSITION,
+                    PositionPayload {
+                        ms: shared.current_position_ms(),
+                    },
+                );
                 last_position_emit = Instant::now();
                 continue;
             }
@@ -420,7 +428,7 @@ pub(super) fn play_track(
         // single-track concern and would fight the cross-track mix.
         if !mix_active {
             if let Some((a_ms, b_ms)) = shared.ab_loop_armed() {
-                let pos = shared.current_position_ms();
+                let pos = shared.written_position_ms();
                 if pos >= b_ms {
                     // Cleared like the two seek arms: B can be reached
                     // while the end of the track plays out, with the file
@@ -860,7 +868,7 @@ pub(super) fn play_track(
                 // the end of it is still in the ring: the clock starts
                 // there and reaches `faded_ms` once the output has played
                 // what is queued.
-                shared.restart_clock(faded_ms, queued_samples(producer), false);
+                shared.hand_off_clock(faded_ms, queued_samples(producer), false);
                 // What an output rebuild puts back is now this track, from
                 // where its clock stands (#1103).
                 shared.record_handed_off_load(&stream, faded_ms);
@@ -951,7 +959,7 @@ pub(super) fn play_track(
                     // What is still in the ring is the end of the track
                     // that just finished: the new one starts at 0 only
                     // once the output has played it.
-                    shared.restart_clock(0, queued_samples(producer), true);
+                    shared.hand_off_clock(0, queued_samples(producer), true);
                     // As at the end of a fade: a rebuild resumes this
                     // track now, not the one the session started on (#1103).
                     shared.record_handed_off_load(&stream, 0);
