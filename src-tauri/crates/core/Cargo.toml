@@ -195,6 +195,11 @@ rubato = { version = "5.0", optional = true }
 
 # FFT for the onset detector of the tempo and energy analysis (`analysis::rhythm`).
 realfft = "3"
+# The WebM / Matroska reader, for the sound of a music video only
+# (`audio_format::clip_probe`, read by `analysis::align`). A direct
+# dependency rather than symphonia's `mkv` feature, which would also put it
+# in `audio_format::probe` — the registry deciding what plays as a track.
+symphonia-format-mkv = "0.6"
 symphonia = { version = "0.6", default-features = false, features = [
     "mp3",
     "flac",

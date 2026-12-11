@@ -4038,7 +4038,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "標籤工坊",
       "podcast_refresh": "重新整理 Podcast",
-      "podcast_download": "Podcast 下載"
+      "podcast_download": "Podcast 下載",
+      "clip_alignment": "將歌詞與音樂影片對齊"
     }
   },
   "smartRuleSummary": {
@@ -4950,7 +4951,8 @@
     "goneTitle": "此音樂影片已不在伺服器上",
     "goneBody": "伺服器已找不到此影片：自上次掃描以來它已被刪除或移動。曲目維持暫停在目前位置。",
     "unreachableTitle": "伺服器沒有回應",
-    "unreachableBody": "無法向伺服器請求此音樂影片。請在伺服器可連線後重試；曲目維持暫停在目前位置。"
+    "unreachableBody": "無法向伺服器請求此音樂影片。請在伺服器可連線後重試；曲目維持暫停在目前位置。",
+    "lyricsNotSynced": "這段歌詞無法與此影片對齊，因此不會隨影片捲動。"
   },
   "errors": {
     "offline": "離線模式已開啟。",

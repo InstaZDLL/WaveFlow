@@ -12,6 +12,7 @@ pub mod browse;
 pub mod canvas;
 pub mod changelog;
 pub mod clip;
+pub mod clip_align;
 pub mod deezer;
 pub mod desktop_lyrics;
 pub mod diagnostics;

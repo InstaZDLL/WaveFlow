@@ -4038,7 +4038,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Bengkel tag",
       "podcast_refresh": "Penyegaran podcast",
-      "podcast_download": "Unduhan podcast"
+      "podcast_download": "Unduhan podcast",
+      "clip_alignment": "Menyelaraskan lirik dengan video musik"
     }
   },
   "smartRuleSummary": {
@@ -4950,7 +4951,8 @@
     "goneTitle": "Video musik ini sudah tidak ada di server",
     "goneBody": "Server tidak lagi menemukan video ini: video telah dihapus atau dipindahkan sejak pemindaian terakhir. Lagu tetap dijeda di posisinya.",
     "unreachableTitle": "Server tidak merespons",
-    "unreachableBody": "Video musik tidak dapat diminta dari server. Coba lagi setelah server dapat dijangkau; lagu tetap dijeda di posisinya."
+    "unreachableBody": "Video musik tidak dapat diminta dari server. Coba lagi setelah server dapat dijangkau; lagu tetap dijeda di posisinya.",
+    "lyricsNotSynced": "Lirik ini tidak dapat diselaraskan dengan video ini, jadi tidak bergulir mengikutinya."
   },
   "errors": {
     "offline": "Mode luring aktif.",

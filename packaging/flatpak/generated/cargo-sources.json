@@ -7685,6 +7685,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/symphonia-format-mkv/symphonia-format-mkv-0.6.1.crate",
+        "sha256": "d015c5c0558864665894b3f4cbd95e10abb01b9c868e751c72670f326a56360e",
+        "dest": "cargo/vendor/symphonia-format-mkv-0.6.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"d015c5c0558864665894b3f4cbd95e10abb01b9c868e751c72670f326a56360e\", \"files\": {}}",
+        "dest": "cargo/vendor/symphonia-format-mkv-0.6.1",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/symphonia-format-ogg/symphonia-format-ogg-0.6.1.crate",
         "sha256": "0b5495e7f7e3c7035328d82b6d6e377eef289bb0c4105bdeb557fc93a833f994",
         "dest": "cargo/vendor/symphonia-format-ogg-0.6.1"

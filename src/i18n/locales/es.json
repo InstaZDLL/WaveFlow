@@ -4144,7 +4144,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Taller de etiquetas",
       "podcast_refresh": "Actualización de pódcasts",
-      "podcast_download": "Descarga de pódcast"
+      "podcast_download": "Descarga de pódcast",
+      "clip_alignment": "Sincronización de la letra con un videoclip"
     }
   },
   "smartRuleSummary": {
@@ -5097,7 +5098,8 @@
     "goneTitle": "Este videoclip ya no está en el servidor",
     "goneBody": "El servidor ya no encuentra este vídeo: se eliminó o se movió desde su último escaneo. La pista sigue en pausa en su posición.",
     "unreachableTitle": "El servidor no responde",
-    "unreachableBody": "No se pudo solicitar el videoclip al servidor. Vuelve a intentarlo cuando esté accesible; la pista sigue en pausa en su posición."
+    "unreachableBody": "No se pudo solicitar el videoclip al servidor. Vuelve a intentarlo cuando esté accesible; la pista sigue en pausa en su posición.",
+    "lyricsNotSynced": "Esta letra no se puede sincronizar con este vídeo, así que no avanza con él."
   },
   "errors": {
     "offline": "El modo sin conexión está activado.",

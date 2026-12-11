@@ -4041,7 +4041,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Tag-Werkstatt",
       "podcast_refresh": "Podcast-Aktualisierung",
-      "podcast_download": "Podcast-Download"
+      "podcast_download": "Podcast-Download",
+      "clip_alignment": "Songtext an ein Musikvideo anpassen"
     }
   },
   "smartRuleSummary": {
@@ -4956,7 +4957,8 @@
     "goneTitle": "Dieses Musikvideo ist nicht mehr auf dem Server",
     "goneBody": "Der Server findet dieses Video nicht mehr: Es wurde seit dem letzten Scan gelöscht oder verschoben. Der Titel bleibt an seiner Position pausiert.",
     "unreachableTitle": "Der Server antwortet nicht",
-    "unreachableBody": "Das Musikvideo konnte nicht vom Server angefordert werden. Versuche es erneut, sobald er erreichbar ist; der Titel bleibt an seiner Position pausiert."
+    "unreachableBody": "Das Musikvideo konnte nicht vom Server angefordert werden. Versuche es erneut, sobald er erreichbar ist; der Titel bleibt an seiner Position pausiert.",
+    "lyricsNotSynced": "Dieser Songtext lässt sich nicht an dieses Video anpassen und scrollt daher nicht mit."
   },
   "errors": {
     "offline": "Der Offline-Modus ist aktiviert.",

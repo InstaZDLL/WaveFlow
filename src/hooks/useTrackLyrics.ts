@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePlayer } from "./usePlayer";
 import { useLyricsTimeline, type ActiveInterlude } from "./useLyricsTimeline";
+import type { LyricsClock } from "./useLyricsClock";
 import {
   isFileTrack,
   isPodcastTrack,
@@ -109,12 +110,22 @@ export interface TrackLyrics {
   applyPayload: (next: LyricsPayload | null) => void;
 }
 
-export function useTrackLyrics(): TrackLyrics {
+/**
+ * `clock`, when given, is the time the active line and word follow instead
+ * of the player's: the song's moment in a music video playing beside the
+ * lyrics (the immersive view). `seekToLine` still seeks the track; a caller
+ * following a clip seeks the clip itself.
+ */
+export function useTrackLyrics(
+  options: { clock?: LyricsClock | null } = {},
+): TrackLyrics {
   const { t } = useTranslation();
   const { currentTrack, seek } = usePlayer();
 
   const [payload, setPayload] = useState<LyricsPayload | null>(null);
-  const [isFetching, setIsFetching] = useState(false);
+  // A track to look up at mount is being looked up: until the fetch
+  // effect has run, "nothing fetched yet" is not "no lyrics".
+  const [isFetching, setIsFetching] = useState(() => currentTrack != null);
   const [error, setError] = useState<string | null>(null);
   const [excludedGenre, setExcludedGenre] = useState<string | null>(null);
   // Bumped by a refetch. The automatic fetch reads it when it starts and
@@ -308,7 +319,7 @@ export function useTrackLyrics(): TrackLyrics {
     overlapBackgroundWordIndex,
     interludes,
     activeInterlude,
-  } = useLyricsTimeline(payload, isRadio);
+  } = useLyricsTimeline(payload, isRadio, options.clock);
 
   // ── Actions ──────────────────────────────────────────────────────
   const importLyrics = useCallback(async () => {
@@ -337,6 +348,9 @@ export function useTrackLyrics(): TrackLyrics {
       // error-vs-notFound conditional in the consumer would mask the
       // freshly imported lyrics behind the stale error state.
       setError(null);
+      // Nor is the track left "not searched for its genre": it has lyrics
+      // now, and a view that reads the exclusion as "none" would hide them.
+      setExcludedGenre(null);
     } catch (err) {
       console.error("[useTrackLyrics] import failed", err);
       if (requestedTrackId !== trackIdRef.current) return;
@@ -412,8 +426,11 @@ export function useTrackLyrics(): TrackLyrics {
     setPayload(next);
     // Clear any stale error so freshly applied external lyrics (e.g. from
     // the editor) aren't masked behind a prior fetch error — mirrors the
-    // cleanup in importLyrics / refetch.
-    if (next != null) setError(null);
+    // cleanup in importLyrics / refetch, genre exclusion included.
+    if (next != null) {
+      setError(null);
+      setExcludedGenre(null);
+    }
   }, []);
 
   return {

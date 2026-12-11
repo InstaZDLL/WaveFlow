@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { usePlayer } from "./usePlayer";
-import { usePlayerPosition } from "./usePlayerPosition";
+import { useLyricsClock, useLyricsPosition } from "./useLyricsClock";
 
 /** Monotonic clock, guarded for non-browser hosts (tests). */
 function now(): number {
@@ -21,10 +21,17 @@ function now(): number {
  * handler can call it without re-rendering anything. `positionMs` and
  * `isPlaying` are returned for the effects that must re-run when the
  * backend says something new — a seek while paused moves no clock.
+ *
+ * Under a {@link LyricsClockContext} clock (a music video playing beside the
+ * lyrics) the position, the play state and the speed are that clock's, and
+ * `estimate` reads it live: the video element has the time to the frame.
  */
 export function usePlaybackClock() {
-  const { isPlaying, playbackSpeed } = usePlayer();
-  const positionMs = usePlayerPosition();
+  const player = usePlayer();
+  const clock = useLyricsClock();
+  const isPlaying = clock ? clock.playing : player.isPlaying;
+  const playbackSpeed = clock ? clock.speed : player.playbackSpeed;
+  const positionMs = useLyricsPosition();
 
   // The point `estimate` extrapolates from: a position, the moment we
   // adopted it, and the speed and play state in force from that moment
@@ -66,6 +73,7 @@ export function usePlaybackClock() {
   }, [positionMs, isPlaying, playbackSpeed]);
 
   const estimate = useCallback(() => {
+    if (clock) return clock.estimate();
     const anchor = anchorRef.current;
     // Only extrapolate while actually playing: paused, the position must
     // hold where it is instead of drifting on.
@@ -73,7 +81,7 @@ export function usePlaybackClock() {
     // The anchor's own speed, not the live one — they differ between a
     // speed change and the next position event.
     return anchor.positionMs + elapsed * anchor.speed;
-  }, []);
+  }, [clock]);
 
   return { estimate, positionMs, isPlaying, playbackSpeed };
 }

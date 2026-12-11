@@ -73,6 +73,9 @@ interface ImmersiveLyricsColumnProps {
   /** When set, the header cover becomes a button (classic mode uses it to
    *  flip back to the now-playing fullscreen, like the old overlay). */
   onCoverClick?: () => void;
+  /** A word above the lyrics on why they are not followed (a music video
+   *  they could not be put on). */
+  notice?: string | null;
 }
 
 /**
@@ -110,6 +113,7 @@ export function ImmersiveLyricsColumn({
   onRefetch,
   showHeader = true,
   onCoverClick,
+  notice = null,
 }: ImmersiveLyricsColumnProps) {
   const { t } = useTranslation();
   // Per-profile opt-in (#168). Default OFF — see the hook.
@@ -216,6 +220,14 @@ export function ImmersiveLyricsColumn({
         </div>
       )}
 
+      {notice && (
+        <p
+          role="status"
+          className="shrink-0 px-8 pt-3 text-center text-xs text-white/50"
+        >
+          {notice}
+        </p>
+      )}
       <div className="relative flex-1 min-h-0 flex flex-col">
         <div
           ref={containerRef}

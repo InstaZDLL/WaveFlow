@@ -4041,7 +4041,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Tagwerkplaats",
       "podcast_refresh": "Podcasts vernieuwen",
-      "podcast_download": "Podcastdownload"
+      "podcast_download": "Podcastdownload",
+      "clip_alignment": "Songtekst afstemmen op een videoclip"
     }
   },
   "smartRuleSummary": {
@@ -4956,7 +4957,8 @@
     "goneTitle": "Deze videoclip staat niet meer op de server",
     "goneBody": "De server kan deze video niet meer vinden: hij is sinds de laatste scan verwijderd of verplaatst. Het nummer blijft gepauzeerd op zijn positie.",
     "unreachableTitle": "De server reageert niet",
-    "unreachableBody": "De videoclip kon niet bij de server worden opgevraagd. Probeer het opnieuw zodra die bereikbaar is; het nummer blijft gepauzeerd op zijn positie."
+    "unreachableBody": "De videoclip kon niet bij de server worden opgevraagd. Probeer het opnieuw zodra die bereikbaar is; het nummer blijft gepauzeerd op zijn positie.",
+    "lyricsNotSynced": "Deze songtekst kan niet op deze video worden afgestemd en scrolt daarom niet mee."
   },
   "errors": {
     "offline": "De offlinemodus staat aan.",

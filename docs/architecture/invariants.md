@@ -354,6 +354,11 @@ Two consequences worth stating:
   answers yes for a stream it will then turn down, so the probe stops with
   "unsupported". Answering no sends the probe on through the file's bytes
   until something looks like an MP3 sync word, and that plays as noise.
+- **A music video is opened with `clip_probe()`**, the same registry plus a
+  Matroska reader for `webm` and `mkv`, when the alignment behind
+  [lyrics beside a clip](../features/ui.md#lyrics-beside-a-music-video)
+  decodes its sound. It stays out of `probe()`: no track is a Matroska
+  file, and the scanner, playback and analysis keep answering one question.
 - **The registry lives in `core`**, not in the app, because the
   analysis pass and the scanner are core's and the future
   `waveflow-server` transcoder will want the same answer.
