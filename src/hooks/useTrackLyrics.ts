@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { usePlayer } from "./usePlayer";
 import { useLyricsTimeline, type ActiveInterlude } from "./useLyricsTimeline";
+import type { LyricsClock } from "./useLyricsClock";
 import {
   isFileTrack,
   isPodcastTrack,
@@ -109,7 +110,15 @@ export interface TrackLyrics {
   applyPayload: (next: LyricsPayload | null) => void;
 }
 
-export function useTrackLyrics(): TrackLyrics {
+/**
+ * `clock`, when given, is the time the active line and word follow instead
+ * of the player's: the song's moment in a music video playing beside the
+ * lyrics (the immersive view). `seekToLine` still seeks the track; a caller
+ * following a clip seeks the clip itself.
+ */
+export function useTrackLyrics(
+  options: { clock?: LyricsClock | null } = {},
+): TrackLyrics {
   const { t } = useTranslation();
   const { currentTrack, seek } = usePlayer();
 
@@ -308,7 +317,7 @@ export function useTrackLyrics(): TrackLyrics {
     overlapBackgroundWordIndex,
     interludes,
     activeInterlude,
-  } = useLyricsTimeline(payload, isRadio);
+  } = useLyricsTimeline(payload, isRadio, options.clock);
 
   // ── Actions ──────────────────────────────────────────────────────
   const importLyrics = useCallback(async () => {

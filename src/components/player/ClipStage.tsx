@@ -12,10 +12,18 @@ import { ProgressBar } from "./ProgressBar";
  * A music video enlarged (#1073): over the whole immersive view, theater
  * mode included, with WaveFlow's own progress and transport under it —
  * the same controls as the player bar, which are the clip's while it is
- * shown. Shrinking it closes the immersive view, and the clip goes on in
- * the now-playing panel (`ClipHost` decides where it shows).
+ * shown. Shrinking it goes back to the hero's frame when the view shows
+ * the clip beside the track's lyrics (`onShrink`); otherwise it closes the
+ * immersive view, and the clip goes on in the now-playing panel
+ * (`ClipHost` decides where it shows).
  */
-export function ClipStage() {
+export function ClipStage({
+  onShrink,
+}: {
+  /** What Shrink does instead of closing the immersive view: going back to
+   *  the hero's frame, beside the lyrics, when the view has them. */
+  onShrink?: () => void;
+} = {}) {
   const { t } = useTranslation();
   const clip = useOpenClip();
   const { closeImmersive, outputMode } = usePlayer();
@@ -55,7 +63,7 @@ export function ClipStage() {
           </button>
           <button
             type="button"
-            onClick={closeImmersive}
+            onClick={onShrink ?? closeImmersive}
             aria-label={t("clip.shrink")}
             title={t("clip.shrink")}
             className="rounded-full bg-black/50 p-2.5 backdrop-blur-sm transition-colors hover:bg-black/70"

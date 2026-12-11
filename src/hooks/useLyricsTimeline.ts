@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { usePlayerPosition } from "./usePlayerPosition";
+import { useLyricsPosition, type LyricsClock } from "./useLyricsClock";
 import { useEstimatedKaraoke } from "./useEstimatedKaraoke";
 import { estimateLineWords } from "../lib/lyricsWordEstimate";
 import { attachAssociatedLyrics } from "../lib/lyricsLocalization";
@@ -37,13 +37,18 @@ export interface ActiveInterlude extends LyricsInterlude {
  * panel and the immersive view: a payload is a payload, wherever it came
  * from. `isRadio` keeps a radio's lyrics static, as there the position
  * is time since tuning in, not time into the song.
+ *
+ * The position is the player's, or `clock`'s when one is given — the song's
+ * moment in a music video playing beside the lyrics (see
+ * {@link LyricsClock}); without one, the context's clock if any.
  */
 export function useLyricsTimeline(
   payload: LyricsPayload | null,
   isRadio: boolean,
+  clock?: LyricsClock | null,
 ) {
   const { i18n } = useTranslation();
-  const positionMs = usePlayerPosition();
+  const positionMs = useLyricsPosition(clock);
 
   const rawLines = useMemo<LyricsLine[]>(() => {
     if (!payload) return [];

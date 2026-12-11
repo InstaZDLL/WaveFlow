@@ -4038,7 +4038,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "태그 작업실",
       "podcast_refresh": "팟캐스트 새로 고침",
-      "podcast_download": "팟캐스트 다운로드"
+      "podcast_download": "팟캐스트 다운로드",
+      "clip_alignment": "가사를 뮤직비디오에 맞추는 중"
     }
   },
   "smartRuleSummary": {
@@ -4950,7 +4951,8 @@
     "goneTitle": "이 뮤직비디오는 더 이상 서버에 없습니다",
     "goneBody": "서버에서 이 동영상을 더 이상 찾을 수 없습니다. 마지막 스캔 이후 삭제되었거나 이동되었습니다. 트랙은 현재 위치에서 일시정지 상태로 유지됩니다.",
     "unreachableTitle": "서버가 응답하지 않습니다",
-    "unreachableBody": "서버에 뮤직비디오를 요청할 수 없었습니다. 서버에 다시 연결되면 다시 시도하세요. 트랙은 현재 위치에서 일시정지 상태로 유지됩니다."
+    "unreachableBody": "서버에 뮤직비디오를 요청할 수 없었습니다. 서버에 다시 연결되면 다시 시도하세요. 트랙은 현재 위치에서 일시정지 상태로 유지됩니다.",
+    "lyricsNotSynced": "이 가사는 이 영상에 맞출 수 없어 영상과 함께 스크롤되지 않습니다."
   },
   "errors": {
     "offline": "오프라인 모드가 켜져 있습니다.",

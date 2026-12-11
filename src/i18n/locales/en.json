@@ -4041,7 +4041,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Tag workshop",
       "podcast_refresh": "Podcast refresh",
-      "podcast_download": "Podcast download"
+      "podcast_download": "Podcast download",
+      "clip_alignment": "Matching lyrics to a music video"
     }
   },
   "smartRuleSummary": {
@@ -4956,7 +4957,8 @@
     "goneTitle": "This music video is no longer on the server",
     "goneBody": "The server can no longer find this video: it was deleted or moved since its last scan. The track stays paused at its position.",
     "unreachableTitle": "The server is not responding",
-    "unreachableBody": "The music video could not be requested from the server. Try again once it can be reached; the track stays paused at its position."
+    "unreachableBody": "The music video could not be requested from the server. Try again once it can be reached; the track stays paused at its position.",
+    "lyricsNotSynced": "These lyrics can't be matched to this video, so they don't scroll with it."
   },
   "errors": {
     "offline": "Offline mode is on.",

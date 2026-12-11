@@ -11,7 +11,13 @@ import {
 } from "lucide-react";
 import { useModalA11y } from "../../hooks/useModalA11y";
 import { usePlayer } from "../../hooks/usePlayer";
-import { useTrackLyrics } from "../../hooks/useTrackLyrics";
+import { useTrackLyrics, type TrackLyrics } from "../../hooks/useTrackLyrics";
+import {
+  useClipLyricsSync,
+  type ClipLyricsSync,
+} from "../../hooks/useClipLyricsSync";
+import { LyricsClockContext } from "../../hooks/useLyricsClock";
+import { lineAsPlainText } from "../../lib/tauri/lyrics";
 import {
   IMMERSIVE_PREF_KEYS,
   IMMERSIVE_PREFS_EVENT,
@@ -151,8 +157,22 @@ export function ImmersiveView({
     startsInTheater ? true : null,
   );
   const theater = theaterOverride ?? theaterMode;
-  const clipShown = useOpenClip() !== null;
-  const lyrics = useTrackLyrics();
+  const openClip = useOpenClip();
+  const clipShown = openClip !== null;
+  // The track's music video, when one is open over it: whether its lyrics
+  // can follow it, and the clock they follow — the song's moment in the
+  // clip, not the paused track's position.
+  const clipSync = useClipLyricsSync(currentTrack);
+  const lyrics = useTrackLyrics({ clock: clipSync.clock });
+  // What the lyrics surfaces draw: followed on the clip, or shown without
+  // being followed when no mapping is trusted (yet).
+  const shownLyrics = lyricsBesideClip(
+    lyrics,
+    clipSync.sync,
+    clipSync.seekToSong,
+  );
+  const lyricsNotice =
+    clipSync.sync.status === "unsynced" ? t("clip.lyricsNotSynced") : null;
 
   // Per-track Canvas (issue #442). Only a real library track can carry one
   // (radio uses a negative sentinel id and has no local row), so the
@@ -233,6 +253,22 @@ export function ImmersiveView({
   const narrow =
     viewportWidth < (portrait ? PORTRAIT_NARROW_BREAKPOINT : NARROW_BREAKPOINT);
 
+  // The track's music video beside its lyrics: in the hero, where the
+  // cover is, with the lyrics panel following it — whenever the track has
+  // lyrics and the window two columns. Enlarged, it covers the whole view
+  // as before (`ClipStage`), and shrinking it brings it back here. Without
+  // lyrics, or for another track's clip, the clip covers the view.
+  const [expandedClip, setExpandedClip] = useState<number | null>(null);
+  const clipHasLyrics =
+    lyrics.payload != null &&
+    lyrics.payload.content.trim() !== "" &&
+    lyrics.excludedGenre == null &&
+    lyrics.error == null;
+  const clipBesideLyrics =
+    clipSync.sync.status !== "none" && clipHasLyrics && !narrow;
+  const clipFramed =
+    clipBesideLyrics && openClip !== null && expandedClip !== openClip.session;
+
   // Two genuinely distinct interfaces, chosen by the merged pref (and
   // forced to the classic one on narrow windows where two columns don't
   // fit):
@@ -243,7 +279,10 @@ export function ImmersiveView({
   //    unchanged — no panel, no queue).
   // Theater mode always has the two columns: the tracklist beside the
   // cover is what it is for.
-  const dual = (mergedLyrics || theater) && !narrow;
+  // A clip beside its lyrics asks for them too: the classic view shows one
+  // column at a time, and the clip would have nowhere to play while the
+  // lyrics are up.
+  const dual = (mergedLyrics || theater || clipFramed) && !narrow;
   // Where the panel docks in the dual layout: beside now-playing, or below
   // it on a portrait window. Theater mode follows the same rule — a TV
   // turned on its side wants its tracklist below the cover too.
@@ -558,13 +597,17 @@ export function ImmersiveView({
       </div>
 
       {/* Foreground. Inert while a music video covers it (#1073): out of
-          reach of Tab and of the pointer, so nothing unseen can be pressed. */}
-      <div
-        inert={clipShown}
-        className={`relative h-full flex flex-col text-white${FADE_IN}`}
-        style={theaterZoom !== 1 ? { zoom: theaterZoom } : undefined}
-      >
-        {/* Shared top bar — panel toggle + share + close. Absolute so
+          reach of Tab and of the pointer, so nothing unseen can be pressed.
+          The lyrics in it follow the clip's clock while one plays beside
+          them (`LyricsClockContext`: the karaoke fill and the held notes
+          read it too). */}
+      <LyricsClockContext.Provider value={clipSync.clock}>
+        <div
+          inert={clipShown && !clipFramed}
+          className={`relative h-full flex flex-col text-white${FADE_IN}`}
+          style={theaterZoom !== 1 ? { zoom: theaterZoom } : undefined}
+        >
+          {/* Shared top bar — panel toggle + share + close. Absolute so
             the columns own the full height underneath. The side panel
             measures it to know how much of its own top line is free.
 
@@ -574,203 +617,224 @@ export function ImmersiveView({
             buttons swallowed clicks meant for what is underneath — the
             end of the side panel's tabs when they fit with little to
             spare (#752 review), and a strip of the lyrics or queue. */}
-        <div
-          ref={buttonBarRef}
-          data-theater-chrome
-          className="absolute top-0 end-0 z-10 flex items-center justify-end gap-3 px-8 py-6 pointer-events-none *:pointer-events-auto"
-        >
-          {currentTrack &&
-            (dual ? (
-              <button
-                type="button"
-                onClick={togglePanel}
-                aria-label={t("immersive.togglePanel")}
-                aria-pressed={panelShown}
-                title={t("immersive.togglePanel")}
-                className={`p-2.5 rounded-full transition-colors ${
-                  panelShown
-                    ? "bg-white/25 text-white"
-                    : "bg-white/10 hover:bg-white/20 text-white/80"
-                }`}
-              >
-                {panelBelow ? (
-                  <PanelBottom size={22} />
-                ) : (
-                  <PanelRight className="rtl:-scale-x-100" size={22} />
-                )}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={toggleClassicLyrics}
-                aria-label={t("playerBar.lyrics")}
-                aria-pressed={classicSide === "lyrics"}
-                title={t("playerBar.lyrics")}
-                className={`p-2.5 rounded-full transition-colors ${
-                  classicSide === "lyrics"
-                    ? "bg-white/25 text-white"
-                    : "bg-white/10 hover:bg-white/20 text-white/80"
-                }`}
-              >
-                <Mic2 size={22} />
-              </button>
-            ))}
-          {/* Open the track's music video (#1073), as the now-playing
+          <div
+            ref={buttonBarRef}
+            data-theater-chrome
+            className="absolute top-0 end-0 z-10 flex items-center justify-end gap-3 px-8 py-6 pointer-events-none *:pointer-events-auto"
+          >
+            {currentTrack &&
+              (dual ? (
+                <button
+                  type="button"
+                  onClick={togglePanel}
+                  aria-label={t("immersive.togglePanel")}
+                  aria-pressed={panelShown}
+                  title={t("immersive.togglePanel")}
+                  className={`p-2.5 rounded-full transition-colors ${
+                    panelShown
+                      ? "bg-white/25 text-white"
+                      : "bg-white/10 hover:bg-white/20 text-white/80"
+                  }`}
+                >
+                  {panelBelow ? (
+                    <PanelBottom size={22} />
+                  ) : (
+                    <PanelRight className="rtl:-scale-x-100" size={22} />
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={toggleClassicLyrics}
+                  aria-label={t("playerBar.lyrics")}
+                  aria-pressed={classicSide === "lyrics"}
+                  title={t("playerBar.lyrics")}
+                  className={`p-2.5 rounded-full transition-colors ${
+                    classicSide === "lyrics"
+                      ? "bg-white/25 text-white"
+                      : "bg-white/10 hover:bg-white/20 text-white/80"
+                  }`}
+                >
+                  <Mic2 size={22} />
+                </button>
+              ))}
+            {/* Open the track's music video (#1073), as the now-playing
               panel's "Switch to video" does: the clip covers this view
               (`ClipStage`), whose own controls go back to the audio. The
               clapperboard, not the Canvas's play square beside it. */}
-          {currentTrack && trackClip && (
+            {currentTrack && trackClip && !clipShown && (
+              <button
+                type="button"
+                onClick={() =>
+                  openClipForTrack(currentTrack, trackClip, currentTrack)
+                }
+                aria-label={t("clip.switchToVideo")}
+                title={t("clip.switchToVideo")}
+                className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white/80 transition-colors"
+              >
+                <Clapperboard size={22} />
+              </button>
+            )}
+            {/* Show Canvas toggle — only when the current track has a Canvas
+              and motion isn't reduced (never a dead control). */}
+            {canvasShowable && canvasAvailable && (
+              <CanvasToggleButton
+                enabled={canvasEnabled}
+                onToggle={() => setCanvasEnabled(!canvasEnabled)}
+                className={`p-2.5 rounded-full transition-colors ${
+                  canvasEnabled
+                    ? "bg-white/25 text-white"
+                    : "bg-white/10 hover:bg-white/20 text-white/80"
+                }`}
+              />
+            )}
+            {/* Set / remove the track's Canvas — the immersive "⋯". */}
+            {canvasEditable && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCanvasPickerTarget({
+                    trackId: canvasEditable.id,
+                    hasCanvas: hasManualCanvas,
+                  });
+                  setCanvasPickerOpen(true);
+                }}
+                aria-label={t("canvas.setTitle")}
+                title={t("canvas.setTitle")}
+                className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white/80 transition-colors"
+              >
+                <MoreHorizontal size={22} />
+              </button>
+            )}
+            {currentTrack && (
+              <ImmersiveShareButton
+                track={currentTrack}
+                // Empty while a fetch runs: the previous track's lyrics
+                // linger until the new ones land.
+                lyricLines={
+                  lyrics.isFetching ? [] : shareableLyricLines(lyrics)
+                }
+                activeLyricIndex={shownLyrics.activeIndex}
+                lyricsSource={{ payload: lyrics.payload, error: lyrics.error }}
+              />
+            )}
             <button
               type="button"
-              onClick={() =>
-                openClipForTrack(currentTrack, trackClip, currentTrack)
-              }
-              aria-label={t("clip.switchToVideo")}
-              title={t("clip.switchToVideo")}
-              className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white/80 transition-colors"
-            >
-              <Clapperboard size={22} />
-            </button>
-          )}
-          {/* Show Canvas toggle — only when the current track has a Canvas
-              and motion isn't reduced (never a dead control). */}
-          {canvasShowable && canvasAvailable && (
-            <CanvasToggleButton
-              enabled={canvasEnabled}
-              onToggle={() => setCanvasEnabled(!canvasEnabled)}
+              onClick={toggleTheater}
+              aria-label={t("immersive.theater")}
+              aria-pressed={theater}
+              title={t("immersive.theater")}
               className={`p-2.5 rounded-full transition-colors ${
-                canvasEnabled
+                theater
                   ? "bg-white/25 text-white"
                   : "bg-white/10 hover:bg-white/20 text-white/80"
               }`}
-            />
-          )}
-          {/* Set / remove the track's Canvas — the immersive "⋯". */}
-          {canvasEditable && (
+            >
+              <Tv size={22} />
+            </button>
             <button
               type="button"
-              onClick={() => {
-                setCanvasPickerTarget({
-                  trackId: canvasEditable.id,
-                  hasCanvas: hasManualCanvas,
-                });
-                setCanvasPickerOpen(true);
-              }}
-              aria-label={t("canvas.setTitle")}
-              title={t("canvas.setTitle")}
-              className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white/80 transition-colors"
+              onClick={onClose}
+              aria-label={t("common.close")}
+              className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors"
             >
-              <MoreHorizontal size={22} />
+              <X size={22} />
             </button>
-          )}
-          {currentTrack && (
-            <ImmersiveShareButton
-              track={currentTrack}
-              // Empty while a fetch runs: the previous track's lyrics
-              // linger until the new ones land.
-              lyricLines={lyrics.isFetching ? [] : shareableLyricLines(lyrics)}
-              activeLyricIndex={lyrics.activeIndex}
-              lyricsSource={{ payload: lyrics.payload, error: lyrics.error }}
-            />
-          )}
-          <button
-            type="button"
-            onClick={toggleTheater}
-            aria-label={t("immersive.theater")}
-            aria-pressed={theater}
-            title={t("immersive.theater")}
-            className={`p-2.5 rounded-full transition-colors ${
-              theater
-                ? "bg-white/25 text-white"
-                : "bg-white/10 hover:bg-white/20 text-white/80"
-            }`}
-          >
-            <Tv size={22} />
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t("common.close")}
-            className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors"
-          >
-            <X size={22} />
-          </button>
-        </div>
+          </div>
 
-        {/* Columns — or rows, with the panel below on a portrait window. */}
-        <div className={`flex-1 flex min-h-0${panelBelow ? " flex-col" : ""}`}>
-          {showNowPlaying && (
-            <div
-              // Stacked, the column is a size container: the cover is
-              // capped by the column's height, not the window's.
-              className={`min-w-0 min-h-0 flex-1 transition-all duration-300${
-                panelBelow ? " [container-type:size]" : ""
-              }`}
-            >
-              <ImmersiveNowPlaying
-                stacked={panelBelow}
-                onClose={onClose}
-                onNavigateToArtist={onNavigateToArtist}
-                onNavigateToAlbum={onNavigateToAlbum}
-                isLiked={isLiked}
-                onToggleLike={onToggleLike}
-              />
-            </div>
-          )}
-          {/* NEW merged view → tabbed control panel on the right, or
+          {/* Columns — or rows, with the panel below on a portrait window. */}
+          <div
+            className={`flex-1 flex min-h-0${panelBelow ? " flex-col" : ""}`}
+          >
+            {showNowPlaying && (
+              <div
+                // Stacked, the column is a size container: the cover is
+                // capped by the column's height, not the window's.
+                className={`min-w-0 min-h-0 flex-1 transition-all duration-300${
+                  panelBelow ? " [container-type:size]" : ""
+                }`}
+              >
+                <ImmersiveNowPlaying
+                  stacked={panelBelow}
+                  onClose={onClose}
+                  onNavigateToArtist={onNavigateToArtist}
+                  onNavigateToAlbum={onNavigateToAlbum}
+                  isLiked={isLiked}
+                  onToggleLike={onToggleLike}
+                  clipFrame={
+                    clipFramed && openClip
+                      ? { onEnlarge: () => setExpandedClip(openClip.session) }
+                      : null
+                  }
+                />
+              </div>
+            )}
+            {/* NEW merged view → tabbed control panel on the right, or
               below on a portrait window. Below, the floating buttons sit
               over now-playing, not over the panel, so the panel does not
               measure them: its tabs have the whole line. */}
-          {dual && panelShown && currentTrack && (
-            <div
-              className={
-                panelBelow
-                  ? "min-h-0 h-[45%] shrink-0 border-t border-white/10"
-                  : "min-w-0 w-2/5 border-s border-white/10"
-              }
-            >
-              <ImmersiveSidePanel
-                track={currentTrack}
-                lyrics={lyrics}
-                activeTab={activeTab}
-                onTabChange={setActiveTab}
-                buttonBarRef={panelBelow ? undefined : buttonBarRef}
-              />
-            </div>
-          )}
-          {/* CLASSIC view → lyrics-only fullscreen (pre-#328 behaviour). */}
-          {!dual && classicSide === "lyrics" && currentTrack && (
-            <div className="min-w-0 flex-1">
-              <ImmersiveLyricsColumn
-                track={currentTrack}
-                payload={lyrics.payload}
-                lrcLines={lyrics.lrcLines}
-                isSynced={lyrics.isSynced}
-                activeIndex={lyrics.activeIndex}
-                activeWordIndex={lyrics.activeWordIndex}
-                activeBackgroundWordIndex={lyrics.activeBackgroundWordIndex}
-                overlapIndex={lyrics.overlapIndex}
-                overlapWordIndex={lyrics.overlapWordIndex}
-                overlapBackgroundWordIndex={lyrics.overlapBackgroundWordIndex}
-                activeInterlude={lyrics.activeInterlude}
-                isFetching={lyrics.isFetching}
-                error={lyrics.error}
-                excludedGenre={lyrics.excludedGenre}
-                staticText={lyrics.radioPlainText}
-                isRadio={lyrics.isRadio || lyrics.isPodcast}
-                onSeek={lyrics.seekToLine}
-                onImport={() => void lyrics.importLyrics()}
-                onRefetch={() => void lyrics.refetch()}
-                onCoverClick={toggleClassicLyrics}
-              />
-            </div>
-          )}
+            {dual && panelShown && currentTrack && (
+              <div
+                className={
+                  panelBelow
+                    ? "min-h-0 h-[45%] shrink-0 border-t border-white/10"
+                    : "min-w-0 w-2/5 border-s border-white/10"
+                }
+              >
+                <ImmersiveSidePanel
+                  track={currentTrack}
+                  lyrics={shownLyrics}
+                  lyricsNotice={lyricsNotice}
+                  activeTab={activeTab}
+                  onTabChange={setActiveTab}
+                  buttonBarRef={panelBelow ? undefined : buttonBarRef}
+                />
+              </div>
+            )}
+            {/* CLASSIC view → lyrics-only fullscreen (pre-#328 behaviour). */}
+            {!dual && classicSide === "lyrics" && currentTrack && (
+              <div className="min-w-0 flex-1">
+                <ImmersiveLyricsColumn
+                  track={currentTrack}
+                  payload={shownLyrics.payload}
+                  lrcLines={shownLyrics.lrcLines}
+                  isSynced={shownLyrics.isSynced}
+                  activeIndex={shownLyrics.activeIndex}
+                  activeWordIndex={shownLyrics.activeWordIndex}
+                  activeBackgroundWordIndex={
+                    shownLyrics.activeBackgroundWordIndex
+                  }
+                  overlapIndex={shownLyrics.overlapIndex}
+                  overlapWordIndex={shownLyrics.overlapWordIndex}
+                  overlapBackgroundWordIndex={
+                    shownLyrics.overlapBackgroundWordIndex
+                  }
+                  activeInterlude={shownLyrics.activeInterlude}
+                  isFetching={shownLyrics.isFetching}
+                  error={shownLyrics.error}
+                  excludedGenre={shownLyrics.excludedGenre}
+                  staticText={shownLyrics.radioPlainText}
+                  isRadio={shownLyrics.isRadio || shownLyrics.isPodcast}
+                  onSeek={shownLyrics.seekToLine}
+                  onImport={() => void shownLyrics.importLyrics()}
+                  onRefetch={() => void shownLyrics.refetch()}
+                  onCoverClick={toggleClassicLyrics}
+                  notice={lyricsNotice}
+                />
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      </LyricsClockContext.Provider>
 
       {/* A track's music video enlarged (#1073), over everything above and
-          outside the theater zoom. */}
-      <ClipStage />
+          outside the theater zoom — unless it plays in the hero beside its
+          lyrics, where Shrink brings it back to. */}
+      {!clipFramed && (
+        <ClipStage
+          onShrink={clipBesideLyrics ? () => setExpandedClip(null) : undefined}
+        />
+      )}
 
       {canvasPickerTarget && (
         <CanvasPickerModal
@@ -786,4 +850,36 @@ export function ImmersiveView({
       )}
     </div>
   );
+}
+
+/**
+ * The lyrics as drawn beside the track's music video. Followed on the clip
+ * (`synced`: the lines are the song's, the clock is the clip's, and a line
+ * picked seeks the clip, the track waiting paused under it); shown and not
+ * followed while there is no mapping to trust — every line as plain text,
+ * none lit, nothing scrolled to. With no clip of the track, as they are.
+ */
+function lyricsBesideClip(
+  lyrics: TrackLyrics,
+  sync: ClipLyricsSync,
+  seekToSong: (songMs: number) => void,
+): TrackLyrics {
+  if (sync.status === "none") return lyrics;
+  if (sync.status === "synced") {
+    return { ...lyrics, seekToLine: (line) => seekToSong(line.timeMs) };
+  }
+  if (!lyrics.isSynced) return lyrics;
+  return {
+    ...lyrics,
+    isSynced: false,
+    radioPlainText: lyrics.lrcLines.map(lineAsPlainText).join("\n"),
+    activeIndex: -1,
+    activeWordIndex: -1,
+    activeLine: undefined,
+    activeBackgroundWordIndex: -1,
+    overlapIndex: -1,
+    overlapWordIndex: -1,
+    overlapBackgroundWordIndex: -1,
+    activeInterlude: null,
+  };
 }

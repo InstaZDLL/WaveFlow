@@ -4144,7 +4144,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Atelier de tags",
       "podcast_refresh": "Actualisation des podcasts",
-      "podcast_download": "Téléchargement de podcast"
+      "podcast_download": "Téléchargement de podcast",
+      "clip_alignment": "Calage des paroles sur un clip"
     }
   },
   "smartRuleSummary": {
@@ -5097,7 +5098,8 @@
     "goneTitle": "Ce clip n'est plus sur le serveur",
     "goneBody": "Le serveur ne trouve plus cette vidéo : elle a été supprimée ou déplacée depuis son dernier scan. La piste reste en pause à sa position.",
     "unreachableTitle": "Le serveur ne répond pas",
-    "unreachableBody": "Le clip n'a pas pu être demandé au serveur. Réessayez quand il sera de nouveau joignable ; la piste reste en pause à sa position."
+    "unreachableBody": "Le clip n'a pas pu être demandé au serveur. Réessayez quand il sera de nouveau joignable ; la piste reste en pause à sa position.",
+    "lyricsNotSynced": "Ces paroles ne peuvent pas être calées sur cette vidéo : elles ne défilent pas avec elle."
   },
   "errors": {
     "offline": "Le mode hors ligne est activé.",

@@ -4041,7 +4041,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Etiket atölyesi",
       "podcast_refresh": "Podcast yenileme",
-      "podcast_download": "Podcast indirme"
+      "podcast_download": "Podcast indirme",
+      "clip_alignment": "Şarkı sözleri bir klibe eşleştiriliyor"
     }
   },
   "smartRuleSummary": {
@@ -4956,7 +4957,8 @@
     "goneTitle": "Bu müzik videosu artık sunucuda değil",
     "goneBody": "Sunucu bu videoyu artık bulamıyor: son taramadan bu yana silinmiş veya taşınmış. Parça bulunduğu konumda duraklatılmış olarak kalır.",
     "unreachableTitle": "Sunucu yanıt vermiyor",
-    "unreachableBody": "Müzik videosu sunucudan istenemedi. Sunucuya yeniden ulaşılabildiğinde tekrar deneyin; parça bulunduğu konumda duraklatılmış olarak kalır."
+    "unreachableBody": "Müzik videosu sunucudan istenemedi. Sunucuya yeniden ulaşılabildiğinde tekrar deneyin; parça bulunduğu konumda duraklatılmış olarak kalır.",
+    "lyricsNotSynced": "Bu şarkı sözleri bu videoyla eşleştirilemiyor, bu yüzden videoyla birlikte kaymıyor."
   },
   "errors": {
     "offline": "Çevrimdışı mod açık.",

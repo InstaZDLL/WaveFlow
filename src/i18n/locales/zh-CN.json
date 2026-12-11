@@ -4038,7 +4038,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "标签工坊",
       "podcast_refresh": "刷新播客",
-      "podcast_download": "播客下载"
+      "podcast_download": "播客下载",
+      "clip_alignment": "将歌词与音乐视频对齐"
     }
   },
   "smartRuleSummary": {
@@ -4950,7 +4951,8 @@
     "goneTitle": "此音乐视频已不在服务器上",
     "goneBody": "服务器已找不到此视频：自上次扫描以来它已被删除或移动。曲目保持暂停在当前位置。",
     "unreachableTitle": "服务器没有响应",
-    "unreachableBody": "无法向服务器请求此音乐视频。请在服务器可访问后重试；曲目保持暂停在当前位置。"
+    "unreachableBody": "无法向服务器请求此音乐视频。请在服务器可访问后重试；曲目保持暂停在当前位置。",
+    "lyricsNotSynced": "这段歌词无法与此视频对齐，因此不会随视频滚动。"
   },
   "errors": {
     "offline": "离线模式已开启。",

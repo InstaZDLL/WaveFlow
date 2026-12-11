@@ -90,3 +90,37 @@ export type ClipControl = "play" | "pause" | "toggle" | "stop";
 export function getClipGain(trackId: number, remote: boolean): Promise<number> {
   return invoke<number>("get_clip_gain", { trackId, remote });
 }
+
+/** Where a music video plays its track's song:
+ *  `song = (clip − offsetMs) × speed`. Mirrors
+ *  `commands::clip_align::ClipAlignment`. */
+export interface ClipAlignment {
+  offsetMs: number;
+  /** Song milliseconds per clip millisecond. */
+  speed: number;
+  /** Whether the lyrics may follow it. */
+  confident: boolean;
+}
+
+/**
+ * Put library track `trackId` on its music video at `clipPath` (the path its
+ * lookup handed out), by matching the two sounds. `null` when there is
+ * nothing to align: not a local library track, a clip that is not the one
+ * the lookup finds, a file that could not be decoded, or an alignment
+ * stopped ({@link cancelClipAlignment}, another one asked for, the status
+ * bar).
+ */
+export function alignTrackClip(
+  trackId: number,
+  clipPath: string,
+): Promise<ClipAlignment | null> {
+  return invoke<ClipAlignment | null>("align_track_clip", {
+    trackId,
+    clipPath,
+  });
+}
+
+/** Stop the alignment in flight: the clip it was for has closed. */
+export function cancelClipAlignment(): Promise<void> {
+  return invoke<void>("cancel_clip_alignment");
+}
