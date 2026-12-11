@@ -44,8 +44,13 @@ export type ClipFailure = "unplayable" | "gone" | "unreachable";
 export interface ClipState {
   clip: OpenClip | null;
   positionMs: number;
-  /** 0 until the video's metadata has loaded. */
+  /** 0 until the video's metadata has loaded, and after it when the file
+   *  declares no length (see `lengthUnknown`). */
   durationMs: number;
+  /** The metadata has loaded and the file declares no length (a WebM
+   *  written as a stream, whose duration reads `Infinity`): `durationMs`
+   *  will stay 0, and must not be read as "not known yet". */
+  lengthUnknown: boolean;
   paused: boolean;
   /** Why it is not playing, once it cannot: the webview could not read
    *  it, the server no longer has it, or the server could not be reached. */
@@ -59,6 +64,7 @@ const CLOSED: ClipState = {
   clip: null,
   positionMs: 0,
   durationMs: 0,
+  lengthUnknown: false,
   paused: true,
   failed: null,
   aspect: null,
