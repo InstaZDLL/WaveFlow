@@ -5,8 +5,10 @@
 //! link drops, a USB disk reset. The stream says when such a failure is
 //! worth another try ([`ActiveStream::can_resume_after`]); the play loop then
 //! waits [`REOPEN_DELAYS`] between tries, serving its commands all along, and
-//! opens the file again ([`ActiveStream::reopen`]), which carries on from the
-//! frame decoding had reached. The tries run under the load that started the
+//! opens the file again on a thread of its own ([`ActiveStream::reopen_job`],
+//! [`ReadRetry::poll`]), so a share that hangs in the open does not hold the
+//! commands either; the stream carries on from the frame decoding had
+//! reached. The tries run under the load that started the
 //! track: nothing is sent and no intent is claimed, so a Stop, a seek or a
 //! newer load arriving meanwhile wins as it always does. After the last try
 //! the track fails the way it did before. A read that fails again at the
@@ -22,9 +24,10 @@
 //! position clock stays where the audio stopped.
 
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use waveflow_core::playback::stream::{ActiveStream, DecodeError};
+use waveflow_core::playback::stream::{ActiveStream, DecodeError, Reopened};
 
 /// The waits before each try at opening the file again: three tries, over
 /// three and a half seconds.
@@ -38,9 +41,33 @@ pub(super) const REOPEN_DELAYS: [Duration; 3] = [
 /// ring, the time.
 pub(super) const RETRY_POLL: Duration = Duration::from_millis(5);
 
+/// How long a try at opening the file again has before it counts as
+/// failed. It runs on a thread of its own, since a share that hangs holds
+/// an open as long as it hangs; past this the try is left to finish on its
+/// own, its result unused, and the next one is made.
+pub(super) const TRY_DEADLINE: Duration = Duration::from_secs(10);
+
+/// Where a wait for the file stands after [`ReadRetry::poll`].
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RetryStep {
+    /// Still waiting: for the next try, or for the one under way.
+    Waiting,
+    /// The file is open again, and the stream carries on from where it was.
+    Back,
+    /// The last try failed: the track fails with [`ReadRetry::error`].
+    GaveUp,
+}
+
+/// A try under way on its thread.
+#[derive(Debug)]
+struct Running {
+    result: Receiver<Result<Reopened, String>>,
+    deadline: Instant,
+}
+
 /// A read that failed, and the try at opening the file again that comes
 /// next.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct ReadRetry {
     /// The read's error, which the track fails with after the last try.
     pub(super) error: String,
@@ -52,6 +79,12 @@ pub(super) struct ReadRetry {
     /// How far the track had been read when the read failed
     /// ([`ActiveStream::read_mark`]).
     mark: i64,
+    /// The try under way, if any.
+    running: Option<Running>,
+    /// Where the track stood at the end of what had been decoded when the
+    /// read failed, read once by the play loop: where the clock goes back
+    /// to once the file is back.
+    pub(super) heard_until_ms: Option<u64>,
 }
 
 impl ReadRetry {
@@ -97,6 +130,8 @@ impl ReadRetry {
             tries,
             due: now + wait,
             mark,
+            running: None,
+            heard_until_ms: None,
         };
         tracing::info!(
             track_id = stream.track_id,
@@ -112,6 +147,76 @@ impl ReadRetry {
     /// Whether the next try is due at `now`.
     pub(super) fn is_due(&self, now: Instant) -> bool {
         now >= self.due
+    }
+
+    /// Whether a try is under way on its thread.
+    pub(super) fn is_trying(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Move the wait on at `now`, without ever blocking: start the try that
+    /// is due on a thread of its own, or take the result of the one under
+    /// way and put the reopened file in `source`. A result made before the
+    /// stream moved (a seek asked for meanwhile) is dropped and the try made
+    /// again at once, from where it now stands: it is not counted. A try
+    /// with no answer by [`TRY_DEADLINE`] counts as failed.
+    pub(super) fn poll(&mut self, source: &mut ActiveStream, now: Instant) -> RetryStep {
+        if let Some(running) = &self.running {
+            let failure = match running.result.try_recv() {
+                Ok(Ok(reopened)) => {
+                    self.running = None;
+                    if source.apply_reopened(reopened) {
+                        return RetryStep::Back;
+                    }
+                    self.due = now;
+                    return RetryStep::Waiting;
+                }
+                Ok(Err(err)) => err,
+                Err(TryRecvError::Empty) if now < running.deadline => {
+                    return RetryStep::Waiting;
+                }
+                Err(TryRecvError::Empty) => format!("no answer in {} s", TRY_DEADLINE.as_secs()),
+                Err(TryRecvError::Disconnected) => "the try stopped".to_string(),
+            };
+            self.running = None;
+            return if self.failed(source, &failure, now) {
+                RetryStep::Waiting
+            } else {
+                RetryStep::GaveUp
+            };
+        }
+        if !self.is_due(now) {
+            return RetryStep::Waiting;
+        }
+        let job = match source.reopen_job() {
+            Ok(job) => job,
+            Err(err) => {
+                return if self.failed(source, &err, now) {
+                    RetryStep::Waiting
+                } else {
+                    RetryStep::GaveUp
+                };
+            }
+        };
+        let (send, result) = mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("wf-reopen".into())
+            .spawn(move || {
+                // The wait may have ended meanwhile: nobody to tell.
+                let _ = send.send(job.run());
+            });
+        if let Err(err) = spawned {
+            return if self.failed(source, &format!("no thread: {err}"), now) {
+                RetryStep::Waiting
+            } else {
+                RetryStep::GaveUp
+            };
+        }
+        self.running = Some(Running {
+            result,
+            deadline: now + TRY_DEADLINE,
+        });
+        RetryStep::Waiting
     }
 
     /// The try made at `now` failed with `err`: `true` with the next wait

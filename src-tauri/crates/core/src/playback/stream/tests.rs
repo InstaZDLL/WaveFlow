@@ -1333,10 +1333,14 @@ fn every_reader_carries_on_from_the_same_frame() {
     let dir = tempfile::tempdir().unwrap();
     let mp3 = dir.path().join("silence.mp3");
     std::fs::write(&mp3, silent_mp3(1)).unwrap();
-    for path in [
-        fixtures.join("lossless/seek_blocks.wv"),
-        fixtures.join("lossless/seek_frames_c1000.ape"),
-        mp3,
+    // The tone's last read fails with all its packets decoded: the end of
+    // its last one, in its padding, is past where the reopened reader can
+    // land, so it lands a few packets back and decodes up to there again.
+    for (path, landed_ahead) in [
+        (fixtures.join("lossless/seek_blocks.wv"), false),
+        (fixtures.join("lossless/seek_frames_c1000.ape"), false),
+        (fixtures.join("formats/tone.mp3"), true),
+        (mp3, false),
     ] {
         let whole = decode_plain(&path, 44_100);
         let len = std::fs::metadata(&path).unwrap().len();
@@ -1345,7 +1349,7 @@ fn every_reader_carries_on_from_the_same_frame() {
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let expected = Resumed {
             reopened: 1,
-            landed_ahead: false,
+            landed_ahead,
         };
         assert_eq!(resumed, expected, "{}", path.display());
         assert_eq!(out.len(), whole.len(), "{}", path.display());
@@ -1383,21 +1387,59 @@ fn a_file_back_after_a_failed_reopen_carries_on() {
     assert!(out == whole);
 }
 
+/// A file opened again on another thread while the stream moved (a seek
+/// asked for meanwhile) is not put in place: it was placed where the stream
+/// no longer is. A job made from where it now stands is.
+#[test]
+fn a_file_opened_again_before_a_seek_is_not_used_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tone.wav");
+    write_sine_wav(&path, 440.0, 3.0);
+
+    let mut stream = open_flaky(&path, 300_000, 1, std::io::ErrorKind::Other, 3_000);
+    let (mut out, mut scratch) = (Vec::new(), Vec::new());
+    let err = loop {
+        match stream.decode_next(&mut out, &mut scratch, 44_100, &stereo()) {
+            Ok(done) => assert!(!done, "the read fails before the end"),
+            Err(err) => break err,
+        }
+    };
+    assert!(stream.can_resume_after(&err));
+    let stale = stream.reopen_job().unwrap();
+    stream.seek_ms(2_000);
+    let stale = std::thread::spawn(move || stale.run())
+        .join()
+        .unwrap()
+        .unwrap();
+    assert!(!stream.apply_reopened(stale), "the stream moved since");
+
+    let fresh = stream.reopen_job().unwrap().run().unwrap();
+    assert!(stream.apply_reopened(fresh));
+    out.clear();
+    while !stream
+        .decode_next(&mut out, &mut scratch, 44_100, &stereo())
+        .unwrap()
+    {}
+    // About the last second, from the place the seek asked for.
+    let frames = out.len() / 2;
+    assert!((40_000..=48_000).contains(&frames), "{frames} frames");
+}
+
 /// A seek asked while the disk was away goes where it was asked once the
 /// file is back, not back to where the stream stood. An MP3 has no index, so
 /// its accurate seek reads its way there, and that read is what fails. The
-/// place asked for is inside a packet: the reopened reader lands at its start,
-/// and what comes before the place is decoded and dropped.
+/// reopened reader cannot land on the place asked for: it lands a few packets
+/// before, the decoder starts over there and what comes before the place is
+/// decoded and dropped, so the audio from the place on is the audio a clean
+/// read gives there, sample for sample, on a tone rather than silence.
 #[test]
 fn a_seek_that_failed_with_the_read_lands_once_the_file_is_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("silence.mp3");
-    std::fs::write(&path, silent_mp3(1)).unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formats/tone.mp3");
     let whole = decode_plain(&path, 44_100);
 
     // The first read after the open fails, the seek's, and the next one too.
-    let mut stream = open_flaky(&path, 0, 2, std::io::ErrorKind::Other, 60_000);
-    stream.seek_ms(20_000);
+    let mut stream = open_flaky(&path, 0, 2, std::io::ErrorKind::Other, 3_000);
+    stream.seek_ms(1_500);
     stream.reset_decoder();
     let (out, resumed) = decode_resuming(&mut stream, 44_100).unwrap();
     let expected = Resumed {
@@ -1405,8 +1447,17 @@ fn a_seek_that_failed_with_the_read_lands_once_the_file_is_back() {
         landed_ahead: true,
     };
     assert_eq!(resumed, expected);
-    // From 20.000 s on, to the frame.
-    assert_eq!(out.len(), whole.len() - 20 * 44_100 * 2);
+    // From 1.500 s on, to the frame, and the same audio as a clean read
+    // there: the decoder started over a few packets before and dropped
+    // what it decoded up to the place.
+    let from = 1_500 * 44_100 / 1_000 * 2;
+    assert_eq!(out.len(), whole.len() - from);
+    let worst = out
+        .iter()
+        .zip(&whole[from..])
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(out == whole[from..], "the audio differs, by up to {worst}");
 }
 
 /// What is not worth a reopen: data that is wrong rather than late, a read

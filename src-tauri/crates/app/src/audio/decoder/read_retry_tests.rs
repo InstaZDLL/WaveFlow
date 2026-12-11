@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use waveflow_core::playback::replay_gain::TrackGain;
 use waveflow_core::playback::stream::{ActiveStream, DecodeError};
 
-use super::read_retry::{Declick, ReadRetry, REOPEN_DELAYS};
+use super::read_retry::{Declick, ReadRetry, RetryStep, REOPEN_DELAYS, TRY_DEADLINE};
 use crate::audio::state::SharedPlayback;
 
 /// A tenth of a second of 44.1 kHz stereo silence, as a library track.
@@ -82,19 +82,23 @@ fn a_read_that_fails_again_at_the_same_place_does_not_start_over() {
     let dir = tempfile::tempdir().unwrap();
     let mut stream = track(dir.path());
     let now = Instant::now();
-    let mut spent = None;
-    for wait in REOPEN_DELAYS {
-        let retry = ReadRetry::start(&stream, gone(), false, &mut spent, now).unwrap();
-        assert!(!retry.is_due(now + wait - Duration::from_millis(1)));
-        assert!(retry.is_due(now + wait));
-        spent = Some(retry.succeeded(&stream));
-    }
-    let mut kept = spent.clone();
+    let spent_series = |stream: &ActiveStream| {
+        let mut spent = None;
+        for wait in REOPEN_DELAYS {
+            let retry = ReadRetry::start(stream, gone(), false, &mut spent, now).unwrap();
+            assert!(!retry.is_due(now + wait - Duration::from_millis(1)));
+            assert!(retry.is_due(now + wait));
+            spent = Some(retry.succeeded(stream));
+        }
+        spent
+    };
+    let mut spent = spent_series(&stream);
     assert_eq!(
-        ReadRetry::start(&stream, gone(), false, &mut spent, now),
-        Err("next_packet: gone".to_string()),
+        ReadRetry::start(&stream, gone(), false, &mut spent, now).unwrap_err(),
+        "next_packet: gone",
         "the fourth failure at the same place ends the track"
     );
+    let mut kept = spent_series(&stream);
 
     // The track fading in has its own count.
     let incoming = ReadRetry::start(&stream, gone(), true, &mut kept, now).unwrap();
@@ -114,6 +118,79 @@ fn a_read_that_fails_again_at_the_same_place_does_not_start_over() {
     assert!(before.is_due(now + REOPEN_DELAYS[0]));
 }
 
+/// Poll `retry` at `now` until it is past waiting on a try under way: the
+/// try runs on its own thread, so this waits on real time.
+fn settle(retry: &mut ReadRetry, stream: &mut ActiveStream, now: Instant) -> RetryStep {
+    for _ in 0..2_000 {
+        let step = retry.poll(stream, now);
+        if step != RetryStep::Waiting || !retry.is_trying() {
+            return step;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the try never answered");
+}
+
+/// The try runs on a thread of its own, the play loop only polling it: the
+/// file is opened again, and the stream carries on.
+#[test]
+fn a_try_runs_aside_and_the_stream_carries_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stream = track(dir.path());
+    let t0 = Instant::now();
+    let mut retry = ReadRetry::start(&stream, gone(), false, &mut None, t0).unwrap();
+    assert_eq!(retry.poll(&mut stream, t0), RetryStep::Waiting);
+    assert!(!retry.is_trying(), "not before its time");
+    let due = t0 + REOPEN_DELAYS[0];
+    assert_eq!(retry.poll(&mut stream, due), RetryStep::Waiting);
+    assert!(retry.is_trying());
+    assert_eq!(settle(&mut retry, &mut stream, due), RetryStep::Back);
+}
+
+/// A try made before a seek, and answering after it, placed the file where
+/// the stream no longer is: it is made again from the new place, and is not
+/// counted as a try.
+#[test]
+fn a_try_made_before_a_seek_is_made_again_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stream = track(dir.path());
+    let t0 = Instant::now();
+    let mut retry = ReadRetry::start(&stream, gone(), false, &mut None, t0).unwrap();
+    let due = t0 + REOPEN_DELAYS[0];
+    assert_eq!(retry.poll(&mut stream, due), RetryStep::Waiting);
+    stream.seek_ms(50);
+    assert_eq!(settle(&mut retry, &mut stream, due), RetryStep::Waiting);
+    assert!(!retry.is_trying(), "the stale result is dropped");
+    assert!(retry.is_due(due), "and the try made again at once");
+    assert_eq!(retry.poll(&mut stream, due), RetryStep::Waiting);
+    assert_eq!(settle(&mut retry, &mut stream, due), RetryStep::Back);
+}
+
+/// A file that does not come back: each try fails, the next one waits its
+/// turn, and the last gives up with the read's own error. A try with no
+/// answer by the deadline is a failed one.
+#[test]
+fn a_file_that_stays_away_is_given_up_after_the_last_try() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut stream = track(dir.path());
+    std::fs::remove_file(dir.path().join("a.wav")).unwrap();
+    let mut now = Instant::now();
+    let mut retry = ReadRetry::start(&stream, gone(), false, &mut None, now).unwrap();
+    let mut steps = Vec::new();
+    for wait in REOPEN_DELAYS {
+        now += wait;
+        assert_eq!(retry.poll(&mut stream, now), RetryStep::Waiting);
+        let step = settle(&mut retry, &mut stream, now);
+        steps.push(step);
+    }
+    assert_eq!(
+        steps,
+        [RetryStep::Waiting, RetryStep::Waiting, RetryStep::GaveUp]
+    );
+    assert_eq!(retry.error, "next_packet: gone");
+    assert!(TRY_DEADLINE > REOPEN_DELAYS[2]);
+}
+
 /// What a reopen cannot mend fails the track at once, with its message.
 #[test]
 fn a_failure_that_is_not_a_late_read_fails_at_once() {
@@ -121,8 +198,8 @@ fn a_failure_that_is_not_a_late_read_fails_at_once() {
     let stream = track(dir.path());
     let bad = DecodeError::read("next_packet", &Error::new(ErrorKind::InvalidData, "bad"));
     assert_eq!(
-        ReadRetry::start(&stream, bad, false, &mut None, Instant::now()),
-        Err("next_packet: bad".to_string())
+        ReadRetry::start(&stream, bad, false, &mut None, Instant::now()).unwrap_err(),
+        "next_packet: bad"
     );
     let decode = DecodeError::from("decode fatal: nope".to_string());
     assert!(ReadRetry::start(&stream, decode, false, &mut None, Instant::now()).is_err());

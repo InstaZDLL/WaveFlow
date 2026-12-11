@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::{ErrorKind, Seek, SeekFrom};
 
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo, TrackType};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Timestamp;
@@ -128,19 +128,24 @@ impl ActiveStream {
     }
 
     /// Open the file again and carry on from the frame decoding had
-    /// reached, after a read failed ([`Self::can_resume_after`]).
-    ///
-    /// Only the reader is replaced. The decoder, the resampler and the mixer
-    /// keep what they hold, so the audio carries on without a seam, unless
-    /// the reopened reader can only land ahead of that frame: the decoder is
-    /// then started over from there and what it decodes up to the frame is
-    /// dropped ([`StreamBackend::Symphonia`]'s `resume_at`). A seek that
-    /// failed with the read has already moved that frame to where it was
-    /// asked to go.
-    ///
-    /// The file goes through the same opening as the first time: read ahead
-    /// into RAM when it lives on a network share, the same probe.
+    /// reached, after a read failed ([`Self::can_resume_after`]), here and
+    /// now: [`Self::reopen_job`], run, then [`Self::apply_reopened`]. The
+    /// play loop runs the job on a thread of its own instead, since opening
+    /// a file on a share that hangs can take as long as the share does.
     pub fn reopen(&mut self) -> Result<(), String> {
+        let reopened = self.reopen_job()?.run()?;
+        if self.apply_reopened(reopened) {
+            Ok(())
+        } else {
+            Err("the stream moved while the file was opened again".to_string())
+        }
+    }
+
+    /// What opening the file again takes: its path, and where to land in
+    /// it, read from where decoding stands now. The job holds nothing of
+    /// the stream, so it can run on another thread while this one serves
+    /// its commands.
+    pub fn reopen_job(&self) -> Result<ReopenJob, String> {
         let path = self
             .source_path
             .clone()
@@ -148,21 +153,147 @@ impl ActiveStream {
         if crate::network_locator::is_locator_path(&path) {
             return Err("a share's reader retries on its own".to_string());
         }
-        match &mut self.backend {
-            StreamBackend::Symphonia {
-                format,
-                decoder,
-                symphonia_track_id,
-                extent,
-                resume_at,
-                ..
-            } => {
+        let at = match &self.backend {
+            StreamBackend::Symphonia { extent, .. } => Landing::Timestamp {
+                at: extent.decoded_to,
+                preroll: i64::try_from(extent.longest_packet.saturating_mul(PREROLL_PACKETS))
+                    .unwrap_or(i64::MAX),
+            },
+            StreamBackend::Dsd {
+                layout, bytes_read, ..
+            }
+            | StreamBackend::Dop {
+                layout, bytes_read, ..
+            } => Landing::Byte {
+                offset: layout.data_offset + *bytes_read,
+                read: *bytes_read,
+            },
+        };
+        Ok(ReopenJob { path, at })
+    }
+
+    /// Put the reader a [`ReopenJob`] opened in place of the old one.
+    ///
+    /// Only the reader is replaced. The decoder, the resampler and the mixer
+    /// keep what they hold, so the audio carries on without a seam, unless
+    /// the reopened reader could only land ahead of the frame: the decoder is
+    /// then started over from there and what it decodes up to the frame is
+    /// dropped ([`StreamBackend::Symphonia`]'s `resume_at`).
+    ///
+    /// `false`, and nothing changed, when the stream is no longer where the
+    /// job was made from (a seek asked for while the file was away): the
+    /// reader would land in the wrong place, and the job is to be made
+    /// again.
+    pub fn apply_reopened(&mut self, reopened: Reopened) -> bool {
+        match (&mut self.backend, reopened.0) {
+            (
+                StreamBackend::Symphonia {
+                    format,
+                    decoder,
+                    symphonia_track_id,
+                    extent,
+                    resume_at,
+                    ..
+                },
+                Opened::Format {
+                    reader,
+                    track_id,
+                    at,
+                    landed_ahead,
+                },
+            ) => {
+                if extent.decoded_to != at {
+                    return false;
+                }
+                if landed_ahead {
+                    decoder.reset();
+                }
+                *format = reader;
+                *symphonia_track_id = track_id;
+                *resume_at = landed_ahead.then_some(at);
+                true
+            }
+            (
+                StreamBackend::Dsd {
+                    file, bytes_read, ..
+                }
+                | StreamBackend::Dop {
+                    file, bytes_read, ..
+                },
+                Opened::File {
+                    file: reopened,
+                    read,
+                },
+            ) => {
+                if *bytes_read != read {
+                    return false;
+                }
+                *file = reopened;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// How many of a stream's longest packets a reopened reader lands before
+/// the frame it carries on from, when it cannot land on it: enough for any
+/// decoder here to be primed (an MP3 frame's main data reaches back up to
+/// 511 bytes, a few frames at a low bit rate), little to decode again.
+const PREROLL_PACKETS: u64 = 8;
+
+/// Where a reopened file is to be read from.
+enum Landing {
+    /// The end of the last packet decoded, in the track's time base, and how
+    /// far before it to land when the reader cannot land on it.
+    Timestamp { at: i64, preroll: i64 },
+    /// A DSD stream: the byte to read next, and the stream's count of bytes
+    /// read it stands for.
+    Byte { offset: u64, read: u64 },
+}
+
+/// Opening a track's file again, made by [`ActiveStream::reopen_job`]: the
+/// blocking half of a reopen, which owns all it needs and can run on any
+/// thread.
+pub struct ReopenJob {
+    path: std::path::PathBuf,
+    at: Landing,
+}
+
+/// A file opened again and placed where decoding stood, for
+/// [`ActiveStream::apply_reopened`].
+pub struct Reopened(Opened);
+
+enum Opened {
+    Format {
+        reader: Box<dyn FormatReader>,
+        track_id: u32,
+        at: i64,
+        /// The reader could only land before `at`: the decoder starts over
+        /// and drops what it decodes up to it.
+        landed_ahead: bool,
+    },
+    File {
+        file: File,
+        read: u64,
+    },
+}
+
+impl ReopenJob {
+    /// Open the file, through the same opening as the first time (read
+    /// ahead into RAM when it lives on a network share, the same probe),
+    /// and seek it to where decoding stood. As slow as the disk or the
+    /// share.
+    pub fn run(self) -> Result<Reopened, String> {
+        let path = self.path;
+        match self.at {
+            Landing::Timestamp { at, preroll } => {
                 let mut hint = Hint::new();
                 if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
                     hint.with_extension(&ext.to_ascii_lowercase());
                 }
                 let mss = MediaSourceStream::new(open_file_source(&path)?, Default::default());
-                let mut reopened = crate::audio_format::probe()
+                let mut reader = crate::audio_format::probe()
                     .probe(
                         &hint,
                         mss,
@@ -170,50 +301,47 @@ impl ActiveStream {
                         MetadataOptions::default(),
                     )
                     .map_err(|e| format!("probe: {e}"))?;
-                let track = reopened
+                let track = reader
                     .default_track(TrackType::Audio)
                     .ok_or_else(|| "no decodable track".to_string())?;
                 let (track_id, start_ts) = (track.id, track.start_ts.get());
-                let at = extent.decoded_to;
-                let mut discard_until = None;
+                let seek = |reader: &mut Box<dyn FormatReader>, ts: i64| {
+                    reader.seek(
+                        SeekMode::Accurate,
+                        SeekTo::Timestamp {
+                            ts: Timestamp::new(ts),
+                            track_id,
+                        },
+                    )
+                };
+                let mut landed_ahead = false;
                 if at > start_ts {
-                    let seeked = reopened
-                        .seek(
-                            SeekMode::Accurate,
-                            SeekTo::Timestamp {
-                                ts: Timestamp::new(at),
-                                track_id,
-                            },
-                        )
-                        .map_err(|e| format!("seek: {e}"))?;
-                    if seeked.actual_ts.get() != at {
-                        decoder.reset();
-                        discard_until = Some(at);
+                    let exact =
+                        seek(&mut reader, at).is_ok_and(|seeked| seeked.actual_ts.get() == at);
+                    if !exact {
+                        // Landed before the frame, or refused it (the end
+                        // of a stream whose last packet runs into its
+                        // padding): land a few packets further back, so the
+                        // decoder, started over, has what came before the
+                        // frame (an MP3's overlap and bit reservoir) by the
+                        // time it gets there.
+                        let back = at.saturating_sub(preroll).max(start_ts);
+                        seek(&mut reader, back).map_err(|e| format!("seek: {e}"))?;
+                        landed_ahead = true;
                     }
                 }
-                *format = reopened;
-                *symphonia_track_id = track_id;
-                *resume_at = discard_until;
-                Ok(())
+                Ok(Reopened(Opened::Format {
+                    reader,
+                    track_id,
+                    at,
+                    landed_ahead,
+                }))
             }
-            StreamBackend::Dsd {
-                file,
-                layout,
-                bytes_read,
-                ..
-            }
-            | StreamBackend::Dop {
-                file,
-                layout,
-                bytes_read,
-                ..
-            } => {
-                let mut reopened = File::open(&path).map_err(|e| format!("open: {e}"))?;
-                reopened
-                    .seek(SeekFrom::Start(layout.data_offset + *bytes_read))
+            Landing::Byte { offset, read } => {
+                let mut file = File::open(&path).map_err(|e| format!("open: {e}"))?;
+                file.seek(SeekFrom::Start(offset))
                     .map_err(|e| format!("dsd seek: {e}"))?;
-                *file = reopened;
-                Ok(())
+                Ok(Reopened(Opened::File { file, read }))
             }
         }
     }

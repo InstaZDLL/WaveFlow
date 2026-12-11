@@ -34,7 +34,7 @@ mod dsd;
 mod resume;
 mod tags;
 
-pub use resume::DecodeError;
+pub use resume::{DecodeError, ReopenJob, Reopened};
 pub use tags::{StreamTags, TagSink};
 
 use dsd::{aligned_byte_offset, dsd_byte_offset_for_ms, dsd_ms_for_byte_offset, interleave_stride};
