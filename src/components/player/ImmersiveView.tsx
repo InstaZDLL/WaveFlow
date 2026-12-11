@@ -287,7 +287,6 @@ export function ImmersiveView({
     lyricsPending ||
     (lyrics.payload != null &&
       lyrics.payload.content.trim() !== "" &&
-      lyrics.excludedGenre == null &&
       lyrics.error == null);
   const clipBesideLyrics =
     clipSync.sync.status !== "none" && clipHasLyrics && !narrow;

@@ -348,6 +348,9 @@ export function useTrackLyrics(
       // error-vs-notFound conditional in the consumer would mask the
       // freshly imported lyrics behind the stale error state.
       setError(null);
+      // Nor is the track left "not searched for its genre": it has lyrics
+      // now, and a view that reads the exclusion as "none" would hide them.
+      setExcludedGenre(null);
     } catch (err) {
       console.error("[useTrackLyrics] import failed", err);
       if (requestedTrackId !== trackIdRef.current) return;
@@ -423,8 +426,11 @@ export function useTrackLyrics(
     setPayload(next);
     // Clear any stale error so freshly applied external lyrics (e.g. from
     // the editor) aren't masked behind a prior fetch error — mirrors the
-    // cleanup in importLyrics / refetch.
-    if (next != null) setError(null);
+    // cleanup in importLyrics / refetch, genre exclusion included.
+    if (next != null) {
+      setError(null);
+      setExcludedGenre(null);
+    }
   }, []);
 
   return {
