@@ -120,6 +120,10 @@ pub struct Features {
     /// Where frame 0 falls in the file's own timeline, in seconds: a clip
     /// whose sound starts after its picture, or an excerpt.
     lead_secs: f64,
+    /// `false` when the sound's start could not be placed on the file's
+    /// timeline (a lead past [`MAX_LEAD_SECS`], or not a number): a match
+    /// is then not trusted, since its offset could be off by that much.
+    origin_known: bool,
 }
 
 impl Features {
@@ -150,6 +154,7 @@ impl Features {
                 .map(|row| row[start..end].to_vec())
                 .collect(),
             lead_secs: self.lead_secs + start as f64 / FRAMES_PER_SEC,
+            origin_known: self.origin_known,
         }
     }
 }
@@ -304,6 +309,7 @@ impl FeatureExtractor {
         Features {
             bands,
             lead_secs: 0.0,
+            origin_known: true,
         }
     }
 }
@@ -325,7 +331,7 @@ fn detrend(row: &[f32], half: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Why [`features_file`] produced nothing.
+/// Why [`features_file`] or [`align_until`] produced nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AlignError {
     /// `keep_going` said stop.
@@ -434,25 +440,25 @@ pub fn features_file(
         .map(FeatureExtractor::finish)
         .filter(|f| !f.is_empty())
         .ok_or_else(|| AlignError::Failed("no samples decoded".into()))?;
-    features.lead_secs = sound_lead(&first_secs, track_id);
+    match sound_lead(&first_secs, track_id) {
+        Some(lead) => features.lead_secs = lead,
+        None => features.origin_known = false,
+    }
     Ok(features)
 }
 
 /// How long after the earliest track of the file its sound starts, from
 /// each track's first packet. Zero when the sound starts first (a codec's
-/// priming), and when the answer is too large to be a lead-in rather than
-/// timestamps that do not share an origin.
-fn sound_lead(first_secs: &HashMap<u32, f64>, sound: u32) -> f64 {
+/// priming), or when no packet carried a time. `None` when the answer is
+/// too large to be a lead-in rather than timestamps that do not share an
+/// origin, or is not a number: the sound's place in the file is unknown.
+fn sound_lead(first_secs: &HashMap<u32, f64>, sound: u32) -> Option<f64> {
     let Some(&start) = first_secs.get(&sound) else {
-        return 0.0;
+        return Some(0.0);
     };
     let origin = first_secs.values().copied().fold(start, f64::min);
     let lead = start - origin;
-    if lead.is_finite() && lead <= MAX_LEAD_SECS {
-        lead
-    } else {
-        0.0
-    }
+    (lead.is_finite() && lead <= MAX_LEAD_SECS).then_some(lead)
 }
 
 /// The mapping found by [`align`]:
@@ -645,10 +651,30 @@ fn spectrum_of(fft: &Arc<dyn RealToComplex<f32>>, row: &[f32], n: usize) -> Vec<
 /// Find where `song` plays in `clip`, and how far to trust it. `None` when
 /// either is too short to match (under ten seconds).
 pub fn align(song: &Features, clip: &Features) -> Option<Alignment> {
+    align_until(song, clip, || true).unwrap_or(None)
+}
+
+/// [`align`], asking `keep_going` before the clip's spectra are prepared,
+/// before each speed is tried and before the coverage is measured; `false`
+/// stops with [`AlignError::Cancelled`], so a search cut short never
+/// answers.
+pub fn align_until(
+    song: &Features,
+    clip: &Features,
+    keep_going: impl Fn() -> bool,
+) -> Result<Option<Alignment>, AlignError> {
     let min_frames = (MIN_SECS * FRAMES_PER_SEC) as usize;
     if song.len() < min_frames || clip.len() < min_frames {
-        return None;
+        return Ok(None);
     }
+    let stopped = || -> Result<(), AlignError> {
+        if keep_going() {
+            Ok(())
+        } else {
+            Err(AlignError::Cancelled)
+        }
+    };
+    stopped()?;
     // Overlap asked of a lag: half of the shorter of the two, so a clip
     // that is a cut of the song is still matched, never a sliver of it.
     let slowest = SPEED_CANDIDATES
@@ -662,31 +688,47 @@ pub fn align(song: &Features, clip: &Features) -> Option<Alignment> {
     let longest_t = ((song.len() as f64) / slowest).ceil() as usize + 2;
     let n = (longest_t + clip.len()).next_power_of_two();
     let clip_side = ClipSide::new(clip, n);
+    stopped()?;
     let min_overlap = |speed: f64| {
         let t_len = (song.len() as f64 / speed) as usize;
         (t_len.min(clip.len()) / 2).max(min_frames)
     };
     let score_of = |curve: &Curve| curve.best().map_or(f32::NEG_INFINITY, |(_, v)| v);
 
-    // The best of `speeds`, by the peak of its curve.
-    let best_of = |speeds: &mut dyn Iterator<Item = f64>| {
-        speeds
-            .filter_map(|speed| clip_side.correlate(song, speed, min_overlap(speed)))
-            .max_by(|a, b| score_of(a).total_cmp(&score_of(b)))
+    // The best of `speeds`, by the peak of its curve; a stop asked for
+    // between two speeds ends the search.
+    let best_of = |speeds: &mut dyn Iterator<Item = f64>| -> Result<Option<Curve>, AlignError> {
+        let mut best: Option<Curve> = None;
+        for speed in speeds {
+            stopped()?;
+            if let Some(found) = clip_side.correlate(song, speed, min_overlap(speed)) {
+                if best
+                    .as_ref()
+                    .map_or(true, |b| score_of(&found) >= score_of(b))
+                {
+                    best = Some(found);
+                }
+            }
+        }
+        Ok(best)
     };
-    let mut curve = best_of(&mut SPEED_CANDIDATES.into_iter())?;
+    let Some(mut curve) = best_of(&mut SPEED_CANDIDATES.into_iter())? else {
+        return Ok(None);
+    };
     for (step, count) in SPEED_REFINE {
         let centre = curve.speed;
         let mut around = (-count..=count)
             .filter(|k| *k != 0)
             .map(|k| centre + step * f64::from(k));
-        if let Some(finer) = best_of(&mut around) {
+        if let Some(finer) = best_of(&mut around)? {
             if score_of(&finer) > score_of(&curve) + SPEED_REFINE_GAIN {
                 curve = finer;
             }
         }
     }
-    let (index, score) = curve.best()?;
+    let Some((index, score)) = curve.best() else {
+        return Ok(None);
+    };
 
     // Between two frames, from the neighbours.
     let at = |i: usize| curve.values.get(i).copied().filter(|v| v.is_finite());
@@ -716,8 +758,9 @@ pub fn align(song: &Features, clip: &Features) -> Option<Alignment> {
         f64::from(score)
     };
     let score = f64::from(score);
+    stopped()?;
     let coverage = coverage(song, clip, curve.speed, lag, score);
-    Some(Alignment {
+    Ok(Some(Alignment {
         // The lag is between the first frames read; each file's lead puts
         // it back on the file's own time.
         offset_secs: (lag as f64 + fraction) / FRAMES_PER_SEC + clip.lead_secs
@@ -726,10 +769,12 @@ pub fn align(song: &Features, clip: &Features) -> Option<Alignment> {
         score,
         margin,
         coverage,
-        confident: score >= MIN_SCORE
+        confident: song.origin_known
+            && clip.origin_known
+            && score >= MIN_SCORE
             && margin >= MIN_MARGIN.max(MIN_RELATIVE_MARGIN * score)
             && coverage >= MIN_COVERAGE,
-    })
+    }))
 }
 
 /// The share of the song's windows that carry sound (in the overlap with

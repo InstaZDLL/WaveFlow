@@ -14,7 +14,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::time::Instant;
 
-use waveflow_core::analysis::align::{align, features_file, Source};
+use waveflow_core::analysis::align::{align, features_file, AlignError, Features, Source};
 
 fn main() {
     // As the system gives them: a file name need not be UTF-8.
@@ -24,9 +24,9 @@ fn main() {
         std::process::exit(2);
     };
     let started = Instant::now();
-    let song = features_file(Path::new(track), Source::Track, || true).expect("track decoded");
+    let song = read_or_exit("track", Path::new(track), Source::Track);
     let decoded_track = started.elapsed();
-    let video = features_file(Path::new(clip), Source::Clip, || true).expect("clip decoded");
+    let video = read_or_exit("clip", Path::new(clip), Source::Clip);
     let decoded_clip = started.elapsed();
     let found = align(&song, &video);
     let total = started.elapsed();
@@ -73,6 +73,22 @@ fn main() {
                 );
             }
             start += 15.0;
+        }
+    }
+}
+
+/// The file's features, or a line on stderr naming the file and why it
+/// could not be read, and exit status 1.
+fn read_or_exit(what: &str, path: &Path, source: Source) -> Features {
+    match features_file(path, source, || true) {
+        Ok(features) => features,
+        Err(err) => {
+            let why = match err {
+                AlignError::Failed(message) => message,
+                AlignError::Cancelled => "stopped".to_owned(),
+            };
+            eprintln!("cannot read the {what} {}: {why}", path.display());
+            std::process::exit(1);
         }
     }
 }

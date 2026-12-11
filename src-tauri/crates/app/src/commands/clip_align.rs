@@ -261,14 +261,15 @@ pub async fn align_track_clip(
         let keep_going = || !flag.load(Ordering::Acquire);
         let song = align::features_file(&track_path, Source::Track, keep_going)?;
         let clip = align::features_file(&clip_path, Source::Clip, keep_going)?;
-        Ok::<_, AlignError>(align::align(&song, &clip))
+        align::align_until(&song, &clip, keep_going)
     })
     .await
     .map_err(|e| AppError::Other(format!("clip alignment task panicked: {e}")));
     drop(task);
-    // A stop asked for once the decodes were over (the matching itself is
-    // not interrupted) still stops the request: its answer is kept for the
-    // next opening, not handed back.
+    // A stop asked for during the matching ends it (`Cancelled`, nothing
+    // remembered); one that came after it finished still stops the
+    // request: the whole answer is kept for the next opening, not handed
+    // back.
     let stopped = slot.cancelled();
     drop(slot);
 

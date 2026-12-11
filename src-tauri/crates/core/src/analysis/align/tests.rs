@@ -269,15 +269,64 @@ fn an_excerpt_is_aligned_in_its_file_s_time() {
 #[test]
 fn a_lead_is_measured_from_the_earliest_track() {
     let firsts = HashMap::from([(1, 0.0), (2, 3.5)]);
-    assert!((sound_lead(&firsts, 2) - 3.5).abs() < 1e-9);
+    assert!((sound_lead(&firsts, 2).expect("a lead") - 3.5).abs() < 1e-9);
     // Sound first (an encoder's priming): no lead.
     let firsts = HashMap::from([(1, 0.02), (2, -0.02)]);
-    assert_eq!(sound_lead(&firsts, 2), 0.0);
-    // Timestamps that cannot share an origin: not trusted.
-    let firsts = HashMap::from([(1, 0.0), (2, 3600.0)]);
-    assert_eq!(sound_lead(&firsts, 2), 0.0);
+    assert_eq!(sound_lead(&firsts, 2), Some(0.0));
+    // Up to a minute, still a lead.
+    let firsts = HashMap::from([(1, 0.0), (2, 60.0)]);
+    assert_eq!(sound_lead(&firsts, 2), Some(60.0));
+    // Timestamps that cannot share an origin, or no number: unknown.
+    let firsts = HashMap::from([(1, 0.0), (2, 61.0)]);
+    assert_eq!(sound_lead(&firsts, 2), None);
+    let firsts = HashMap::from([(1, 0.0), (2, f64::INFINITY)]);
+    assert_eq!(sound_lead(&firsts, 2), None);
     // Nothing seen of the sound.
-    assert_eq!(sound_lead(&HashMap::new(), 2), 0.0);
+    assert_eq!(sound_lead(&HashMap::new(), 2), Some(0.0));
+}
+
+#[test]
+fn a_clip_whose_sound_cannot_be_placed_is_not_trusted() {
+    // The same pair as an intro found with confidence, but the clip's
+    // sound starts at a time that cannot be a lead-in.
+    let track = song(1, 90.0);
+    let clip = concat(&[&noise(7, 12.3, 0.05), &remixed(&track, 3)]);
+    let mut clip = features(&clip);
+    clip.origin_known = false;
+    let found = align(&features(&track), &clip).expect("matched");
+    assert!(found.score >= MIN_SCORE, "{found:?}");
+    assert!(!found.confident, "{found:?}");
+    // And an excerpt keeps that.
+    assert!(!clip.excerpt(0.0, 30.0).origin_known);
+}
+
+#[test]
+fn a_stop_ends_the_search_without_an_answer() {
+    let track = features(&song(1, 60.0));
+    let clip = features(&concat(&[&noise(7, 5.0, 0.05), &song(1, 60.0)]));
+    // At once.
+    assert_eq!(
+        align_until(&track, &clip, || false),
+        Err(AlignError::Cancelled)
+    );
+    // Between two speeds: the third question is the second speed's.
+    let asked = std::cell::Cell::new(0u32);
+    let stop_at = |n: u32| {
+        let asked = &asked;
+        move || {
+            asked.set(asked.get() + 1);
+            asked.get() < n
+        }
+    };
+    assert_eq!(
+        align_until(&track, &clip, stop_at(4)),
+        Err(AlignError::Cancelled)
+    );
+    assert_eq!(asked.get(), 4);
+    // Never stopped: the same answer as `align`.
+    let full = align_until(&track, &clip, || true).expect("not stopped");
+    assert_eq!(full, align(&track, &clip));
+    assert!(full.is_some_and(|a| a.confident));
 }
 
 #[test]
