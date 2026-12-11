@@ -378,6 +378,56 @@ fn what_the_device_holds_follows_the_audio_through_a_pause() {
 }
 
 #[test]
+fn a_quick_resume_lets_the_audio_left_before_the_pause_count_as_heard() {
+    // 20 ms of latency (1 920 samples) and 10 ms periods (960): a pause of
+    // one period leaves audio in the device, the pause's silence behind it.
+    let (_producer, mut consumer) = ones(48_000);
+    let mut renderer = PeriodRenderer::new(RATE, CHANNELS);
+    renderer.note_latency(Some(Duration::from_millis(20)));
+    for _ in 0..4 {
+        render(&mut renderer, &mut consumer, 480, play(1.0));
+    }
+    let (_, paused) = render(&mut renderer, &mut consumer, 480, cue(Mode::Pause));
+    assert_eq!(paused.in_flight, 2_400, "the fade's audio, then silence");
+
+    // Resumed: the old audio plays out first, so while it does each
+    // period's audio is heard as it is credited and the held-back amount
+    // stays put; once the silence reaches the far end it holds back more.
+    let held: Vec<u64> = (0..4)
+        .map(|_| {
+            render(&mut renderer, &mut consumer, 480, play(1.0))
+                .1
+                .in_flight
+        })
+        .collect();
+    assert_eq!(held, [2_400, 2_400, 2_880, 2_880]);
+}
+
+#[test]
+fn audio_handed_over_ahead_of_silence_waits_its_turn() {
+    // An underrun after 240 frames of a fresh output: the audio is ahead
+    // of the silence in the device and none of it has been heard.
+    let (_producer, mut consumer) = ones(240 * CHANNELS);
+    let mut renderer = PeriodRenderer::new(RATE, CHANNELS);
+    renderer.note_latency(Some(Duration::from_millis(20)));
+    let (_, rendered) = render(&mut renderer, &mut consumer, 480, play(1.0));
+    assert_eq!(rendered.credited, 480);
+    assert_eq!(rendered.in_flight, 480);
+}
+
+#[test]
+fn a_play_after_a_drain_fades_in_from_silence() {
+    // The ring refilled under a drain whose fade had not ended: the next
+    // position starts from silence, not from where the fade had got to.
+    let (_producer, mut consumer) = ones(48_000);
+    let mut renderer = open_renderer(&mut consumer);
+    render(&mut renderer, &mut consumer, 64, cue(Mode::Drain));
+    assert!(consumer.slots() > 0);
+    let (out, _) = render(&mut renderer, &mut consumer, 1, play(1.0));
+    assert!(out[0] < 0.01, "first frame: {}", out[0]);
+}
+
+#[test]
 fn an_output_that_reports_no_latency_holds_nothing_back() {
     let (_producer, mut consumer) = ones(48_000);
     let mut renderer = PeriodRenderer::new(RATE, CHANNELS);

@@ -41,6 +41,12 @@ pub const MAX_OUTPUT_LATENCY: Duration = Duration::from_millis(500);
 /// next; at 10 ms periods this settles in about a tenth of a second.
 const LATENCY_SMOOTHING: f32 = 0.1;
 
+/// How many runs of audio or of silence the device queue keeps apart. A
+/// period adds at most a few (audio, then the silence of a pause or an
+/// underrun); only audio and silence alternating faster than the latency
+/// drains could fill it.
+const QUEUED_RUNS: usize = 32;
+
 /// What the device is being asked to do this period.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -92,8 +98,86 @@ pub struct PeriodRenderer {
     /// The smoothed output latency, in frames. `None` until the backend
     /// has reported one, which a backend that cannot measure never does.
     latency_frames: Option<f32>,
-    /// See [`Rendered::in_flight`].
-    in_flight: u64,
+    /// What has been handed to the device and not heard yet, in order.
+    queue: DeviceQueue,
+    /// The mode of the last period.
+    last_mode: Mode,
+}
+
+/// A run of samples handed to the device, all audio or all silence.
+#[derive(Debug, Clone, Copy, Default)]
+struct Run {
+    audio: bool,
+    samples: u64,
+}
+
+/// What the device holds of ours, oldest first, as runs of audio and of
+/// silence in the order they were handed over: silence queued behind
+/// audio leaves the device after it, not before. A fixed array used as a
+/// ring, so the callback never allocates.
+#[derive(Debug, Clone, Default)]
+struct DeviceQueue {
+    runs: [Run; QUEUED_RUNS],
+    head: usize,
+    len: usize,
+    total: u64,
+    audio: u64,
+}
+
+impl DeviceQueue {
+    /// Hand `samples` more to the device, behind everything it holds.
+    fn push(&mut self, audio: bool, samples: u64) {
+        if samples == 0 {
+            return;
+        }
+        self.total += samples;
+        if audio {
+            self.audio += samples;
+        }
+        if self.len > 0 {
+            let last = (self.head + self.len - 1) % QUEUED_RUNS;
+            if self.runs[last].audio == audio {
+                self.runs[last].samples += samples;
+                return;
+            }
+        }
+        if self.len == QUEUED_RUNS {
+            // Full: the oldest run is taken as heard. A small error on a
+            // pathological alternation, against an allocation here.
+            let oldest = self.runs[self.head];
+            self.pop_front(oldest.samples);
+        }
+        self.runs[(self.head + self.len) % QUEUED_RUNS] = Run { audio, samples };
+        self.len += 1;
+    }
+
+    /// Let the device play out its oldest samples until it holds `keep`.
+    fn keep(&mut self, keep: u64) {
+        if self.total > keep {
+            self.pop_front(self.total - keep);
+        }
+    }
+
+    fn pop_front(&mut self, mut samples: u64) {
+        while samples > 0 && self.len > 0 {
+            let run = &mut self.runs[self.head];
+            let taken = samples.min(run.samples);
+            run.samples -= taken;
+            samples -= taken;
+            self.total -= taken;
+            if run.audio {
+                self.audio -= taken;
+            }
+            if run.samples == 0 {
+                self.head = (self.head + 1) % QUEUED_RUNS;
+                self.len -= 1;
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
 }
 
 impl PeriodRenderer {
@@ -108,7 +192,8 @@ impl PeriodRenderer {
             fade_frames: u32::try_from(fade_frames).unwrap_or(u32::MAX),
             gain: None,
             latency_frames: None,
-            in_flight: 0,
+            queue: DeviceQueue::default(),
+            last_mode: Mode::Play,
         }
     }
 
@@ -149,6 +234,13 @@ impl PeriodRenderer {
         let start = self.gain.unwrap_or(cue.gain);
         let frames = out.len().div_ceil(self.channels).max(1) as f32;
         let ramp = |index: usize| start + (cue.gain - start) * ((index + 1) as f32 / frames);
+        // What follows a drain is another position, whatever the fade had
+        // got to: the ring can empty between the drain's last pop and its
+        // check, and the decoder refill it at once, so the fade is ended
+        // here rather than left to that check.
+        if cue.mode == Mode::Play && self.last_mode == Mode::Drain {
+            self.fade = 0;
+        }
         match cue.mode {
             Mode::Play => {
                 for (index, frame) in out.chunks_mut(self.channels).enumerate() {
@@ -157,11 +249,12 @@ impl PeriodRenderer {
                         self.fade += 1;
                     }
                     let gain = gain * self.fade_gain();
+                    let mut popped: u64 = 0;
                     let mut dry = false;
-                    for slot in frame {
+                    for slot in frame.iter_mut() {
                         match consumer.pop() {
                             Ok(sample) => {
-                                played += 1;
+                                popped += 1;
                                 put(slot, sample * gain);
                             }
                             Err(_) => {
@@ -170,6 +263,9 @@ impl PeriodRenderer {
                             }
                         }
                     }
+                    played += popped;
+                    self.queue.push(true, popped);
+                    self.queue.push(false, frame.len() as u64 - popped);
                     // An underrun has already cut the signal; whatever
                     // comes next starts from silence and fades in, rather
                     // than stepping back in.
@@ -182,14 +278,16 @@ impl PeriodRenderer {
                 for (index, frame) in out.chunks_mut(self.channels).enumerate() {
                     if self.fade == 0 {
                         frame.iter_mut().for_each(|slot| put(slot, 0.0));
+                        self.queue.push(false, frame.len() as u64);
                         continue;
                     }
                     self.fade -= 1;
                     let gain = ramp(index) * self.fade_gain();
-                    for slot in frame {
+                    let mut popped: u64 = 0;
+                    for slot in frame.iter_mut() {
                         match consumer.pop() {
                             Ok(sample) => {
-                                played += 1;
+                                popped += 1;
                                 put(slot, sample * gain);
                             }
                             // Nothing left to fade: the ring ran out first.
@@ -199,6 +297,9 @@ impl PeriodRenderer {
                             }
                         }
                     }
+                    played += popped;
+                    self.queue.push(true, popped);
+                    self.queue.push(false, frame.len() as u64 - popped);
                 }
                 // Once the fade has played, a drain empties the ring in
                 // bulk, which is what the decoder waits on; a pause leaves
@@ -215,10 +316,10 @@ impl PeriodRenderer {
             }
         }
         self.gain = Some(cue.gain);
-        self.track_in_flight(played, out.len() as u64);
+        self.last_mode = cue.mode;
         Rendered {
             credited: if cue.mode == Mode::Drain { 0 } else { played },
-            in_flight: self.in_flight,
+            in_flight: self.settle_queue(out.len() as u64),
         }
     }
 
@@ -227,30 +328,31 @@ impl PeriodRenderer {
         self.fade as f32 / self.fade_frames as f32
     }
 
-    /// Follow what the device holds of ours, out of a period of `period`
-    /// samples of which `audio` were audio. Each sample of audio handed
-    /// over joins it; each sample of silence pushes one out at the other
-    /// end. It never holds more than the latency plus the period: the
-    /// latency is read before the period is handed over and runs to its
-    /// first frame, so once handed over the whole period is still to be
-    /// heard behind it. So it stays there while playing, runs down to
-    /// nothing over a pause, and builds back up from nothing after one —
-    /// which is what holds the position still while the first audio after
-    /// a pause, a seek or a load crosses the device. An output that
-    /// reports no latency holds nothing back.
+    /// Once a period of `period` samples has joined the device queue, let
+    /// the device play out what is past the latency plus that period, and
+    /// return how much audio it still holds. The latency is read before
+    /// the period is handed over and runs to its first frame, so the whole
+    /// period is still to be heard behind it. The queue keeps audio and
+    /// silence in order, so the audio left before a pause still counts as
+    /// heard while it plays out after a quick resume, and the silence
+    /// behind it holds the position still only once it reaches the far
+    /// end. Full of audio while playing, it runs down to nothing over a
+    /// pause and builds back up after one — which is what holds the
+    /// position still while the first audio after a pause, a seek or a
+    /// load crosses the device. An output that reports no latency holds
+    /// nothing back.
     ///
     /// Read between two periods the device has played on from there, so
     /// the position trails what is heard by up to a period, half of one
     /// on average.
-    fn track_in_flight(&mut self, audio: u64, period: u64) {
+    fn settle_queue(&mut self, period: u64) -> u64 {
         let Some(latency) = self.latency_frames else {
-            self.in_flight = 0;
-            return;
+            self.queue.clear();
+            return 0;
         };
-        let cap = latency.round() as u64 * self.channels as u64 + period;
-        self.in_flight = (self.in_flight + audio)
-            .min(cap)
-            .saturating_sub(period - audio);
+        self.queue
+            .keep(latency.round() as u64 * self.channels as u64 + period);
+        self.queue.audio
     }
 }
 
