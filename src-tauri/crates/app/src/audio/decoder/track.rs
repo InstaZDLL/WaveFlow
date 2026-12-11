@@ -172,6 +172,10 @@ pub(super) fn play_track(
     // same place (`ReadRetry::start`).
     let mut spent_retry: [Option<ReadRetry>; 2] = [None, None];
     let mut declick = Declick::new(dst_channels);
+    // A speed changed during a wait for the file, taken at once (the ring
+    // drained, the place recorded) and finished once the file is back: the
+    // resampler rebuilt and the file sought by the branch below.
+    let mut speed_owed = false;
 
     'pkt: loop {
         match drain_commands(
@@ -258,10 +262,39 @@ pub(super) fn play_track(
             if retry.incoming && pending_next.is_none() {
                 continue;
             }
+            // A speed changed during the wait is taken now, as the branch
+            // below takes it when nothing waits: the ring drained, the clock
+            // rebased where it stands. Left to the reopen, the ring played
+            // on at the old speed while the clock counted it at the new one,
+            // and the place the branch seeks to after the reopen was off by
+            // that difference (400 ms of audio played from 1x to 2x skipped
+            // 400 ms). The place is recorded, read through no reader: the
+            // reopen lands there and the branch finishes the change.
+            if !retry.incoming
+                && !mix_active
+                && stream.duration_ms > 0
+                && shared.speed_dirty.swap(false, Ordering::AcqRel)
+            {
+                speed_owed = true;
+                let ms = shared.current_position_ms();
+                primary_resampled.clear();
+                primary_at_eof = false;
+                tail_drain = None;
+                primary_slip_ms = ms.saturating_sub(stream.seek_when_reopened_ms(ms));
+                shared.rebase_clock(ms);
+                shared.seek_generation.fetch_add(1, Ordering::Release);
+                spectrum_analyzer.discard_pending();
+                drain_ring_silent(producer, shared);
+                retry.heard_until_ms = None;
+                declick.forget();
+                let _ = app.emit(EVENT_POSITION, PositionPayload { ms });
+                last_position_emit = Instant::now();
+            }
             let queued = queued_samples(producer);
             // Where the track stands at the end of what was decoded, read
-            // once, while the ring holds audio at the speed it was made at:
-            // a speed changed during the wait applies from the reopen on.
+            // once, while the ring holds audio at the speed it was made at
+            // (a speed changed since emptied the ring, above, and records
+            // its own place).
             let heard_until = *retry
                 .heard_until_ms
                 .get_or_insert_with(|| shared.decoded_position_ms(queued));
@@ -279,11 +312,28 @@ pub(super) fn play_track(
             match retry.poll(source, Instant::now()) {
                 RetryStep::Waiting => {
                     read_retry = Some(retry);
+                    // The ring plays on for up to a second: the position
+                    // follows it, as it does while the end of a track
+                    // plays out, and stays still once the ring is empty.
+                    if last_position_emit.elapsed() >= POSITION_EMIT_INTERVAL
+                        && shared.state() == PlayerState::Playing
+                    {
+                        let _ = app.emit(
+                            EVENT_POSITION,
+                            PositionPayload {
+                                ms: shared.current_position_ms(),
+                            },
+                        );
+                        last_position_emit = Instant::now();
+                    }
                     std::thread::sleep(RETRY_POLL);
                 }
                 RetryStep::Back => {
                     let side = usize::from(retry.incoming);
                     spent_retry[side] = Some(retry.succeeded(source));
+                    if std::mem::take(&mut speed_owed) {
+                        shared.speed_dirty.store(true, Ordering::Release);
+                    }
                     if let Some(at) = declick.resume(dst_sample_rate) {
                         // Back to where the audio stopped: the ramp out
                         // played, and was counted, but was not the track.
