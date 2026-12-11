@@ -335,9 +335,7 @@ async fn continue_goes_on_without_a_copy_and_covers_the_next_open() {
 
     // The open that follows the pre-flight is not asked again …
     let never = |_: DbScope, _: &SnapshotFailure| -> Choice { panic!("already answered") };
-    ensure_backed_up(&pool, &migrator(), &path, DbScope::App, &never)
-        .await
-        .unwrap();
+    drop(claim_settled(&pool, &path, &never).await);
     // … but the answer covers that one open only, and an open that
     // is not the pre-flight's settles nothing.
     ensure_backed_up(&pool, &migrator(), &path, DbScope::App, &ask)
@@ -440,6 +438,26 @@ async fn a_second_launch_leaves_the_first_ones_copy_alone() {
     assert_eq!(kept_in_copy(&path, newest).await, "before");
 }
 
+/// The open that follows a pre-flight, which claims the lock the
+/// pre-flight kept for it. Should it miss that entry, it would wait on the
+/// very lock the registry holds: past the deadline, this path's entry is
+/// let go of, which ends the thread blocked on the lock and any launch
+/// waiting behind it, and the test fails rather than hangs.
+async fn claim_settled(pool: &SqlitePool, path: &Path, ask: &Prompt<'_>) -> MigrationLock {
+    let claimed = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        ensure_backed_up(pool, &migrator(), path, DbScope::App, ask),
+    )
+    .await;
+    match claimed {
+        Ok(lock) => lock.unwrap(),
+        Err(_) => {
+            drop(take_settled(path));
+            panic!("the open did not claim the lock the pre-flight kept for it");
+        }
+    }
+}
+
 /// The first launch's pre-flight settles the database and keeps the lock
 /// for its open; a second launch's pre-flight in between copies nothing.
 #[tokio::test]
@@ -477,9 +495,7 @@ async fn the_preflight_keeps_the_lock_for_its_open() {
     assert_eq!(kept_in_copy(&path, newest).await, "before");
 
     // The open the pre-flight settled for gets its lock, copying nothing.
-    let lock = ensure_backed_up(&first, &migrator(), &path, DbScope::App, &never_asked)
-        .await
-        .unwrap();
+    let lock = claim_settled(&first, &path, &never_asked).await;
     assert!(MigrationLock::try_acquire(&path).is_none());
     assert_eq!(kept_in_copy(&path, newest).await, "before");
     finish_migration(&first, newest).await;
