@@ -1,4 +1,5 @@
 import { invoke } from "./invoke";
+import type { LyricsLocalizationMode } from "../../hooks/useLyricsLocalization";
 
 import { announceSettingWrite } from "../settingWrites";
 
@@ -1877,14 +1878,27 @@ function mergeReadings(
 
 /**
  * A line as plain text: its words, then each on a line of its own, in the
- * order the synced views draw them, the backing vocals sung over it and
- * its companions (a translation or another reading on its stamp, #821),
- * where a view without timing has nowhere else to show them. Lines read
- * before the grouping have no companions yet, so nothing is said twice.
+ * order the synced views draw them, the backing vocals sung over it, the
+ * romanization when that is the reading shown, its companions (a
+ * translation or another reading on its stamp, #821) and the translation
+ * when that is the reading shown, where a view without timing has nowhere
+ * else to show them. `reading` is the mode to render with, already
+ * resolved against what the lines carry (`effectiveLocalizationMode`).
+ * Lines read before the grouping have no companions yet, so nothing is
+ * said twice.
  */
-export function lineAsPlainText(line: LyricsLine): string {
-  return [line.text, line.background?.text, ...(line.companions ?? [])]
-    .filter((part): part is string => part !== undefined)
+export function lineAsPlainText(
+  line: LyricsLine,
+  reading: LyricsLocalizationMode = "off",
+): string {
+  return [
+    line.text,
+    line.background?.text,
+    reading === "romanization" ? line.romanization?.text : undefined,
+    ...(line.companions ?? []),
+    reading === "translation" ? line.translation : undefined,
+  ]
+    .filter((part): part is string => part !== undefined && part !== "")
     .join("\n");
 }
 

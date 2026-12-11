@@ -19,6 +19,14 @@ import {
 import { LyricsClockContext } from "../../hooks/useLyricsClock";
 import { lineAsPlainText } from "../../lib/tauri/lyrics";
 import {
+  useLyricsLocalization,
+  type LyricsLocalizationMode,
+} from "../../hooks/useLyricsLocalization";
+import {
+  availableLocalizations,
+  effectiveLocalizationMode,
+} from "../../lib/lyricsLocalization";
+import {
   IMMERSIVE_PREF_KEYS,
   IMMERSIVE_PREFS_EVENT,
   useImmersivePrefs,
@@ -162,18 +170,23 @@ export function ImmersiveView({
   // The track's music video, when one is open over it: whether its lyrics
   // can follow it, and the clock they follow — the song's moment in the
   // clip, not the paused track's position. Aligned only while the clip
-  // plays in the frame beside the lyrics, which is known further down,
-  // once the lyrics are: kept in state and updated during the render that
-  // learns it.
+  // plays in the frame with the lyrics shown beside it, which is known
+  // further down, once the lyrics and the panel are: kept in state and
+  // updated during the render that learns it.
   const [alignWanted, setAlignWanted] = useState(false);
   const clipSync = useClipLyricsSync(currentTrack, alignWanted);
   const lyrics = useTrackLyrics({ clock: clipSync.clock });
+  // The reading the lines are drawn with (the panel header's toggle), so
+  // the unfollowed text keeps the translation or romanization the synced
+  // lines show.
+  const { mode: storedLocalization } = useLyricsLocalization();
   // What the lyrics surfaces draw: followed on the clip, or shown without
   // being followed when no mapping is trusted (yet).
   const shownLyrics = lyricsBesideClip(
     lyrics,
     clipSync.sync,
     clipSync.seekToSong,
+    storedLocalization,
   );
   const lyricsNotice =
     clipSync.sync.status === "unsynced" ? t("clip.lyricsNotSynced") : null;
@@ -280,10 +293,6 @@ export function ImmersiveView({
     clipSync.sync.status !== "none" && clipHasLyrics && !narrow;
   const clipFramed =
     clipBesideLyrics && openClip !== null && expandedClip !== openClip.session;
-  // Enlarged, the clip covers the lyrics: nothing to align for until it
-  // is back in the frame.
-  if (alignWanted !== clipFramed) setAlignWanted(clipFramed);
-
   // Two genuinely distinct interfaces, chosen by the merged pref (and
   // forced to the classic one on narrow windows where two columns don't
   // fit):
@@ -361,6 +370,11 @@ export function ImmersiveView({
     activeTab === "lyrics" &&
     shownAnywayFor !== songKey;
   const panelShown = panelOpen && !autoHidden;
+  // Aligned only while the lyrics are on screen beside the framed clip:
+  // enlarged, the clip covers them; with the panel closed or another tab
+  // chosen, nothing shows them. Turning false cancels a request in flight.
+  const lyricsBesideFrame = clipFramed && panelShown && activeTab === "lyrics";
+  if (alignWanted !== lyricsBesideFrame) setAlignWanted(lyricsBesideFrame);
 
   const togglePanel = () => {
     // Hidden for want of lyrics, whatever the user's own toggle says: one
@@ -881,13 +895,15 @@ export function ImmersiveView({
  * The lyrics as drawn beside the track's music video. Followed on the clip
  * (`synced`: the lines are the song's, the clock is the clip's, and a line
  * picked seeks the clip, the track waiting paused under it); shown and not
- * followed while there is no mapping to trust — every line as plain text,
- * none lit, nothing scrolled to. With no clip of the track, as they are.
+ * followed while there is no mapping to trust — every line as plain text
+ * with the reading the synced lines would show, none lit, nothing scrolled
+ * to. With no clip of the track, as they are.
  */
 function lyricsBesideClip(
   lyrics: TrackLyrics,
   sync: ClipLyricsSync,
   seekToSong: (songMs: number) => void,
+  storedLocalization: LyricsLocalizationMode,
 ): TrackLyrics {
   if (sync.status === "none") return lyrics;
   if (sync.status === "synced") {
@@ -897,7 +913,7 @@ function lyricsBesideClip(
   return {
     ...lyrics,
     isSynced: false,
-    radioPlainText: lyrics.lrcLines.map(lineAsPlainText).join("\n"),
+    radioPlainText: plainTextWithReading(lyrics.lrcLines, storedLocalization),
     activeIndex: -1,
     activeWordIndex: -1,
     activeLine: undefined,
@@ -907,4 +923,17 @@ function lyricsBesideClip(
     overlapBackgroundWordIndex: -1,
     activeInterlude: null,
   };
+}
+
+/** Every line as plain text, each with the reading the synced lines would
+ *  show (the stored mode, as far as these lines carry it). */
+function plainTextWithReading(
+  lines: TrackLyrics["lrcLines"],
+  stored: LyricsLocalizationMode,
+): string {
+  const reading = effectiveLocalizationMode(
+    stored,
+    availableLocalizations(lines),
+  );
+  return lines.map((line) => lineAsPlainText(line, reading)).join("\n");
 }
