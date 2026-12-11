@@ -96,12 +96,24 @@ pub fn status() -> Status {
     status_of(timer().mode, Instant::now())
 }
 
+/// Announce the timer, under its lock: two changes racing each other are
+/// announced in the order they were made, so a view never ends on the
+/// older one. `emit` only queues the event for each webview.
 fn publish(app: &AppHandle) {
-    let _ = app.emit(EVENT, status());
+    let timer = timer();
+    let _ = app.emit(EVENT, status_of(timer.mode, Instant::now()));
 }
 
-fn set_pause_after_track(app: &AppHandle, armed: bool) {
-    if let Some(engine) = app.try_state::<Arc<AudioEngine>>() {
+/// The engine's `pause_after_current_track` flag. Always written with the
+/// timer's lock held, which [`track_end_reached`] also takes to read it, so
+/// the mode and the flag never tell two different stories.
+fn pause_after_track_flag(app: &AppHandle) -> Option<Arc<AudioEngine>> {
+    app.try_state::<Arc<AudioEngine>>()
+        .map(|engine| engine.inner().clone())
+}
+
+fn set_pause_after_track(engine: Option<&Arc<AudioEngine>>, armed: bool) {
+    if let Some(engine) = engine {
         engine
             .shared()
             .pause_after_current_track
@@ -112,22 +124,23 @@ fn set_pause_after_track(app: &AppHandle, armed: bool) {
 /// Stop in `minutes`. Replaces whatever was armed.
 pub fn set_duration(app: &AppHandle, minutes: f64) {
     let total = Duration::from_millis((minutes.max(0.0) * 60_000.0).round().max(1.0) as u64);
+    let engine = pause_after_track_flag(app);
+    let deadline = Instant::now() + total;
     let generation = {
         let mut timer = timer();
         timer.generation += 1;
-        timer.mode = Mode::Duration {
-            deadline: Instant::now() + total,
-            total,
-        };
+        timer.mode = Mode::Duration { deadline, total };
+        // From end-of-track to a duration: the next natural end must advance.
+        set_pause_after_track(engine.as_ref(), false);
         timer.generation
     };
-    // From end-of-track to a duration: the next natural end must advance.
-    set_pause_after_track(app, false);
     publish(app);
 
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(total).await;
+        // The deadline the views count down to, not `total` from whenever
+        // this task first runs.
+        tokio::time::sleep_until(deadline.into()).await;
         {
             let mut timer = timer();
             if timer.generation != generation {
@@ -142,32 +155,43 @@ pub fn set_duration(app: &AppHandle, minutes: f64) {
 
 /// Pause when the current track ends. Replaces whatever was armed.
 pub fn set_end_of_track(app: &AppHandle) {
+    let engine = pause_after_track_flag(app);
     {
         let mut timer = timer();
         timer.generation += 1;
         timer.mode = Mode::EndOfTrack;
+        set_pause_after_track(engine.as_ref(), true);
     }
-    set_pause_after_track(app, true);
     publish(app);
 }
 
 /// Disarm. A fade under way stops and the volume comes back.
 pub fn cancel(app: &AppHandle) {
+    let engine = pause_after_track_flag(app);
     {
         let mut timer = timer();
         timer.generation += 1;
         timer.mode = Mode::Off;
+        set_pause_after_track(engine.as_ref(), false);
     }
-    set_pause_after_track(app, false);
     publish(app);
 }
 
 /// The analytics worker consumed `pause_after_current_track`: the track
-/// ended and nothing followed it. The end-of-track timer is spent.
+/// ended and nothing followed it. The end-of-track timer is spent — unless
+/// the flag is armed again, by an arming that landed between the worker's
+/// consuming it and this call, which stays armed and shown.
 pub fn track_end_reached(app: &AppHandle) {
+    let engine = pause_after_track_flag(app);
     let changed = {
         let mut timer = timer();
-        if matches!(timer.mode, Mode::EndOfTrack) {
+        let rearmed = engine.as_ref().is_some_and(|engine| {
+            engine
+                .shared()
+                .pause_after_current_track
+                .load(Ordering::Acquire)
+        });
+        if matches!(timer.mode, Mode::EndOfTrack) && !rearmed {
             timer.generation += 1;
             timer.mode = Mode::Off;
             true
@@ -188,7 +212,8 @@ fn fade_volume(start: f32, step: u32) -> f32 {
 
 /// Set the engine's volume for the fade without storing it: the stored
 /// level is the one the fade restores. Announced, so the sliders follow.
-fn apply_volume(app: &AppHandle, engine: &AudioEngine, volume: f32) {
+/// Returns the level the engine now holds, as it reads it back.
+fn apply_volume(app: &AppHandle, engine: &AudioEngine, volume: f32) -> f32 {
     if engine.send(AudioCmd::SetVolume(volume)).is_ok() {
         engine.shared().set_volume(volume);
         let _ = app.emit(
@@ -196,6 +221,13 @@ fn apply_volume(app: &AppHandle, engine: &AudioEngine, volume: f32) {
             crate::commands::player::VolumeChangedPayload { volume },
         );
     }
+    engine.shared().volume()
+}
+
+/// Whether the volume was set by someone else since the fade last set it:
+/// the user moved a slider, or the media keys did.
+fn volume_taken_over(engine: &AudioEngine, last: f32) -> bool {
+    (engine.shared().volume() - last).abs() > 1e-4
 }
 
 async fn fade_out_and_pause(app: &AppHandle, generation: u64) {
@@ -205,27 +237,37 @@ async fn fade_out_and_pause(app: &AppHandle, generation: u64) {
     let engine = engine.inner().clone();
     let start = engine.shared().volume();
     let step_time = FADE / FADE_STEPS;
-    let mut cancelled = false;
-    for step in 1..FADE_STEPS {
+    // The level the fade last set; `None` once the user set one of their
+    // own, which the fade then leaves alone, and does not restore over.
+    let mut last = Some(start);
+    for step in 1..=FADE_STEPS {
         tokio::time::sleep(step_time).await;
-        if timer().generation != generation {
-            cancelled = true;
+        // Checked and acted on under the timer's lock, so a cancel lands
+        // either before the step, which then does nothing, or after it.
+        let timer = timer();
+        if timer.generation != generation {
             break;
         }
-        apply_volume(app, &engine, fade_volume(start, step));
-    }
-    if !cancelled {
-        tokio::time::sleep(step_time).await;
-        cancelled = timer().generation != generation;
-    }
-    if !cancelled {
-        // The same pause the tray and the media keys send, which an open
-        // music video or a WaveSync host takes over.
-        crate::player_actions::pause(app);
+        if let Some(level) = last {
+            last = if volume_taken_over(&engine, level) {
+                None
+            } else {
+                Some(apply_volume(app, &engine, fade_volume(start, step)))
+            };
+        }
+        if step == FADE_STEPS {
+            // Silent, the last step: the same pause the tray and the media
+            // keys send, which an open music video or a WaveSync host
+            // takes over.
+            crate::player_actions::pause(app);
+        }
     }
     // Back to where the user had it, paused or cancelled alike: a cancel
-    // mid-fade must not leave the music half as loud.
-    apply_volume(app, &engine, start);
+    // mid-fade must not leave the music half as loud. A level the user set
+    // during the fade is theirs and stays.
+    if last.is_some_and(|level| !volume_taken_over(&engine, level)) {
+        apply_volume(app, &engine, start);
+    }
     let finished = {
         let mut timer = timer();
         if timer.generation == generation {

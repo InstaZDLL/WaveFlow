@@ -27,6 +27,9 @@ export function ReleaseWebviewInTrayRow({
   // The switch moves once the choice is saved, so a second click before
   // then would flip from the same value; it waits instead.
   const [saving, setSaving] = useState(false);
+  // Off until the stored value is read, so a click cannot save before a
+  // late read puts the old value back on the switch.
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -36,14 +39,17 @@ export function ReleaseWebviewInTrayRow({
       })
       .catch((err) =>
         console.error("[Settings] load release_webview_in_tray", err),
-      );
+      )
+      .finally(() => {
+        if (!cancelled) setLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
   }, []);
 
   const toggle = useCallback(() => {
-    if (saving) return;
+    if (saving || !loaded) return;
     const next = !enabled;
     setSaving(true);
     setReleaseWebviewInTray(next)
@@ -52,7 +58,7 @@ export function ReleaseWebviewInTrayRow({
         console.error("[Settings] set release_webview_in_tray failed", err),
       )
       .finally(() => setSaving(false));
-  }, [enabled, saving]);
+  }, [enabled, loaded, saving]);
 
   return (
     <div className="settings-row flex items-center justify-between">
@@ -74,7 +80,7 @@ export function ReleaseWebviewInTrayRow({
       <ToggleSwitch
         enabled={enabled}
         onToggle={toggle}
-        disabled={!minimizeToTray}
+        disabled={!minimizeToTray || !loaded}
         label={t("settings.releaseWebviewInTray.title")}
       />
     </div>

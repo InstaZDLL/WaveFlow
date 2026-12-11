@@ -86,16 +86,23 @@ export function useSleepTimer(): UseSleepTimerResult {
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
-    const readRevision = revisionRef.current;
+    // Subscribed first, then read: a change made between the two is
+    // either in the read or in an event, never lost.
     void listen<BackendSleepTimerStatus>(SLEEP_TIMER_EVENT, (event) => {
       adopt(event.payload);
-    }).then((off) => {
-      if (disposed) off();
-      else unlisten = off;
-    });
-    sleepTimerGet()
-      .then((current) => {
-        if (!disposed && revisionRef.current === readRevision) adopt(current);
+    })
+      .then((off) => {
+        if (disposed) {
+          off();
+          return;
+        }
+        unlisten = off;
+        const readRevision = revisionRef.current;
+        return sleepTimerGet().then((current) => {
+          if (!disposed && revisionRef.current === readRevision) {
+            adopt(current);
+          }
+        });
       })
       .catch((err) => console.error("[SleepTimer] read failed", err));
     return () => {
