@@ -189,12 +189,12 @@ fn lock_path(path: &Path) -> Option<PathBuf> {
 /// returns is to be held until then.
 ///
 /// Nothing to copy when the pre-flight already settled this database at
-/// this migration, whose lock it then returns, or when nothing is pending,
-/// in which case it returns no lock and does not wait for one: the
-/// migrator has nothing to do here, and waiting would hold whatever lock
-/// this launch already keeps (its profile's, settled by the pre-flight)
-/// while it waits for `app.db`'s, the reverse of the order every launch
-/// takes them in. Another build sharing the databases, with an `app.db`
+/// this migration, whose lock it then returns, or when it is up to date
+/// (migrated before, nothing pending), in which case it returns no lock
+/// and does not wait for one: the migrator has nothing to do here, and
+/// waiting would hold whatever lock this launch already keeps (its
+/// profile's, settled by the pre-flight) while it waits for `app.db`'s,
+/// the reverse of the order every launch takes them in. Another build sharing the databases, with an `app.db`
 /// migration this one lacks, then holds `app.db` while it waits for the
 /// profile, and neither launch ever goes on.
 /// Otherwise it waits for the lock, so a launch still migrating the
@@ -218,7 +218,7 @@ pub async fn ensure_backed_up(
         // which would otherwise wait on this very lock.
         drop(lock);
     }
-    if matches!(first_pending_version(pool, migrator).await, Ok(None)) {
+    if is_up_to_date(pool, migrator).await {
         return Ok(MigrationLock { _file: None });
     }
     let lock = MigrationLock::acquire(path).await;
@@ -485,6 +485,20 @@ async fn verify_copy(copy: &Path) -> Result<(), String> {
         )),
         Err(e) => Err(format!("the copy could not be checked: {e}")),
     }
+}
+
+/// Whether `pool` has been migrated before and has nothing pending. A
+/// database never migrated (no `_sqlx_migrations` yet) is not: nothing to
+/// copy there, but its first migrations still run under the lock, so two
+/// opens of a profile being created do not both create its tables.
+async fn is_up_to_date(pool: &SqlitePool, migrator: &Migrator) -> bool {
+    let has_table: Result<Option<i64>, _> = sqlx::query_scalar(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+    )
+    .fetch_optional(pool)
+    .await;
+    matches!(has_table, Ok(Some(_)))
+        && matches!(first_pending_version(pool, migrator).await, Ok(None))
 }
 
 /// The oldest migration `migrator` ships that `pool` has not applied, or

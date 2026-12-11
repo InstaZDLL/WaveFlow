@@ -623,3 +623,19 @@ async fn an_up_to_date_open_does_not_wait_for_the_lock() {
     assert!(open._file.is_none());
     drop(held);
 }
+
+/// A brand-new database has nothing to copy, but its first migrations
+/// still run under the lock: two opens of a profile being created would
+/// otherwise both create its tables.
+#[tokio::test]
+async fn a_brand_new_open_takes_the_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("data.db");
+    let pool = file_pool(&path).await;
+    let lock = ensure_backed_up(&pool, &migrator(), &path, DbScope::Profile, &never_asked)
+        .await
+        .unwrap();
+    assert!(lock._file.is_some());
+    assert!(MigrationLock::try_acquire(&path).is_none());
+    drop(lock);
+}
