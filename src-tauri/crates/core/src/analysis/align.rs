@@ -351,7 +351,8 @@ pub enum Source {
 /// `keep_going` is asked before the file is opened and after every packet;
 /// `false` stops with [`AlignError::Cancelled`]. A packet the decoder
 /// refuses is read as silence for its duration, so what follows keeps its
-/// place in time; one whose duration cannot be read fails the file.
+/// place in time; one whose duration cannot be read, or reads as zero,
+/// fails the file.
 pub fn features_file(
     path: &Path,
     source: Source,
@@ -419,7 +420,9 @@ pub fn features_file(
                     .get(&track_id)
                     .and_then(|base| base.calc_duration(packet.dur))
                     .map(|time| time.as_secs_f64())
-                    .filter(|secs| secs.is_finite());
+                    // A zero length is what a demuxer gives a block it was
+                    // told no duration for: as unknown as none at all.
+                    .filter(|secs| secs.is_finite() && *secs > 0.0);
                 let Some(lost) = lost else {
                     return Err(AlignError::Failed(
                         "a refused packet of unknown length".into(),
