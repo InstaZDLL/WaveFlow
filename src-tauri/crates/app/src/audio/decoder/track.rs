@@ -222,7 +222,18 @@ pub(super) fn play_track(
                 secondary_resampled.clear();
                 primary_at_eof = false;
                 secondary_at_eof = false;
-                primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
+                // While the file is away, the seek reads nothing through the
+                // reader that failed (it could hang as the share does): the
+                // place is where the reopened file carries on from, and the
+                // clock goes back there, not to where the read failed.
+                let landed = match read_retry.as_mut().filter(|retry| !retry.incoming) {
+                    Some(retry) => {
+                        retry.heard_until_ms = None;
+                        stream.seek_when_reopened_ms(ms)
+                    }
+                    None => stream.seek_ms(ms),
+                };
+                primary_slip_ms = ms.saturating_sub(landed);
                 reset_clock(shared, ms);
                 spectrum_analyzer.discard_pending();
                 reset_resampler_for_seek(&mut stream, shared, dst_sample_rate, dst_channels);
@@ -786,7 +797,13 @@ pub(super) fn play_track(
                 wake_sent = false;
                 // The track fading in is now the one playing: its series
                 // goes with it, at the same place.
-                spent_retry = [spent_retry[1].take(), None];
+                spent_retry = [
+                    spent_retry[1].take().map(|mut spent| {
+                        spent.incoming = false;
+                        spent
+                    }),
+                    None,
+                ];
                 shared.next_wanted.store(false, Ordering::Release);
 
                 // The fade is already `faded_ms` into the new track, but

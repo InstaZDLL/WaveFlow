@@ -118,6 +118,15 @@ fn a_read_that_fails_again_at_the_same_place_does_not_start_over() {
     assert!(before.is_due(now + REOPEN_DELAYS[0]));
 }
 
+/// The tests that start real tries hold this: the tries alive are counted
+/// for the whole process (`MAX_TRIES_ALIVE`), and tests run side by side.
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static TRIES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TRIES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Poll `retry` at `now` until it is past waiting on a try under way: the
 /// try runs on its own thread, so this waits on real time.
 fn settle(retry: &mut ReadRetry, stream: &mut ActiveStream, now: Instant) -> RetryStep {
@@ -135,6 +144,7 @@ fn settle(retry: &mut ReadRetry, stream: &mut ActiveStream, now: Instant) -> Ret
 /// file is opened again, and the stream carries on.
 #[test]
 fn a_try_runs_aside_and_the_stream_carries_on() {
+    let _tries = one_at_a_time();
     let dir = tempfile::tempdir().unwrap();
     let mut stream = track(dir.path());
     let t0 = Instant::now();
@@ -152,6 +162,7 @@ fn a_try_runs_aside_and_the_stream_carries_on() {
 /// counted as a try.
 #[test]
 fn a_try_made_before_a_seek_is_made_again_after_it() {
+    let _tries = one_at_a_time();
     let dir = tempfile::tempdir().unwrap();
     let mut stream = track(dir.path());
     let t0 = Instant::now();
@@ -171,6 +182,7 @@ fn a_try_made_before_a_seek_is_made_again_after_it() {
 /// answer by the deadline is a failed one.
 #[test]
 fn a_file_that_stays_away_is_given_up_after_the_last_try() {
+    let _tries = one_at_a_time();
     let dir = tempfile::tempdir().unwrap();
     let mut stream = track(dir.path());
     std::fs::remove_file(dir.path().join("a.wav")).unwrap();
@@ -218,6 +230,7 @@ fn a_try_that_hangs_counts_as_failed_at_its_deadline() {
 /// counting it: a seek during the last try does not end the track.
 #[test]
 fn a_seek_during_a_try_drops_it_uncounted() {
+    let _tries = one_at_a_time();
     let dir = tempfile::tempdir().unwrap();
     let mut stream = track(dir.path());
     let t0 = Instant::now();

@@ -1425,6 +1425,37 @@ fn a_file_opened_again_before_a_seek_is_not_used_after_it() {
     assert!((40_000..=48_000).contains(&frames), "{frames} frames");
 }
 
+/// A seek asked for while the file is away reads nothing: the place is
+/// where the reopened file carries on from, to the frame.
+#[test]
+fn a_seek_while_the_file_is_away_lands_once_it_is_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tone.wav");
+    write_sine_wav(&path, 440.0, 3.0);
+    let whole = decode_plain(&path, 44_100);
+
+    let mut stream = open_flaky(&path, 300_000, 1, std::io::ErrorKind::Other, 3_000);
+    let (mut out, mut scratch) = (Vec::new(), Vec::new());
+    let err = loop {
+        match stream.decode_next(&mut out, &mut scratch, 44_100, &stereo()) {
+            Ok(done) => assert!(!done, "the read fails before the end"),
+            Err(err) => break err,
+        }
+    };
+    assert!(stream.can_resume_after(&err));
+    assert_eq!(stream.seek_when_reopened_ms(2_000), 2_000);
+    stream.reset_decoder();
+    stream.reopen().unwrap();
+    out.clear();
+    while !stream
+        .decode_next(&mut out, &mut scratch, 44_100, &stereo())
+        .unwrap()
+    {}
+    let from = 2 * 44_100 * 2;
+    assert_eq!(out.len(), whole.len() - from);
+    assert!(out == whole[from..], "the audio differs");
+}
+
 /// A seek asked while the disk was away goes where it was asked once the
 /// file is back, not back to where the stream stood. An MP3 has no index, so
 /// its accurate seek reads its way there, and that read is what fails. The

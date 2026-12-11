@@ -19,7 +19,7 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::units::Timestamp;
+use symphonia::core::units::{Time, Timestamp};
 
 use super::{open_file_source, ActiveStream, StreamBackend};
 
@@ -138,6 +138,58 @@ impl ActiveStream {
             Ok(())
         } else {
             Err("the stream moved while the file was opened again".to_string())
+        }
+    }
+
+    /// A seek asked for while the file is away ([`Self::can_resume_after`]):
+    /// the place is taken as where the reopened file carries on from, and
+    /// nothing is read. The old reader is the one that failed: a seek
+    /// through it (an MP3 reading its way to the place, a WavPack locating
+    /// its block) could hang on the share as long as the share hangs, and
+    /// with it the commands. Returns the position the track will play from.
+    pub fn seek_when_reopened_ms(&mut self, ms: u64) -> u64 {
+        self.tail_flushed = false;
+        match &mut self.backend {
+            StreamBackend::Symphonia {
+                format,
+                symphonia_track_id,
+                extent,
+                resume_at,
+                ..
+            } => {
+                *resume_at = None;
+                let time = Time::try_from_secs_f64(ms as f64 / 1000.0).unwrap_or_default();
+                let asked = format
+                    .tracks()
+                    .iter()
+                    .find(|t| t.id == *symphonia_track_id)
+                    .and_then(|t| t.time_base)
+                    .and_then(|tb| tb.calc_timestamp(time));
+                if let Some(ts) = asked {
+                    extent.seeked(ts.get());
+                }
+                ms
+            }
+            StreamBackend::Dsd {
+                layout, bytes_read, ..
+            } => {
+                let target = super::dsd_byte_offset_for_ms(layout, ms);
+                let stride = super::interleave_stride(layout);
+                *bytes_read = super::aligned_byte_offset(target, stride, layout.data_len_bytes);
+                super::dsd_ms_for_byte_offset(layout, *bytes_read)
+            }
+            StreamBackend::Dop {
+                layout,
+                bytes_read,
+                encoder,
+                ..
+            } => {
+                let target = super::dsd_byte_offset_for_ms(layout, ms);
+                let stride = super::interleave_stride(layout);
+                *bytes_read = super::aligned_byte_offset(target, stride, layout.data_len_bytes);
+                encoder.reset();
+                super::dsd_ms_for_byte_offset(layout, *bytes_read)
+            }
         }
     }
 
