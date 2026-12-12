@@ -243,9 +243,39 @@ impl Player {
     }
 
     fn current(&self) -> Option<usize> {
-        (self.radio.is_none() && self.podcast.is_none() && self.remote.is_none())
+        self.uses_local_library()
             .then(|| self.order.get(self.cursor).copied())
             .flatten()
+    }
+
+    fn uses_local_library(&self) -> bool {
+        self.radio.is_none() && self.podcast.is_none() && self.remote.is_none()
+    }
+
+    /// Remap local track IDs after a scan, even when the local queue is dormant.
+    fn remap_local_queue(&mut self, lookup: impl Fn(usize) -> Option<usize>) -> bool {
+        if self
+            .order
+            .get(self.cursor)
+            .copied()
+            .and_then(&lookup)
+            .is_none()
+        {
+            self.queue.clear();
+            self.order.clear();
+            self.cursor = 0;
+            return false;
+        }
+        // Count surviving entries before the cursor so a repeated track stays
+        // on the same occurrence.
+        self.cursor = self.order[..self.cursor]
+            .iter()
+            .copied()
+            .filter_map(&lookup)
+            .count();
+        self.order = self.order.iter().copied().filter_map(&lookup).collect();
+        self.queue = self.queue.iter().copied().filter_map(&lookup).collect();
+        true
     }
 
     fn next_cursor(&self, automatic: bool) -> Option<usize> {
@@ -540,24 +570,10 @@ impl Shell {
                 .spawn(async move { Library::scan(&folders) })
                 .await;
             let _ = this.update(cx, |shell, cx| {
-                if let Some(current) = shell
-                    .track()
-                    .and_then(|track| library.track_at(&track.path))
-                {
-                    let remap = |ids: &[usize]| {
-                        ids.iter()
-                            .filter_map(|&id| library.track_at(&shell.library.tracks[id].path))
-                            .collect::<Vec<_>>()
-                    };
-                    shell.player.queue = remap(&shell.player.queue);
-                    shell.player.order = remap(&shell.player.order);
-                    shell.player.cursor = shell
-                        .player
-                        .order
-                        .iter()
-                        .position(|&id| id == current)
-                        .unwrap_or(0);
-                } else if shell.player.podcast.is_none() && shell.player.radio.is_none() {
+                let current_survives = shell
+                    .player
+                    .remap_local_queue(|id| library.track_at(&shell.library.tracks.get(id)?.path));
+                if !current_survives && shell.player.uses_local_library() {
                     shell.pipeline.dismiss();
                     shell.menu = shell.menu.filter(|menu| *menu != Menu::Pipeline);
                     shell.player = Player {
@@ -1532,6 +1548,28 @@ mod tests {
         assert_eq!(player.next_cursor(true), None);
         player.repeat = Repeat::All;
         assert_eq!(player.next_cursor(true), Some(0));
+    }
+
+    #[test]
+    fn a_rescan_keeps_the_queue_on_the_same_occurrence() {
+        let mut player = Player {
+            queue: vec![10, 20, 30, 10],
+            order: vec![30, 10, 20, 10],
+            cursor: 3,
+            ..Player::default()
+        };
+        assert!(player.remap_local_queue(|id| match id {
+            10 => Some(2),
+            30 => Some(1),
+            _ => None,
+        }));
+        assert_eq!(player.queue, [2, 1, 2]);
+        assert_eq!(player.order, [1, 2, 2]);
+        assert_eq!(player.cursor, 2);
+        assert!(!player.remap_local_queue(|id| (id == 1).then_some(0)));
+        assert!(player.queue.is_empty());
+        assert!(player.order.is_empty());
+        assert_eq!(player.cursor, 0);
     }
 
     #[test]
