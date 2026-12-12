@@ -664,5 +664,17 @@ async fn bulk_cost_on_fifty_thousand_links() {
             .await
             .unwrap();
     println!("queue: {rows} mutations, {bytes} bytes of payload");
+    // What one drain pass reads of that queue before it sends anything.
+    let started = Instant::now();
+    let mut conn = pool.acquire().await.unwrap();
+    let batch = crate::remote::mutation::pending(&mut conn, 100)
+        .await
+        .unwrap();
+    drop(conn);
+    println!(
+        "drain read: {} queued mutations in {:?}",
+        batch.len(),
+        started.elapsed()
+    );
     assert_eq!(rows, count);
 }

@@ -1,14 +1,12 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowLeftRight,
   Check,
@@ -54,7 +52,7 @@ import {
   type ReconciliationSummary,
   type RemotePlaylistSummary,
 } from "../../../lib/tauri/remoteServer";
-import { usePageScroll } from "../../../hooks/usePageScroll";
+import { usePageVirtualizer } from "../../../hooks/usePageVirtualizer";
 import {
   REMOTE_PLAYBACK_PREFERENCE_EVENT,
   useRemotePlaybackPreference,
@@ -72,6 +70,8 @@ const REMOTE_ITEM_STATUS_KEYS: Record<string, string> = {
 const DETAILS_PAGE = 200;
 /** Height a details row starts from before it is measured. */
 const DETAILS_ROW_ESTIMATE = 96;
+/** Links asked per call when the loaded rows are read again (the backend cap). */
+const DETAILS_RELOAD_PAGE = 500;
 
 const SMALL_BUTTON =
   "px-2.5 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 disabled:opacity-40";
@@ -102,6 +102,9 @@ export function ReconciliationCard() {
   // Bumped whenever the links may have changed, so the details list
   // reads its first page again.
   const [revision, setRevision] = useState(0);
+  // Bumped after an action on one row: the list reads again the rows it
+  // already holds, so the row the user was working on stays where it is.
+  const [rowRevision, setRowRevision] = useState(0);
   const [report, setReport] = useState<ReconciliationReport | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -245,7 +248,12 @@ export function ReconciliationCard() {
           // Keep existing candidates if another scan owns the run.
           if (!next.already_running) setReport(next);
         }
-        await refreshLinks();
+        if (rescan) {
+          await refreshLinks();
+        } else {
+          setSummary(await remoteReconciliationSummary());
+          setRowRevision((value) => value + 1);
+        }
       } catch (err) {
         setError(backendErrorText(err, t));
       } finally {
@@ -363,6 +371,7 @@ export function ReconciliationCard() {
               <LinkDetails
                 summary={summary}
                 revision={revision}
+                rowRevision={rowRevision}
                 busy={busy}
                 runPair={runPair}
               />
@@ -771,11 +780,13 @@ function BulkPreviewText({ counts }: { counts: ReconciliationBulkCounts }) {
 function LinkDetails({
   summary,
   revision,
+  rowRevision,
   busy,
   runPair,
 }: {
   summary: ReconciliationSummary;
   revision: number;
+  rowRevision: number;
   busy: string | null;
   runPair: RunPair;
 }) {
@@ -800,6 +811,8 @@ function LinkDetails({
     if (!open) return;
     const id = ++request.current;
     loadingMore.current = false;
+    // The list dims while its first page is asked for again.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);
     remoteReconciliationLinkPage(scope, search, 0, DETAILS_PAGE)
       .then((page) => {
@@ -815,6 +828,49 @@ function LinkDetails({
         if (id === request.current) setLoading(false);
       });
   }, [open, scope, search, revision]);
+
+  // After an action on one row, read again the range already loaded, page
+  // by page, and swap it in at once: starting over from the first page
+  // would shrink the list under the user and lose their place in it. The
+  // row they acted on stays, or leaves when it no longer needs a decision.
+  const loadedCount = useRef(0);
+  useEffect(() => {
+    loadedCount.current = rows.length;
+  }, [rows.length]);
+  const seenRowRevision = useRef(rowRevision);
+  useEffect(() => {
+    if (seenRowRevision.current === rowRevision) return;
+    seenRowRevision.current = rowRevision;
+    if (!open) return;
+    const id = ++request.current;
+    const wanted = Math.max(loadedCount.current, DETAILS_PAGE);
+    loadingMore.current = true;
+    void (async () => {
+      const reloaded: ReconciliationLinkRow[] = [];
+      let reloadedTotal = 0;
+      try {
+        while (reloaded.length < wanted) {
+          const page = await remoteReconciliationLinkPage(
+            scope,
+            search,
+            reloaded.length,
+            Math.min(DETAILS_RELOAD_PAGE, wanted - reloaded.length),
+          );
+          if (id !== request.current) return;
+          reloaded.push(...page.rows);
+          reloadedTotal = page.total;
+          if (page.rows.length === 0 || reloaded.length >= page.total) break;
+        }
+        setRows(reloaded);
+        setTotal(reloadedTotal);
+      } catch (err) {
+        if (id === request.current)
+          console.error("[ReconciliationCard] link reload failed", err);
+      } finally {
+        if (id === request.current) loadingMore.current = false;
+      }
+    })();
+  }, [rowRevision, open, scope, search]);
 
   const loadMore = useCallback(() => {
     if (loadingMore.current || loading || rows.length >= total) return;
@@ -835,32 +891,10 @@ function LinkDetails({
       });
   }, [loading, rows.length, scope, search, total]);
 
-  const pageScrollRef = usePageScroll();
-  const parentRef = useRef<HTMLDivElement>(null);
-  const [scrollMargin, setScrollMargin] = useState(0);
-  useLayoutEffect(() => {
-    const parent = parentRef.current;
-    const scroller = pageScrollRef?.current;
-    if (!open || !parent || !scroller) return;
-    const recompute = () => {
-      const parentRect = parent.getBoundingClientRect();
-      const scrollerRect = scroller.getBoundingClientRect();
-      setScrollMargin(parentRect.top - scrollerRect.top + scroller.scrollTop);
-    };
-    recompute();
-    const observer = new ResizeObserver(recompute);
-    observer.observe(parent);
-    observer.observe(scroller);
-    return () => observer.disconnect();
-  }, [open, pageScrollRef, rows.length]);
-
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const virtualizer = useVirtualizer({
+  const { parentRef, virtualizer, scrollMargin } = usePageVirtualizer({
     count: open ? rows.length : 0,
-    getScrollElement: () => pageScrollRef?.current ?? null,
     estimateSize: () => DETAILS_ROW_ESTIMATE,
-    overscan: 8,
-    scrollMargin,
+    getItemKey: (index) => rows[index].local_track_id,
   });
   const items = virtualizer.getVirtualItems();
   const lastIndex = items.length > 0 ? items[items.length - 1].index : -1;
@@ -1061,8 +1095,7 @@ function LinkRowView({
             remoteFav: link.remote_favorite
               ? t("remote.reconciliation.yes")
               : t("remote.reconciliation.no"),
-            localRating:
-              link.local_stars > 0 ? `${link.local_stars}/5` : "—/5",
+            localRating: link.local_stars > 0 ? `${link.local_stars}/5` : "—/5",
             remoteRating: link.remote_stars > 0 ? link.remote_stars : "—",
           })}
         </p>

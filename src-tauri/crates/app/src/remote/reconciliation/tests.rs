@@ -183,12 +183,6 @@ async fn cancel_during_reconcile_rolls_back_before_commit() {
     RECONCILE_PHASE.store(PHASE_IDLE, Ordering::SeqCst);
 }
 
-/// Build the fixture from the REAL compiled-in profile migrations rather
-/// than a hand-rolled subset. A trimmed schema drops CHECK constraints,
-/// NOT NULL columns and the HLC quartet the migrator adds, so a green test
-/// on a fake schema proves nothing about production (cf. the DB-test
-/// fidelity rule). `foreign_keys(true)` mirrors the runtime pool, and a
-/// single connection keeps the `:memory:` database shared across queries.
 /// Every link, as the details list's "all" scope pages them.
 async fn links(pool: &SqlitePool) -> Vec<bulk::LinkRow> {
     link_page(pool, LinkScope::All, "", 0, 500)
@@ -197,6 +191,12 @@ async fn links(pool: &SqlitePool) -> Vec<bulk::LinkRow> {
         .rows
 }
 
+/// Build the fixture from the REAL compiled-in profile migrations rather
+/// than a hand-rolled subset. A trimmed schema drops CHECK constraints,
+/// NOT NULL columns and the HLC quartet the migrator adds, so a green test
+/// on a fake schema proves nothing about production (cf. the DB-test
+/// fidelity rule). `foreign_keys(true)` mirrors the runtime pool, and a
+/// single connection keeps the `:memory:` database shared across queries.
 pub(super) async fn pool() -> SqlitePool {
     let opts = SqliteConnectOptions::from_str(":memory:")
         .unwrap()
