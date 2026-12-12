@@ -25,6 +25,8 @@ const FEEDBACK_EMAIL: &str = "contact@waveflow.app";
 const FEEDBACK_MAILTO: &str = "mailto:contact@waveflow.app";
 
 pub(super) fn menu(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Div {
+    let language = shell.language();
+    let rtl = language.is_rtl();
     div()
         .flex()
         .flex_col()
@@ -34,6 +36,7 @@ pub(super) fn menu(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Div
         .child(
             div()
                 .flex()
+                .when(rtl, |el| el.flex_row_reverse().text_right())
                 .items_center()
                 .gap(px(12.))
                 .px(px(14.))
@@ -56,7 +59,7 @@ pub(super) fn menu(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Div
                             div()
                                 .typeset(12., 16., FontWeight::NORMAL)
                                 .text_color(theme.studio.ink_3)
-                                .child("Local profile"),
+                                .child(language.text("topbar.profile.user", "Local profile")),
                         ),
                 ),
         )
@@ -67,47 +70,38 @@ pub(super) fn menu(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Div
                 .px(px(7.))
                 .py(px(7.))
                 .child(
-                    item("profile-switch", "Change profile", icons::USERS, theme).on_click(
+                    item(
+                        "profile-switch",
+                        language.text("topbar.profile.changeProfile", "Change profile"),
+                        icons::USERS,
+                        rtl,
+                        theme,
+                    )
+                    .on_click(
                         cx.listener(|shell, _, window, cx| shell.open_profile_switcher(window, cx)),
                     ),
                 )
                 .children(
                     [
-                        (
-                            "profile-local",
-                            "Local profile",
-                            icons::USERS,
-                            ViewId::Profile,
-                        ),
+                        ("profile-local", icons::USERS, ViewId::Profile),
                         (
                             "profile-stats",
-                            "Statistics",
                             icons::CHART_NO_AXES_COLUMN,
                             ViewId::Statistics,
                         ),
-                        (
-                            "profile-settings",
-                            "Settings",
-                            icons::SETTINGS_2,
-                            ViewId::Settings,
-                        ),
-                        (
-                            "profile-feedback",
-                            "Feedback",
-                            icons::MESSAGE_SQUARE,
-                            ViewId::Feedback,
-                        ),
-                        ("profile-about", "About", icons::INFO, ViewId::About),
+                        ("profile-settings", icons::SETTINGS_2, ViewId::Settings),
+                        ("profile-feedback", icons::MESSAGE_SQUARE, ViewId::Feedback),
+                        ("profile-about", icons::INFO, ViewId::About),
                     ]
                     .into_iter()
-                    .map(|(id, label, glyph, route)| {
-                        item(id, label, glyph, theme).on_click(cx.listener(
-                            move |shell, _, _, cx| {
+                    .map(|(id, glyph, route)| {
+                        item(id, route.localized_label(language), glyph, rtl, theme).on_click(
+                            cx.listener(move |shell, _, _, cx| {
                                 shell.menu = None;
                                 shell.go(route.clone(), cx);
                                 cx.notify();
-                            },
-                        ))
+                            }),
+                        )
                     }),
                 ),
         )
@@ -117,9 +111,15 @@ pub(super) fn menu(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Div
                 .border_t_1()
                 .border_color(theme.studio.line)
                 .child(
-                    item("profile-quit", "Quit app", icons::LOG_OUT, theme)
-                        .text_color(gpui::rgb(0xff555d))
-                        .on_click(cx.listener(|_, _, _, cx| cx.quit())),
+                    item(
+                        "profile-quit",
+                        language.text("topbar.profile.quit", "Quit app"),
+                        icons::LOG_OUT,
+                        rtl,
+                        theme,
+                    )
+                    .text_color(gpui::rgb(0xff555d))
+                    .on_click(cx.listener(|_, _, _, cx| cx.quit())),
                 ),
         )
 }
@@ -128,6 +128,7 @@ fn item(
     id: &'static str,
     label: &'static str,
     glyph: &'static str,
+    rtl: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
     let hover = theme.studio.tone_strong;
@@ -137,6 +138,7 @@ fn item(
         .px(px(8.))
         .rounded(px(5.))
         .flex()
+        .when(rtl, |el| el.flex_row_reverse())
         .items_center()
         .gap(px(11.))
         .cursor_pointer()

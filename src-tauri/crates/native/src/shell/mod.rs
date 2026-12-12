@@ -26,9 +26,9 @@ mod views;
 mod volume;
 
 use gpui::{
-    div, px, AppContext as _, Context, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
-    Window,
+    div, prelude::FluentBuilder as _, px, AppContext as _, Context, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled, Window,
 };
 use std::path::PathBuf;
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -132,6 +132,38 @@ impl LibraryTab {
 }
 
 impl ViewId {
+    fn localized_label(&self, language: &'static crate::localization::Language) -> &'static str {
+        let key = match self {
+            Self::Home => "sidebar.nav.home",
+            Self::WebRadio => "sidebar.nav.webRadio",
+            Self::ReleaseRadar => "sidebar.nav.releaseRadar",
+            Self::Extensions => "settings.organization.categories.plugins",
+            Self::Podcasts
+            | Self::PodcastChannel(_)
+            | Self::ServerPodcastChannel(_)
+            | Self::PodcastEpisode { .. } => "settings.podcasts.title",
+            Self::Library(tab) => match tab {
+                LibraryTab::Tracks => "sidebar.myMusic.tracks",
+                LibraryTab::Albums => "sidebar.myMusic.albums",
+                LibraryTab::Artists => "sidebar.myMusic.artists",
+                LibraryTab::Genres => "sidebar.myMusic.genres",
+                LibraryTab::Years => "sidebar.myMusic.years",
+                LibraryTab::Playlists => "sidebar.sections.playlists",
+                LibraryTab::Folders => "sidebar.myMusic.folders",
+                LibraryTab::Inventory => "library.tabs.needs-attention",
+                LibraryTab::Quality => "library.tabs.quality",
+            },
+            Self::Liked => "sidebar.playlists.liked",
+            Self::Recent => "sidebar.playlists.recent",
+            Self::Settings => "topbar.profile.settings",
+            Self::Statistics => "topbar.profile.statistics",
+            Self::Feedback => "topbar.profile.feedback",
+            Self::About => "topbar.profile.about",
+            _ => return self.label(),
+        };
+        language.text(key, self.label())
+    }
+
     fn label(&self) -> &'static str {
         match self {
             Self::Home => "Home",
@@ -359,6 +391,10 @@ pub struct Shell {
 }
 
 impl Shell {
+    fn language(&self) -> &'static crate::localization::Language {
+        crate::localization::Language::from_code(self.settings.interface_language.as_deref())
+    }
+
     pub fn new(settings: Settings, font: SharedString, cx: &mut Context<Self>) -> Self {
         let theme = Theme::new(theme::find_theme(&settings.theme), font)
             .with_accent(settings.accent_palette.as_deref());
@@ -1423,6 +1459,7 @@ impl Render for Shell {
                     .w_full()
                     .flex()
                     .overflow_hidden()
+                    .when(self.language().is_rtl(), |el| el.flex_row_reverse())
                     .children(self.sidebar_open.then(|| sidebar::render(self, &theme, cx)))
                     .child(
                         div()
@@ -1452,13 +1489,18 @@ impl Render for Shell {
                                 || {
                                     super::ui::icon_button(
                                         "right-handle",
-                                        icons::CHEVRON_LEFT,
+                                        if self.language().is_rtl() {
+                                            icons::CHEVRON_RIGHT
+                                        } else {
+                                            icons::CHEVRON_LEFT
+                                        },
                                         24.,
                                         13.,
                                         &theme,
                                     )
                                     .absolute()
-                                    .right_0()
+                                    .when(self.language().is_rtl(), |el| el.left_0())
+                                    .when(!self.language().is_rtl(), |el| el.right_0())
                                     .top(gpui::relative(0.5))
                                     .mt(px(-24.))
                                     .h(px(48.))

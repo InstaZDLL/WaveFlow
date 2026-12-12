@@ -12,6 +12,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 use super::{listening::ListeningTab, sidebar, LibraryTab, Shell, ViewId};
 use crate::{
     assets::icons,
+    localization::{Language, LANGUAGES},
     theme::Theme,
     ui::{icon, icon_button, pill, tracked, StudioStyled as _},
 };
@@ -31,6 +32,21 @@ enum Category {
 }
 
 impl Category {
+    fn localized_label(self, language: &'static Language) -> &'static str {
+        let key = match self {
+            Self::General => "settings.organization.categories.general",
+            Self::Appearance => "settings.organization.categories.appearance",
+            Self::Audio => "settings.organization.categories.playback",
+            Self::Lyrics => "settings.organization.categories.media",
+            Self::Library => "settings.organization.categories.library",
+            Self::Connections => "settings.organization.categories.integrations",
+            Self::Shortcuts => "settings.organization.categories.shortcuts",
+            Self::Storage => "settings.organization.categories.data",
+            Self::Maintenance => "settings.organization.categories.diagnostics",
+        };
+        language.text(key, self.metadata().0)
+    }
+
     const ALL: [Self; 9] = [
         Self::General,
         Self::Appearance,
@@ -101,9 +117,10 @@ impl Category {
         }
     }
 
-    fn matches(self, query: &str) -> bool {
+    fn matches(self, query: &str, language: &'static Language) -> bool {
         let (label, hint, _, keywords) = self.metadata();
-        let terms = format!("{label} {hint} {keywords}").to_lowercase();
+        let translated = self.localized_label(language);
+        let terms = format!("{translated} {label} {hint} {keywords}").to_lowercase();
         query
             .split_whitespace()
             .all(|term| terms.contains(&term.to_lowercase()))
@@ -114,6 +131,7 @@ pub(super) struct Preferences {
     pub focus: FocusHandle,
     category: Category,
     query: String,
+    language_open: bool,
     pub avatar: Option<Arc<Image>>,
 }
 
@@ -123,6 +141,7 @@ impl Preferences {
             focus: cx.focus_handle(),
             category: Category::General,
             query: String::new(),
+            language_open: false,
             avatar: None,
         }
     }
@@ -147,7 +166,7 @@ impl Shell {
             "enter" => {
                 if let Some(first) = Category::ALL
                     .into_iter()
-                    .find(|cat| cat.matches(&self.preferences.query))
+                    .find(|cat| cat.matches(&self.preferences.query, self.language()))
                 {
                     self.preferences.category = first;
                     self.view_changed(cx);
@@ -241,8 +260,10 @@ pub(super) fn render(
     width: f32,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
+    let language = shell.language();
+    let rtl = language.is_rtl();
     let category = shell.preferences.category;
-    let (title, _, _, _) = category.metadata();
+    let title = category.localized_label(language);
     let description = match category {
         Category::General => "Language, startup and how playback behaves.",
         Category::Appearance => "Choose how Studio and the player windows look.",
@@ -255,6 +276,7 @@ pub(super) fn render(
         Category::Maintenance => "Version and status of the native Studio experiment.",
     };
     let layout = div().gap(px(if width < 720. { 24. } else { 40. })).flex().items_start()
+        .when(rtl, |el| el.flex_row_reverse())
         .when(width < 720., |el| el.flex_col().items_stretch())
         .child(navigation(shell, theme, width, cx))
         .child(div().flex_1().min_w_0()
@@ -282,18 +304,28 @@ pub(super) fn render(
         .child(
             div()
                 .flex()
+                .when(rtl, |el| el.flex_row_reverse().text_right())
                 .items_center()
                 .gap(px(16.))
                 .child(
-                    icon_button("settings-back", icons::ARROW_LEFT, 28., 20., theme).on_click(
-                        cx.listener(|shell, _, _, cx| {
-                            if shell.can_go_back() {
-                                shell.back(cx);
-                            } else {
-                                shell.go(ViewId::Home, cx);
-                            }
-                        }),
-                    ),
+                    icon_button(
+                        "settings-back",
+                        if rtl {
+                            icons::CHEVRON_RIGHT
+                        } else {
+                            icons::ARROW_LEFT
+                        },
+                        28.,
+                        20.,
+                        theme,
+                    )
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        if shell.can_go_back() {
+                            shell.back(cx);
+                        } else {
+                            shell.go(ViewId::Home, cx);
+                        }
+                    })),
                 )
                 .child(
                     div()
@@ -301,7 +333,7 @@ pub(super) fn render(
                             div()
                                 .typeset(30., 36., FontWeight::BOLD)
                                 .text_color(theme.studio.ink)
-                                .child("Settings"),
+                                .child(language.text("settings.title", "Settings")),
                         )
                         .child(
                             div()
@@ -318,9 +350,11 @@ pub(super) fn render(
 }
 
 fn navigation(shell: &Shell, theme: &Theme, width: f32, cx: &mut Context<Shell>) -> Div {
+    let language = shell.language();
+    let rtl = language.is_rtl();
     let entries = Category::ALL
         .into_iter()
-        .filter(|category| category.matches(&shell.preferences.query))
+        .filter(|category| category.matches(&shell.preferences.query, language))
         .collect::<Vec<_>>();
     div()
         .w(px(240.))
@@ -338,6 +372,7 @@ fn navigation(shell: &Shell, theme: &Theme, width: f32, cx: &mut Context<Shell>)
                 .w_full()
                 .px(px(12.))
                 .flex()
+                .when(rtl, |el| el.flex_row_reverse().text_right())
                 .items_center()
                 .gap(px(8.))
                 .bg(theme.studio.field)
@@ -354,7 +389,9 @@ fn navigation(shell: &Shell, theme: &Theme, width: f32, cx: &mut Context<Shell>)
                 .child(icon(icons::SEARCH, 16.))
                 .child(div().flex_1().min_w_0().truncate().child(
                     if shell.preferences.query.is_empty() {
-                        "Search settings…".to_owned()
+                        language
+                            .text("settings.organization.search", "Search settings…")
+                            .to_owned()
                     } else {
                         shell.preferences.query.clone()
                     },
@@ -377,6 +414,7 @@ fn navigation(shell: &Shell, theme: &Theme, width: f32, cx: &mut Context<Shell>)
                 .relative()
                 .overflow_hidden()
                 .flex()
+                .when(rtl, |el| el.flex_row_reverse().text_right())
                 .items_start()
                 .p(px(12.))
                 .gap(px(12.))
@@ -387,7 +425,8 @@ fn navigation(shell: &Shell, theme: &Theme, width: f32, cx: &mut Context<Shell>)
                     el.bg(theme.accent_mode(6, 5).opacity(0.13)).child(
                         div()
                             .absolute()
-                            .left_0()
+                            .when(rtl, |el| el.right_0())
+                            .when(!rtl, |el| el.left_0())
                             .top(px(8.))
                             .bottom(px(8.))
                             .w(px(2.))
@@ -411,7 +450,7 @@ fn navigation(shell: &Shell, theme: &Theme, width: f32, cx: &mut Context<Shell>)
                             div()
                                 .typeset(14., 18., FontWeight::SEMIBOLD)
                                 .text_color(theme.studio.ink)
-                                .child(label),
+                                .child(item.localized_label(language)),
                         )
                         .child(
                             div()
@@ -441,8 +480,8 @@ fn general(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> AnyElement 
                         cx.notify();
                     }))))
         ))))
-        .child(group("LANGUAGE", "Interface language", theme).child(group_box(theme)
-            .child(row(icons::GLOBE, "Language", "The native interface is currently in English.", theme, tag("English", theme)))
+        .child(group(shell.language().text("settings.language.title", "Language"), shell.language().text("settings.language.subtitle", "Interface language"), theme).child(group_box(theme)
+            .child(language_picker(shell, theme, cx))
             .child(rule(theme))
             .child(row(icons::COMPASS, "Discovery tour", "Show the first steps again on Home.", theme,
                 pill("discovery", "Show first steps", icons::COMPASS, false, theme)
@@ -462,6 +501,60 @@ fn general(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> AnyElement 
                     shell.save(); cx.notify();
                 }))))))
         .into_any_element()
+}
+
+fn language_picker(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Div {
+    let current = shell.language();
+    let open = shell.preferences.language_open;
+    div()
+        .child(
+            row(
+                icons::GLOBE,
+                current.text("settings.language.title", "Language"),
+                current.text("settings.language.subtitle", "Interface language"),
+                theme,
+                pill(
+                    "interface-language",
+                    current.name,
+                    if open {
+                        icons::CHEVRON_UP
+                    } else {
+                        icons::CHEVRON_DOWN
+                    },
+                    open,
+                    theme,
+                )
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.preferences.language_open = !shell.preferences.language_open;
+                    cx.notify();
+                })),
+            )
+            .when(current.is_rtl(), |el| el.flex_row_reverse().text_right()),
+        )
+        .children(open.then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .px(px(20.))
+                .pb(px(12.))
+                .when(current.is_rtl(), |el| el.flex_row_reverse())
+                .children(LANGUAGES.iter().map(|language| {
+                    pill(
+                        language.code,
+                        language.name,
+                        icons::GLOBE,
+                        current.code == language.code,
+                        theme,
+                    )
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.settings.interface_language = Some(language.code.to_owned());
+                        shell.preferences.language_open = false;
+                        shell.save();
+                        cx.notify();
+                    }))
+                }))
+        }))
 }
 
 fn appearance(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> AnyElement {
@@ -997,8 +1090,11 @@ mod tests {
 
     #[test]
     fn search_uses_labels_and_keywords_without_case_sensitivity() {
-        assert!(Category::Appearance.matches("Dark THEME"));
-        assert!(Category::Lyrics.matches("TTML"));
-        assert!(!Category::Audio.matches("TTML"));
+        let english = Language::from_code(Some("en"));
+        let french = Language::from_code(Some("fr"));
+        assert!(Category::Appearance.matches("Dark THEME", english));
+        assert!(Category::Lyrics.matches("TTML", english));
+        assert!(!Category::Audio.matches("TTML", english));
+        assert!(Category::Lyrics.matches("PAROLES", french));
     }
 }

@@ -13,6 +13,8 @@ pub fn render(
     cx: &mut Context<Shell>,
     window: &Window,
 ) -> impl IntoElement {
+    let language = shell.language();
+    let rtl = language.is_rtl();
     let bar = |id, path| {
         icon_button(id, path, 32., 18., theme)
             .bg(theme.zinc_mode(0, 8))
@@ -30,6 +32,7 @@ pub fn render(
         .pr(px(8.))
         .gap(px(8.))
         .flex()
+        .when(rtl, |el| el.flex_row_reverse())
         .items_center()
         .rounded(px(8.))
         .cursor_pointer()
@@ -62,6 +65,7 @@ pub fn render(
         .w_full()
         .px(px(20.))
         .flex()
+        .when(rtl, |el| el.flex_row_reverse())
         .items_center()
         .justify_between()
         .bg(theme.studio.canvas)
@@ -78,6 +82,7 @@ pub fn render(
             div()
                 .flex()
                 .gap(px(8.))
+                .when(rtl, |el| el.flex_row_reverse())
                 .child(
                     bar("toggle-sidebar", icons::PANEL_LEFT_CLOSE).on_click(cx.listener(
                         |shell, _, _, cx| {
@@ -87,14 +92,28 @@ pub fn render(
                     )),
                 )
                 .child(
-                    bar("back", icons::CHEVRON_LEFT)
-                        .when(!shell.can_go_back(), |el| el.text_color(theme.zinc(6)))
-                        .on_click(cx.listener(|shell, _, _, cx| shell.back(cx))),
+                    bar(
+                        "back",
+                        if rtl {
+                            icons::CHEVRON_RIGHT
+                        } else {
+                            icons::CHEVRON_LEFT
+                        },
+                    )
+                    .when(!shell.can_go_back(), |el| el.text_color(theme.zinc(6)))
+                    .on_click(cx.listener(|shell, _, _, cx| shell.back(cx))),
                 )
                 .child(
-                    bar("forward", icons::CHEVRON_RIGHT)
-                        .when(!shell.can_go_forward(), |el| el.text_color(theme.zinc(6)))
-                        .on_click(cx.listener(|shell, _, _, cx| shell.forward(cx))),
+                    bar(
+                        "forward",
+                        if rtl {
+                            icons::CHEVRON_LEFT
+                        } else {
+                            icons::CHEVRON_RIGHT
+                        },
+                    )
+                    .when(!shell.can_go_forward(), |el| el.text_color(theme.zinc(6)))
+                    .on_click(cx.listener(|shell, _, _, cx| shell.forward(cx))),
                 ),
         )
         .child(
@@ -108,6 +127,7 @@ pub fn render(
                 .mx(px(24.))
                 .h(px(36.))
                 .flex()
+                .when(rtl, |el| el.flex_row_reverse())
                 .items_center()
                 .pl(px(12.))
                 .pr(px(6.))
@@ -133,6 +153,7 @@ pub fn render(
                         .min_w_0()
                         .h_full()
                         .flex()
+                        .when(rtl, |el| el.flex_row_reverse())
                         .items_center()
                         .gap(px(8.))
                         .cursor_text()
@@ -154,7 +175,12 @@ pub fn render(
                                 .child(if has_search {
                                     shell.search.clone()
                                 } else {
-                                    "Search for a track, an artist, an album…".into()
+                                    language
+                                        .text(
+                                            "topbar.search.placeholder",
+                                            "Search for a track, an artist, an album…",
+                                        )
+                                        .into()
                                 }),
                         )
                         .children(search_focused.then(|| {
@@ -222,6 +248,7 @@ pub fn render(
 }
 
 pub fn menu(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let rtl = shell.language().is_rtl();
     let menu = match shell.menu? {
         Menu::Profile => super::profile_views::menu(shell, theme, cx),
         Menu::Filters => div().child("Search filters").child(
@@ -250,23 +277,29 @@ pub fn menu(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Option<Any
         div()
             .id("topbar-popup")
             .occlude()
-            .on_mouse_down_out(cx.listener(|shell, event: &gpui::MouseDownEvent, _, cx| {
-                let top = if shell.client_chrome { 88. } else { 56. };
-                if matches!(
-                    shell.menu,
-                    Some(Menu::Profile | Menu::Filters | Menu::WhatsNew)
-                ) && event.button == gpui::MouseButton::Left
-                    && event.position.y > px(top)
-                    && !(shell.sidebar_open
-                        && event.position.x < px(256.)
-                        && event.position.y < px(top + 54.))
-                {
-                    shell.menu = None;
-                    cx.notify();
-                }
-            }))
+            .on_mouse_down_out(
+                cx.listener(|shell, event: &gpui::MouseDownEvent, window, cx| {
+                    let top = if shell.client_chrome { 88. } else { 56. };
+                    let in_sidebar = if shell.language().is_rtl() {
+                        event.position.x > window.viewport_size().width - px(super::sidebar::WIDTH)
+                    } else {
+                        event.position.x < px(super::sidebar::WIDTH)
+                    };
+                    if matches!(
+                        shell.menu,
+                        Some(Menu::Profile | Menu::Filters | Menu::WhatsNew)
+                    ) && event.button == gpui::MouseButton::Left
+                        && event.position.y > px(top)
+                        && !(shell.sidebar_open && in_sidebar && event.position.y < px(top + 54.))
+                    {
+                        shell.menu = None;
+                        cx.notify();
+                    }
+                }),
+            )
             .absolute()
-            .right(px(20.))
+            .when(rtl, |el| el.left(px(20.)))
+            .when(!rtl, |el| el.right(px(20.)))
             .top(px(53.))
             .w(px(224.))
             .p(px(if shell.menu == Some(Menu::Profile) {

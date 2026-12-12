@@ -60,6 +60,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "crate::imported_smart::ArchiveMetadata::is_empty")]
     pub(crate) archive_playlist_metadata: crate::imported_smart::ArchiveMetadata,
     pub theme: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interface_language: Option<String>,
     pub accent_palette: Option<String>,
     pub volume: Option<u8>,
     pub single_click_play: bool,

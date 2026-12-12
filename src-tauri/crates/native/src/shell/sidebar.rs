@@ -17,6 +17,7 @@ use crate::ui::{icon, tracked, StudioStyled as _};
 pub const WIDTH: f32 = 256.0;
 
 pub fn render(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> impl IntoElement {
+    let rtl = shell.language().is_rtl();
     div()
         .w(px(WIDTH))
         .flex_shrink_0()
@@ -24,7 +25,8 @@ pub fn render(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> impl Int
         .flex()
         .flex_col()
         .bg(theme.studio.surface)
-        .border_r_1()
+        .when(rtl, |el| el.border_l_1())
+        .when(!rtl, |el| el.border_r_1())
         .border_color(theme.zinc_mode(2, 8))
         .text_color(theme.studio.ink_2)
         .child(brand(shell, theme, cx))
@@ -218,11 +220,12 @@ fn nav_item(
     let active = active
         || (matches!(view, ViewId::ServerMusic(_))
             && matches!(shell.view(), ViewId::ServerMusic(_)));
-    let label = view.label();
+    let rtl = shell.language().is_rtl();
+    let label = view.localized_label(shell.language());
     let tone = studio.tone;
     let ink = studio.ink;
     div()
-        .id(label)
+        .id(view.label())
         .w_full()
         .h(px(32.0))
         .relative()
@@ -242,7 +245,8 @@ fn nav_item(
         .children(active.then(|| {
             div()
                 .absolute()
-                .left_0()
+                .when(rtl, |el| el.right_0())
+                .when(!rtl, |el| el.left_0())
                 .top_0()
                 .bottom_0()
                 .w(px(2.))
@@ -253,8 +257,10 @@ fn nav_item(
             div()
                 .w_full()
                 .flex()
+                .when(rtl, |el| el.flex_row_reverse())
+                .gap(px(12.0))
                 .items_center()
-                .child(icon(path, 18.0).mr(px(12.0)).text_color(if active {
+                .child(icon(path, 18.0).text_color(if active {
                     studio.accent_text
                 } else {
                     theme.zinc(4)
@@ -278,6 +284,7 @@ fn nav_item(
 
 /// What scrolls under the pinned navigation: the library, the playlists.
 fn sections(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> impl IntoElement {
+    let language = shell.language();
     let library = [
         LibraryTab::Tracks,
         LibraryTab::Albums,
@@ -297,7 +304,8 @@ fn sections(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> impl IntoE
         .flex_col()
         .gap(px(16.0))
         .child(section(
-            "My music",
+            language.text("sidebar.myMusic.title", "My music"),
+            language.is_rtl(),
             [
                 action(icons::CIRCLE_PLAY, "Play without importing", theme),
                 super::super::ui::icon_button("import-sidebar", icons::FOLDER, 18., 14., theme)
@@ -315,7 +323,8 @@ fn sections(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> impl IntoE
             theme,
         ))
         .child(section(
-            "Playlists",
+            language.text("sidebar.playlistSection.title", "Playlists"),
+            language.is_rtl(),
             [
                 action_button(icons::UPLOAD, theme)
                     .on_click(cx.listener(|shell, _, _, cx| shell.import_playlist(cx)))
@@ -344,6 +353,7 @@ fn playlist_rows(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Vec<A
             shell.is_open(&ViewId::Liked),
             false,
             None,
+            shell.language(),
             theme,
             cx,
         ),
@@ -357,6 +367,7 @@ fn playlist_rows(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Vec<A
             shell.is_open(&ViewId::Recent),
             lists.is_empty(),
             None,
+            shell.language(),
             theme,
             cx,
         ),
@@ -374,6 +385,7 @@ fn playlist_rows(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Vec<A
                 list.id,
                 super::playlist_ui::list_artwork(list, &shell.library, 32., theme),
             )),
+            shell.language(),
             theme,
             cx,
         )
@@ -385,6 +397,7 @@ fn playlist_rows(shell: &Shell, theme: &Theme, cx: &mut Context<Shell>) -> Vec<A
 /// with the section's actions at its end.
 fn section<const N: usize>(
     title: &str,
+    rtl: bool,
     actions: [AnyElement; N],
     rows: Vec<AnyElement>,
     theme: &Theme,
@@ -395,6 +408,7 @@ fn section<const N: usize>(
         .child(
             div()
                 .flex()
+                .when(rtl, |el| el.flex_row_reverse())
                 .items_center()
                 .justify_between()
                 .px(px(10.0))
@@ -441,6 +455,7 @@ fn sidebar_row(
     active: bool,
     last: bool,
     custom: Option<(&str, u64, gpui::Div)>,
+    language: &'static crate::localization::Language,
     theme: &Theme,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
@@ -450,7 +465,11 @@ fn sidebar_row(
             gpui::ElementId::from(("sidebar-playlist", id)),
             Some(tile),
         ),
-        None => (view.label(), gpui::ElementId::from(view.label()), None),
+        None => (
+            view.localized_label(language),
+            gpui::ElementId::from(view.label()),
+            None,
+        ),
     };
     let zinc = theme.studio.zinc;
     let hover = theme.zinc_mode(1, 8).opacity(0.5);
@@ -462,7 +481,8 @@ fn sidebar_row(
         .children(active.then(|| {
             div()
                 .absolute()
-                .left_0()
+                .when(language.is_rtl(), |el| el.right_0())
+                .when(!language.is_rtl(), |el| el.left_0())
                 .top_0()
                 .bottom_0()
                 .w(px(2.))
@@ -471,6 +491,8 @@ fn sidebar_row(
         .on_click(cx.listener(move |shell, _, _, cx| shell.go(view.clone(), cx)))
         .w_full()
         .flex()
+        .gap(px(12.))
+        .when(language.is_rtl(), |el| el.flex_row_reverse().text_right())
         .items_center()
         .p(px(8.0))
         .py(px(4.0))
@@ -478,12 +500,11 @@ fn sidebar_row(
         .when(!last, |row| row.mb(px(1.0)))
         .when(!active, |row| row.hover(move |style| style.bg(hover)))
         .cursor_pointer()
-        .child(custom_tile.map(|tile| tile.mr(px(12.))).unwrap_or_else(|| {
+        .child(custom_tile.unwrap_or_else(|| {
             div()
                 .w(px(32.0))
                 .h(px(32.0))
                 .flex_shrink_0()
-                .mr(px(12.0))
                 .rounded(px(8.0))
                 .bg(gpui::rgba(
                     if theme.mode() == crate::theme::ThemeMode::Dark {

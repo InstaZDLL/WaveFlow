@@ -4,6 +4,7 @@ mod assets;
 mod audio;
 mod imported_smart;
 mod library;
+mod localization;
 mod lyrics_storage;
 mod online;
 mod playlists;
