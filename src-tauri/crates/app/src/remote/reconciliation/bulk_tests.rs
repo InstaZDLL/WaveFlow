@@ -802,6 +802,9 @@ async fn the_details_page_is_bounded_and_searchable() {
 #[ignore]
 async fn bulk_cost_on_fifty_thousand_links() {
     let pool = pool().await;
+    // The rows below are written directly, not through `seed_link`: the
+    // account every bulk action is counted against is bound here.
+    bind_account(&pool, "account").await;
     let count = 50_000;
     let mut tx = pool.begin().await.unwrap();
     for id in 1..=count {
