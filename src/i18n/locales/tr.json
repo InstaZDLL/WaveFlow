@@ -4093,7 +4093,8 @@
       "podcast_refresh": "Podcast yenileme",
       "podcast_download": "Podcast indirme",
       "clip_alignment": "Şarkı sözleri bir klibe eşleştiriliyor",
-      "reconcile_bulk": "Sunucu bağlantılarında kopyalama"
+      "reconcile_bulk": "Sunucu bağlantılarında kopyalama",
+      "server_push": "Değişiklikleri sunucuya gönderme"
     }
   },
   "smartRuleSummary": {

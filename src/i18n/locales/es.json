@@ -4208,7 +4208,8 @@
       "podcast_refresh": "Actualización de pódcasts",
       "podcast_download": "Descarga de pódcast",
       "clip_alignment": "Sincronización de la letra con un videoclip",
-      "reconcile_bulk": "Copia en los vínculos del servidor"
+      "reconcile_bulk": "Copia en los vínculos del servidor",
+      "server_push": "Envío de cambios al servidor"
     }
   },
   "smartRuleSummary": {

@@ -4090,7 +4090,8 @@
       "podcast_refresh": "ポッドキャストの更新",
       "podcast_download": "ポッドキャストのダウンロード",
       "clip_alignment": "歌詞をミュージックビデオに合わせています",
-      "reconcile_bulk": "サーバーリンクへのコピー"
+      "reconcile_bulk": "サーバーリンクへのコピー",
+      "server_push": "変更をサーバーへ送信"
     }
   },
   "smartRuleSummary": {

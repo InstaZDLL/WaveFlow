@@ -1170,7 +1170,7 @@ export function remoteReconciliationLinkPage(
  * nothing; another profile active answers `ProfileChanged`. */
 export function remotePreviewReconciliationBulk(
   action: ReconciliationBulkAction,
-  expectedProfileId: number | null,
+  expectedProfileId: number,
 ): Promise<ReconciliationBulkCounts> {
   return invoke<ReconciliationBulkCounts>(
     "remote_preview_reconciliation_bulk",
@@ -1183,7 +1183,7 @@ export function remotePreviewReconciliationBulk(
  * actually wrote. Another profile active answers `ProfileChanged`. */
 export function remoteApplyReconciliationBulk(
   action: ReconciliationBulkAction,
-  expectedProfileId: number | null,
+  expectedProfileId: number,
 ): Promise<ReconciliationBulkOutcome> {
   return invoke<ReconciliationBulkOutcome>("remote_apply_reconciliation_bulk", {
     action,

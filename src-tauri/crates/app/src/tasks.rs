@@ -81,6 +81,10 @@ pub enum TaskKind {
     /// (`crate::remote::reconciliation::apply_bulk`).
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     ReconcileBulk,
+    /// The outbound queue sent pass after pass once a bulk copy filled it
+    /// (`crate::remote::drain::spawn_until_settled`), from its second pass.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ServerPush,
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     Upload,
     Backup,
@@ -122,6 +126,7 @@ impl TaskKind {
             Self::CatalogueMirror => "catalogue_mirror",
             Self::Reconcile => "reconcile",
             Self::ReconcileBulk => "reconcile_bulk",
+            Self::ServerPush => "server_push",
             Self::Upload => "upload",
             Self::Backup => "backup",
             Self::Thumbnails => "thumbnails",

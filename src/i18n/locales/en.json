@@ -4093,7 +4093,8 @@
       "podcast_refresh": "Podcast refresh",
       "podcast_download": "Podcast download",
       "clip_alignment": "Matching lyrics to a music video",
-      "reconcile_bulk": "Copying across server links"
+      "reconcile_bulk": "Copying across server links",
+      "server_push": "Sending changes to the server"
     }
   },
   "smartRuleSummary": {

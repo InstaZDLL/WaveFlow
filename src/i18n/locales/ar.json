@@ -4503,7 +4503,8 @@
       "podcast_refresh": "تحديث البودكاست",
       "podcast_download": "تنزيل البودكاست",
       "clip_alignment": "مطابقة الكلمات مع فيديو موسيقي",
-      "reconcile_bulk": "النسخ عبر روابط الخادم"
+      "reconcile_bulk": "النسخ عبر روابط الخادم",
+      "server_push": "إرسال التغييرات إلى الخادم"
     },
     "more_zero": "لا مهام أخرى",
     "more_two": "مهمتان أخريان",

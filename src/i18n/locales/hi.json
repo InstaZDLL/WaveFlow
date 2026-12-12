@@ -4093,7 +4093,8 @@
       "podcast_refresh": "पॉडकास्ट रीफ़्रेश",
       "podcast_download": "पॉडकास्ट डाउनलोड",
       "clip_alignment": "बोलों को म्यूज़िक वीडियो से मिलाना",
-      "reconcile_bulk": "सर्वर लिंक पर कॉपी"
+      "reconcile_bulk": "सर्वर लिंक पर कॉपी",
+      "server_push": "सर्वर पर बदलाव भेजना"
     }
   },
   "smartRuleSummary": {

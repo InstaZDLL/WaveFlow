@@ -167,12 +167,9 @@ export function TopBar({
   useTrackUpdated(
     useCallback(
       (trackId: number | null) => {
-        // `null`: a bulk write changed many tracks at once (a rating copied
-        // across every server link), so every row shown is read again.
-        if (trackId === null) {
-          for (const t of searchResultsRef.current) refreshResultRow(t.id);
-          return;
-        }
+        // `null`: a bulk write changed many tracks at once. The search
+        // itself is run again further down, not row by row.
+        if (trackId === null) return;
         if (!searchResultsRef.current.some((t) => t.id === trackId)) return;
         refreshResultRow(trackId);
       },
@@ -214,7 +211,14 @@ export function TopBar({
     filters.liked_only === true;
 
   const runSearch = useCallback(
-    (query: string, currentFilters: SearchFilters) => {
+    (
+      query: string,
+      currentFilters: SearchFilters,
+      // A search run again behind the user's back (after a bulk write):
+      // nothing to clear when the field is empty, and the results are
+      // replaced without opening the dropdown.
+      quiet = false,
+    ) => {
       const trimmed = query.trim();
       // Invalidate any in-flight older request up-front — covers both
       // the empty-query clear below and the fan-out further down.
@@ -234,6 +238,7 @@ export function TopBar({
         currentFilters.liked_only === true;
 
       if (trimmed.length === 0 && !anyFilter) {
+        if (quiet) return;
         setSearchResults([]);
         setAlbumResults([]);
         setArtistResults([]);
@@ -273,11 +278,30 @@ export function TopBar({
           setSearchResults(tracks);
           setAlbumResults(albums);
           setArtistResults(artists);
-          setIsSearchOpen(true);
+          if (!quiet) setIsSearchOpen(true);
         })
         .catch((err) => console.error("[TopBar] search failed", err));
     },
     [],
+  );
+
+  // A bulk write changed many tracks at once (a rating copied across every
+  // server link): the current search is run again, which also drops one
+  // still on its way, whose rows were read before the write.
+  const searchQueryRef = useRef(searchQuery);
+  const filtersRef = useRef(filters);
+  useEffect(() => {
+    searchQueryRef.current = searchQuery;
+    filtersRef.current = filters;
+  }, [searchQuery, filters]);
+  useTrackUpdated(
+    useCallback(
+      (trackId: number | null) => {
+        if (trackId !== null) return;
+        runSearch(searchQueryRef.current, filtersRef.current, true);
+      },
+      [runSearch],
+    ),
   );
 
   const handleSearchInput = useCallback(

@@ -4093,7 +4093,8 @@
       "podcast_refresh": "Podcasts vernieuwen",
       "podcast_download": "Podcastdownload",
       "clip_alignment": "Songtekst afstemmen op een videoclip",
-      "reconcile_bulk": "Kopiëren via serverkoppelingen"
+      "reconcile_bulk": "Kopiëren via serverkoppelingen",
+      "server_push": "Wijzigingen naar de server sturen"
     }
   },
   "smartRuleSummary": {

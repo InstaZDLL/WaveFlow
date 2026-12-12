@@ -4090,7 +4090,8 @@
       "podcast_refresh": "重新整理 Podcast",
       "podcast_download": "Podcast 下載",
       "clip_alignment": "將歌詞與音樂影片對齊",
-      "reconcile_bulk": "透過伺服器連結複製"
+      "reconcile_bulk": "透過伺服器連結複製",
+      "server_push": "向伺服器傳送變更"
     }
   },
   "smartRuleSummary": {

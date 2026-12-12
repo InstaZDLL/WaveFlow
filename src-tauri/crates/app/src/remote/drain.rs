@@ -131,11 +131,22 @@ pub fn spawn(handle: tauri::AppHandle) {
 /// neither — the queue is empty, the device went offline, the
 /// server answered with something to retry later — ends it, and the
 /// ordinary triggers take over.
+///
+/// A second pass makes it long work: from there it is a task in the status
+/// bar (`server_push`), counting what was sent, and a stop asked there is
+/// seen between two passes. What is left stays in `remote_mutation`, the
+/// queue on disk, and goes with the next gesture, sync or pass.
 pub fn spawn_until_settled(handle: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
         let state = handle.state::<AppState>();
+        let mut task: Option<crate::tasks::TaskHandle> = None;
+        let mut passes = 0_u32;
+        let mut pushed = 0_u64;
         loop {
+            if task.as_ref().is_some_and(|task| task.is_cancelling()) {
+                return;
+            }
             match drain(state.inner()).await {
                 // A full batch, or a read that stopped at an unreadable
                 // row it set aside: more may wait. Never after a stop on
@@ -143,7 +154,22 @@ pub fn spawn_until_settled(handle: tauri::AppHandle) {
                 Ok(report)
                     if !report.stopped_early
                         && (report.interrupted
-                            || (report.sent + report.failed) as i64 >= BATCH) => {}
+                            || (report.sent + report.failed) as i64 >= BATCH) =>
+                {
+                    passes += 1;
+                    pushed += (report.sent + report.failed) as u64;
+                    if passes == 1 {
+                        task = crate::tasks::start(
+                            &handle,
+                            crate::tasks::TaskKind::ServerPush,
+                            0,
+                            crate::tasks::Cancellation::Flag,
+                        );
+                    }
+                    if let Some(task) = &task {
+                        task.progress(pushed, 0);
+                    }
+                }
                 Ok(_) => return,
                 Err(error) => {
                     tracing::debug!(%error, "could not push the queue after a bulk change");

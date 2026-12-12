@@ -4093,7 +4093,8 @@
       "podcast_refresh": "Podcast-Aktualisierung",
       "podcast_download": "Podcast-Download",
       "clip_alignment": "Songtext an ein Musikvideo anpassen",
-      "reconcile_bulk": "Übertragung über Server-Verknüpfungen"
+      "reconcile_bulk": "Übertragung über Server-Verknüpfungen",
+      "server_push": "Änderungen an den Server senden"
     }
   },
   "smartRuleSummary": {

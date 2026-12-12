@@ -88,15 +88,17 @@ pub async fn remote_reconciliation_link_page(
     crate::remote::reconciliation::link_page(&pool, scope, &query, offset, limit).await
 }
 
-/// The pool of the profile a bulk action was previewed on. Another profile
-/// active is said to the user in their language, not as the bare
-/// `ProfileChanged` other commands let the UI swallow on a switch.
+/// The pool of the profile a bulk action was previewed on: required, so no
+/// caller can leave the copy to whichever profile is active when it
+/// starts. Another profile active is said to the user in their language,
+/// not as the bare `ProfileChanged` other commands let the UI swallow on
+/// a switch.
 async fn bulk_pool(
     state: &AppState,
-    expected_profile_id: Option<i64>,
+    expected_profile_id: i64,
 ) -> AppResult<crate::state::ProfilePool> {
     state
-        .require_profile_pool_for(expected_profile_id)
+        .require_profile_pool_for(Some(expected_profile_id))
         .await
         .map_err(|error| match error {
             crate::error::AppError::ProfileChanged { .. } => crate::error::AppError::shown(
@@ -114,7 +116,7 @@ async fn bulk_pool(
 pub async fn remote_preview_reconciliation_bulk(
     state: tauri::State<'_, AppState>,
     action: crate::remote::reconciliation::BulkAction,
-    expected_profile_id: Option<i64>,
+    expected_profile_id: i64,
 ) -> AppResult<crate::remote::reconciliation::BulkCounts> {
     let pool = bulk_pool(&state, expected_profile_id).await?;
     crate::remote::reconciliation::preview_bulk(&pool, action).await
@@ -137,7 +139,7 @@ pub async fn remote_apply_reconciliation_bulk(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     action: crate::remote::reconciliation::BulkAction,
-    expected_profile_id: Option<i64>,
+    expected_profile_id: i64,
 ) -> AppResult<crate::remote::reconciliation::BulkOutcome> {
     let _slot = crate::remote::reconciliation::claim_slot()?;
     let pool = bulk_pool(&state, expected_profile_id).await?;

@@ -4090,7 +4090,8 @@
       "podcast_refresh": "팟캐스트 새로 고침",
       "podcast_download": "팟캐스트 다운로드",
       "clip_alignment": "가사를 뮤직비디오에 맞추는 중",
-      "reconcile_bulk": "서버 연결 간 복사"
+      "reconcile_bulk": "서버 연결 간 복사",
+      "server_push": "서버로 변경 사항 전송"
     }
   },
   "smartRuleSummary": {

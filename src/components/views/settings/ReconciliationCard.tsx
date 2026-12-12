@@ -525,7 +525,7 @@ interface PendingBulk {
   label: string;
   counts: ReconciliationBulkCounts;
   /** The profile the preview counted: the copy writes there or nowhere. */
-  profileId: number | null;
+  profileId: number;
 }
 
 /**
@@ -557,10 +557,13 @@ function BulkActions({
     tone: "done" | "error";
     text: string;
   } | null>(null);
-  const disabled = locked || working !== null;
+  // No profile known, nothing to pin the copy to: the backend would take
+  // whichever is active when the write starts.
+  const disabled = locked || working !== null || profileId === null;
 
   const ask = useCallback(
     async (action: ReconciliationBulkAction, label: string) => {
+      if (profileId === null) return;
       setWorking("preview");
       setMessage(null);
       setPending(null);
@@ -757,7 +760,10 @@ function BulkActions({
               type="button"
               onClick={() => void confirm()}
               disabled={
-                locked || working !== null || pending.counts.links === 0
+                locked ||
+                working !== null ||
+                pending.counts.links === 0 ||
+                pending.profileId !== profileId
               }
               className="px-2.5 py-1 text-xs rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 inline-flex items-center gap-1 disabled:opacity-40"
             >
