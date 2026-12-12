@@ -208,6 +208,10 @@ import {
   type RemoteTranscodeFormat,
 } from "../../../hooks/useRemoteTranscode";
 import {
+  parsePlaybackPreference,
+  REMOTE_PLAYBACK_PREFERENCE_EVENT,
+} from "../../../hooks/useRemotePlaybackPreference";
+import {
   clearGlobalShortcuts,
   globalShortcutsStatus,
 } from "../../../lib/tauri/globalShortcuts";
@@ -1137,6 +1141,28 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
         ctx.profileId,
       );
       window.dispatchEvent(new CustomEvent(REMOTE_TRANSCODE_EVENT));
+    },
+  },
+  "remote.playback_preference": {
+    inspect: async (ctx, reads) =>
+      labelIf(
+        (await reads.remoteSignedIn()) &&
+          parsePlaybackPreference(
+            await getProfileSetting(
+              "remote.playback_preference",
+              ctx.profileId,
+            ),
+          ) !== SETTINGS["remote.playback_preference"].defaultValue,
+        "remote.playback_preference",
+      ),
+    reset: async (ctx) => {
+      await setProfileSetting(
+        "remote.playback_preference",
+        SETTINGS["remote.playback_preference"].defaultValue,
+        "string",
+        ctx.profileId,
+      );
+      window.dispatchEvent(new CustomEvent(REMOTE_PLAYBACK_PREFERENCE_EVENT));
     },
   },
   "dlna.enabled": dlnaField("dlna.enabled", "enabled"),

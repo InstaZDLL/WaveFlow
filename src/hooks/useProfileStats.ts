@@ -12,6 +12,8 @@ const STATS_EVENTS = [
   // A heart flipped: in a list, the player bar, the mini-player, by the
   // global shortcut (#1066).
   "track:liked-changed",
+  // Many hearts at once: a favourite copied across the server links.
+  "track:liked-bulk-changed",
   // A play that ended went into the history: the next track started, or
   // the queue ran out and playback stopped.
   "player:track-changed",

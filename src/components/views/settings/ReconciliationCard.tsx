@@ -1,17 +1,29 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowLeftRight,
   Check,
+  ChevronDown,
   Link2,
   Loader2,
   RefreshCw,
+  Search,
   Unlink,
   X,
 } from "lucide-react";
+import { backendErrorText } from "../../../lib/backendError";
 import { listPlaylists, type Playlist } from "../../../lib/tauri/playlist";
 import {
+  remoteApplyReconciliationBulk,
   remoteCancelReconcileScan,
   remoteCatalogueStats,
   remoteConvertPlaylist,
@@ -19,21 +31,34 @@ import {
   remoteGetStatus,
   remoteCopyReconciliationFavorite,
   remoteCopyReconciliationRating,
-  remoteListReconciliationLinks,
   remoteListPlaylists,
   remotePreviewPlaylistConversion,
+  remotePreviewReconciliationBulk,
   remoteReconcileScan,
+  remoteReconciliationLinkPage,
+  remoteReconciliationSummary,
   remoteRejectReconciliation,
   remoteRemoveReconciliationLink,
   remoteSetReconciliationPreference,
   type MatchCandidateGroup,
+  type PlaybackPreference,
   type PlaylistConversionDirection,
   type PlaylistConversionPreview,
   type ReconcileProgress,
-  type ReconciliationLink,
+  type ReconciliationBulkAction,
+  type ReconciliationBulkCounts,
+  type ReconciliationLinkRow,
+  type ReconciliationLinkScope,
   type ReconciliationReport,
+  type ReconciliationSideCounts,
+  type ReconciliationSummary,
   type RemotePlaylistSummary,
 } from "../../../lib/tauri/remoteServer";
+import { usePageScroll } from "../../../hooks/usePageScroll";
+import {
+  REMOTE_PLAYBACK_PREFERENCE_EVENT,
+  useRemotePlaybackPreference,
+} from "../../../hooks/useRemotePlaybackPreference";
 
 /** Maps a playlist-conversion item status (a backend enum) to its i18n key. */
 const REMOTE_ITEM_STATUS_KEYS: Record<string, string> = {
@@ -43,8 +68,29 @@ const REMOTE_ITEM_STATUS_KEYS: Record<string, string> = {
   duplicate: "remote.reconciliation.itemStatusDuplicate",
 };
 
-/** M5 identity links. Kept beside the connection card because it only makes
- * sense for a bootstrapped native remote source. */
+/** Links asked of the backend per page of the details list. */
+const DETAILS_PAGE = 200;
+/** Height a details row starts from before it is measured. */
+const DETAILS_ROW_ESTIMATE = 96;
+
+const SMALL_BUTTON =
+  "px-2.5 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 disabled:opacity-40";
+
+type RunPair = (
+  key: string,
+  action: () => Promise<void>,
+  rescan: boolean,
+) => Promise<void>;
+
+/**
+ * M5 identity links. Kept beside the connection card because it only makes
+ * sense for a bootstrapped native remote source.
+ *
+ * A library linked to its server holds tens of thousands of pairs, and
+ * nobody settles them one by one: the card counts what differs, carries a
+ * whole side across in one action, and lists below only the links that
+ * still need a person — folded, paged and virtualized.
+ */
 export function ReconciliationCard() {
   const { t } = useTranslation();
   const [visible, setVisible] = useState(false);
@@ -52,14 +98,18 @@ export function ReconciliationCard() {
   // against an empty one can only report zero matches, which reads as a
   // verdict on the files rather than on the mirror.
   const [mirrorIsEmpty, setMirrorIsEmpty] = useState(false);
-  const [links, setLinks] = useState<ReconciliationLink[]>([]);
+  const [summary, setSummary] = useState<ReconciliationSummary | null>(null);
+  // Bumped whenever the links may have changed, so the details list
+  // reads its first page again.
+  const [revision, setRevision] = useState(0);
   const [report, setReport] = useState<ReconciliationReport | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<ReconcileProgress | null>(null);
 
   const refreshLinks = useCallback(async () => {
-    setLinks(await remoteListReconciliationLinks());
+    setSummary(await remoteReconciliationSummary());
+    setRevision((value) => value + 1);
   }, []);
 
   // The scan hashes files on a background thread and emits
@@ -83,6 +133,20 @@ export function ReconciliationCard() {
       if (unlisten) unlisten();
     };
   }, []);
+
+  // A new default changes which links play from the other side, so the
+  // counters are read again — whoever wrote it: this card, another window,
+  // a reset of the page.
+  useEffect(() => {
+    if (!visible) return;
+    const onPreference = () => void refreshLinks().catch(() => {});
+    window.addEventListener(REMOTE_PLAYBACK_PREFERENCE_EVENT, onPreference);
+    return () =>
+      window.removeEventListener(
+        REMOTE_PLAYBACK_PREFERENCE_EVENT,
+        onPreference,
+      );
+  }, [visible, refreshLinks]);
 
   useEffect(() => {
     let cancelled = false;
@@ -124,7 +188,7 @@ export function ReconciliationCard() {
             // leaving it would offer links to a server this profile no longer
             // has — so it goes with the card rather than waiting to reappear
             // behind a different one.
-            setLinks([]);
+            setSummary(null);
             setReport(null);
             return;
           }
@@ -159,19 +223,19 @@ export function ReconciliationCard() {
       setReport(next);
       await refreshLinks();
     } catch (err) {
-      setError(String(err));
+      setError(backendErrorText(err, t));
     } finally {
       setBusy(null);
       setProgress(null);
     }
-  }, [refreshLinks]);
+  }, [refreshLinks, t]);
 
   const cancelScan = useCallback(() => {
     void remoteCancelReconcileScan().catch(() => {});
   }, []);
 
-  const runPair = useCallback(
-    async (key: string, action: () => Promise<void>, rescan: boolean) => {
+  const runPair: RunPair = useCallback(
+    async (key, action, rescan) => {
       setBusy(key);
       setError(null);
       try {
@@ -183,19 +247,19 @@ export function ReconciliationCard() {
         }
         await refreshLinks();
       } catch (err) {
-        setError(String(err));
+        setError(backendErrorText(err, t));
       } finally {
         setBusy(null);
       }
     },
-    [refreshLinks],
+    [refreshLinks, t],
   );
 
   if (!visible) return null;
 
   return (
     <div className="settings-block">
-      <div className="flex items-start space-x-4">
+      <div className="flex items-start gap-4">
         <Link2 size={16} className="settings-row-icon" aria-hidden="true" />
         <div className="flex-1 min-w-0 space-y-4">
           <div className="flex items-start justify-between gap-4">
@@ -285,157 +349,24 @@ export function ReconciliationCard() {
             />
           ))}
 
-          {links.length > 0 && (
-            <div className="space-y-2">
-              <p className="text-[10px] font-bold tracking-widest text-zinc-400 uppercase">
-                {t("remote.reconciliation.confirmedLinks")}
-              </p>
-              {links.map((link) => (
-                <div
-                  key={link.local_track_id}
-                  className="flex items-start gap-3 rounded-lg border border-zinc-200 dark:border-zinc-700 px-3 py-2"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm text-zinc-800 dark:text-zinc-100 truncate">
-                      {link.local_title}
-                    </p>
-                    <p className="text-xs text-zinc-500 truncate">
-                      {link.remote_title ?? link.remote_track_id}
-                    </p>
-                    <p className="text-[10px] text-zinc-500 mt-1">
-                      {t("remote.reconciliation.favoritesRatings", {
-                        localFav: link.local_favorite
-                          ? t("remote.reconciliation.yes")
-                          : t("remote.reconciliation.no"),
-                        remoteFav: link.remote_favorite
-                          ? t("remote.reconciliation.yes")
-                          : t("remote.reconciliation.no"),
-                        localRating: formatLocalRating(link.local_rating),
-                        remoteRating: link.remote_rating ?? "—",
-                      })}
-                    </p>
-                    <p className="text-[10px] text-zinc-500">
-                      {t("remote.reconciliation.history", {
-                        // `count` drives plural selection on the total; the
-                        // three numbers are interpolated by name.
-                        count: link.combined_plays,
-                        local: link.local_plays,
-                        remote: link.remote_plays,
-                        combined: link.combined_plays,
-                      })}
-                    </p>
-                    <div className="flex flex-wrap gap-1 mt-1.5">
-                      {[
-                        [
-                          "favorite",
-                          "local_to_server",
-                          t("remote.reconciliation.copyFavoriteLocalToServer"),
-                        ],
-                        [
-                          "favorite",
-                          "server_to_local",
-                          t("remote.reconciliation.copyFavoriteServerToLocal"),
-                        ],
-                        [
-                          "rating",
-                          "local_to_server",
-                          t("remote.reconciliation.copyRatingLocalToServer"),
-                        ],
-                        [
-                          "rating",
-                          "server_to_local",
-                          t("remote.reconciliation.copyRatingServerToLocal"),
-                        ],
-                      ].map(([kind, direction, label]) => (
-                        <button
-                          key={`${kind}:${direction}`}
-                          type="button"
-                          disabled={
-                            busy !== null || link.status !== "confirmed"
-                          }
-                          onClick={() =>
-                            void runPair(
-                              `copy:${kind}:${direction}:${link.local_track_id}`,
-                              () =>
-                                kind === "favorite"
-                                  ? remoteCopyReconciliationFavorite(
-                                      link.local_track_id,
-                                      direction as PlaylistConversionDirection,
-                                    )
-                                  : remoteCopyReconciliationRating(
-                                      link.local_track_id,
-                                      direction as PlaylistConversionDirection,
-                                    ),
-                              false,
-                            )
-                          }
-                          className="px-2 py-1 text-[10px] rounded border border-zinc-200 dark:border-zinc-700 disabled:opacity-40"
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <span
-                    className={`text-[10px] font-medium uppercase ${
-                      link.status === "stale"
-                        ? "text-amber-600 dark:text-amber-400"
-                        : "text-emerald-600 dark:text-emerald-400"
-                    }`}
-                  >
-                    {link.status === "stale"
-                      ? t("remote.reconciliation.statusStale")
-                      : t("remote.reconciliation.statusConfirmed")}
-                  </span>
-                  <select
-                    value={link.playback_preference}
-                    disabled={busy !== null}
-                    onChange={(event) => {
-                      const preference = event.target.value as
-                        "local_first" | "server_first";
-                      void runPair(
-                        `preference:${link.local_track_id}`,
-                        () =>
-                          remoteSetReconciliationPreference(
-                            link.local_track_id,
-                            preference,
-                          ),
-                        false,
-                      );
-                    }}
-                    aria-label={t("remote.reconciliation.playbackPreference", {
-                      title: link.local_title,
-                    })}
-                    className="px-2 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-                  >
-                    <option value="local_first">
-                      {t("remote.reconciliation.localFirst")}
-                    </option>
-                    <option value="server_first">
-                      {t("remote.reconciliation.serverFirst")}
-                    </option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void runPair(
-                        `unlink:${link.local_track_id}`,
-                        () =>
-                          remoteRemoveReconciliationLink(link.local_track_id),
-                        false,
-                      )
-                    }
-                    disabled={busy !== null}
-                    aria-label={t("remote.reconciliation.unlink", {
-                      title: link.local_title,
-                    })}
-                    className="p-1.5 rounded-md text-zinc-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
-                  >
-                    <Unlink size={14} aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
-            </div>
+          {summary && summary.links > 0 && (
+            <>
+              <LinkCounters
+                summary={summary}
+                groups={report?.candidates.length ?? null}
+              />
+              <BulkActions
+                summary={summary}
+                locked={busy !== null}
+                onApplied={refreshLinks}
+              />
+              <LinkDetails
+                summary={summary}
+                revision={revision}
+                busy={busy}
+                runPair={runPair}
+              />
+            </>
           )}
 
           <PlaylistConversion />
@@ -455,8 +386,768 @@ export function ReconciliationCard() {
   );
 }
 
-function formatLocalRating(value: number | null): string {
-  return value == null ? "—/5" : `${((value / 255) * 5).toFixed(1)}/5`;
+/** The counters above the bulk actions. Each count is its own plural, so
+ * the segments are joined here, like the scan's own summary. */
+function LinkCounters({
+  summary,
+  groups,
+}: {
+  summary: ReconciliationSummary;
+  /** Groups to decide, known only once a scan ran on this page. */
+  groups: number | null;
+}) {
+  const { t } = useTranslation();
+  const segments = [
+    t("remote.reconciliation.statLinks", { count: summary.confirmed }),
+  ];
+  if (summary.stale > 0) {
+    segments.push(
+      t("remote.reconciliation.statStale", { count: summary.stale }),
+    );
+  }
+  if (groups !== null && groups > 0) {
+    segments.push(t("remote.reconciliation.statGroups", { count: groups }));
+  }
+  segments.push(
+    t("remote.reconciliation.statFavorites", {
+      count: summary.favorites_differ,
+    }),
+    t("remote.reconciliation.statRatings", { count: summary.ratings_differ }),
+  );
+  return (
+    <p className="text-xs text-zinc-600 dark:text-zinc-300">
+      {segments.join(" · ")}
+    </p>
+  );
+}
+
+/** A bulk action waiting for its confirmation, with what it would do. */
+interface PendingBulk {
+  action: ReconciliationBulkAction;
+  label: string;
+  counts: ReconciliationBulkCounts;
+}
+
+/**
+ * The actions over every confirmed link. Each one asks the backend for a
+ * preview first and applies only once confirmed; the write counts again
+ * inside its own transactions, so what it reports is what it did.
+ */
+function BulkActions({
+  summary,
+  locked,
+  onApplied,
+}: {
+  summary: ReconciliationSummary;
+  /** Another action of the card (a scan, a row) is running. */
+  locked: boolean;
+  onApplied: () => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const defaultPreference = useRemotePlaybackPreference();
+  const [overwriteRatings, setOverwriteRatings] = useState(false);
+  const [pending, setPending] = useState<PendingBulk | null>(null);
+  const [working, setWorking] = useState<"preview" | "apply" | null>(null);
+  const [message, setMessage] = useState<{
+    tone: "done" | "error";
+    text: string;
+  } | null>(null);
+  const disabled = locked || working !== null;
+
+  const ask = useCallback(
+    async (action: ReconciliationBulkAction, label: string) => {
+      setWorking("preview");
+      setMessage(null);
+      setPending(null);
+      try {
+        const counts = await remotePreviewReconciliationBulk(action);
+        setPending({ action, label, counts });
+      } catch (err) {
+        setMessage({ tone: "error", text: backendErrorText(err, t) });
+      } finally {
+        setWorking(null);
+      }
+    },
+    [t],
+  );
+
+  const confirm = useCallback(async () => {
+    if (!pending) return;
+    setWorking("apply");
+    setMessage(null);
+    try {
+      const outcome = await remoteApplyReconciliationBulk(pending.action);
+      setMessage({
+        tone: "done",
+        text: t(
+          outcome.cancelled
+            ? "remote.reconciliation.bulkStopped"
+            : "remote.reconciliation.bulkDone",
+          { count: outcome.applied.links },
+        ),
+      });
+    } catch (err) {
+      setMessage({ tone: "error", text: backendErrorText(err, t) });
+    } finally {
+      setPending(null);
+      setWorking(null);
+      // Read again even after a failure: the batches before it committed.
+      await onApplied().catch(() => {});
+    }
+  }, [onApplied, pending, t]);
+
+  const toServer = t("remote.reconciliation.conversionLocalToServer");
+  const toLocal = t("remote.reconciliation.conversionServerToLocal");
+  const favorites = t("remote.reconciliation.favoritesLabel");
+  const ratings = t("remote.reconciliation.ratingsLabel");
+  const playback = t("remote.reconciliation.playbackLabel");
+
+  return (
+    <div className="rounded-lg border border-zinc-200 dark:border-zinc-700 p-3 space-y-3">
+      <div>
+        <p className="text-xs font-medium text-zinc-800 dark:text-zinc-100">
+          {t("remote.reconciliation.bulkTitle")}
+        </p>
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+          {t("remote.reconciliation.bulkHint")}
+        </p>
+      </div>
+
+      <BulkRow
+        label={favorites}
+        count={t("remote.reconciliation.statFavorites", {
+          count: summary.favorites_differ,
+        })}
+      >
+        {(
+          [
+            ["local_to_server", toServer],
+            ["server_to_local", toLocal],
+            ["merge", t("remote.reconciliation.dirMerge")],
+          ] as const
+        ).map(([direction, label]) => (
+          <button
+            key={direction}
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              void ask(
+                { kind: "favorites", direction },
+                `${favorites} · ${label}`,
+              )
+            }
+            className={SMALL_BUTTON}
+          >
+            {label}
+          </button>
+        ))}
+      </BulkRow>
+
+      <BulkRow
+        label={ratings}
+        count={t("remote.reconciliation.statRatings", {
+          count: summary.ratings_differ,
+        })}
+      >
+        <select
+          value={overwriteRatings ? "overwrite" : "fill"}
+          disabled={disabled}
+          onChange={(event) =>
+            setOverwriteRatings(event.target.value === "overwrite")
+          }
+          aria-label={t("remote.reconciliation.ratingModeLabel")}
+          className="px-2 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+        >
+          <option value="fill">
+            {t("remote.reconciliation.ratingFillGaps")}
+          </option>
+          <option value="overwrite">
+            {t("remote.reconciliation.ratingOverwrite")}
+          </option>
+        </select>
+        {(
+          [
+            ["local_to_server", toServer],
+            ["server_to_local", toLocal],
+          ] as const
+        ).map(([direction, label]) => (
+          <button
+            key={direction}
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              void ask(
+                { kind: "ratings", direction, overwrite: overwriteRatings },
+                `${ratings} · ${label} · ${t(
+                  overwriteRatings
+                    ? "remote.reconciliation.ratingOverwrite"
+                    : "remote.reconciliation.ratingFillGaps",
+                )}`,
+              )
+            }
+            className={SMALL_BUTTON}
+          >
+            {label}
+          </button>
+        ))}
+      </BulkRow>
+
+      <BulkRow
+        label={playback}
+        count={t("remote.reconciliation.statOverrides", {
+          count: summary.preference_overrides,
+        })}
+      >
+        <select
+          value={defaultPreference.value}
+          disabled={disabled || !defaultPreference.ready}
+          onChange={(event) => {
+            setPending(null);
+            void defaultPreference.setValue(
+              event.target.value as PlaybackPreference,
+            );
+          }}
+          aria-label={t("remote.reconciliation.defaultPreferenceLabel")}
+          title={t("remote.reconciliation.defaultPreferenceLabel")}
+          className="px-2 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+        >
+          <option value="local_first">
+            {t("remote.reconciliation.localFirst")}
+          </option>
+          <option value="server_first">
+            {t("remote.reconciliation.serverFirst")}
+          </option>
+        </select>
+        <button
+          type="button"
+          disabled={disabled || !defaultPreference.ready}
+          onClick={() =>
+            void ask(
+              { kind: "preference", preference: defaultPreference.value },
+              `${playback} · ${t(
+                defaultPreference.value === "server_first"
+                  ? "remote.reconciliation.serverFirst"
+                  : "remote.reconciliation.localFirst",
+              )}`,
+            )
+          }
+          className={SMALL_BUTTON}
+        >
+          {t("remote.reconciliation.applyToAll")}
+        </button>
+      </BulkRow>
+
+      {working === "preview" && (
+        <p className="text-xs text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1.5">
+          <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+          {t("remote.reconciliation.bulkCounting")}
+        </p>
+      )}
+
+      {pending && (
+        <div
+          className="rounded-md bg-zinc-50 dark:bg-zinc-800/60 p-3 space-y-2"
+          role="group"
+          aria-label={pending.label}
+        >
+          <p className="text-xs font-medium text-zinc-800 dark:text-zinc-100">
+            {pending.label}
+          </p>
+          <BulkPreviewText counts={pending.counts} />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void confirm()}
+              disabled={working !== null || pending.counts.links === 0}
+              className="px-2.5 py-1 text-xs rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 inline-flex items-center gap-1 disabled:opacity-40"
+            >
+              {working === "apply" ? (
+                <Loader2
+                  size={12}
+                  className="animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Check size={12} aria-hidden="true" />
+              )}
+              {t("remote.reconciliation.bulkConfirm")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPending(null)}
+              disabled={working !== null}
+              className={SMALL_BUTTON}
+            >
+              {t("remote.reconciliation.cancel")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {message && (
+        <p
+          role="status"
+          aria-live="polite"
+          className={`text-xs break-words ${
+            message.tone === "error"
+              ? "text-red-600 dark:text-red-400"
+              : "text-emerald-600 dark:text-emerald-400"
+          }`}
+        >
+          {message.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function BulkRow({
+  label,
+  count,
+  children,
+}: {
+  label: string;
+  count: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div className="min-w-0 w-40 shrink-0">
+        <p className="text-xs text-zinc-800 dark:text-zinc-100">{label}</p>
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{count}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">{children}</div>
+    </div>
+  );
+}
+
+/** "On the server: 12 to add · 3 to remove", one line per side that moves. */
+function BulkPreviewText({ counts }: { counts: ReconciliationBulkCounts }) {
+  const { t } = useTranslation();
+  if (counts.links === 0) {
+    return (
+      <p className="text-xs text-zinc-600 dark:text-zinc-300">
+        {t("remote.reconciliation.previewNothing")}
+      </p>
+    );
+  }
+  const changes = (side: ReconciliationSideCounts) =>
+    [
+      side.added > 0 &&
+        t("remote.reconciliation.previewAdd", { count: side.added }),
+      side.changed > 0 &&
+        t("remote.reconciliation.previewChange", { count: side.changed }),
+      side.removed > 0 &&
+        t("remote.reconciliation.previewRemove", { count: side.removed }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const server = changes(counts.server);
+  const local = changes(counts.local);
+  return (
+    <div className="text-xs text-zinc-600 dark:text-zinc-300 space-y-0.5">
+      {server && (
+        <p>{t("remote.reconciliation.previewServer", { changes: server })}</p>
+      )}
+      {local && (
+        <p>{t("remote.reconciliation.previewLocal", { changes: local })}</p>
+      )}
+      {/* A preference moves no value on either side: only the links. */}
+      {!server && !local && (
+        <p>
+          {t("remote.reconciliation.previewLinks", { count: counts.links })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The links one at a time, folded by default: those that need a decision
+ * (stale, a favourite or a rating that differs, a preference other than
+ * the default), or all of them to find one by its title. Read a page at a
+ * time from the backend and virtualized on the page's own scroll.
+ */
+function LinkDetails({
+  summary,
+  revision,
+  busy,
+  runPair,
+}: {
+  summary: ReconciliationSummary;
+  revision: number;
+  busy: string | null;
+  runPair: RunPair;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [scope, setScope] = useState<ReconciliationLinkScope>("needs_decision");
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const [rows, setRows] = useState<ReconciliationLinkRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const request = useRef(0);
+  const loadingMore = useRef(false);
+
+  // Typing asks the backend once the user pauses.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(query.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    const id = ++request.current;
+    loadingMore.current = false;
+    setLoading(true);
+    remoteReconciliationLinkPage(scope, search, 0, DETAILS_PAGE)
+      .then((page) => {
+        if (id !== request.current) return;
+        setRows(page.rows);
+        setTotal(page.total);
+      })
+      .catch((err) => {
+        if (id === request.current)
+          console.error("[ReconciliationCard] link page failed", err);
+      })
+      .finally(() => {
+        if (id === request.current) setLoading(false);
+      });
+  }, [open, scope, search, revision]);
+
+  const loadMore = useCallback(() => {
+    if (loadingMore.current || loading || rows.length >= total) return;
+    loadingMore.current = true;
+    const id = request.current;
+    remoteReconciliationLinkPage(scope, search, rows.length, DETAILS_PAGE)
+      .then((page) => {
+        if (id !== request.current) return;
+        setRows((previous) => [...previous, ...page.rows]);
+        setTotal(page.total);
+      })
+      .catch((err) => {
+        if (id === request.current)
+          console.error("[ReconciliationCard] next page failed", err);
+      })
+      .finally(() => {
+        if (id === request.current) loadingMore.current = false;
+      });
+  }, [loading, rows.length, scope, search, total]);
+
+  const pageScrollRef = usePageScroll();
+  const parentRef = useRef<HTMLDivElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  useLayoutEffect(() => {
+    const parent = parentRef.current;
+    const scroller = pageScrollRef?.current;
+    if (!open || !parent || !scroller) return;
+    const recompute = () => {
+      const parentRect = parent.getBoundingClientRect();
+      const scrollerRect = scroller.getBoundingClientRect();
+      setScrollMargin(parentRect.top - scrollerRect.top + scroller.scrollTop);
+    };
+    recompute();
+    const observer = new ResizeObserver(recompute);
+    observer.observe(parent);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [open, pageScrollRef, rows.length]);
+
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: open ? rows.length : 0,
+    getScrollElement: () => pageScrollRef?.current ?? null,
+    estimateSize: () => DETAILS_ROW_ESTIMATE,
+    overscan: 8,
+    scrollMargin,
+  });
+  const items = virtualizer.getVirtualItems();
+  const lastIndex = items.length > 0 ? items[items.length - 1].index : -1;
+  useEffect(() => {
+    if (open && lastIndex >= rows.length - 20) loadMore();
+  }, [open, lastIndex, rows.length, loadMore]);
+
+  return (
+    <div className="space-y-2">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200"
+      >
+        <ChevronDown
+          size={14}
+          aria-hidden="true"
+          className={open ? "" : "-rotate-90 rtl:rotate-90"}
+        />
+        {open
+          ? t("remote.reconciliation.detailsHide")
+          : t("remote.reconciliation.detailsShow", {
+              n: summary.needs_decision,
+            })}
+      </button>
+
+      {open && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="radiogroup"
+              aria-label={t("remote.reconciliation.detailsScope")}
+              className="inline-flex rounded-md border border-zinc-200 dark:border-zinc-700 overflow-hidden"
+            >
+              {(
+                [
+                  [
+                    "needs_decision",
+                    "remote.reconciliation.detailsScopeDecision",
+                  ],
+                  ["all", "remote.reconciliation.detailsScopeAll"],
+                ] as const
+              ).map(([value, key]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={scope === value}
+                  onClick={() => setScope(value)}
+                  className={`px-2.5 py-1 text-xs ${
+                    scope === value
+                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                      : "text-zinc-600 dark:text-zinc-300"
+                  }`}
+                >
+                  {t(key)}
+                </button>
+              ))}
+            </div>
+            <label className="relative flex-1 min-w-40">
+              <Search
+                size={13}
+                aria-hidden="true"
+                className="absolute start-2 top-1/2 -translate-y-1/2 text-zinc-400"
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t("remote.reconciliation.detailsSearch")}
+                aria-label={t("remote.reconciliation.detailsSearch")}
+                className="w-full ps-7 pe-2 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+              />
+            </label>
+            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {t("remote.reconciliation.detailsCount", { count: total })}
+            </span>
+          </div>
+
+          {!loading && rows.length === 0 && (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              {t("remote.reconciliation.detailsEmpty")}
+            </p>
+          )}
+
+          <div
+            ref={parentRef}
+            className={loading ? "opacity-50" : ""}
+            style={{
+              height: `${virtualizer.getTotalSize()}px`,
+              position: "relative",
+            }}
+          >
+            {items.map((item) => {
+              const link = rows[item.index];
+              return (
+                <div
+                  key={link.local_track_id}
+                  data-index={item.index}
+                  ref={virtualizer.measureElement}
+                  className="pb-2"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    insetInlineStart: 0,
+                    width: "100%",
+                    transform: `translateY(${item.start - scrollMargin}px)`,
+                  }}
+                >
+                  <LinkRowView
+                    link={link}
+                    defaultPreference={summary.default_preference}
+                    busy={busy}
+                    runPair={runPair}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** One link of the details list, with the only per-track actions left. */
+function LinkRowView({
+  link,
+  defaultPreference,
+  busy,
+  runPair,
+}: {
+  link: ReconciliationLinkRow;
+  defaultPreference: PlaybackPreference;
+  busy: string | null;
+  runPair: RunPair;
+}) {
+  const { t } = useTranslation();
+  const favoriteDiffers =
+    link.actionable && link.local_favorite !== link.remote_favorite;
+  const ratingDiffers =
+    link.actionable && link.local_stars !== link.remote_stars;
+  const reasons = [
+    link.status === "stale" && t("remote.reconciliation.statusStale"),
+    favoriteDiffers && t("remote.reconciliation.reasonFavorite"),
+    ratingDiffers && t("remote.reconciliation.reasonRating"),
+    link.playback_preference !== defaultPreference &&
+      t("remote.reconciliation.reasonPreference"),
+  ].filter((reason): reason is string => Boolean(reason));
+
+  const copies: Array<
+    ["favorite" | "rating", PlaylistConversionDirection, string]
+  > = [];
+  if (favoriteDiffers) {
+    copies.push(
+      [
+        "favorite",
+        "local_to_server",
+        t("remote.reconciliation.copyFavoriteLocalToServer"),
+      ],
+      [
+        "favorite",
+        "server_to_local",
+        t("remote.reconciliation.copyFavoriteServerToLocal"),
+      ],
+    );
+  }
+  if (ratingDiffers) {
+    copies.push(
+      [
+        "rating",
+        "local_to_server",
+        t("remote.reconciliation.copyRatingLocalToServer"),
+      ],
+      [
+        "rating",
+        "server_to_local",
+        t("remote.reconciliation.copyRatingServerToLocal"),
+      ],
+    );
+  }
+
+  return (
+    <div className="flex items-start gap-3 rounded-lg border border-zinc-200 dark:border-zinc-700 px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <p className="text-sm text-zinc-800 dark:text-zinc-100 truncate">
+          {link.local_title}
+        </p>
+        <p className="text-xs text-zinc-500 truncate">
+          {link.remote_title ?? link.remote_track_id}
+        </p>
+        <p className="text-[10px] text-zinc-500 mt-1">
+          {t("remote.reconciliation.favoritesRatings", {
+            localFav: link.local_favorite
+              ? t("remote.reconciliation.yes")
+              : t("remote.reconciliation.no"),
+            remoteFav: link.remote_favorite
+              ? t("remote.reconciliation.yes")
+              : t("remote.reconciliation.no"),
+            localRating:
+              link.local_stars > 0 ? `${link.local_stars}/5` : "—/5",
+            remoteRating: link.remote_stars > 0 ? link.remote_stars : "—",
+          })}
+        </p>
+        {reasons.length > 0 && (
+          <p className="text-[10px] font-medium text-amber-600 dark:text-amber-400 mt-0.5">
+            {reasons.join(" · ")}
+          </p>
+        )}
+        {copies.length > 0 && (
+          <div className="flex flex-wrap gap-1 mt-1.5">
+            {copies.map(([kind, direction, label]) => (
+              <button
+                key={`${kind}:${direction}`}
+                type="button"
+                disabled={busy !== null}
+                onClick={() =>
+                  void runPair(
+                    `copy:${kind}:${direction}:${link.local_track_id}`,
+                    () =>
+                      kind === "favorite"
+                        ? remoteCopyReconciliationFavorite(
+                            link.local_track_id,
+                            direction,
+                          )
+                        : remoteCopyReconciliationRating(
+                            link.local_track_id,
+                            direction,
+                          ),
+                    false,
+                  )
+                }
+                className="px-2 py-1 text-[10px] rounded border border-zinc-200 dark:border-zinc-700 disabled:opacity-40"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      <select
+        value={link.playback_preference}
+        disabled={busy !== null}
+        onChange={(event) => {
+          const preference = event.target.value as PlaybackPreference;
+          void runPair(
+            `preference:${link.local_track_id}`,
+            () =>
+              remoteSetReconciliationPreference(
+                link.local_track_id,
+                preference,
+              ),
+            false,
+          );
+        }}
+        aria-label={t("remote.reconciliation.playbackPreference", {
+          title: link.local_title,
+        })}
+        className="px-2 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+      >
+        <option value="local_first">
+          {t("remote.reconciliation.localFirst")}
+        </option>
+        <option value="server_first">
+          {t("remote.reconciliation.serverFirst")}
+        </option>
+      </select>
+      <button
+        type="button"
+        onClick={() =>
+          void runPair(
+            `unlink:${link.local_track_id}`,
+            () => remoteRemoveReconciliationLink(link.local_track_id),
+            false,
+          )
+        }
+        disabled={busy !== null}
+        aria-label={t("remote.reconciliation.unlink", {
+          title: link.local_title,
+        })}
+        className="p-1.5 rounded-md text-zinc-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 disabled:opacity-50"
+      >
+        <Unlink size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
 
 function PlaylistConversion() {

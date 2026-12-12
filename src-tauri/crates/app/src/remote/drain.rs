@@ -118,6 +118,33 @@ pub fn spawn(handle: tauri::AppHandle) {
     });
 }
 
+/// [`spawn`], for a gesture that queued more than one pass holds.
+///
+/// A pass sends at most [`BATCH`] entries and nothing runs the next one
+/// but another gesture or a sync, so thousands queued at once (a favourite
+/// copied across every link) would otherwise wait in slices of a hundred.
+/// Passes follow one another while each one fills its batch; the first
+/// that does not — the queue is empty, the device went offline, the
+/// server answered with something to retry later — ends it, and the
+/// ordinary triggers take over.
+pub fn spawn_until_settled(handle: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        use tauri::Manager;
+        let state = handle.state::<AppState>();
+        loop {
+            match drain(state.inner()).await {
+                Ok(report)
+                    if !report.stopped_early && (report.sent + report.failed) as i64 >= BATCH => {}
+                Ok(_) => return,
+                Err(error) => {
+                    tracing::debug!(%error, "could not push the queue after a bulk change");
+                    return;
+                }
+            }
+        }
+    });
+}
+
 /// Push what is queued. Does nothing, successfully, when there is
 /// nothing to push or nowhere to push it.
 pub async fn drain(state: &AppState) -> AppResult<DrainReport> {

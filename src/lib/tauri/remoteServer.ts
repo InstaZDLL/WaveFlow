@@ -944,24 +944,84 @@ export interface ReconcileProgress {
   total: number;
 }
 
-export interface ReconciliationLink {
+export type PlaybackPreference = "local_first" | "server_first";
+
+/** The counters at the top of the reconciliation card, from one aggregate
+ * query on the backend: no link is loaded to compute them. */
+export interface ReconciliationSummary {
+  links: number;
+  confirmed: number;
+  stale: number;
+  /** Confirmed links whose favourite differs on the two sides. */
+  favorites_differ: number;
+  /** Confirmed links whose rating, in stars, differs on the two sides. */
+  ratings_differ: number;
+  /** Links played from the other side than `default_preference`. */
+  preference_overrides: number;
+  /** Links listed under "needs a decision". */
+  needs_decision: number;
+  default_preference: PlaybackPreference;
+}
+
+export type ReconciliationLinkScope = "needs_decision" | "all";
+
+/** One link, as a row of the details list. */
+export interface ReconciliationLinkRow {
   local_track_id: number;
   remote_track_id: string;
   local_title: string;
   remote_title: string | null;
-  method: "exact_full_hash" | "confirmed_mbid";
-  verified_full_hash: string | null;
   status: "confirmed" | "stale";
-  playback_preference: "local_first" | "server_first";
-  confirmed_at: number;
-  verified_at: number;
+  playback_preference: PlaybackPreference;
   local_favorite: boolean;
   remote_favorite: boolean;
   local_rating: number | null;
   remote_rating: number | null;
-  local_plays: number;
-  remote_plays: number;
-  combined_plays: number;
+  /** Both ratings in stars (0 unrated), converted as a copy would. */
+  local_stars: number;
+  remote_stars: number;
+  /** Whether a copy can act on it: confirmed, file present, server track
+   * in the mirror. */
+  actionable: boolean;
+}
+
+export interface ReconciliationLinkPage {
+  /** Rows matching the scope and the search, all pages together. */
+  total: number;
+  rows: ReconciliationLinkRow[];
+}
+
+/** One action over every confirmed link it changes. */
+export type ReconciliationBulkAction =
+  | {
+      kind: "favorites";
+      direction: "local_to_server" | "server_to_local" | "merge";
+    }
+  | {
+      kind: "ratings";
+      direction: "local_to_server" | "server_to_local";
+      /** Off: only where the target has no rating. */
+      overwrite: boolean;
+    }
+  | { kind: "preference"; preference: PlaybackPreference };
+
+export interface ReconciliationSideCounts {
+  added: number;
+  changed: number;
+  removed: number;
+}
+
+export interface ReconciliationBulkCounts {
+  /** Links the action changes anything on. */
+  links: number;
+  local: ReconciliationSideCounts;
+  server: ReconciliationSideCounts;
+}
+
+export interface ReconciliationBulkOutcome {
+  applied: ReconciliationBulkCounts;
+  /** Stopped before the end; what was applied stays. */
+  cancelled: boolean;
 }
 
 export type PlaylistConversionDirection = "local_to_server" | "server_to_local";
@@ -1087,8 +1147,43 @@ export function remoteCancelReconcileScan(): Promise<boolean> {
   return invoke<boolean>("remote_cancel_reconcile_scan");
 }
 
-export function remoteListReconciliationLinks(): Promise<ReconciliationLink[]> {
-  return invoke<ReconciliationLink[]>("remote_list_reconciliation_links");
+export function remoteReconciliationSummary(): Promise<ReconciliationSummary> {
+  return invoke<ReconciliationSummary>("remote_reconciliation_summary");
+}
+
+/** A page of links, by local title. The backend answers 500 rows at most. */
+export function remoteReconciliationLinkPage(
+  scope: ReconciliationLinkScope,
+  query: string,
+  offset: number,
+  limit: number,
+): Promise<ReconciliationLinkPage> {
+  return invoke<ReconciliationLinkPage>("remote_reconciliation_link_page", {
+    scope,
+    query,
+    offset,
+    limit,
+  });
+}
+
+/** What a bulk action would change. Writes nothing. */
+export function remotePreviewReconciliationBulk(
+  action: ReconciliationBulkAction,
+): Promise<ReconciliationBulkCounts> {
+  return invoke<ReconciliationBulkCounts>(
+    "remote_preview_reconciliation_bulk",
+    { action },
+  );
+}
+
+/** Apply a bulk action; the backend counts again inside its transactions
+ * and answers what it actually wrote. */
+export function remoteApplyReconciliationBulk(
+  action: ReconciliationBulkAction,
+): Promise<ReconciliationBulkOutcome> {
+  return invoke<ReconciliationBulkOutcome>("remote_apply_reconciliation_bulk", {
+    action,
+  });
 }
 
 export function remoteConfirmReconciliation(
@@ -1113,7 +1208,7 @@ export function remoteRejectReconciliation(
 
 export function remoteSetReconciliationPreference(
   localTrackId: number,
-  preference: "local_first" | "server_first",
+  preference: PlaybackPreference,
 ): Promise<void> {
   return invoke<void>("remote_set_reconciliation_preference", {
     localTrackId,

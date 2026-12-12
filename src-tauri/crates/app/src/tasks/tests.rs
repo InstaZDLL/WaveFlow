@@ -47,6 +47,7 @@ fn slugs_are_stable_and_distinct() {
         TaskKind::LyricsPrefetch,
         TaskKind::CatalogueMirror,
         TaskKind::Reconcile,
+        TaskKind::ReconcileBulk,
         TaskKind::Upload,
         TaskKind::Backup,
         TaskKind::Thumbnails,
@@ -64,7 +65,7 @@ fn slugs_are_stable_and_distinct() {
     for kind in all {
         assert!(seen.insert(kind.slug()), "duplicate slug {}", kind.slug());
     }
-    assert_eq!(seen.len(), 17);
+    assert_eq!(seen.len(), 18);
     assert_eq!(TaskKind::LibraryScan.slug(), "library_scan");
     assert_eq!(TaskKind::CatalogueMirror.slug(), "catalogue_mirror");
 }

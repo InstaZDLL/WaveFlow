@@ -18,12 +18,17 @@ use tauri::{AppHandle, Emitter};
 
 use crate::error::{AppError, AppResult};
 
+mod bulk;
 mod links;
 mod playlists;
 
+pub use bulk::{
+    apply_bulk, claim_slot, link_page, preview_bulk, summary, BulkAction, BulkCounts, BulkOutcome,
+    LinkPage, LinkScope, ReconciliationSummary,
+};
 pub(in crate::remote) use links::link_exact;
 pub use links::{
-    confirm_exact, copy_favorite, copy_rating, linked_local_file, linked_remote_track, links,
+    confirm_exact, copy_favorite, copy_rating, linked_local_file, linked_remote_track,
     preferred_local_playback, reject_exact, remove_link, set_playback_preference,
 };
 pub use playlists::{convert_playlist, preview_playlist_conversion};
@@ -177,27 +182,6 @@ pub struct ReconciliationReport {
     /// than clearing them to a false "0 matches".
     pub already_running: bool,
     pub candidates: Vec<MatchCandidateGroup>,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct ReconciliationLink {
-    pub local_track_id: i64,
-    pub remote_track_id: String,
-    pub local_title: String,
-    pub remote_title: Option<String>,
-    pub method: String,
-    pub verified_full_hash: Option<String>,
-    pub status: String,
-    pub playback_preference: String,
-    pub confirmed_at: i64,
-    pub verified_at: i64,
-    pub local_favorite: bool,
-    pub remote_favorite: bool,
-    pub local_rating: Option<i64>,
-    pub remote_rating: Option<i64>,
-    pub local_plays: i64,
-    pub remote_plays: i64,
-    pub combined_plays: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -682,6 +666,7 @@ async fn reconcile(
     }
 
     let mut tx = pool.begin().await?;
+    let preference = bulk::default_preference(&mut tx).await?;
     let link_rows = sqlx::query(
         "SELECT local_track_id, remote_track_id, verified_full_hash
            FROM remote_track_link",
@@ -775,11 +760,12 @@ async fn reconcile(
             "INSERT INTO remote_track_link
                 (local_track_id, remote_track_id, method, verified_full_hash,
                  status, playback_preference, confirmed_at, verified_at)
-             VALUES (?, ?, 'exact_full_hash', ?, 'confirmed', 'local_first', ?, ?)",
+             VALUES (?, ?, 'exact_full_hash', ?, 'confirmed', ?, ?, ?)",
         )
         .bind(local.track.id)
         .bind(&remote.id)
         .bind(hash)
+        .bind(preference)
         .bind(now)
         .bind(now)
         .execute(&mut *tx)

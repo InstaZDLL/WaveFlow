@@ -385,8 +385,9 @@ draft invited: nothing produces two rows for one pair, so no deduplicated album
 can list a track twice.
 
 **Playback is not decided by the row.** It follows
-`remote_track_link.playback_preference` — `local_first` by default,
-`server_first` when the user says so — which exists precisely so that which
+`remote_track_link.playback_preference` — written from the profile's default
+for new links (`local_first` unless the user chose otherwise), changed per pair
+or for every pair at once when the user says so — which exists precisely so that which
 copy plays is a property of the _pair_ rather than of whichever half a listing
 happened to render.
 

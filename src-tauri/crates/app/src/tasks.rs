@@ -76,6 +76,11 @@ pub enum TaskKind {
     CatalogueMirror,
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     Reconcile,
+    /// A favourite, rating or playback preference carried across every
+    /// confirmed local/server link at once
+    /// (`crate::remote::reconciliation::apply_bulk`).
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ReconcileBulk,
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     Upload,
     Backup,
@@ -116,6 +121,7 @@ impl TaskKind {
             Self::LyricsPrefetch => "lyrics_prefetch",
             Self::CatalogueMirror => "catalogue_mirror",
             Self::Reconcile => "reconcile",
+            Self::ReconcileBulk => "reconcile_bulk",
             Self::Upload => "upload",
             Self::Backup => "backup",
             Self::Thumbnails => "thumbnails",

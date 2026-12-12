@@ -238,6 +238,10 @@ error_kinds! {
     /// one above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     OfflineServer,
+    /// A bulk copy across the local/server links is already running.
+    /// `sync_v2` only, like the two above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ReconciliationBulkRunning,
     /// The ListenBrainz token field was left empty.
     ListenbrainzTokenEmpty,
     /// ListenBrainz did not accept the token.

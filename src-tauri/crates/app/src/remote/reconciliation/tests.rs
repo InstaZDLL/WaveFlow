@@ -189,7 +189,15 @@ async fn cancel_during_reconcile_rolls_back_before_commit() {
 /// on a fake schema proves nothing about production (cf. the DB-test
 /// fidelity rule). `foreign_keys(true)` mirrors the runtime pool, and a
 /// single connection keeps the `:memory:` database shared across queries.
-async fn pool() -> SqlitePool {
+/// Every link, as the details list's "all" scope pages them.
+async fn links(pool: &SqlitePool) -> Vec<bulk::LinkRow> {
+    link_page(pool, LinkScope::All, "", 0, 500)
+        .await
+        .unwrap()
+        .rows
+}
+
+pub(super) async fn pool() -> SqlitePool {
     let opts = SqliteConnectOptions::from_str(":memory:")
         .unwrap()
         .foreign_keys(true);
@@ -256,7 +264,7 @@ async fn unique_exact_content_is_linked_automatically() {
     let report = discover(&pool).await.unwrap();
     assert_eq!(report.auto_linked, 1);
     assert!(report.candidates.is_empty());
-    let links = links(&pool).await.unwrap();
+    let links = links(&pool).await;
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].local_track_id, 1);
     assert_eq!(links[0].remote_track_id, "remote-1");
@@ -276,7 +284,7 @@ async fn equal_size_with_different_content_never_links() {
     assert_eq!(report.hashed_local_tracks, 1);
     assert_eq!(report.auto_linked, 0);
     assert!(report.candidates.is_empty());
-    assert!(links(&pool).await.unwrap().is_empty());
+    assert!(links(&pool).await.is_empty());
 }
 
 #[tokio::test]
@@ -296,24 +304,17 @@ async fn user_data_copies_only_on_explicit_directional_actions() {
 
     sqlx::raw_sql(
         "INSERT INTO liked_track (track_id, liked_at) VALUES (1, 10);
-             UPDATE track SET rating = 204 WHERE id = 1;
-             INSERT INTO play_event (id, track_id, played_at, listened_ms)
-                 VALUES (1, 1, 100, 0), (2, 1, 200, 0);
-             INSERT INTO remote_history (track_remote_id, played_at, submission)
-                 VALUES ('remote-1', 300, 1);",
+             UPDATE track SET rating = 204 WHERE id = 1;",
     )
     .execute(&pool)
     .await
     .unwrap();
-    let link = links(&pool).await.unwrap().remove(0);
+    let link = links(&pool).await.remove(0);
     assert!(link.local_favorite);
     assert!(!link.remote_favorite);
     assert_eq!(link.local_rating, Some(204));
     assert_eq!(link.remote_rating, None);
-    assert_eq!(
-        (link.local_plays, link.remote_plays, link.combined_plays),
-        (2, 1, 3)
-    );
+    assert_eq!((link.local_stars, link.remote_stars), (4, 0));
 
     copy_favorite(&pool, 1, "local_to_server").await.unwrap();
     copy_rating(&pool, 1, "local_to_server").await.unwrap();
@@ -371,7 +372,7 @@ async fn duplicate_content_requires_confirmation() {
     assert_eq!(report.candidates[0].local_tracks.len(), 2);
 
     confirm_exact(&pool, 2, "remote-1").await.unwrap();
-    let links = links(&pool).await.unwrap();
+    let links = links(&pool).await;
     assert_eq!(links.len(), 1);
     assert_eq!(links[0].local_track_id, 2);
 }
@@ -390,7 +391,7 @@ async fn duplicate_remote_copies_never_auto_link() {
     assert_eq!(report.auto_linked, 0);
     assert_eq!(report.candidates.len(), 1);
     assert_eq!(report.candidates[0].remote_tracks.len(), 2);
-    assert!(links(&pool).await.unwrap().is_empty());
+    assert!(links(&pool).await.is_empty());
 }
 
 #[tokio::test]
@@ -410,7 +411,7 @@ async fn rejection_hides_the_same_proof() {
     let report = discover(&pool).await.unwrap();
     assert_eq!(report.rejected_pairs, 2);
     assert!(report.candidates.is_empty());
-    assert!(links(&pool).await.unwrap().is_empty());
+    assert!(links(&pool).await.is_empty());
 }
 
 #[tokio::test]
@@ -426,7 +427,7 @@ async fn changed_bytes_mark_a_confirmed_link_stale() {
     fs::write(&path, b"bbbb").unwrap();
     let report = discover(&pool).await.unwrap();
     assert_eq!(report.stale_links, 1);
-    assert_eq!(links(&pool).await.unwrap()[0].status, "stale");
+    assert_eq!(links(&pool).await[0].status, "stale");
 }
 
 /// A linked track is re-read even when the digest cache holds an entry that
@@ -483,7 +484,7 @@ async fn a_path_move_keeps_and_reverifies_the_link() {
         .unwrap();
     let report = discover(&pool).await.unwrap();
     assert_eq!(report.verified_links, 1);
-    assert_eq!(links(&pool).await.unwrap()[0].status, "confirmed");
+    assert_eq!(links(&pool).await[0].status, "confirmed");
 }
 
 #[tokio::test]

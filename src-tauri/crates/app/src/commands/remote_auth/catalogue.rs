@@ -64,12 +64,91 @@ pub fn remote_cancel_reconcile_scan() -> bool {
     crate::remote::reconciliation::request_cancel()
 }
 
+/// The counters at the top of the reconciliation card, from one aggregate
+/// query: no link is loaded.
 #[tauri::command]
-pub async fn remote_list_reconciliation_links(
+pub async fn remote_reconciliation_summary(
     state: tauri::State<'_, AppState>,
-) -> AppResult<Vec<crate::remote::reconciliation::ReconciliationLink>> {
+) -> AppResult<crate::remote::reconciliation::ReconciliationSummary> {
     let pool = state.require_profile_pool().await?;
-    crate::remote::reconciliation::links(&pool).await
+    crate::remote::reconciliation::summary(&pool).await
+}
+
+/// One page of links, either those that need a decision or all of them,
+/// filtered by title. At most 500 rows, whatever `limit` asks.
+#[tauri::command]
+pub async fn remote_reconciliation_link_page(
+    state: tauri::State<'_, AppState>,
+    scope: crate::remote::reconciliation::LinkScope,
+    query: String,
+    offset: i64,
+    limit: i64,
+) -> AppResult<crate::remote::reconciliation::LinkPage> {
+    let pool = state.require_profile_pool().await?;
+    crate::remote::reconciliation::link_page(&pool, scope, &query, offset, limit).await
+}
+
+/// What a bulk action would change, counted from the same definition the
+/// write uses. Writes nothing.
+#[tauri::command]
+pub async fn remote_preview_reconciliation_bulk(
+    state: tauri::State<'_, AppState>,
+    action: crate::remote::reconciliation::BulkAction,
+) -> AppResult<crate::remote::reconciliation::BulkCounts> {
+    let pool = state.require_profile_pool().await?;
+    crate::remote::reconciliation::preview_bulk(&pool, action).await
+}
+
+/// Apply a bulk action to every confirmed link it changes.
+///
+/// Announces itself in the task registry, which can stop it between two
+/// batches; what was committed stays. The local hearts it moved are told in
+/// one `track:liked-bulk-changed`, never one event per track, and the
+/// outbound queue is pushed until it is empty when the server side moved.
+#[tauri::command]
+pub async fn remote_apply_reconciliation_bulk(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    action: crate::remote::reconciliation::BulkAction,
+) -> AppResult<crate::remote::reconciliation::BulkOutcome> {
+    let _slot = crate::remote::reconciliation::claim_slot()?;
+    let pool = state.require_profile_pool().await?;
+    let task = crate::tasks::start(
+        &app,
+        crate::tasks::TaskKind::ReconcileBulk,
+        0,
+        crate::tasks::Cancellation::Flag,
+    );
+    let cancelled = || task.as_ref().is_some_and(|task| task.is_cancelling());
+    let progress = |current: u64, total: u64| {
+        if let Some(task) = &task {
+            task.progress(current, total);
+        }
+    };
+    let result =
+        crate::remote::reconciliation::apply_bulk(&pool, action, &cancelled, &progress).await;
+    let applied = match &result {
+        Ok(outcome) => outcome.applied,
+        Err(failure) => failure.applied,
+    };
+    // Whatever the batches committed, even when a later one failed: the
+    // hearts and the queue must follow what is in the database.
+    if applied.local.added + applied.local.removed > 0
+        && matches!(
+            action,
+            crate::remote::reconciliation::BulkAction::Favorites { .. }
+        )
+    {
+        crate::commands::track::emit_liked_bulk_changed(
+            &app,
+            applied.local.added,
+            applied.local.removed,
+        );
+    }
+    if applied.touches_server() {
+        crate::remote::drain::spawn_until_settled(app);
+    }
+    result.map_err(|failure| failure.error)
 }
 
 #[tauri::command]
