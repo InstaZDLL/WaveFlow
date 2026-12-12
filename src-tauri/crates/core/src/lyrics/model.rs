@@ -105,6 +105,9 @@ pub struct Line {
     /// Latin-script reading of the line (romaji, pinyin, …).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub romanization: Option<String>,
+    /// Timed units of the reading, when the source supplies them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub romanization_words: Vec<Word>,
 }
 
 /// One timed unit of a line.
