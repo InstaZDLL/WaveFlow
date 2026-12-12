@@ -56,6 +56,13 @@ fn reads_a_service_shaped_document() {
     assert_eq!(first.translations[0].lang.as_deref(), Some("en"));
     assert_eq!(first.translations[0].text, "sky blue");
     assert_eq!(first.romanization.as_deref(), Some("sora aoi"));
+    assert_eq!(
+        first.romanization_words,
+        vec![
+            Word::timed("sora", 1000, Some(1500)),
+            Word::timed("aoi", 1500, Some(2400)),
+        ]
+    );
 
     let second = &doc.lines[1];
     assert_eq!(second.begin_ms, Some(3000));
@@ -123,9 +130,10 @@ fn undeclared_singers_are_declared() {
 }
 
 #[test]
-fn inline_translation_spans_are_read() {
+fn inline_localizations_keep_valid_word_timings() {
     let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
-      <p begin="1s" end="2s"><span begin="1s" end="2s">hola</span><span ttm:role="x-translation" xml:lang="en">hello</span><span ttm:role="x-roman">ola</span></p>
+      <p begin="1s" end="2s"><span begin="1s" end="2s">hola</span><span ttm:role="x-translation" xml:lang="en">hello</span><span ttm:role="x-roman"><span begin="1s" end="1.5s">o</span><span begin="1.5s">la</span> <span ttm:role="x-bg"><span begin="1.6s" end="2s">eco</span></span></span></p>
+      <p begin="3s" end="4s">adiós<span ttm:role="x-roman"><span begin="3s">a</span><span>dyos</span></span></p>
     </div></body></tt>"#;
     let doc = ttml::parse(xml).unwrap();
     assert_eq!(doc.lines[0].text(), "hola");
@@ -137,6 +145,17 @@ fn inline_translation_spans_are_read() {
         }]
     );
     assert_eq!(doc.lines[0].romanization.as_deref(), Some("ola"));
+    let words = &doc.lines[0].romanization_words;
+    assert_eq!(words.len(), 2);
+    assert!(words[0].joined);
+    assert_eq!(words[1].begin_ms, Some(1500));
+    assert_eq!(words[1].end_ms, None);
+    assert_eq!(doc.lines[1].romanization.as_deref(), Some("adyos"));
+    assert!(doc.lines[1].romanization_words.is_empty());
+
+    let written = ttml::write(&doc, &WriteOptions::default()).unwrap();
+    let reloaded = ttml::parse(&written).unwrap();
+    assert_eq!(reloaded.lines[0].romanization_words, *words);
 }
 
 #[test]

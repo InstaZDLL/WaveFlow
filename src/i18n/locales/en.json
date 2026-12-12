@@ -3830,6 +3830,9 @@
       "failedChangesDismiss": "Dismiss"
     },
     "queue": {
+      "sharedSave": "Save to server",
+      "sharedResume": "Resume saved queue",
+      "sharedSaved": "Play queue saved to the server.",
       "empty": "Nothing queued.",
       "nowPlaying": "Now playing",
       "upNext": "Up next"

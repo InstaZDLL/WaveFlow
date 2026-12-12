@@ -214,6 +214,8 @@ pub enum AudioCmd {
     LoadUrlAndPlay {
         /// Ordering token for this load — see [`LoadIntent`].
         intent: LoadIntent,
+        /// Initial position for a finite, seekable stream.
+        start_ms: u64,
         url: String,
         /// File-extension hint forwarded to the symphonia probe (e.g.
         /// "mp3", "aac"). Many Icecast streams need this to probe

@@ -28,14 +28,13 @@
 //! HTTP path in the workspace.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read, Seek};
+use std::io::Cursor;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use waveflow_core::artwork::motion_cache::is_safe_motion_url;
 use waveflow_core::error::describe_http_error;
-use waveflow_core::plugin::binfmt::{classify_wasm_binary, WasmBinaryKind};
 use waveflow_core::plugin::is_bundled_plugin;
 use waveflow_core::plugin::manifest::{LocalizedString, Manifest};
 use waveflow_core::plugin::PluginPaths;
@@ -75,17 +74,6 @@ const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 /// optional assets) is always smaller, so 64 MB is generous headroom
 /// that still refuses a hostile multi-GB body before it exhausts memory.
 const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
-
-/// Mirror of the runtime's `MAX_WASM_SIZE` (that const is private to
-/// `core`). Refuse an unpacked `plugin.wasm` bigger than this before it
-/// ever reaches the sideload root — the runtime would reject it at load
-/// anyway, but failing here keeps a hostile release off disk entirely.
-const MAX_WASM_SIZE: u64 = 50 * 1024 * 1024;
-
-/// Cap on the manifest.toml read. A manifest is a handful of TOML lines;
-/// anything near this is corrupt or hostile. Bounds the `read_zip_file`
-/// allocation so a lying zip header can't force a large buffer.
-const MAX_MANIFEST_SIZE: u64 = 256 * 1024;
 
 // ----- registry wire types -------------------------------------------------
 
@@ -424,38 +412,6 @@ async fn download_first(client: &reqwest::Client, sources: &[String]) -> AppResu
     Err(AppError::Other(failures.join("; ")))
 }
 
-/// Read one named member out of a zip archive, bounded at `max_bytes`.
-/// `Ok(None)` when the member is absent so the caller can distinguish
-/// "missing" from "error". The read is `take`-capped and the capacity hint
-/// is clamped, so a lying header or a decompression bomb can't force a
-/// large allocation or materialise an oversized payload before the size
-/// check — the member is rejected as it streams past the cap.
-fn read_zip_file<R: Read + Seek>(
-    archive: &mut zip::ZipArchive<R>,
-    name: &str,
-    max_bytes: u64,
-) -> AppResult<Option<Vec<u8>>> {
-    match archive.by_name(name) {
-        Ok(f) => {
-            let cap = f.size().min(max_bytes) as usize;
-            let mut buf = Vec::with_capacity(cap);
-            let read = f.take(max_bytes + 1).read_to_end(&mut buf)? as u64;
-            if read > max_bytes {
-                return Err(AppError::Other(format!(
-                    "{name} exceeds {max_bytes} bytes — refusing"
-                )));
-            }
-            Ok(Some(buf))
-        }
-        Err(zip::result::ZipError::FileNotFound) => Ok(None),
-        Err(e) => Err(AppError::Other(format!("read {name} from plugin zip: {e}"))),
-    }
-}
-
-/// Verify + unpack a downloaded plugin zip into the sideload root. Runs on
-/// a blocking thread (inflate + fs ops). Order matters: hash + manifest +
-/// format gates fire BEFORE anything touches disk, then a stage-then-swap
-/// keeps a crashed install from leaving a half-written plugin dir.
 fn install_from_zip_bytes(
     paths: &PluginPaths,
     plugin_id: &str,
@@ -464,132 +420,18 @@ fn install_from_zip_bytes(
     expected_version: &str,
     expected_world: &str,
 ) -> AppResult<()> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes))
-        .map_err(|e| AppError::Other(format!("open plugin zip: {e}")))?;
-
-    // `read_zip_file` bounds each member at its cap (plugin.wasm at
-    // MAX_WASM_SIZE, manifest at MAX_MANIFEST_SIZE) so an oversized member
-    // is refused as it streams, never fully buffered first.
-    let wasm = read_zip_file(&mut archive, "plugin.wasm", MAX_WASM_SIZE)?
-        .ok_or_else(|| AppError::Other("plugin zip missing plugin.wasm".into()))?;
-    let manifest_bytes = read_zip_file(&mut archive, "manifest.toml", MAX_MANIFEST_SIZE)?
-        .ok_or_else(|| AppError::Other("plugin zip missing manifest.toml".into()))?;
-
-    // 1. Hash gate — the registry, not the release, is the trusted pin.
-    let actual = blake3::hash(&wasm).to_hex().to_string();
-    if actual != expected_blake3 {
-        return Err(AppError::Other(format!(
-            "blake3 mismatch for {plugin_id}: registry pins {expected_blake3}, download is {actual} — refusing"
-        )));
-    }
-
-    // 2. Manifest sanity — id/version/world must match what we asked for,
-    //    so a mislabelled release can't masquerade as another plugin.
-    let manifest_str = std::str::from_utf8(&manifest_bytes)
-        .map_err(|e| AppError::Other(format!("manifest.toml is not utf-8: {e}")))?;
-    let manifest = Manifest::parse(manifest_str)
-        .map_err(|e| AppError::Other(format!("parse manifest: {e}")))?;
-    if manifest.plugin.id != plugin_id {
-        return Err(AppError::Other(format!(
-            "manifest id {:?} does not match requested {plugin_id}",
-            manifest.plugin.id
-        )));
-    }
-    if manifest.plugin.version != expected_version {
-        return Err(AppError::Other(format!(
-            "manifest version {:?} does not match registry {expected_version}",
-            manifest.plugin.version
-        )));
-    }
-    if manifest.plugin.world != expected_world {
-        return Err(AppError::Other(format!(
-            "manifest world {:?} does not match registry {expected_world}",
-            manifest.plugin.world
-        )));
-    }
-
-    // 3. Format gate — the host runs components, and a core module is
-    //    valid wasm that it can never load. Nothing upstream catches
-    //    this: blake3 pins the bytes the registry published, and the
-    //    manifest describes intent, not the binary. Without this gate
-    //    the install reports success and the plugin is simply silent
-    //    from then on, which is how apple-artwork and release-radar
-    //    shipped broken — `cargo build` where `cargo component build`
-    //    was meant. Refuse here, while the only cost is a download,
-    //    and say which mistake it was.
-    let kind = classify_wasm_binary(&wasm);
-    if kind != WasmBinaryKind::Component {
-        return Err(AppError::Other(format!(
-            "{plugin_id} {expected_version}: plugin.wasm is {kind}, refusing to install — {}",
-            kind.load_hint()
-        )));
-    }
-
-    // 4. Stage into a temp dir under the sideload root, then swap.
-    let install_dir = paths
-        .plugin_dir(plugin_id)
-        .map_err(|e| AppError::Other(format!("invalid plugin id: {e}")))?;
-    let staging = paths.plugins_root.join(format!(".staging-{plugin_id}"));
-    let _ = std::fs::remove_dir_all(&staging); // clear any crashed-install leftover
-    std::fs::create_dir_all(&staging)?;
-
-    std::fs::write(staging.join("manifest.toml"), &manifest_bytes)?;
-    std::fs::write(staging.join("plugin.wasm"), &wasm)?;
-
-    // Optional assets/ tree — zip-slip guarded via `enclosed_name`, and
-    // bounded cumulatively so a decompression bomb in assets/ can't fill
-    // the disk. Each file is `take`-capped by the remaining budget, and the
-    // running total is checked after every copy.
-    let mut assets_total: u64 = 0;
-    for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| AppError::Other(format!("read plugin zip entry {i}: {e}")))?;
-        if entry.is_dir() {
-            continue;
-        }
-        let Some(rel) = entry.enclosed_name() else {
-            continue;
-        };
-        let name = rel.to_string_lossy().replace('\\', "/");
-        if let Some(sub) = name.strip_prefix("assets/") {
-            if sub.is_empty() {
-                continue;
-            }
-            let dest = staging.join("assets").join(sub);
-            if let Some(parent) = dest.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let remaining = MAX_DOWNLOAD_BYTES.saturating_sub(assets_total);
-            let mut out = std::fs::File::create(&dest)?;
-            let written = std::io::copy(&mut (&mut entry).take(remaining + 1), &mut out)?;
-            assets_total += written;
-            if assets_total > MAX_DOWNLOAD_BYTES {
-                let _ = std::fs::remove_dir_all(&staging);
-                return Err(AppError::Other(format!(
-                    "plugin assets exceed {MAX_DOWNLOAD_BYTES} bytes — refusing"
-                )));
-            }
-        }
-    }
-
-    // Swap: remove the old install, move staging into place. Windows can't
-    // rename over an existing dir, so remove first. A crash between remove
-    // and rename leaves the plugin absent (not corrupt); the next install
-    // re-stages cleanly.
-    match std::fs::remove_dir_all(&install_dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(AppError::Io(e)),
-    }
-    if let Some(parent) = install_dir.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::rename(&staging, &install_dir).map_err(|e| {
-        let _ = std::fs::remove_dir_all(&staging);
-        AppError::Io(e)
-    })?;
-    Ok(())
+    waveflow_core::plugin::store::install(
+        paths,
+        plugin_id,
+        zip_bytes,
+        expected_blake3,
+        expected_version,
+        expected_world,
+    )
+    .map_err(|error| match error {
+        waveflow_core::plugin::store::InstallError::Io(error) => AppError::Io(error),
+        other => AppError::Other(other.to_string()),
+    })
 }
 
 // ----- commands ------------------------------------------------------------

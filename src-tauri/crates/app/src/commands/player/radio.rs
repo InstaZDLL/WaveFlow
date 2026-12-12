@@ -182,6 +182,7 @@ fn publish_station(
     tracing::info!(track_id, "dispatching AudioCmd::LoadUrlAndPlay");
     engine.send(AudioCmd::LoadUrlAndPlay {
         intent,
+        start_ms: 0,
         // Radio: an endless body has no length and no end, so nothing here
         // could ever be published as a complete entry, and nothing to seek.
         cache: None,

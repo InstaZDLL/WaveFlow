@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Cursor;
 
 /// Decode a catalogue the way [`fetch_registry`] does, then fold
 /// the sibling in the way [`list_plugin_marketplace`] does — the

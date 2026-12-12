@@ -3917,6 +3917,9 @@
       "failedChangesDismiss": "Ignorer"
     },
     "queue": {
+      "sharedSave": "Enregistrer sur le serveur",
+      "sharedResume": "Reprendre la file enregistrée",
+      "sharedSaved": "File de lecture enregistrée sur le serveur.",
       "empty": "File d'attente vide.",
       "nowPlaying": "Lecture en cours",
       "upNext": "À suivre"

@@ -72,3 +72,13 @@ pub async fn remote_get_play_queue(
 pub async fn remote_queue_jump(app: tauri::AppHandle, index: usize) -> AppResult<()> {
     crate::remote::playback::jump_to(&app, index).await
 }
+
+#[tauri::command]
+pub async fn remote_publish_play_queue(app: tauri::AppHandle) -> AppResult<()> {
+    crate::remote::playback::publish_shared(&app).await
+}
+
+#[tauri::command]
+pub async fn remote_resume_play_queue(app: tauri::AppHandle) -> AppResult<()> {
+    crate::remote::playback::resume_shared(&app).await
+}

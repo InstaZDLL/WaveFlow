@@ -27,6 +27,7 @@ pub mod directory;
 pub mod feed;
 pub mod id3;
 pub mod opml;
+pub mod server;
 pub mod transcript;
 
 pub use address::{FetchFailure, MAX_REDIRECTS};

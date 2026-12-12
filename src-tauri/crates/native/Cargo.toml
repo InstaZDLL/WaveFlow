@@ -1,0 +1,43 @@
+[package]
+name = "waveflow-native"
+version = "0.1.0"
+description = "WaveFlow Desktop drawn by GPUI — no webview, no Tauri (experiment)."
+authors = ["InstaZDLL <github.105mh@8shield.net>"]
+edition = "2021"
+license = "GPL-3.0-only"
+repository = "https://github.com/InstaZDLL/WaveFlow"
+homepage = "https://waveflow.app"
+publish = false
+
+[[bin]]
+name = "waveflow-native"
+path = "src/main.rs"
+
+[dependencies]
+# The UI types (`Render`, `div`, the style methods); `gpui_platform` is the
+# half that connects them to the OS. On Linux both window systems are built
+# in and picked at start from the session, as the Tauri shell does.
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+unicode-segmentation = "1"
+waveflow-core = { path = "../core", features = ["playback", "musicbrainz", "plugins"] }
+lofty = "0.25"
+walkdir = "2"
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+cpal = "0.18"
+chrono = "0.4"
+rtrb = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+tokio = { version = "1", features = ["rt", "net", "sync", "time"] }
+symphonia = { version = "0.6", default-features = false }
+tempfile = "3"
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "runtime-tokio", "migrate", "macros"] }
+sha2 = "0.11"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+base64 = "0.23"
+tiny_http = "0.12"
+uuid = { version = "1", features = ["v4"] }

@@ -182,6 +182,7 @@ impl LastLoad {
             }),
             AudioCmd::LoadUrlAndPlay {
                 intent,
+                start_ms,
                 url,
                 ext_hint,
                 track_id,
@@ -200,9 +201,7 @@ impl LastLoad {
             } => Some(Self {
                 intent: *intent,
                 track_id: *track_id,
-                // A stream starts where the server is, not where we left
-                // off; the resume ignores this for `Url` anyway.
-                start_ms: 0,
+                start_ms: *start_ms,
                 title: title.clone(),
                 artist: artist.clone(),
                 artwork_url: artwork_url.clone(),
@@ -370,6 +369,7 @@ impl LastLoad {
                 seekable_file,
             } => AudioCmd::LoadUrlAndPlay {
                 intent,
+                start_ms: if seekable_file { start_ms } else { 0 },
                 url,
                 ext_hint,
                 track_id: self.track_id,

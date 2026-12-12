@@ -47,7 +47,7 @@ pub fn write(doc: &Document, options: &WriteOptions) -> Result<String, ExportErr
         x.attr("xml:lang", lang);
     }
     x.raw(">\n  <head>\n    <metadata>\n");
-    write_head(&mut x, doc, &lines);
+    write_head(&mut x, doc, &lines, options.timing != Timing::Line);
     x.raw("    </metadata>\n  </head>\n");
 
     x.raw("  <body");
@@ -88,7 +88,7 @@ fn key(position: usize) -> String {
     format!("L{}", position + 1)
 }
 
-fn write_head(x: &mut Xml, doc: &Document, lines: &[ResolvedLine]) {
+fn write_head(x: &mut Xml, doc: &Document, lines: &[ResolvedLine], keep_word_timing: bool) {
     if let Some(title) = &doc.metadata.title {
         x.raw("      <ttm:title>");
         x.text(title);
@@ -168,7 +168,22 @@ fn write_head(x: &mut Xml, doc: &Document, lines: &[ResolvedLine]) {
                 x.raw("            <text");
                 x.attr("for", &key(position));
                 x.raw(">");
-                x.text(reading);
+                let words = &line.line.romanization_words;
+                if keep_word_timing
+                    && !words.is_empty()
+                    && words.iter().all(|word| word.begin_ms.is_some())
+                    && crate::lyrics::model::join_words(words) == *reading
+                {
+                    write_timed_units(
+                        x,
+                        words,
+                        words
+                            .iter()
+                            .filter_map(|word| Some((word.begin_ms?, word.end_ms))),
+                    );
+                } else {
+                    x.text(reading);
+                }
                 x.raw("</text>\n");
             }
         }
@@ -214,10 +229,24 @@ fn write_units(x: &mut Xml, words: &[Word], spans: Option<&[Span]>) {
         x.text(&crate::lyrics::model::join_words(words));
         return;
     };
-    for (i, (word, span)) in words.iter().zip(spans).enumerate() {
+    write_timed_units(
+        x,
+        words,
+        spans.iter().map(|span| (span.begin, Some(span.end))),
+    );
+}
+
+fn write_timed_units(
+    x: &mut Xml,
+    words: &[Word],
+    spans: impl IntoIterator<Item = (u64, Option<u64>)>,
+) {
+    for (i, (word, (begin, end))) in words.iter().zip(spans).enumerate() {
         x.raw("<span");
-        x.attr("begin", &format_ttml_time(span.begin));
-        x.attr("end", &format_ttml_time(span.end));
+        x.attr("begin", &format_ttml_time(begin));
+        if let Some(end) = end {
+            x.attr("end", &format_ttml_time(end));
+        }
         x.raw(">");
         x.text(&word.text);
         x.raw("</span>");

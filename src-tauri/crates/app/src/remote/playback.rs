@@ -58,6 +58,16 @@ pub async fn play_entries(
     start_index: usize,
     intent: LoadIntent,
 ) -> AppResult<()> {
+    play_entries_from(app, entries, start_index, 0, intent).await
+}
+
+async fn play_entries_from(
+    app: &AppHandle,
+    entries: Vec<RemoteEntry>,
+    start_index: usize,
+    position_ms: u64,
+    intent: LoadIntent,
+) -> AppResult<()> {
     crate::wavesync::refuse_own_playback(app)?;
     if entries.is_empty() {
         return Err(crate::error::AppError::Other("no tracks to play".into()));
@@ -98,7 +108,7 @@ pub async fn play_entries(
         let revision = state.remote_playback.set(RemoteQueue { entries, index });
         (revision, before)
     };
-    let played = play_current(app, intent).await;
+    let played = play_current(app, intent, position_ms).await;
     let _publish = engine.lock_publish().await;
     settle_start(
         &state.remote_playback,
@@ -238,6 +248,103 @@ pub async fn play_track_ids(
     play_entries(app, entries, start_index, intent).await
 }
 
+pub(crate) async fn resume_shared(app: &AppHandle) -> AppResult<()> {
+    let state = app.state::<AppState>();
+    let intent = app.state::<Arc<AudioEngine>>().next_load_intent();
+    let (_, profile) = state.require_profile_snapshot().await?;
+    let client = super::client::RemoteClient::try_build_for(&state, profile)
+        .await?
+        .ok_or_else(|| crate::error::AppError::Other("Sign in to a WaveFlow server.".into()))?;
+    let saved: Option<super::dto::QueueItem> = client
+        .send_json(client.get("/api/v2/queue"))
+        .await
+        .map_err(|error| crate::error::AppError::Other(error.to_string()))?;
+    let saved = saved
+        .filter(|queue| !queue.songs.is_empty())
+        .ok_or_else(|| crate::error::AppError::Other("There is no saved server queue.".into()))?;
+    let current = saved.current.as_ref().and_then(|id| {
+        saved
+            .current_index
+            .filter(|&index| saved.songs.get(index).is_some_and(|song| song.id == *id))
+            .or_else(|| saved.songs.iter().position(|song| song.id == *id))
+    });
+    let index = current.unwrap_or(0);
+    let duration = saved.songs[index]
+        .duration_ms
+        .filter(|duration| *duration > 0);
+    let position =
+        if current.is_some() && duration.is_none_or(|duration| saved.position_ms < duration) {
+            saved.position_ms.max(0) as u64
+        } else {
+            0
+        };
+    let entries = saved
+        .songs
+        .into_iter()
+        .map(|song| RemoteEntry {
+            id: song.id,
+            title: song.title,
+            artist: song.artist,
+            artist_id: song.artist_id,
+            artwork_hash: song.artwork_hash,
+            duration_ms: song.duration_ms,
+        })
+        .collect();
+    // The HTTP read may have spanned a profile switch.
+    if state.require_profile_snapshot().await?.1 != profile {
+        return Err(crate::error::AppError::Other(
+            "The active profile changed.".into(),
+        ));
+    }
+    play_entries_from(app, entries, index, position, intent).await
+}
+
+pub(crate) async fn publish_shared(app: &AppHandle) -> AppResult<()> {
+    use std::sync::atomic::Ordering::Acquire;
+
+    let state = app.state::<AppState>();
+    let engine = app.state::<Arc<AudioEngine>>();
+    let (_, profile) = state.require_profile_snapshot().await?;
+    let snapshot = {
+        let _publish = engine.lock_publish().await;
+        let shared = engine.shared();
+        let loaded = shared.last_load().filter(|load| {
+            load.track_id < 0
+                && load.track_id == shared.current_track_id.load(Acquire)
+                && !engine.load_intent_superseded(load.intent)
+        });
+        let (entries, index) = state
+            .remote_playback
+            .snapshot()
+            .filter(|_| loaded.is_some())
+            .ok_or_else(|| {
+                crate::error::AppError::Other("Start playing a server track first.".into())
+            })?;
+        serde_json::json!({
+            "track_ids": entries.iter().map(|entry| &entry.id).collect::<Vec<_>>(),
+            "current": entries[index].id,
+            "current_index": index,
+            "position_ms": engine.position_ms(),
+            "client": "WaveFlow Desktop",
+        })
+    };
+    let client = super::client::RemoteClient::try_build_for(&state, profile)
+        .await?
+        .ok_or_else(|| crate::error::AppError::Other("Sign in to a WaveFlow server.".into()))?;
+    client
+        .send_ok(
+            client
+                .mutate(
+                    reqwest::Method::PUT,
+                    "/api/v2/queue",
+                    &uuid::Uuid::new_v4().to_string(),
+                )
+                .json(&snapshot),
+        )
+        .await
+        .map_err(|error| crate::error::AppError::Other(error.to_string()))
+}
+
 /// Move the cursor to an absolute position and play it. Backs the queue
 /// panel's click-to-jump on a remote session. A jump that cannot play changes
 /// nothing: what was playing goes on, and the cursor goes back to it.
@@ -251,7 +358,7 @@ pub async fn jump_to(app: &AppHandle, index: usize) -> AppResult<()> {
         &state.remote_playback,
         index,
         intent,
-        play_current(app, intent),
+        play_current(app, intent, 0),
     )
     .await
 }
@@ -317,7 +424,7 @@ pub async fn advance(app: &AppHandle, direction: Direction, intent: LoadIntent) 
         direction,
         repeat,
         intent,
-        play_current(app, intent),
+        play_current(app, intent, 0),
     )
     .await
 }
@@ -375,7 +482,7 @@ async fn give_up<E: Turns>(engine: &E, session: &RemotePlayback, intent: LoadInt
 /// remote sentinel and metadata path, so queue controls and auto-advance stay
 /// remote. When online, a best-effort ticket accompanies the local command as
 /// a decoder-level fallback if the file disappears or fails to decode.
-async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
+async fn play_current(app: &AppHandle, intent: LoadIntent, start_ms: u64) -> AppResult<()> {
     let state = app.state::<AppState>();
     let Some(entry) = state.remote_playback.current() else {
         return Ok(());
@@ -410,7 +517,7 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
             origin: crate::audio::engine::DetachedOrigin::Remote,
             intent,
             path: local.path,
-            start_ms: 0,
+            start_ms,
             track_id,
             duration_ms: local.duration_ms,
             title: entry.title.clone(),
@@ -451,7 +558,7 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
                 origin: crate::audio::engine::DetachedOrigin::Remote,
                 intent,
                 path,
-                start_ms: 0,
+                start_ms,
                 track_id,
                 duration_ms: entry.duration_ms.unwrap_or(0).max(0) as u64,
                 title: entry.title.clone(),
@@ -487,7 +594,7 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
             origin: crate::audio::engine::DetachedOrigin::Remote,
             intent,
             path,
-            start_ms: 0,
+            start_ms,
             track_id,
             // Zero when the projection has no duration yet: the decoder
             // reads the real one out of the file it is about to open, which
@@ -511,6 +618,7 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
     let url = crate::remote::stream::ticket_url(&state, profile_id, &entry.id).await?;
     engine.send(AudioCmd::LoadUrlAndPlay {
         intent,
+        start_ms,
         // Fill the cache from the blocks this playback was going to read
         // anyway. Nothing extra is fetched and nothing is delayed.
         cache: Some(crate::audio::stream_cache::CacheTarget {

@@ -81,9 +81,13 @@ plugins = [
     "dep:waveflow-plugin-sdk",
     "dep:toml",
     "dep:sha2",
+    "dep:zip",
+    "dep:tempfile",
 ]
 
 [dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
+tempfile = { version = "3", optional = true }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 # Diagnostics surface for the core modules — every `tracing::warn!`

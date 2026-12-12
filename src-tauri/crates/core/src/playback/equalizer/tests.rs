@@ -106,3 +106,18 @@ fn a_full_scale_tone_under_full_boost_stays_under_unity() {
     let peak = settled.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
     assert!(peak <= 0.9 && peak > 0.85, "peak {peak}");
 }
+
+#[test]
+fn filters_above_nyquist_leave_a_low_rate_output_unchanged() {
+    let settings = EqShared::new();
+    settings.set_enabled(true);
+    settings.set_band_db(5, 12.0);
+    let mut processor = EqProcessor::new();
+    let original = [0.4, -0.7, 0.5, -0.3];
+    let mut signal = original;
+    processor.process(&mut signal, 1, 8_000.0, &settings);
+    assert!(signal
+        .iter()
+        .zip(original)
+        .all(|(actual, expected)| (actual - expected).abs() < 1e-6));
+}

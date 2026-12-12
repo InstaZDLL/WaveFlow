@@ -24,6 +24,7 @@ export class Inspector {
   static async socketFor(
     host: string,
     url = "tauri://localhost",
+    target: "main" | "mini" = "main",
   ): Promise<string> {
     const html = await (await fetch(`http://${host}/`)).text();
     const rows = html.split("<tr>").slice(1);
@@ -34,7 +35,9 @@ export class Inspector {
       const rest = u.slice(url.length);
       if (
         /^(\/(index\.html)?)?(\?.*)?$/.test(rest) &&
-        !/[?&](mini|lyrics)=1/.test(rest)
+        (target === "mini"
+          ? /[?&]mini=1(?:&|$)/.test(rest)
+          : !/[?&](mini|lyrics)=1/.test(rest))
       )
         return `ws://${host}${s}`;
     }

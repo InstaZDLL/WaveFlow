@@ -24,6 +24,7 @@ pub mod host_impl;
 pub mod manifest;
 pub mod plugin_config;
 pub mod runtime;
+pub mod store;
 
 use std::path::{Component, Path, PathBuf};
 

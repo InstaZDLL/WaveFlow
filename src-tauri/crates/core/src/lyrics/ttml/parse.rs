@@ -29,7 +29,7 @@ pub fn parse(xml: &str) -> Result<Document, ParseError> {
     let mut doc = Document::default();
     doc.metadata.language = attr(root, "lang").map(str::to_string);
     let mut translations: HashMap<String, Vec<Translation>> = HashMap::new();
-    let mut readings: HashMap<String, String> = HashMap::new();
+    let mut readings: HashMap<String, Reading> = HashMap::new();
 
     if let Some(head) = root.children().find(|n| is(n, "head")) {
         for agent in head.descendants().filter(|n| is(n, "agent")) {
@@ -77,11 +77,8 @@ pub fn parse(xml: &str) -> Result<Document, ParseError> {
         // Only the first transliteration: the model holds one reading.
         if let Some(container) = head.descendants().find(|n| is(n, "transliteration")) {
             for entry in container.children().filter(|n| is(n, "text")) {
-                if let Some(key) = attr(entry, "for") {
-                    let text = text_of(entry);
-                    if !text.is_empty() {
-                        readings.entry(key.to_string()).or_insert(text);
-                    }
+                if let (Some(key), Some(reading)) = (attr(entry, "for"), romanization(entry)) {
+                    readings.entry(key.to_string()).or_insert(reading);
                 }
             }
         }
@@ -113,6 +110,13 @@ pub fn parse(xml: &str) -> Result<Document, ParseError> {
         let key = attr(p, "key");
         let mut line_translations = key.and_then(|k| translations.remove(k)).unwrap_or_default();
         line_translations.extend(content.translations);
+        let reading = key
+            .and_then(|k| readings.remove(k))
+            .or(content.romanization);
+        let (romanization, romanization_words) = match reading {
+            Some(reading) => (Some(reading.text), reading.words),
+            None => (None, Vec::new()),
+        };
         doc.lines.push(Line {
             begin_ms: attr(p, "begin").and_then(parse_ttml_time),
             end_ms: attr(p, "end").and_then(parse_ttml_time),
@@ -121,9 +125,8 @@ pub fn parse(xml: &str) -> Result<Document, ParseError> {
             words: content.words,
             background: content.background,
             translations: line_translations,
-            romanization: key
-                .and_then(|k| readings.remove(k))
-                .or(content.romanization),
+            romanization,
+            romanization_words,
         });
     }
     Ok(doc)
@@ -134,7 +137,43 @@ struct Content {
     words: Vec<Word>,
     background: Vec<Word>,
     translations: Vec<Translation>,
-    romanization: Option<String>,
+    romanization: Option<Reading>,
+}
+
+struct Reading {
+    text: String,
+    words: Vec<Word>,
+}
+
+fn romanization(node: Node) -> Option<Reading> {
+    let text = collapse_text(node.descendants().filter_map(|child| {
+        if !child.is_text() {
+            return None;
+        }
+        let in_background = child
+            .ancestors()
+            .take_while(|ancestor| *ancestor != node)
+            .any(|ancestor| is(&ancestor, "span") && attr(ancestor, "role") == Some("x-bg"));
+        (!in_background).then(|| child.text()).flatten()
+    }));
+    if text.is_empty() {
+        return None;
+    }
+    let mut content = Content::default();
+    walk(node, &mut content, false);
+    let mut words = content.words;
+    finish(&mut words);
+    // Keep a text-only reading when the source cannot time its complete text.
+    let has_timing = words.iter().all(|word| {
+        word.begin_ms
+            .is_some_and(|begin| word.end_ms.is_none_or(|end| end > begin))
+    }) && words
+        .windows(2)
+        .all(|pair| pair[0].begin_ms <= pair[1].begin_ms);
+    if !has_timing || crate::lyrics::model::join_words(&words) != text {
+        words.clear();
+    }
+    Some(Reading { text, words })
 }
 
 fn walk(node: Node, content: &mut Content, in_background: bool) {
@@ -178,9 +217,8 @@ fn walk(node: Node, content: &mut Content, in_background: bool) {
                     }
                 }
                 Some("x-roman") | Some("x-romanization") => {
-                    let text = text_of(child);
-                    if !text.is_empty() {
-                        content.romanization = Some(text);
+                    if let Some(reading) = romanization(child) {
+                        content.romanization = Some(reading);
                     }
                 }
                 _ if child.children().any(|n| is(&n, "span")) => {
@@ -272,11 +310,16 @@ fn inherited<'a>(node: Node<'a, '_>, names: &[&str]) -> Option<&'a str> {
 
 /// All the text under `node`, whitespace collapsed.
 fn text_of(node: Node) -> String {
-    node.descendants()
-        .filter(|n| n.is_text())
-        .filter_map(|n| n.text())
-        .collect::<Vec<_>>()
-        .join("")
+    collapse_text(
+        node.descendants()
+            .filter(|n| n.is_text())
+            .filter_map(|n| n.text()),
+    )
+}
+
+fn collapse_text<'a>(pieces: impl Iterator<Item = &'a str>) -> String {
+    pieces
+        .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
