@@ -3939,6 +3939,8 @@
       "detailsScopeAll": "모든 연결",
       "detailsSearch": "제목으로 검색",
       "detailsEmpty": "연결이 없습니다.",
+      "detailsFailed": "연결을 읽을 수 없습니다.",
+      "detailsRetry": "다시 시도",
       "reasonFavorite": "즐겨찾기 다름",
       "reasonRating": "평점 다름",
       "reasonPreference": "반대쪽에서 재생",
@@ -5050,7 +5052,8 @@
     "wavesync_time_held": "WaveSync 세션은 기본 속도와 음높이로 재생됩니다. 바꾸려면 세션에서 나가세요.",
     "wavesync_reconnecting": "호스트와의 연결을 복구하는 중입니다.",
     "wavesync_hand_over_ended": "세션 진행 제안이 더 이상 유효하지 않습니다.",
-    "reconciliation_bulk_running": "연결 간 복사가 이미 진행 중입니다."
+    "reconciliation_bulk_running": "연결 간 복사가 이미 진행 중입니다.",
+    "reconciliation_profile_changed": "다른 프로필이 활성화되어 아무것도 복사되지 않았습니다."
   },
   "wavesync": {
     "menu": {

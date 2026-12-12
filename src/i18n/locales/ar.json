@@ -4291,6 +4291,8 @@
       "detailsScopeAll": "كل الروابط",
       "detailsSearch": "البحث بالعنوان",
       "detailsEmpty": "لا روابط هنا.",
+      "detailsFailed": "تعذّرت قراءة الروابط.",
+      "detailsRetry": "إعادة المحاولة",
       "reasonFavorite": "المفضلة مختلفة",
       "reasonRating": "التقييم مختلف",
       "reasonPreference": "يُشغَّل من الجهة الأخرى",
@@ -5621,7 +5623,8 @@
     "wavesync_time_held": "تُشغَّل جلسة WaveSync بالسرعة وطبقة الصوت العاديتين: غادرها لتغييرهما.",
     "wavesync_reconnecting": "تجري استعادة الاتصال بالمضيف.",
     "wavesync_hand_over_ended": "لم يعد عرض إدارة الجلسة قائمًا.",
-    "reconciliation_bulk_running": "هناك نسخ جارٍ بالفعل عبر الروابط."
+    "reconciliation_bulk_running": "هناك نسخ جارٍ بالفعل عبر الروابط.",
+    "reconciliation_profile_changed": "أصبح ملف شخصي آخر نشطًا: لم يُنسخ أي شيء."
   },
   "wavesync": {
     "menu": {

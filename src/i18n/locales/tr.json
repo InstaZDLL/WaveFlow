@@ -3942,6 +3942,8 @@
       "detailsScopeAll": "Tüm bağlantılar",
       "detailsSearch": "Başlığa göre ara",
       "detailsEmpty": "Burada bağlantı yok.",
+      "detailsFailed": "Bağlantılar okunamadı.",
+      "detailsRetry": "Yeniden dene",
       "reasonFavorite": "favori farklı",
       "reasonRating": "puan farklı",
       "reasonPreference": "diğer taraftan çalınıyor",
@@ -5056,7 +5058,8 @@
     "wavesync_time_held": "WaveSync oturumu normal hız ve perdede çalar: değiştirmek için oturumdan çıkın.",
     "wavesync_reconnecting": "Sunucuyla bağlantı yeniden kuruluyor.",
     "wavesync_hand_over_ended": "Oturumu yönetme önerisi artık geçerli değil.",
-    "reconciliation_bulk_running": "Bağlantılar üzerinde bir kopyalama zaten sürüyor."
+    "reconciliation_bulk_running": "Bağlantılar üzerinde bir kopyalama zaten sürüyor.",
+    "reconciliation_profile_changed": "Başka bir profil etkin hâle geldi: hiçbir şey kopyalanmadı."
   },
   "wavesync": {
     "menu": {

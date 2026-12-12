@@ -4041,6 +4041,8 @@
       "detailsScopeAll": "Todas as ligações",
       "detailsSearch": "Pesquisar por título",
       "detailsEmpty": "Nenhuma ligação aqui.",
+      "detailsFailed": "Não foi possível ler as ligações.",
+      "detailsRetry": "Tentar novamente",
       "reasonFavorite": "favorito diferente",
       "reasonRating": "classificação diferente",
       "reasonPreference": "tocada do outro lado",
@@ -5210,7 +5212,8 @@
     "wavesync_time_held": "Uma sessão WaveSync toca a velocidade e tom normais: saia dela para os alterar.",
     "wavesync_reconnecting": "A ligação ao anfitrião está a ser restabelecida.",
     "wavesync_hand_over_ended": "A proposta de dirigir a sessão já não é válida.",
-    "reconciliation_bulk_running": "Já está em curso uma cópia nas ligações."
+    "reconciliation_bulk_running": "Já está em curso uma cópia nas ligações.",
+    "reconciliation_profile_changed": "Outro perfil ficou ativo: nada foi copiado."
   },
   "wavesync": {
     "menu": {

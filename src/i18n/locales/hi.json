@@ -3942,6 +3942,8 @@
       "detailsScopeAll": "सभी लिंक",
       "detailsSearch": "शीर्षक से खोजें",
       "detailsEmpty": "यहाँ कोई लिंक नहीं।",
+      "detailsFailed": "लिंक पढ़े नहीं जा सके।",
+      "detailsRetry": "फिर से कोशिश करें",
       "reasonFavorite": "पसंदीदा अलग",
       "reasonRating": "रेटिंग अलग",
       "reasonPreference": "दूसरी ओर से चलता है",
@@ -5056,7 +5058,8 @@
     "wavesync_time_held": "WaveSync सत्र सामान्य गति और पिच पर चलता है: इन्हें बदलने के लिए सत्र छोड़ें।",
     "wavesync_reconnecting": "होस्ट से कनेक्शन फिर से बहाल किया जा रहा है।",
     "wavesync_hand_over_ended": "सत्र चलाने का प्रस्ताव अब मान्य नहीं है।",
-    "reconciliation_bulk_running": "लिंक पर एक कॉपी पहले से चल रही है।"
+    "reconciliation_bulk_running": "लिंक पर एक कॉपी पहले से चल रही है।",
+    "reconciliation_profile_changed": "कोई दूसरी प्रोफ़ाइल सक्रिय हो गई: कुछ भी कॉपी नहीं हुआ।"
   },
   "wavesync": {
     "menu": {

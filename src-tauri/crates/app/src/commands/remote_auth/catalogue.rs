@@ -88,31 +88,59 @@ pub async fn remote_reconciliation_link_page(
     crate::remote::reconciliation::link_page(&pool, scope, &query, offset, limit).await
 }
 
+/// The pool of the profile a bulk action was previewed on. Another profile
+/// active is said to the user in their language, not as the bare
+/// `ProfileChanged` other commands let the UI swallow on a switch.
+async fn bulk_pool(
+    state: &AppState,
+    expected_profile_id: Option<i64>,
+) -> AppResult<crate::state::ProfilePool> {
+    state
+        .require_profile_pool_for(expected_profile_id)
+        .await
+        .map_err(|error| match error {
+            crate::error::AppError::ProfileChanged { .. } => crate::error::AppError::shown(
+                crate::error::ShownKind::ReconciliationProfileChanged,
+                "another profile became active: nothing was copied",
+            ),
+            other => other,
+        })
+}
+
 /// What a bulk action would change, counted from the same definition the
-/// write uses. Writes nothing.
+/// write uses. Writes nothing. `expected_profile_id` is the profile the card
+/// shows; another one active answers `ReconciliationProfileChanged`.
 #[tauri::command]
 pub async fn remote_preview_reconciliation_bulk(
     state: tauri::State<'_, AppState>,
     action: crate::remote::reconciliation::BulkAction,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<crate::remote::reconciliation::BulkCounts> {
-    let pool = state.require_profile_pool().await?;
+    let pool = bulk_pool(&state, expected_profile_id).await?;
     crate::remote::reconciliation::preview_bulk(&pool, action).await
 }
 
 /// Apply a bulk action to every confirmed link it changes.
 ///
+/// `expected_profile_id` is the profile whose preview the user confirmed:
+/// the copy writes into that profile or nowhere
+/// (`ReconciliationProfileChanged`), never into one that became active in
+/// between.
+///
 /// Announces itself in the task registry, which can stop it between two
-/// batches; what was committed stays. The local hearts it moved are told in
-/// one `track:liked-bulk-changed`, never one event per track, and the
-/// outbound queue is pushed until it is empty when the server side moved.
+/// batches; what was committed stays. What it moved locally is told in
+/// one event, never one per track: `track:liked-bulk-changed` for hearts,
+/// `track:bulk-updated` for ratings. The outbound queue is pushed until it
+/// is empty when the server side moved.
 #[tauri::command]
 pub async fn remote_apply_reconciliation_bulk(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     action: crate::remote::reconciliation::BulkAction,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<crate::remote::reconciliation::BulkOutcome> {
     let _slot = crate::remote::reconciliation::claim_slot()?;
-    let pool = state.require_profile_pool().await?;
+    let pool = bulk_pool(&state, expected_profile_id).await?;
     let task = crate::tasks::start(
         &app,
         crate::tasks::TaskKind::ReconcileBulk,
@@ -131,19 +159,24 @@ pub async fn remote_apply_reconciliation_bulk(
         Ok(outcome) => outcome.applied,
         Err(failure) => failure.applied,
     };
-    // Whatever the batches committed, even when a later one failed: the
-    // hearts and the queue must follow what is in the database.
-    if applied.local.added + applied.local.removed > 0
-        && matches!(
-            action,
-            crate::remote::reconciliation::BulkAction::Favorites { .. }
-        )
-    {
-        crate::commands::track::emit_liked_bulk_changed(
-            &app,
-            applied.local.added,
-            applied.local.removed,
-        );
+    // Whatever the batches committed, even when a later one failed or the
+    // task was stopped: the views and the queue must follow what is in the
+    // database.
+    let local_moved = applied.local.added + applied.local.changed + applied.local.removed;
+    match action {
+        crate::remote::reconciliation::BulkAction::Favorites { .. } if local_moved > 0 => {
+            crate::commands::track::emit_liked_bulk_changed(
+                &app,
+                applied.local.added,
+                applied.local.removed,
+            );
+        }
+        // A rating shows on every track list and in the search results,
+        // which follow `track:updated`: one grouped event for all of them.
+        crate::remote::reconciliation::BulkAction::Ratings { .. } if local_moved > 0 => {
+            crate::commands::track::emit_tracks_bulk_updated(&app, local_moved);
+        }
+        _ => {}
     }
     if applied.touches_server() {
         crate::remote::drain::spawn_until_settled(app);

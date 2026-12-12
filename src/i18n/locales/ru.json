@@ -4138,6 +4138,8 @@
       "detailsScopeAll": "Все связи",
       "detailsSearch": "Поиск по названию",
       "detailsEmpty": "Здесь нет связей.",
+      "detailsFailed": "Не удалось прочитать связи.",
+      "detailsRetry": "Повторить",
       "reasonFavorite": "различается «любимое»",
       "reasonRating": "различается оценка",
       "reasonPreference": "воспроизводится с другой стороны",
@@ -5362,7 +5364,8 @@
     "wavesync_time_held": "Сеанс WaveSync воспроизводится с обычной скоростью и высотой тона: выйдите из него, чтобы их изменить.",
     "wavesync_reconnecting": "Соединение с хостом восстанавливается.",
     "wavesync_hand_over_ended": "Предложение вести сеанс больше не действует.",
-    "reconciliation_bulk_running": "Копирование по связям уже выполняется."
+    "reconciliation_bulk_running": "Копирование по связям уже выполняется.",
+    "reconciliation_profile_changed": "Активным стал другой профиль: ничего не скопировано."
   },
   "wavesync": {
     "menu": {

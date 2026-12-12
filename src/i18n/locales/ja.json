@@ -3939,6 +3939,8 @@
       "detailsScopeAll": "すべてのリンク",
       "detailsSearch": "タイトルで検索",
       "detailsEmpty": "リンクはありません。",
+      "detailsFailed": "リンクを読み込めませんでした。",
+      "detailsRetry": "再試行",
       "reasonFavorite": "「いいね」が異なる",
       "reasonRating": "評価が異なる",
       "reasonPreference": "反対側から再生",
@@ -5050,7 +5052,8 @@
     "wavesync_time_held": "WaveSync セッションは通常の速度とピッチで再生されます。変更するにはセッションを退出してください。",
     "wavesync_reconnecting": "ホストへの接続を復旧しています。",
     "wavesync_hand_over_ended": "ホストの依頼はもう有効ではありません。",
-    "reconciliation_bulk_running": "リンクへのコピーはすでに実行中です。"
+    "reconciliation_bulk_running": "リンクへのコピーはすでに実行中です。",
+    "reconciliation_profile_changed": "別のプロフィールが有効になったため、何もコピーされませんでした。"
   },
   "wavesync": {
     "menu": {

@@ -3939,6 +3939,8 @@
       "detailsScopeAll": "所有連結",
       "detailsSearch": "依標題搜尋",
       "detailsEmpty": "這裡沒有連結。",
+      "detailsFailed": "無法讀取連結。",
+      "detailsRetry": "重試",
       "reasonFavorite": "收藏不一致",
       "reasonRating": "評分不一致",
       "reasonPreference": "從另一端播放",
@@ -5050,7 +5052,8 @@
     "wavesync_time_held": "WaveSync 工作階段以正常速度與音高播放：離開工作階段後才能變更。",
     "wavesync_reconnecting": "正在恢復與主持人的連線。",
     "wavesync_hand_over_ended": "主持工作階段的邀請已失效。",
-    "reconciliation_bulk_running": "連結之間的複製已在進行中。"
+    "reconciliation_bulk_running": "連結之間的複製已在進行中。",
+    "reconciliation_profile_changed": "另一個設定檔已啟用：未複製任何內容。"
   },
   "wavesync": {
     "menu": {

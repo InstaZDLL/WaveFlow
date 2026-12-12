@@ -149,23 +149,35 @@ export function TopBar({
     searchResultsRef.current = searchResults;
   }, [searchResults]);
   const rowReadsRef = useRef(new Map<number, number>());
-  useTrackUpdated(
-    useCallback((trackId: number) => {
-      if (!searchResultsRef.current.some((t) => t.id === trackId)) return;
-      const read = (rowReadsRef.current.get(trackId) ?? 0) + 1;
-      rowReadsRef.current.set(trackId, read);
-      getTrack(trackId)
-        .then((fresh) => {
-          if (rowReadsRef.current.get(trackId) !== read) return;
-          if (fresh == null) return;
-          setSearchResults((prev) =>
-            prev.map((t) => (t.id === trackId ? fresh : t)),
-          );
-        })
-        .catch((err) =>
-          console.error("[TopBar] search result refresh failed", err),
+  const refreshResultRow = useCallback((trackId: number) => {
+    const read = (rowReadsRef.current.get(trackId) ?? 0) + 1;
+    rowReadsRef.current.set(trackId, read);
+    getTrack(trackId)
+      .then((fresh) => {
+        if (rowReadsRef.current.get(trackId) !== read) return;
+        if (fresh == null) return;
+        setSearchResults((prev) =>
+          prev.map((t) => (t.id === trackId ? fresh : t)),
         );
-    }, []),
+      })
+      .catch((err) =>
+        console.error("[TopBar] search result refresh failed", err),
+      );
+  }, []);
+  useTrackUpdated(
+    useCallback(
+      (trackId: number | null) => {
+        // `null`: a bulk write changed many tracks at once (a rating copied
+        // across every server link), so every row shown is read again.
+        if (trackId === null) {
+          for (const t of searchResultsRef.current) refreshResultRow(t.id);
+          return;
+        }
+        if (!searchResultsRef.current.some((t) => t.id === trackId)) return;
+        refreshResultRow(trackId);
+      },
+      [refreshResultRow],
+    ),
   );
 
   // Advanced filters state. Empty/null fields mean "no constraint".

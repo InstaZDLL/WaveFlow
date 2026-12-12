@@ -53,6 +53,8 @@ import {
   type RemotePlaylistSummary,
 } from "../../../lib/tauri/remoteServer";
 import { usePageVirtualizer } from "../../../hooks/usePageVirtualizer";
+import { useProfile } from "../../../hooks/useProfile";
+import { useTasks } from "../../../hooks/useTasks";
 import {
   REMOTE_PLAYBACK_PREFERENCE_EVENT,
   useRemotePlaybackPreference,
@@ -72,6 +74,9 @@ const DETAILS_PAGE = 200;
 const DETAILS_ROW_ESTIMATE = 96;
 /** Links asked per call when the loaded rows are read again (the backend cap). */
 const DETAILS_RELOAD_PAGE = 500;
+
+/** The task registry's slug for a bulk copy (`TaskKind::ReconcileBulk`). */
+const BULK_TASK_KIND = "reconcile_bulk";
 
 const SMALL_BUTTON =
   "px-2.5 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 disabled:opacity-40";
@@ -109,11 +114,35 @@ export function ReconciliationCard() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<ReconcileProgress | null>(null);
+  // A bulk copy runs in the backend whether this card is mounted or not: the
+  // registry says so to a card opened while one runs, and its end is what
+  // reads the counters again, whichever instance started it.
+  const bulkRunning = useTasks().some((task) => task.kind === BULK_TASK_KIND);
+  const activity = busy ?? (bulkRunning ? "bulk" : null);
+
+  // Several reads of the counters can be in flight (a preference written,
+  // an action on a row, a copy ending): only the last one asked is shown,
+  // so an older answer landing late cannot put back what it described.
+  const summaryRequest = useRef(0);
+  const readSummary = useCallback(async () => {
+    const id = ++summaryRequest.current;
+    const next = await remoteReconciliationSummary();
+    if (id !== summaryRequest.current) return false;
+    setSummary(next);
+    return true;
+  }, []);
 
   const refreshLinks = useCallback(async () => {
-    setSummary(await remoteReconciliationSummary());
-    setRevision((value) => value + 1);
-  }, []);
+    if (await readSummary()) setRevision((value) => value + 1);
+  }, [readSummary]);
+
+  const wasBulkRunning = useRef(false);
+  useEffect(() => {
+    if (wasBulkRunning.current && !bulkRunning && visible) {
+      void refreshLinks().catch(() => {});
+    }
+    wasBulkRunning.current = bulkRunning;
+  }, [bulkRunning, visible, refreshLinks]);
 
   // The scan hashes files on a background thread and emits
   // `reconcile:progress` per file, so the bar advances even on a large scan.
@@ -191,6 +220,7 @@ export function ReconciliationCard() {
             // leaving it would offer links to a server this profile no longer
             // has — so it goes with the card rather than waiting to reappear
             // behind a different one.
+            summaryRequest.current += 1;
             setSummary(null);
             setReport(null);
             return;
@@ -250,8 +280,7 @@ export function ReconciliationCard() {
         }
         if (rescan) {
           await refreshLinks();
-        } else {
-          setSummary(await remoteReconciliationSummary());
+        } else if (await readSummary()) {
           setRowRevision((value) => value + 1);
         }
       } catch (err) {
@@ -260,7 +289,7 @@ export function ReconciliationCard() {
         setBusy(null);
       }
     },
-    [refreshLinks, t],
+    [readSummary, refreshLinks, t],
   );
 
   const onBulkApplying = useCallback((applying: boolean) => {
@@ -284,7 +313,7 @@ export function ReconciliationCard() {
               </p>
             </div>
             <div className="shrink-0 flex items-center gap-2">
-              {busy === "scan" && (
+              {activity === "scan" && (
                 <button
                   type="button"
                   onClick={cancelScan}
@@ -297,10 +326,10 @@ export function ReconciliationCard() {
               <button
                 type="button"
                 onClick={() => void scan()}
-                disabled={busy !== null}
+                disabled={activity !== null}
                 className="px-3 py-1.5 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 inline-flex items-center gap-1.5 disabled:opacity-50"
               >
-                {busy === "scan" ? (
+                {activity === "scan" ? (
                   <Loader2
                     size={14}
                     className="animate-spin"
@@ -314,7 +343,7 @@ export function ReconciliationCard() {
             </div>
           </div>
 
-          {busy === "scan" && progress && progress.total > 0 && (
+          {activity === "scan" && progress && progress.total > 0 && (
             <p
               className="text-xs text-zinc-500 dark:text-zinc-400"
               role="status"
@@ -343,7 +372,7 @@ export function ReconciliationCard() {
             <CandidateEditor
               key={group.full_hash}
               group={group}
-              busy={busy}
+              busy={activity}
               onConfirm={(localId, remoteId) =>
                 runPair(
                   `confirm:${localId}:${remoteId}`,
@@ -362,7 +391,7 @@ export function ReconciliationCard() {
           ))}
 
           {summary && summary.links === 0 && (
-            <FirstLinksPreference locked={busy !== null} />
+            <FirstLinksPreference locked={activity !== null} />
           )}
 
           {summary && summary.links > 0 && (
@@ -373,7 +402,7 @@ export function ReconciliationCard() {
               />
               <BulkActions
                 summary={summary}
-                locked={busy !== null && busy !== "bulk"}
+                locked={busy !== "bulk" && (busy !== null || bulkRunning)}
                 onApplied={refreshLinks}
                 onApplying={onBulkApplying}
               />
@@ -381,7 +410,7 @@ export function ReconciliationCard() {
                 summary={summary}
                 revision={revision}
                 rowRevision={rowRevision}
-                busy={busy}
+                busy={activity}
                 runPair={runPair}
               />
             </>
@@ -495,6 +524,8 @@ interface PendingBulk {
   action: ReconciliationBulkAction;
   label: string;
   counts: ReconciliationBulkCounts;
+  /** The profile the preview counted: the copy writes there or nowhere. */
+  profileId: number | null;
 }
 
 /**
@@ -509,7 +540,8 @@ function BulkActions({
   onApplying,
 }: {
   summary: ReconciliationSummary;
-  /** Another action of the card (a scan, a row) is running. */
+  /** Another action of the card (a scan, a row) or a copy started from
+   * another opening of the card is running. */
   locked: boolean;
   onApplied: () => Promise<void>;
   /** Holds the card's other actions while a copy is being written. */
@@ -517,6 +549,7 @@ function BulkActions({
 }) {
   const { t } = useTranslation();
   const defaultPreference = useRemotePlaybackPreference();
+  const profileId = useProfile().activeProfile?.id ?? null;
   const [overwriteRatings, setOverwriteRatings] = useState(false);
   const [pending, setPending] = useState<PendingBulk | null>(null);
   const [working, setWorking] = useState<"preview" | "apply" | null>(null);
@@ -532,15 +565,18 @@ function BulkActions({
       setMessage(null);
       setPending(null);
       try {
-        const counts = await remotePreviewReconciliationBulk(action);
-        setPending({ action, label, counts });
+        const counts = await remotePreviewReconciliationBulk(
+          action,
+          profileId,
+        );
+        setPending({ action, label, counts, profileId });
       } catch (err) {
         setMessage({ tone: "error", text: backendErrorText(err, t) });
       } finally {
         setWorking(null);
       }
     },
-    [t],
+    [profileId, t],
   );
 
   const confirm = useCallback(async () => {
@@ -549,7 +585,10 @@ function BulkActions({
     onApplying(true);
     setMessage(null);
     try {
-      const outcome = await remoteApplyReconciliationBulk(pending.action);
+      const outcome = await remoteApplyReconciliationBulk(
+        pending.action,
+        pending.profileId,
+      );
       setMessage({
         tone: "done",
         text: t(
@@ -850,6 +889,11 @@ function LinkDetails({
   const [rows, setRows] = useState<ReconciliationLinkRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  // A read that failed, shown in place of the rows: an empty list or the
+  // previous search's rows would read as an answer. Cleared by the next
+  // read that succeeds; until then no further page is asked.
+  const [failure, setFailure] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
   const request = useRef(0);
   const loadingMore = useRef(false);
 
@@ -873,10 +917,14 @@ function LinkDetails({
         if (id !== request.current) return;
         setRows(page.rows);
         setTotal(page.total);
+        setFailure(null);
       })
       .catch((err) => {
-        if (id === request.current)
-          console.error("[ReconciliationCard] link page failed", err);
+        if (id !== request.current) return;
+        console.error("[ReconciliationCard] link page failed", err);
+        setRows([]);
+        setTotal(0);
+        setFailure(err ?? new Error("link page failed"));
       })
       .finally(() => {
         if (id === request.current) {
@@ -884,7 +932,7 @@ function LinkDetails({
           setLoading(false);
         }
       });
-  }, [open, scope, search, revision]);
+  }, [open, scope, search, revision, attempt]);
 
   // After an action on one row, read again the range already loaded, page
   // by page, and swap it in at once: starting over from the first page
@@ -920,9 +968,13 @@ function LinkDetails({
         }
         setRows(reloaded);
         setTotal(reloadedTotal);
+        setFailure(null);
       } catch (err) {
-        if (id === request.current)
-          console.error("[ReconciliationCard] link reload failed", err);
+        if (id !== request.current) return;
+        console.error("[ReconciliationCard] link reload failed", err);
+        setRows([]);
+        setTotal(0);
+        setFailure(err ?? new Error("link reload failed"));
       } finally {
         // This read replaced any first page still on its way, so it
         // also ends that one's dimming.
@@ -935,7 +987,13 @@ function LinkDetails({
   }, [rowRevision, open, scope, search]);
 
   const loadMore = useCallback(() => {
-    if (loadingMore.current || loading || rows.length >= total) return;
+    if (
+      loadingMore.current ||
+      loading ||
+      failure !== null ||
+      rows.length >= total
+    )
+      return;
     loadingMore.current = true;
     const id = request.current;
     remoteReconciliationLinkPage(scope, search, rows.length, DETAILS_PAGE)
@@ -945,13 +1003,16 @@ function LinkDetails({
         setTotal(page.total);
       })
       .catch((err) => {
-        if (id === request.current)
-          console.error("[ReconciliationCard] next page failed", err);
+        if (id !== request.current) return;
+        console.error("[ReconciliationCard] next page failed", err);
+        // The rows above are a true beginning of the list; what follows
+        // waits for a read that succeeds.
+        setFailure(err ?? new Error("next page failed"));
       })
       .finally(() => {
         if (id === request.current) loadingMore.current = false;
       });
-  }, [loading, rows.length, scope, search, total]);
+  }, [failure, loading, rows.length, scope, search, total]);
 
   const { parentRef, virtualizer, scrollMargin } = usePageVirtualizer({
     count: open ? rows.length : 0,
@@ -1032,12 +1093,38 @@ function LinkDetails({
                 className="w-full ps-7 pe-2 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
               />
             </label>
-            <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              {t("remote.reconciliation.detailsCount", { count: total })}
-            </span>
+            {failure === null && (
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                {t("remote.reconciliation.detailsCount", { count: total })}
+              </span>
+            )}
           </div>
 
-          {!loading && rows.length === 0 && (
+          {failure !== null && (
+            <div className="flex flex-wrap items-center gap-2">
+              <p
+                role="alert"
+                className="text-xs text-red-600 dark:text-red-400 break-words"
+              >
+                {backendErrorText(
+                  failure,
+                  t,
+                  t("remote.reconciliation.detailsFailed"),
+                )}
+              </p>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => setAttempt((value) => value + 1)}
+                className={`${SMALL_BUTTON} inline-flex items-center gap-1`}
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                {t("remote.reconciliation.detailsRetry")}
+              </button>
+            </div>
+          )}
+
+          {!loading && failure === null && rows.length === 0 && (
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               {t("remote.reconciliation.detailsEmpty")}
             </p>

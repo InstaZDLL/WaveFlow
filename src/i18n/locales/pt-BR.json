@@ -4047,6 +4047,8 @@
       "detailsScopeAll": "Todos os vínculos",
       "detailsSearch": "Pesquisar por título",
       "detailsEmpty": "Nenhum vínculo aqui.",
+      "detailsFailed": "Não foi possível ler os vínculos.",
+      "detailsRetry": "Tentar novamente",
       "reasonFavorite": "favorito diferente",
       "reasonRating": "avaliação diferente",
       "reasonPreference": "tocado do outro lado",
@@ -5222,7 +5224,8 @@
     "wavesync_time_held": "Uma sessão WaveSync toca em velocidade e tom normais: saia dela para alterá-los.",
     "wavesync_reconnecting": "A conexão com o anfitrião está sendo restabelecida.",
     "wavesync_hand_over_ended": "A proposta de conduzir a sessão não é mais válida.",
-    "reconciliation_bulk_running": "Já há uma cópia em andamento nos vínculos."
+    "reconciliation_bulk_running": "Já há uma cópia em andamento nos vínculos.",
+    "reconciliation_profile_changed": "Outro perfil ficou ativo: nada foi copiado."
   },
   "wavesync": {
     "menu": {

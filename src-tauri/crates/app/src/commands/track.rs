@@ -816,6 +816,16 @@ pub(crate) fn emit_liked_bulk_changed(app: &tauri::AppHandle, liked: u64, unlike
     );
 }
 
+/// Broadcast that a bulk write changed many tracks' rows at once (a rating
+/// copied across every local/server link), as one `track:bulk-updated`
+/// carrying how many. The views that follow `track:updated` read their
+/// lists again on it instead of on one event per track. After the commit.
+#[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+pub(crate) fn emit_tracks_bulk_updated(app: &tauri::AppHandle, count: u64) {
+    use tauri::Emitter;
+    let _ = app.emit("track:bulk-updated", count);
+}
+
 /// Toggle the liked state of a track. If already liked → unlike (DELETE),
 /// if not → like (INSERT). Returns `true` if the track is now liked.
 #[tauri::command]

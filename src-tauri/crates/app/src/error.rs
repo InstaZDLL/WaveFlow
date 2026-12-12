@@ -242,6 +242,10 @@ error_kinds! {
     /// `sync_v2` only, like the two above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     ReconciliationBulkRunning,
+    /// Another profile became active between a bulk copy's preview and its
+    /// confirmation: nothing was copied. `sync_v2` only, like the one above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ReconciliationProfileChanged,
     /// The ListenBrainz token field was left empty.
     ListenbrainzTokenEmpty,
     /// ListenBrainz did not accept the token.

@@ -4043,6 +4043,8 @@
       "detailsScopeAll": "Tutti i collegamenti",
       "detailsSearch": "Cerca per titolo",
       "detailsEmpty": "Nessun collegamento qui.",
+      "detailsFailed": "Impossibile leggere i collegamenti.",
+      "detailsRetry": "Riprova",
       "reasonFavorite": "preferito diverso",
       "reasonRating": "valutazione diversa",
       "reasonPreference": "riprodotto dall'altro lato",
@@ -5212,7 +5214,8 @@
     "wavesync_time_held": "Una sessione WaveSync suona a velocità e intonazione normali: esci per modificarle.",
     "wavesync_reconnecting": "La connessione all'host è in fase di ripristino.",
     "wavesync_hand_over_ended": "La proposta di guidare la sessione non è più valida.",
-    "reconciliation_bulk_running": "Una copia sui collegamenti è già in corso."
+    "reconciliation_bulk_running": "Una copia sui collegamenti è già in corso.",
+    "reconciliation_profile_changed": "Un altro profilo è diventato attivo: non è stato copiato nulla."
   },
   "wavesync": {
     "menu": {

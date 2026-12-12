@@ -101,10 +101,11 @@ export function TrackPropertiesModal({
   const dialogRef = useModalA11y<HTMLDivElement>(track != null, onClose);
   useTrackUpdated(
     useCallback(
-      async (id: number) => {
-        if (track == null || id !== track.id) return;
+      // `null`: many tracks changed at once, this one maybe among them.
+      async (id: number | null) => {
+        if (track == null || (id !== null && id !== track.id)) return;
         try {
-          const fresh = await getTrack(id);
+          const fresh = await getTrack(track.id);
           if (fresh) setTrack(fresh);
         } catch (err) {
           console.error("[TrackProperties] get_track failed", err);

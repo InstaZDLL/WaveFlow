@@ -65,6 +65,8 @@ function start() {
   // is part of every scope.
   for (const event of [
     "track:updated",
+    // A rating copied across every server link, in one event.
+    "track:bulk-updated",
     "library:rescanned",
     "artist:updated",
     // An enrichment decision applied or undone, a tag workshop batch

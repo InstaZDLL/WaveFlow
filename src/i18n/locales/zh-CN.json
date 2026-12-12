@@ -3939,6 +3939,8 @@
       "detailsScopeAll": "全部关联",
       "detailsSearch": "按标题搜索",
       "detailsEmpty": "这里没有关联。",
+      "detailsFailed": "无法读取关联。",
+      "detailsRetry": "重试",
       "reasonFavorite": "收藏不一致",
       "reasonRating": "评分不一致",
       "reasonPreference": "从另一侧播放",
@@ -5050,7 +5052,8 @@
     "wavesync_time_held": "WaveSync 会话以正常速度和音高播放：退出会话后才能更改。",
     "wavesync_reconnecting": "正在恢复与主持人的连接。",
     "wavesync_hand_over_ended": "主持会话的邀请已失效。",
-    "reconciliation_bulk_running": "关联之间的复制已在进行中。"
+    "reconciliation_bulk_running": "关联之间的复制已在进行中。",
+    "reconciliation_profile_changed": "另一个配置文件已激活：未复制任何内容。"
   },
   "wavesync": {
     "menu": {

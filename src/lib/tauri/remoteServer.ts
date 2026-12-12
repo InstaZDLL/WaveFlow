@@ -1166,23 +1166,28 @@ export function remoteReconciliationLinkPage(
   });
 }
 
-/** What a bulk action would change. Writes nothing. */
+/** What a bulk action would change in `expectedProfileId`. Writes
+ * nothing; another profile active answers `ProfileChanged`. */
 export function remotePreviewReconciliationBulk(
   action: ReconciliationBulkAction,
+  expectedProfileId: number | null,
 ): Promise<ReconciliationBulkCounts> {
   return invoke<ReconciliationBulkCounts>(
     "remote_preview_reconciliation_bulk",
-    { action },
+    { action, expectedProfileId },
   );
 }
 
-/** Apply a bulk action; the backend counts again inside its transactions
- * and answers what it actually wrote. */
+/** Apply a bulk action to the profile whose preview was confirmed; the
+ * backend counts again inside its transactions and answers what it
+ * actually wrote. Another profile active answers `ProfileChanged`. */
 export function remoteApplyReconciliationBulk(
   action: ReconciliationBulkAction,
+  expectedProfileId: number | null,
 ): Promise<ReconciliationBulkOutcome> {
   return invoke<ReconciliationBulkOutcome>("remote_apply_reconciliation_bulk", {
     action,
+    expectedProfileId,
   });
 }
 

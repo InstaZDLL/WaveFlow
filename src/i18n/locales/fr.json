@@ -4040,6 +4040,8 @@
       "detailsScopeAll": "Tous les liens",
       "detailsSearch": "Rechercher par titre",
       "detailsEmpty": "Aucun lien ici.",
+      "detailsFailed": "Les liens n'ont pas pu être lus.",
+      "detailsRetry": "Réessayer",
       "reasonFavorite": "coup de cœur différent",
       "reasonRating": "note différente",
       "reasonPreference": "lu de l'autre côté",
@@ -5209,7 +5211,8 @@
     "wavesync_time_held": "Une session WaveSync joue à vitesse et hauteur normales : quittez-la pour les changer.",
     "wavesync_reconnecting": "La connexion à l'hôte est en cours de rétablissement.",
     "wavesync_hand_over_ended": "La proposition d'animer la session n'est plus valable.",
-    "reconciliation_bulk_running": "Une copie sur les liens est déjà en cours."
+    "reconciliation_bulk_running": "Une copie sur les liens est déjà en cours.",
+    "reconciliation_profile_changed": "Un autre profil est devenu actif : rien n'a été copié."
   },
   "wavesync": {
     "menu": {

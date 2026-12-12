@@ -3942,6 +3942,8 @@
       "detailsScopeAll": "Alle Verknüpfungen",
       "detailsSearch": "Nach Titel suchen",
       "detailsEmpty": "Hier gibt es keine Verknüpfung.",
+      "detailsFailed": "Die Verknüpfungen konnten nicht gelesen werden.",
+      "detailsRetry": "Erneut versuchen",
       "reasonFavorite": "Favorit weicht ab",
       "reasonRating": "Bewertung weicht ab",
       "reasonPreference": "spielt von der anderen Seite",
@@ -5056,7 +5058,8 @@
     "wavesync_time_held": "Eine WaveSync-Sitzung spielt mit normaler Geschwindigkeit und Tonhöhe: Verlasse sie, um sie zu ändern.",
     "wavesync_reconnecting": "Die Verbindung zum Host wird wiederhergestellt.",
     "wavesync_hand_over_ended": "Das Angebot, die Sitzung zu leiten, gilt nicht mehr.",
-    "reconciliation_bulk_running": "Eine Übertragung über die Verknüpfungen läuft bereits."
+    "reconciliation_bulk_running": "Eine Übertragung über die Verknüpfungen läuft bereits.",
+    "reconciliation_profile_changed": "Ein anderes Profil wurde aktiv: Es wurde nichts kopiert."
   },
   "wavesync": {
     "menu": {

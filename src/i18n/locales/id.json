@@ -3939,6 +3939,8 @@
       "detailsScopeAll": "Semua tautan",
       "detailsSearch": "Cari menurut judul",
       "detailsEmpty": "Tidak ada tautan di sini.",
+      "detailsFailed": "Tautan tidak dapat dibaca.",
+      "detailsRetry": "Coba lagi",
       "reasonFavorite": "favorit berbeda",
       "reasonRating": "penilaian berbeda",
       "reasonPreference": "diputar dari sisi lain",
@@ -5050,7 +5052,8 @@
     "wavesync_time_held": "Sesi WaveSync diputar dengan kecepatan dan nada normal: keluar dari sesi untuk mengubahnya.",
     "wavesync_reconnecting": "Koneksi ke host sedang dipulihkan.",
     "wavesync_hand_over_ended": "Tawaran untuk memandu sesi sudah tidak berlaku.",
-    "reconciliation_bulk_running": "Penyalinan pada tautan sedang berjalan."
+    "reconciliation_bulk_running": "Penyalinan pada tautan sedang berjalan.",
+    "reconciliation_profile_changed": "Profil lain menjadi aktif: tidak ada yang disalin."
   },
   "wavesync": {
     "menu": {
