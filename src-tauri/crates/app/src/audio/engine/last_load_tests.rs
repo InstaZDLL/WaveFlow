@@ -6,6 +6,7 @@ use waveflow_core::playback::stream::ActiveStream;
 
 fn url_cmd(url: &str, track_id: i64, intent: u64) -> AudioCmd {
     AudioCmd::LoadUrlAndPlay {
+        start_ms: 0,
         intent: LoadIntent::from_raw(intent),
         url: url.to_string(),
         ext_hint: Some("mp3".to_string()),

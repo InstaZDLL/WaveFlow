@@ -171,6 +171,8 @@ pub struct QueueItem {
     #[serde(default)]
     pub current: Option<String>,
     #[serde(default)]
+    pub current_index: Option<usize>,
+    #[serde(default)]
     pub position_ms: i64,
     #[serde(default)]
     pub changed_by: Option<String>,

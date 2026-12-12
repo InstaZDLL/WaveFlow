@@ -13,7 +13,15 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { motion } from "framer-motion";
-import { X, ListMusic, GripVertical, Radio, Save } from "lucide-react";
+import {
+  X,
+  ListMusic,
+  GripVertical,
+  Radio,
+  Save,
+  CloudUpload,
+  CloudDownload,
+} from "lucide-react";
 import {
   DndContext,
   DragOverlay,
@@ -52,8 +60,94 @@ import {
   type PlayerQueueSnapshot,
   type QueueTrackPayload,
 } from "../../lib/tauri/player";
+import {
+  remoteGetStatus,
+  remotePublishPlayQueue,
+  remoteResumePlayQueue,
+} from "../../lib/tauri/remoteServer";
 import { RemoteQueueView } from "./RemoteQueueView";
 import { detachedQueueOf } from "../../lib/playerSources";
+
+function SharedQueueControls({
+  active,
+  canPublish,
+}: {
+  active: boolean;
+  canPublish: boolean;
+}) {
+  const { t } = useTranslation();
+  const [connected, setConnected] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    remoteGetStatus()
+      .then((status) => {
+        if (alive)
+          setConnected(status.signed_in && status.flavour === "waveflow");
+      })
+      .catch(() => {
+        if (alive) setConnected(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [active]);
+
+  async function transfer(publish: boolean) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await (publish ? remotePublishPlayQueue() : remoteResumePlayQueue());
+      if (publish) setMessage(t("remote.queue.sharedSaved"));
+    } catch (error) {
+      setMessage(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!connected) return null;
+
+  const button =
+    "inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 px-2.5 py-1.5 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50";
+  return (
+    <div className="mb-4 shrink-0">
+      <div className="flex flex-wrap gap-2">
+        {canPublish && (
+          <button
+            type="button"
+            className={button}
+            disabled={busy}
+            onClick={() => void transfer(true)}
+          >
+            <CloudUpload size={14} />
+            {t("remote.queue.sharedSave")}
+          </button>
+        )}
+        <button
+          type="button"
+          className={button}
+          disabled={busy}
+          onClick={() => void transfer(false)}
+        >
+          <CloudDownload size={14} />
+          {t("remote.queue.sharedResume")}
+        </button>
+      </div>
+      {message && (
+        <p
+          role="status"
+          className="mt-2 text-xs text-zinc-500 dark:text-zinc-400"
+        >
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * Right-hand queue panel. Shows:
@@ -276,6 +370,10 @@ export function QueuePanel({
           )}
         </div>
       </div>
+      <SharedQueueControls
+        active={isQueueOpen || embedded}
+        canPublish={detachedSource === "remote"}
+      />
       <CreatePlaylistModal
         isOpen={isSaveOpen}
         onClose={() => setIsSaveOpen(false)}

@@ -569,6 +569,10 @@ pub fn run() {
             #[cfg(feature = "sync_v2")]
             commands::remote_auth::remote_get_play_queue,
             #[cfg(feature = "sync_v2")]
+            commands::remote_auth::remote_publish_play_queue,
+            #[cfg(feature = "sync_v2")]
+            commands::remote_auth::remote_resume_play_queue,
+            #[cfg(feature = "sync_v2")]
             commands::remote_auth::remote_queue_jump,
             #[cfg(feature = "sync_v2")]
             commands::remote_auth::remote_list_playlists,

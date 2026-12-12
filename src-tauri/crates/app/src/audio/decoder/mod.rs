@@ -626,6 +626,7 @@ fn decoder_loop(
                                 // handed, so it keeps that load's intent
                                 // rather than claiming a newer one (#622).
                                 intent,
+                                start_ms,
                                 url,
                                 ext_hint: None,
                                 track_id,
@@ -679,6 +680,7 @@ fn decoder_loop(
                         pending_cmd = Some(AudioCmd::LoadUrlAndPlay {
                             // See above: the same load, continued.
                             intent,
+                            start_ms,
                             url,
                             ext_hint: None,
                             replay_gain,
@@ -705,6 +707,7 @@ fn decoder_loop(
             AudioCmd::LoadUrlAndPlay {
                 // Arbitrated on receipt (#622).
                 intent: _,
+                start_ms,
                 url,
                 ext_hint,
                 track_id,
@@ -725,7 +728,6 @@ fn decoder_loop(
                 transition_state(&shared, &app, PlayerState::Loading, Some(track_id));
 
                 unpause_and_drain_ring(producer, &shared);
-                shared.restart_clock(0, 0, false);
                 shared.current_track_id.store(track_id, Ordering::Release);
                 if let Err(err) = restore_pcm_output(&app, producer) {
                     tracing::warn!(%err, "no output for this stream");
@@ -782,6 +784,8 @@ fn decoder_loop(
                 // a caller outside the session — a library track falling back
                 // to the server — knows it without one.
                 let finite = is_remote || seekable_file;
+                let start_ms = if finite { start_ms } else { 0 };
+                shared.restart_clock(start_ms, 0, false);
 
                 emit_radio_metadata(
                     &app,
@@ -912,7 +916,7 @@ fn decoder_loop(
 
                 let outcome = play_track(
                     stream,
-                    0,
+                    start_ms,
                     producer,
                     &shared,
                     cmd_rx,

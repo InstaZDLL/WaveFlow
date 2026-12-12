@@ -326,6 +326,14 @@ export function remoteGetPlayQueue(): Promise<RemotePlayQueue | null> {
   return invoke<RemotePlayQueue | null>("remote_get_play_queue");
 }
 
+export function remotePublishPlayQueue(): Promise<void> {
+  return invoke<void>("remote_publish_play_queue");
+}
+
+export function remoteResumePlayQueue(): Promise<void> {
+  return invoke<void>("remote_resume_play_queue");
+}
+
 /** Jump the remote play queue to an absolute position and play it. */
 export function remoteQueueJump(index: number): Promise<void> {
   return invoke<void>("remote_queue_jump", { index });
