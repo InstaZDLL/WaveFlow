@@ -173,11 +173,6 @@ symphonia = { version = "0.6", default-features = false, features = [
 cpal = "0.18"
 rtrb = "0.4"
 crossbeam-channel = "0.5"
-# FFT for the spectrum visualizer. realfft is a thin wrapper over
-# rustfft optimized for real-valued inputs (half the buckets out, half
-# the cost in). Used by the decoder thread to compute log-bands from
-# the post-EQ output, throttled to ~30 Hz.
-realfft = "3"
 
 # HTTP client for Deezer public API metadata enrichment.
 # `blocking` is enabled so the audio decoder thread can open a live

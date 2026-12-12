@@ -9,10 +9,12 @@
 //! never plays audio (the server) does not compile the resampler.
 
 pub mod channels;
+pub mod equalizer;
 pub mod hls;
 pub mod read_ahead;
 pub mod replay_gain;
 pub mod resampler;
+pub mod spectrum;
 pub mod stream;
 pub mod stretch;
 pub mod timeshift;
