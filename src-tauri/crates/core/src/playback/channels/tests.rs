@@ -8,7 +8,7 @@ fn approx(a: f32, b: f32) {
 }
 
 /// One frame with a value of its own on each channel, mixed.
-fn mix(src: &ChannelLayout, dst: &ChannelLayout, frame: &[f32]) -> Vec<f32> {
+pub(crate) fn mix(src: &ChannelLayout, dst: &ChannelLayout, frame: &[f32]) -> Vec<f32> {
     let mut out = Vec::new();
     ChannelMixer::new(src, dst).convert(frame, &mut out);
     assert_eq!(out.len(), dst.channels());
