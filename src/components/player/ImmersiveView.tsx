@@ -468,7 +468,7 @@ export function ImmersiveView({
         window.removeEventListener(type, wake, { capture: true });
       }
     };
-  }, [theater]);
+  }, [theater, dialogRef]);
   const chromeHidden = theater && idle;
 
   // The display stays on while the music plays, for as long as theater
