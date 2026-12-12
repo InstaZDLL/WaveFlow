@@ -263,6 +263,10 @@ export function ReconciliationCard() {
     [refreshLinks, t],
   );
 
+  const onBulkApplying = useCallback((applying: boolean) => {
+    setBusy(applying ? "bulk" : null);
+  }, []);
+
   if (!visible) return null;
 
   return (
@@ -357,6 +361,10 @@ export function ReconciliationCard() {
             />
           ))}
 
+          {summary && summary.links === 0 && (
+            <FirstLinksPreference locked={busy !== null} />
+          )}
+
           {summary && summary.links > 0 && (
             <>
               <LinkCounters
@@ -365,8 +373,9 @@ export function ReconciliationCard() {
               />
               <BulkActions
                 summary={summary}
-                locked={busy !== null}
+                locked={busy !== null && busy !== "bulk"}
                 onApplied={refreshLinks}
+                onApplying={onBulkApplying}
               />
               <LinkDetails
                 summary={summary}
@@ -430,6 +439,57 @@ function LinkCounters({
   );
 }
 
+/**
+ * The profile's default for new links. Shown with the bulk actions, and
+ * on its own before the first link exists, since it is what the first
+ * *Find matches* writes.
+ */
+function DefaultPreferenceSelect({
+  preference,
+  disabled,
+  onChange,
+}: {
+  preference: ReturnType<typeof useRemotePlaybackPreference>;
+  disabled: boolean;
+  onChange?: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <select
+      value={preference.value}
+      disabled={disabled || !preference.ready}
+      onChange={(event) => {
+        onChange?.();
+        void preference.setValue(event.target.value as PlaybackPreference);
+      }}
+      aria-label={t("remote.reconciliation.defaultPreferenceLabel")}
+      title={t("remote.reconciliation.defaultPreferenceLabel")}
+      className="px-2 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+    >
+      <option value="local_first">
+        {t("remote.reconciliation.localFirst")}
+      </option>
+      <option value="server_first">
+        {t("remote.reconciliation.serverFirst")}
+      </option>
+    </select>
+  );
+}
+
+/** Before the first link: only the default the first links will take. */
+function FirstLinksPreference({ locked }: { locked: boolean }) {
+  const { t } = useTranslation();
+  const preference = useRemotePlaybackPreference();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-xs text-zinc-600 dark:text-zinc-300">
+        {t("remote.reconciliation.defaultPreferenceLabel")}
+      </span>
+      <DefaultPreferenceSelect preference={preference} disabled={locked} />
+    </div>
+  );
+}
+
 /** A bulk action waiting for its confirmation, with what it would do. */
 interface PendingBulk {
   action: ReconciliationBulkAction;
@@ -446,11 +506,14 @@ function BulkActions({
   summary,
   locked,
   onApplied,
+  onApplying,
 }: {
   summary: ReconciliationSummary;
   /** Another action of the card (a scan, a row) is running. */
   locked: boolean;
   onApplied: () => Promise<void>;
+  /** Holds the card's other actions while a copy is being written. */
+  onApplying: (applying: boolean) => void;
 }) {
   const { t } = useTranslation();
   const defaultPreference = useRemotePlaybackPreference();
@@ -483,6 +546,7 @@ function BulkActions({
   const confirm = useCallback(async () => {
     if (!pending) return;
     setWorking("apply");
+    onApplying(true);
     setMessage(null);
     try {
       const outcome = await remoteApplyReconciliationBulk(pending.action);
@@ -500,10 +564,11 @@ function BulkActions({
     } finally {
       setPending(null);
       setWorking(null);
+      onApplying(false);
       // Read again even after a failure: the batches before it committed.
       await onApplied().catch(() => {});
     }
-  }, [onApplied, pending, t]);
+  }, [onApplied, onApplying, pending, t]);
 
   const toServer = t("remote.reconciliation.conversionLocalToServer");
   const toLocal = t("remote.reconciliation.conversionServerToLocal");
@@ -607,26 +672,11 @@ function BulkActions({
           count: summary.preference_overrides,
         })}
       >
-        <select
-          value={defaultPreference.value}
-          disabled={disabled || !defaultPreference.ready}
-          onChange={(event) => {
-            setPending(null);
-            void defaultPreference.setValue(
-              event.target.value as PlaybackPreference,
-            );
-          }}
-          aria-label={t("remote.reconciliation.defaultPreferenceLabel")}
-          title={t("remote.reconciliation.defaultPreferenceLabel")}
-          className="px-2 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-        >
-          <option value="local_first">
-            {t("remote.reconciliation.localFirst")}
-          </option>
-          <option value="server_first">
-            {t("remote.reconciliation.serverFirst")}
-          </option>
-        </select>
+        <DefaultPreferenceSelect
+          preference={defaultPreference}
+          disabled={disabled}
+          onChange={() => setPending(null)}
+        />
         <button
           type="button"
           disabled={disabled || !defaultPreference.ready}
@@ -667,7 +717,9 @@ function BulkActions({
             <button
               type="button"
               onClick={() => void confirm()}
-              disabled={working !== null || pending.counts.links === 0}
+              disabled={
+                locked || working !== null || pending.counts.links === 0
+              }
               className="px-2.5 py-1 text-xs rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 inline-flex items-center gap-1 disabled:opacity-40"
             >
               {working === "apply" ? (
@@ -810,7 +862,9 @@ function LinkDetails({
   useEffect(() => {
     if (!open) return;
     const id = ++request.current;
-    loadingMore.current = false;
+    // No next page while the first one is replaced: one asked now would
+    // start from the old length and append after the new first page.
+    loadingMore.current = true;
     // The list dims while its first page is asked for again.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);
@@ -825,7 +879,10 @@ function LinkDetails({
           console.error("[ReconciliationCard] link page failed", err);
       })
       .finally(() => {
-        if (id === request.current) setLoading(false);
+        if (id === request.current) {
+          loadingMore.current = false;
+          setLoading(false);
+        }
       });
   }, [open, scope, search, revision]);
 
@@ -867,7 +924,12 @@ function LinkDetails({
         if (id === request.current)
           console.error("[ReconciliationCard] link reload failed", err);
       } finally {
-        if (id === request.current) loadingMore.current = false;
+        // This read replaced any first page still on its way, so it
+        // also ends that one's dimming.
+        if (id === request.current) {
+          loadingMore.current = false;
+          setLoading(false);
+        }
       }
     })();
   }, [rowRevision, open, scope, search]);

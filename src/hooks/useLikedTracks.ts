@@ -52,13 +52,22 @@ export function useLikedChanged(
         if (onBulk) {
           subscriptions.push(listen(LIKED_BULK_CHANGED_EVENT, () => onBulk()));
         }
-        const offs = await Promise.all(subscriptions);
-        // Cleanup may have run before `listen()` resolved.
-        if (cancelled) {
-          offs.forEach((off) => off());
-          return;
+        // Each subscription is kept, or dropped if cleanup already ran,
+        // as soon as it resolves: one failing must not leave the other
+        // listening with nothing to detach it.
+        const results = await Promise.allSettled(
+          subscriptions.map((subscription) =>
+            subscription.then((off) => {
+              if (cancelled) off();
+              else unlisten.push(off);
+            }),
+          ),
+        );
+        for (const result of results) {
+          if (result.status === "rejected")
+            console.error("[useLikedChanged] listen failed", result.reason);
         }
-        unlisten.push(...offs);
+        if (cancelled) return;
       } catch (err) {
         console.error("[useLikedChanged] listen failed", err);
       }

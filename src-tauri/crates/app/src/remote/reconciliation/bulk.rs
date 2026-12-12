@@ -241,7 +241,10 @@ pub async fn link_page(
     offset: i64,
     limit: i64,
 ) -> AppResult<LinkPage> {
-    let mut conn = pool.acquire().await?;
+    // One read transaction, so the total and the page are counted on the
+    // same snapshot: a link entering the filter between the two would
+    // otherwise make the list believe it had loaded everything.
+    let mut conn = pool.begin().await?;
     let default = default_preference(&mut conn).await?;
     let query = query.trim();
     let scope_sql = match scope {
@@ -283,6 +286,7 @@ pub async fn link_page(
         .bind(offset.max(0))
         .fetch_all(&mut *conn)
         .await?;
+    conn.commit().await?;
     let rows = rows
         .into_iter()
         .map(|row| {
@@ -315,9 +319,11 @@ fn remote_stars(rating: Option<i64>) -> u8 {
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FavoriteDirection {
-    /// The server's favourites become the local ones: added and removed.
+    /// The server's favourites are made equal to the local ones: a
+    /// favourite only here is added there, one only there is removed.
     LocalToServer,
-    /// The local favourites become the server's: added and removed.
+    /// The local favourites are made equal to the server's: a favourite
+    /// only there is added here, one only here is removed.
     ServerToLocal,
     /// The union: a favourite on either side is added to the other, and
     /// nothing is removed.
@@ -699,6 +705,12 @@ async fn apply_batches(
         }
         let held_since = Instant::now();
         let mut tx = lock_waiters::begin_write(pool).await?;
+        // A stop asked while this waited for the lock is honoured before
+        // the batch, not after it.
+        if cancelled() {
+            tx.rollback().await?;
+            return Ok(true);
+        }
         let batch = load_states(&mut tx, action, after, BATCH).await?;
         let Some(last) = batch.last() else {
             tx.commit().await?;
