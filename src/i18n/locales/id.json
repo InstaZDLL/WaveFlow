@@ -5054,7 +5054,8 @@
     "wavesync_reconnecting": "Koneksi ke host sedang dipulihkan.",
     "wavesync_hand_over_ended": "Tawaran untuk memandu sesi sudah tidak berlaku.",
     "reconciliation_bulk_running": "Penyalinan pada tautan sedang berjalan.",
-    "reconciliation_profile_changed": "Profil lain menjadi aktif: tidak ada yang disalin."
+    "reconciliation_profile_changed": "Profil lain menjadi aktif: tidak ada yang disalin.",
+    "reconciliation_binding_changed": "Akun server lain telah masuk: penyalinan berhenti, yang sudah disalin tetap ada."
   },
   "wavesync": {
     "menu": {

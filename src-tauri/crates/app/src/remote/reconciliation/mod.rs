@@ -23,7 +23,7 @@ mod links;
 mod playlists;
 
 pub use bulk::{
-    apply_bulk, claim_slot, link_page, preview_bulk, summary, BulkAction, BulkCounts, BulkOutcome,
+    apply_bulk, claim_slot, link_page, preview_bulk, summary, BulkAction, BulkOutcome, BulkPreview,
     LinkPage, LinkScope, ReconciliationSummary,
 };
 pub(in crate::remote) use links::link_exact;

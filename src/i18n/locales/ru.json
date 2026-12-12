@@ -5366,7 +5366,8 @@
     "wavesync_reconnecting": "Соединение с хостом восстанавливается.",
     "wavesync_hand_over_ended": "Предложение вести сеанс больше не действует.",
     "reconciliation_bulk_running": "Копирование по связям уже выполняется.",
-    "reconciliation_profile_changed": "Активным стал другой профиль: ничего не скопировано."
+    "reconciliation_profile_changed": "Активным стал другой профиль: ничего не скопировано.",
+    "reconciliation_binding_changed": "Выполнен вход в другую учётную запись сервера: копирование остановлено, уже скопированное сохранено."
   },
   "wavesync": {
     "menu": {

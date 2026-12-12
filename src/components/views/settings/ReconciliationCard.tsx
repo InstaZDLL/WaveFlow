@@ -45,6 +45,7 @@ import {
   type ReconcileProgress,
   type ReconciliationBulkAction,
   type ReconciliationBulkCounts,
+  type ReconciliationBulkPreview,
   type ReconciliationLinkRow,
   type ReconciliationLinkScope,
   type ReconciliationReport,
@@ -523,7 +524,8 @@ function FirstLinksPreference({ locked }: { locked: boolean }) {
 interface PendingBulk {
   action: ReconciliationBulkAction;
   label: string;
-  counts: ReconciliationBulkCounts;
+  /** With the server account it was counted against, for the write. */
+  counts: ReconciliationBulkPreview;
   /** The profile the preview counted: the copy writes there or nowhere. */
   profileId: number;
 }
@@ -591,6 +593,7 @@ function BulkActions({
       const outcome = await remoteApplyReconciliationBulk(
         pending.action,
         pending.profileId,
+        pending.counts.binding,
       );
       setMessage({
         tone: "done",

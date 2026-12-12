@@ -5054,7 +5054,8 @@
     "wavesync_reconnecting": "호스트와의 연결을 복구하는 중입니다.",
     "wavesync_hand_over_ended": "세션 진행 제안이 더 이상 유효하지 않습니다.",
     "reconciliation_bulk_running": "연결 간 복사가 이미 진행 중입니다.",
-    "reconciliation_profile_changed": "다른 프로필이 활성화되어 아무것도 복사되지 않았습니다."
+    "reconciliation_profile_changed": "다른 프로필이 활성화되어 아무것도 복사되지 않았습니다.",
+    "reconciliation_binding_changed": "다른 서버 계정으로 로그인되어 복사가 중지되었습니다. 이미 복사된 항목은 유지됩니다."
   },
   "wavesync": {
     "menu": {

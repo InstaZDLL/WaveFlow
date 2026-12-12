@@ -5213,7 +5213,8 @@
     "wavesync_reconnecting": "Se está restableciendo la conexión con el anfitrión.",
     "wavesync_hand_over_ended": "La propuesta de dirigir la sesión ya no es válida.",
     "reconciliation_bulk_running": "Ya hay una copia en curso sobre los vínculos.",
-    "reconciliation_profile_changed": "Otro perfil pasó a estar activo: no se ha copiado nada."
+    "reconciliation_profile_changed": "Otro perfil pasó a estar activo: no se ha copiado nada.",
+    "reconciliation_binding_changed": "Se ha conectado otra cuenta del servidor: la copia se ha detenido y lo ya copiado se mantiene."
   },
   "wavesync": {
     "menu": {

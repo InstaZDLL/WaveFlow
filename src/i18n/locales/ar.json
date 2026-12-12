@@ -5625,7 +5625,8 @@
     "wavesync_reconnecting": "تجري استعادة الاتصال بالمضيف.",
     "wavesync_hand_over_ended": "لم يعد عرض إدارة الجلسة قائمًا.",
     "reconciliation_bulk_running": "هناك نسخ جارٍ بالفعل عبر الروابط.",
-    "reconciliation_profile_changed": "أصبح ملف شخصي آخر نشطًا: لم يُنسخ أي شيء."
+    "reconciliation_profile_changed": "أصبح ملف شخصي آخر نشطًا: لم يُنسخ أي شيء.",
+    "reconciliation_binding_changed": "سُجّل الدخول بحساب خادم آخر: توقّف النسخ، ويبقى ما نُسخ بالفعل."
   },
   "wavesync": {
     "menu": {

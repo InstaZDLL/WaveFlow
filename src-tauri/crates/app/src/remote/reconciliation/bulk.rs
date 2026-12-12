@@ -399,6 +399,16 @@ pub struct BulkCounts {
     pub server: SideCounts,
 }
 
+/// What a bulk action would do, and the server account it was counted
+/// against: the write is handed that identity back and refuses to go on
+/// under another one.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct BulkPreview {
+    #[serde(flatten)]
+    pub counts: BulkCounts,
+    pub binding: String,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 pub struct BulkOutcome {
     pub applied: BulkCounts,
@@ -594,9 +604,48 @@ async fn candidate_count(conn: &mut SqliteConnection, action: BulkAction) -> App
         .await?)
 }
 
-/// What [`apply_bulk`] would do now. Writes nothing.
-pub async fn preview_bulk(pool: &SqlitePool, action: BulkAction) -> AppResult<BulkCounts> {
-    let mut conn = pool.acquire().await?;
+/// The server account this profile is bound to, as one string: the
+/// address, the account and the device (or the Subsonic user), and the
+/// library it reads. A sign-in to another account, on this server or
+/// another, gives another string. `None` when the profile is bound to none.
+pub async fn binding_identity(conn: &mut SqliteConnection) -> AppResult<Option<String>> {
+    let row = sqlx::query(
+        "SELECT server_url, flavour, account_id, device_id, username, active_library_id
+           FROM remote_binding WHERE id = 1",
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let parts: [Option<String>; 6] = [
+        row.try_get("server_url")?,
+        row.try_get("flavour")?,
+        row.try_get("account_id")?,
+        row.try_get("device_id")?,
+        row.try_get("username")?,
+        row.try_get("active_library_id")?,
+    ];
+    serde_json::to_string(&parts)
+        .map(Some)
+        .map_err(|error| AppError::Other(error.to_string()))
+}
+
+fn binding_changed() -> AppError {
+    AppError::shown(
+        ShownKind::ReconciliationBindingChanged,
+        "the server account changed: the copy stopped",
+    )
+}
+
+/// What [`apply_bulk`] would do now, and the account it was counted
+/// against. Writes nothing; read in one transaction, so the counts and
+/// the account describe the same moment.
+pub async fn preview_bulk(pool: &SqlitePool, action: BulkAction) -> AppResult<BulkPreview> {
+    let mut conn = pool.begin().await?;
+    let Some(binding) = binding_identity(&mut conn).await? else {
+        return Err(binding_changed());
+    };
     let mut counts = BulkCounts::default();
     let mut after = i64::MIN;
     loop {
@@ -609,7 +658,8 @@ pub async fn preview_bulk(pool: &SqlitePool, action: BulkAction) -> AppResult<Bu
             count(&mut counts, link, &plan(action, link));
         }
     }
-    Ok(counts)
+    conn.commit().await?;
+    Ok(BulkPreview { counts, binding })
 }
 
 async fn write_change(
@@ -668,6 +718,11 @@ async fn write_change(
 /// whatever a preview counted. The walk goes up the link ids, so a link
 /// is visited once even if something else changes it behind the walk.
 ///
+/// `binding` is the account the preview was counted against
+/// ([`binding_identity`]): each batch reads it again under the write lock
+/// and stops, before writing, on another one (a sign-in to another
+/// account meanwhile), keeping what the batches before it committed.
+///
 /// `cancelled` is asked between batches; a stop keeps what was committed.
 /// Between batches the write lock is released, and when someone waited
 /// for it during the batch, the walk steps aside before taking it back
@@ -675,11 +730,12 @@ async fn write_change(
 pub async fn apply_bulk(
     pool: &SqlitePool,
     action: BulkAction,
+    binding: &str,
     cancelled: &(dyn Fn() -> bool + Send + Sync),
     progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> Result<BulkOutcome, Box<BulkFailure>> {
     let mut applied = BulkCounts::default();
-    match apply_batches(pool, action, cancelled, progress, &mut applied).await {
+    match apply_batches(pool, action, binding, cancelled, progress, &mut applied).await {
         Ok(cancelled) => Ok(BulkOutcome { applied, cancelled }),
         Err(error) => Err(Box::new(BulkFailure { applied, error })),
     }
@@ -688,6 +744,7 @@ pub async fn apply_bulk(
 async fn apply_batches(
     pool: &SqlitePool,
     action: BulkAction,
+    binding: &str,
     cancelled: &(dyn Fn() -> bool + Send + Sync),
     progress: &(dyn Fn(u64, u64) + Send + Sync),
     applied: &mut BulkCounts,
@@ -710,6 +767,12 @@ async fn apply_batches(
         if cancelled() {
             tx.rollback().await?;
             return Ok(true);
+        }
+        // Another account signed in since the preview: its projection is
+        // not the one the user confirmed a copy into.
+        if binding_identity(&mut tx).await?.as_deref() != Some(binding) {
+            tx.rollback().await?;
+            return Err(binding_changed());
         }
         let batch = load_states(&mut tx, action, after, BATCH).await?;
         let Some(last) = batch.last() else {

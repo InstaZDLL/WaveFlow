@@ -136,10 +136,17 @@ pub fn spawn(handle: tauri::AppHandle) {
 /// bar (`server_push`), counting what was sent, and a stop asked there is
 /// seen between two passes. What is left stays in `remote_mutation`, the
 /// queue on disk, and goes with the next gesture, sync or pass.
+///
+/// Every pass drains the queue of the profile active when the push began:
+/// once another one is active, the push ends, and the first profile's
+/// queue waits on disk for that profile's next gesture or sync.
 pub fn spawn_until_settled(handle: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
         let state = handle.state::<AppState>();
+        let Ok(profile_id) = state.require_profile_id().await else {
+            return;
+        };
         let mut task: Option<crate::tasks::TaskHandle> = None;
         let mut passes = 0_u32;
         let mut pushed = 0_u64;
@@ -147,7 +154,7 @@ pub fn spawn_until_settled(handle: tauri::AppHandle) {
             if task.as_ref().is_some_and(|task| task.is_cancelling()) {
                 return;
             }
-            match drain(state.inner()).await {
+            match drain_profile(state.inner(), Some(profile_id)).await {
                 // A full batch, or a read that stopped at an unreadable
                 // row it set aside: more may wait. Never after a stop on
                 // something retryable, which the next trigger retries.
@@ -183,6 +190,12 @@ pub fn spawn_until_settled(handle: tauri::AppHandle) {
 /// Push what is queued. Does nothing, successfully, when there is
 /// nothing to push or nowhere to push it.
 pub async fn drain(state: &AppState) -> AppResult<DrainReport> {
+    drain_profile(state, None).await
+}
+
+/// [`drain`], for the queue of `profile` when one is given: another profile
+/// active by then answers `ProfileChanged` and sends nothing.
+async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<DrainReport> {
     let mut report = DrainReport::default();
     if offline::is_offline() {
         return Ok(report);
@@ -190,7 +203,10 @@ pub async fn drain(state: &AppState) -> AppResult<DrainReport> {
     // Capture the profile once and pin BOTH the client and the pool to it,
     // so the whole pass reads tokens and writes the queue for the same
     // profile even if a switch lands mid-drain.
-    let profile_id = state.require_profile_id().await?;
+    let profile_id = match profile {
+        Some(profile_id) => profile_id,
+        None => state.require_profile_id().await?,
+    };
     let Some(client) = RemoteClient::try_build_for(state, profile_id).await? else {
         return Ok(report);
     };

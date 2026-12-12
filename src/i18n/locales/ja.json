@@ -5054,7 +5054,8 @@
     "wavesync_reconnecting": "ホストへの接続を復旧しています。",
     "wavesync_hand_over_ended": "ホストの依頼はもう有効ではありません。",
     "reconciliation_bulk_running": "リンクへのコピーはすでに実行中です。",
-    "reconciliation_profile_changed": "別のプロフィールが有効になったため、何もコピーされませんでした。"
+    "reconciliation_profile_changed": "別のプロフィールが有効になったため、何もコピーされませんでした。",
+    "reconciliation_binding_changed": "別のサーバーアカウントでサインインしたため、コピーを停止しました。コピー済みの分はそのまま残ります。"
   },
   "wavesync": {
     "menu": {

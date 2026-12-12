@@ -246,6 +246,11 @@ error_kinds! {
     /// confirmation: nothing was copied. `sync_v2` only, like the one above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     ReconciliationProfileChanged,
+    /// The server account changed between a bulk copy's preview and one
+    /// of its batches: that batch and the rest were not written. `sync_v2`
+    /// only, like the one above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ReconciliationBindingChanged,
     /// The ListenBrainz token field was left empty.
     ListenbrainzTokenEmpty,
     /// ListenBrainz did not accept the token.

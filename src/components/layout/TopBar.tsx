@@ -287,7 +287,9 @@ export function TopBar({
 
   // A bulk write changed many tracks at once (a rating copied across every
   // server link): the current search is run again, which also drops one
-  // still on its way, whose rows were read before the write.
+  // still on its way, whose rows were read before the write. So are the
+  // row reads still on their way: each track's number moves on (never
+  // back to one a pending read holds), so none lands over the fresh rows.
   const searchQueryRef = useRef(searchQuery);
   const filtersRef = useRef(filters);
   useEffect(() => {
@@ -298,6 +300,9 @@ export function TopBar({
     useCallback(
       (trackId: number | null) => {
         if (trackId !== null) return;
+        for (const [id, read] of rowReadsRef.current) {
+          rowReadsRef.current.set(id, read + 1);
+        }
         runSearch(searchQueryRef.current, filtersRef.current, true);
       },
       [runSearch],

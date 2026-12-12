@@ -1,10 +1,34 @@
 use super::*;
 use crate::remote::reconciliation::tests::pool;
 
+/// The profile's server account, written once: every bulk action is
+/// counted against it and every batch checks it.
+async fn bind_account(pool: &SqlitePool, account: &str) {
+    sqlx::query(
+        "INSERT INTO remote_binding
+                (id, server_url, flavour, account_id, device_id, cursor, created_at, updated_at)
+             VALUES (1, 'https://music.test', 'waveflow', ?, 'device', 0, 0, 0)
+         ON CONFLICT(id) DO UPDATE SET account_id = excluded.account_id",
+    )
+    .bind(account)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The identity a preview would hand the write.
+async fn bound(pool: &SqlitePool) -> String {
+    let mut conn = pool.acquire().await.unwrap();
+    binding_identity(&mut conn).await.unwrap().unwrap()
+}
+
 /// No action ever reads a file, so a link needs no file behind it: the
 /// rows are written directly, as the last "Find matches" would have left
-/// them.
+/// them. The profile is bound to an account on the first one.
 async fn seed_link(pool: &SqlitePool, id: i64, status: &str) {
+    if bound_none(pool).await {
+        bind_account(pool, "account").await;
+    }
     sqlx::query(
         "INSERT INTO track
                 (id, library_id, file_path, file_hash, file_size, file_modified,
@@ -115,8 +139,17 @@ async fn queued(pool: &SqlitePool) -> i64 {
         .unwrap()
 }
 
+async fn bound_none(pool: &SqlitePool) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT count(*) FROM remote_binding")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+        == 0
+}
+
 async fn apply(pool: &SqlitePool, action: BulkAction) -> BulkOutcome {
-    apply_bulk(pool, action, &|| false, &|_, _| {})
+    let binding = bound(pool).await;
+    apply_bulk(pool, action, &binding, &|| false, &|_, _| {})
         .await
         .map_err(|failure| failure.error)
         .unwrap()
@@ -217,12 +250,13 @@ async fn the_preview_is_what_the_write_does() {
     for action in every_action() {
         let pool = library().await;
         let preview = preview_bulk(&pool, action).await.unwrap();
+        assert_eq!(preview.binding, bound(&pool).await);
         let outcome = apply(&pool, action).await;
         assert!(!outcome.cancelled);
-        assert_eq!(preview, outcome.applied, "{action:?}");
+        assert_eq!(preview.counts, outcome.applied, "{action:?}");
         // Nothing left to do for the same action: one walk settles it.
         assert_eq!(
-            preview_bulk(&pool, action).await.unwrap(),
+            preview_bulk(&pool, action).await.unwrap().counts,
             BulkCounts::default(),
             "{action:?} left work behind"
         );
@@ -409,8 +443,10 @@ async fn a_stop_keeps_the_batches_already_written_and_nothing_after() {
         direction: FavoriteDirection::LocalToServer,
     };
 
+    let binding = bound(&pool).await;
+
     // Stopped before it starts: nothing.
-    let outcome = apply_bulk(&pool, action, &|| true, &|_, _| {})
+    let outcome = apply_bulk(&pool, action, &binding, &|| true, &|_, _| {})
         .await
         .map_err(|failure| failure.error)
         .unwrap();
@@ -422,7 +458,7 @@ async fn a_stop_keeps_the_batches_already_written_and_nothing_after() {
     // is read again once the lock is held, and that batch is not written.
     let asked = std::sync::atomic::AtomicUsize::new(0);
     let after_the_lock = || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1;
-    let outcome = apply_bulk(&pool, action, &after_the_lock, &|_, _| {})
+    let outcome = apply_bulk(&pool, action, &binding, &after_the_lock, &|_, _| {})
         .await
         .map_err(|failure| failure.error)
         .unwrap();
@@ -439,7 +475,7 @@ async fn a_stop_keeps_the_batches_already_written_and_nothing_after() {
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
         }
     };
-    let outcome = apply_bulk(&pool, action, &cancelled, &progress)
+    let outcome = apply_bulk(&pool, action, &binding, &cancelled, &progress)
         .await
         .map_err(|failure| failure.error)
         .unwrap();
@@ -456,6 +492,69 @@ async fn a_stop_keeps_the_batches_already_written_and_nothing_after() {
     let outcome = apply(&pool, action).await;
     assert_eq!(outcome.applied.links, (count - BATCH) as u64);
     assert_eq!(queued(&pool).await, count);
+}
+
+#[tokio::test]
+async fn another_account_signed_in_since_the_preview_writes_nothing() {
+    let pool = library().await;
+    let action = BulkAction::Favorites {
+        direction: FavoriteDirection::Merge,
+    };
+    let preview = preview_bulk(&pool, action).await.unwrap();
+    bind_account(&pool, "someone-else").await;
+    let failure = apply_bulk(&pool, action, &preview.binding, &|| false, &|_, _| {})
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            failure.error,
+            AppError::Shown {
+                kind: ShownKind::ReconciliationBindingChanged,
+                ..
+            }
+        ),
+        "{:?}",
+        failure.error
+    );
+    assert_eq!(failure.applied, BulkCounts::default());
+    assert_eq!(queued(&pool).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_account_change_between_batches_keeps_what_was_written() {
+    let pool = pool().await;
+    let count = BATCH + 20;
+    for id in 1..=count {
+        seed_link(&pool, id, "confirmed").await;
+        like_local(&pool, id).await;
+    }
+    let action = BulkAction::Favorites {
+        direction: FavoriteDirection::LocalToServer,
+    };
+    let binding = bound(&pool).await;
+    // Once the first batch is committed, another account signs in: the
+    // next batch reads it under the lock and stops before writing.
+    let progress = |visited: u64, _total: u64| {
+        if visited == BATCH as u64 {
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(bind_account(&pool, "someone-else"));
+            });
+        }
+    };
+    let failure = apply_bulk(&pool, action, &binding, &|| false, &progress)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        failure.error,
+        AppError::Shown {
+            kind: ShownKind::ReconciliationBindingChanged,
+            ..
+        }
+    ));
+    // What the first batch committed is told, so the events still go out.
+    assert_eq!(failure.applied.links, BATCH as u64);
+    assert_eq!(failure.applied.server.added, BATCH as u64);
+    assert_eq!(queued(&pool).await, BATCH);
 }
 
 /// The profile migrations on a file, with two connections and WAL like
@@ -505,6 +604,7 @@ async fn a_stop_asked_while_another_writer_holds_the_lock_writes_nothing() {
 
     let polled = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
+    let binding = bound(&pool).await;
     let run = {
         let pool = pool.clone();
         let polled = Arc::clone(&polled);
@@ -517,7 +617,7 @@ async fn a_stop_asked_while_another_writer_holds_the_lock_writes_nothing() {
             let action = BulkAction::Favorites {
                 direction: FavoriteDirection::LocalToServer,
             };
-            apply_bulk(&pool, action, &cancelled, &|_, _| {})
+            apply_bulk(&pool, action, &binding, &cancelled, &|_, _| {})
                 .await
                 .map_err(|failure| failure.error)
         })
@@ -558,11 +658,13 @@ async fn progress_reaches_its_total() {
     }
     let seen = std::sync::Mutex::new(Vec::new());
     let progress = |current: u64, total: u64| seen.lock().unwrap().push((current, total));
+    let binding = bound(&pool).await;
     apply_bulk(
         &pool,
         BulkAction::Favorites {
             direction: FavoriteDirection::ServerToLocal,
         },
+        &binding,
         &|| false,
         &progress,
     )
@@ -762,7 +864,7 @@ async fn bulk_cost_on_fifty_thousand_links() {
         direction: FavoriteDirection::LocalToServer,
     };
     let started = Instant::now();
-    let preview = preview_bulk(&pool, action).await.unwrap();
+    let preview = preview_bulk(&pool, action).await.unwrap().counts;
     println!("preview: {:?} in {:?}", preview, started.elapsed());
     let started = Instant::now();
     let outcome = apply(&pool, action).await;

@@ -5060,7 +5060,8 @@
     "wavesync_reconnecting": "होस्ट से कनेक्शन फिर से बहाल किया जा रहा है।",
     "wavesync_hand_over_ended": "सत्र चलाने का प्रस्ताव अब मान्य नहीं है।",
     "reconciliation_bulk_running": "लिंक पर एक कॉपी पहले से चल रही है।",
-    "reconciliation_profile_changed": "कोई दूसरी प्रोफ़ाइल सक्रिय हो गई: कुछ भी कॉपी नहीं हुआ।"
+    "reconciliation_profile_changed": "कोई दूसरी प्रोफ़ाइल सक्रिय हो गई: कुछ भी कॉपी नहीं हुआ।",
+    "reconciliation_binding_changed": "किसी दूसरे सर्वर खाते से साइन इन हुआ: कॉपी रुक गई, जो पहले से कॉपी हो चुका है वह बना रहता है।"
   },
   "wavesync": {
     "menu": {

@@ -110,14 +110,16 @@ async fn bulk_pool(
 }
 
 /// What a bulk action would change, counted from the same definition the
-/// write uses. Writes nothing. `expected_profile_id` is the profile the card
-/// shows; another one active answers `ReconciliationProfileChanged`.
+/// write uses, and the server account they were counted against, which
+/// the write takes back. Writes nothing. `expected_profile_id` is the
+/// profile the card shows; another one active answers
+/// `ReconciliationProfileChanged`.
 #[tauri::command]
 pub async fn remote_preview_reconciliation_bulk(
     state: tauri::State<'_, AppState>,
     action: crate::remote::reconciliation::BulkAction,
     expected_profile_id: i64,
-) -> AppResult<crate::remote::reconciliation::BulkCounts> {
+) -> AppResult<crate::remote::reconciliation::BulkPreview> {
     let pool = bulk_pool(&state, expected_profile_id).await?;
     crate::remote::reconciliation::preview_bulk(&pool, action).await
 }
@@ -127,7 +129,9 @@ pub async fn remote_preview_reconciliation_bulk(
 /// `expected_profile_id` is the profile whose preview the user confirmed:
 /// the copy writes into that profile or nowhere
 /// (`ReconciliationProfileChanged`), never into one that became active in
-/// between.
+/// between. `binding` is the server account the preview gave: a batch
+/// that finds another one stops before writing
+/// (`ReconciliationBindingChanged`), the batches before it kept.
 ///
 /// Announces itself in the task registry, which can stop it between two
 /// batches; what was committed stays. What it moved locally is told in
@@ -140,6 +144,7 @@ pub async fn remote_apply_reconciliation_bulk(
     state: tauri::State<'_, AppState>,
     action: crate::remote::reconciliation::BulkAction,
     expected_profile_id: i64,
+    binding: String,
 ) -> AppResult<crate::remote::reconciliation::BulkOutcome> {
     let _slot = crate::remote::reconciliation::claim_slot()?;
     let pool = bulk_pool(&state, expected_profile_id).await?;
@@ -156,7 +161,8 @@ pub async fn remote_apply_reconciliation_bulk(
         }
     };
     let result =
-        crate::remote::reconciliation::apply_bulk(&pool, action, &cancelled, &progress).await;
+        crate::remote::reconciliation::apply_bulk(&pool, action, &binding, &cancelled, &progress)
+            .await;
     let applied = match &result {
         Ok(outcome) => outcome.applied,
         Err(failure) => failure.applied,
