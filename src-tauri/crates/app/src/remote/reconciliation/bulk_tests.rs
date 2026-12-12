@@ -458,6 +458,97 @@ async fn a_stop_keeps_the_batches_already_written_and_nothing_after() {
     assert_eq!(queued(&pool).await, count);
 }
 
+/// The profile migrations on a file, with two connections and WAL like
+/// the app's pool: one can hold the write lock while the other waits.
+async fn shared_file_pool(dir: &std::path::Path) -> SqlitePool {
+    use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+    let options = SqliteConnectOptions::new()
+        .filename(dir.join("data.db"))
+        .create_if_missing(true)
+        .foreign_keys(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .busy_timeout(std::time::Duration::from_secs(10));
+    let pool = SqlitePoolOptions::new()
+        .max_connections(2)
+        .connect_with(options)
+        .await
+        .unwrap();
+    sqlx::migrate!("../../migrations/profile")
+        .run(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO library (id, name, created_at, updated_at) VALUES (1, 'Test', 0, 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool
+}
+
+#[tokio::test]
+async fn a_stop_asked_while_another_writer_holds_the_lock_writes_nothing() {
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = shared_file_pool(dir.path()).await;
+    for id in 1..=10 {
+        seed_link(&pool, id, "confirmed").await;
+        like_local(&pool, id).await;
+    }
+
+    // Another writer holds the lock for the whole first batch's wait.
+    let mut holder = pool.acquire().await.unwrap();
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let polled = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let run = {
+        let pool = pool.clone();
+        let polled = Arc::clone(&polled);
+        let stop = Arc::clone(&stop);
+        tokio::spawn(async move {
+            let cancelled = move || {
+                polled.fetch_add(1, Ordering::SeqCst);
+                stop.load(Ordering::SeqCst)
+            };
+            let action = BulkAction::Favorites {
+                direction: FavoriteDirection::LocalToServer,
+            };
+            apply_bulk(&pool, action, &cancelled, &|_, _| {})
+                .await
+                .map_err(|failure| failure.error)
+        })
+    };
+
+    // The check before the batch has passed: from here the copy is at, or
+    // on its way to, the lock. A stop asked now can only be seen after it.
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while polled.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the copy never started");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    stop.store(true, Ordering::SeqCst);
+    sqlx::query("COMMIT").execute(&mut *holder).await.unwrap();
+    drop(holder);
+
+    let outcome = run.await.unwrap().unwrap();
+    assert!(outcome.cancelled);
+    assert_eq!(outcome.applied, BulkCounts::default());
+    assert_eq!(queued(&pool).await, 0);
+    let starred: i64 = sqlx::query_scalar("SELECT count(*) FROM remote_favorite")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        starred, 0,
+        "the batch that waited for the lock is not written"
+    );
+}
+
 #[tokio::test]
 async fn progress_reaches_its_total() {
     let pool = pool().await;

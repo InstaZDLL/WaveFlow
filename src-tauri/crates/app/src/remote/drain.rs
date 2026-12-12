@@ -70,6 +70,9 @@ pub struct DrainReport {
     pub failed: usize,
     /// `true` when the pass stopped early on something retryable.
     pub stopped_early: bool,
+    /// `true` when the queue read stopped at a row this build cannot read
+    /// (set aside as failed): entries may still wait behind it.
+    pub interrupted: bool,
 }
 
 /// What a creation's reply carries that we must keep.
@@ -123,8 +126,9 @@ pub fn spawn(handle: tauri::AppHandle) {
 /// A pass sends at most [`BATCH`] entries and nothing runs the next one
 /// but another gesture or a sync, so thousands queued at once (a favourite
 /// copied across every link) would otherwise wait in slices of a hundred.
-/// Passes follow one another while each one fills its batch; the first
-/// that does not — the queue is empty, the device went offline, the
+/// Passes follow one another while each one fills its batch, or stops at
+/// a row this build cannot read and sets it aside; the first that does
+/// neither — the queue is empty, the device went offline, the
 /// server answered with something to retry later — ends it, and the
 /// ordinary triggers take over.
 pub fn spawn_until_settled(handle: tauri::AppHandle) {
@@ -133,8 +137,13 @@ pub fn spawn_until_settled(handle: tauri::AppHandle) {
         let state = handle.state::<AppState>();
         loop {
             match drain(state.inner()).await {
+                // A full batch, or a read that stopped at an unreadable
+                // row it set aside: more may wait. Never after a stop on
+                // something retryable, which the next trigger retries.
                 Ok(report)
-                    if !report.stopped_early && (report.sent + report.failed) as i64 >= BATCH => {}
+                    if !report.stopped_early
+                        && (report.interrupted
+                            || (report.sent + report.failed) as i64 >= BATCH) => {}
                 Ok(_) => return,
                 Err(error) => {
                     tracing::debug!(%error, "could not push the queue after a bulk change");
@@ -173,7 +182,9 @@ pub async fn drain(state: &AppState) -> AppResult<DrainReport> {
 
     let queued = {
         let mut conn = pool.acquire().await?;
-        mutation::pending(&mut conn, BATCH).await?
+        let batch = mutation::pending_batch(&mut conn, BATCH).await?;
+        report.interrupted = batch.interrupted;
+        batch.entries
     };
 
     for entry in queued {
