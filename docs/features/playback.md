@@ -149,6 +149,8 @@ Reading whole files ahead for every disk was the other way: up to 512 MiB of mem
 | DFF         | By identifier, in the order of the file       | The file's, which the mixer reads by name                            |
 | AAC         | By configuration or PCE, discrete if unnamed  | WAVE, sorted by `rusty_aac` from AAC element order (see below).      |
 
+A DSD 5.0 or 5.1 on a 7.1 output keeps its surrounds on the back pair at unity, with no LFE made up for the 5.0 and the side pair silent: the [DSD mapping](../architecture/invariants.md#a-channel-is-a-speaker-not-a-number) lists every DSF type and DFF identifier, and synthetic files with one tone per channel check it through the playback path.
+
 **DoP is not mixed.** A multichannel DSD track on DoP keeps the file's channels in the file's order, as DoP has to: a DSF is in WAVE order, and the output is opened with the same count and a WAVE mask. On a raw ALSA device whose map differs, that is a known limit.
 
 ## Opus (#581)

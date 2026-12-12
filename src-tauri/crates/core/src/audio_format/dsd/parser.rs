@@ -37,10 +37,11 @@ pub enum DsdError {
 pub enum DsdChannels {
     Mono,
     Stereo,
-    /// Anything beyond stereo (3.0, 5.0, 5.1, 7.1). We carry the raw
-    /// count for the rare multichannel SACD rip — the engine will
-    /// downmix to stereo using the same path it already uses for FLAC
-    /// 5.1 sources.
+    /// Anything beyond stereo (3.0, quad, 3.1, 5.0, 5.1, up to 8). We
+    /// carry the raw count for the rare multichannel SACD rip; which
+    /// speaker each channel is comes from [`DsdSpeakers`], and the
+    /// engine mixes it to the output's speakers by name like any
+    /// other multichannel source.
     Multi(u8),
 }
 
