@@ -25,7 +25,7 @@ import {
 } from "../../hooks/useLyricsHighlightColor";
 import { useLyricsLocalization } from "../../hooks/useLyricsLocalization";
 import { useLyricsExpressiveMotion } from "../../hooks/useLyricsExpressiveMotion";
-import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
+import { useReducedFollowMotion } from "../../hooks/usePrefersReducedMotion";
 import {
   LYRICS_WORD_LIFT_CLASS,
   LYRICS_WORD_LIFT_TRANSITION,
@@ -73,6 +73,9 @@ interface ImmersiveLyricsColumnProps {
   /** When set, the header cover becomes a button (classic mode uses it to
    *  flip back to the now-playing fullscreen, like the old overlay). */
   onCoverClick?: () => void;
+  /** A word above the lyrics on why they are not followed (a music video
+   *  they could not be put on). */
+  notice?: string | null;
 }
 
 /**
@@ -110,6 +113,7 @@ export function ImmersiveLyricsColumn({
   onRefetch,
   showHeader = true,
   onCoverClick,
+  notice = null,
 }: ImmersiveLyricsColumnProps) {
   const { t } = useTranslation();
   // Per-profile opt-in (#168). Default OFF — see the hook.
@@ -145,9 +149,10 @@ export function ImmersiveLyricsColumn({
   // the lyrics (#1096). Own refs so this scroller and the side panel
   // scroll independently.
   // Each sung word rises and stays up until its line ends, with the
-  // expressive motion on and the system not asking for less motion.
+  // expressive motion on and less motion not asked for (the system or
+  // reduced effects).
   const expressiveMotion = useLyricsExpressiveMotion();
-  const reducedMotion = usePrefersReducedMotion();
+  const reducedMotion = useReducedFollowMotion();
   const liftWords = expressiveMotion && !reducedMotion;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const follow = useLyricsFollow({
@@ -215,6 +220,14 @@ export function ImmersiveLyricsColumn({
         </div>
       )}
 
+      {notice && (
+        <p
+          role="status"
+          className="shrink-0 px-8 pt-3 text-center text-xs text-white/50"
+        >
+          {notice}
+        </p>
+      )}
       <div className="relative flex-1 min-h-0 flex flex-col">
         <div
           ref={containerRef}

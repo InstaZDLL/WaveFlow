@@ -8,7 +8,9 @@
     "open": "打开",
     "optional": "（可选）",
     "viewArtwork": "查看封面",
-    "loading": "加载中…"
+    "loading": "加载中…",
+    "playing": "正在播放",
+    "paused": "已暂停"
   },
   "lastfmReauth": {
     "title": "Last.fm 会话已过期",
@@ -829,7 +831,8 @@
       "requested": "分析已开始，可在状态栏查看进度。",
       "alreadyRunning": "已有分析正在进行。",
       "requestFailed": "无法开始分析。"
-    }
+    },
+    "alphabetIndex": "字母索引"
   },
   "liked": {
     "badge": "收藏",
@@ -2404,6 +2407,10 @@
     "minimizeToTray": {
       "title": "最小化到系统托盘",
       "subtitle": "关闭窗口会将应用程序最小化到系统托盘"
+    },
+    "releaseWebviewInTray": {
+      "title": "在后台释放内存",
+      "subtitle": "在系统托盘中时，界面会被卸载而不只是隐藏。音乐继续播放；再次打开窗口时会重新加载。"
     },
     "scanOnStart": {
       "title": "启动时扫描",
@@ -4031,7 +4038,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "标签工坊",
       "podcast_refresh": "刷新播客",
-      "podcast_download": "播客下载"
+      "podcast_download": "播客下载",
+      "clip_alignment": "将歌词与音乐视频对齐"
     }
   },
   "smartRuleSummary": {
@@ -4943,7 +4951,8 @@
     "goneTitle": "此音乐视频已不在服务器上",
     "goneBody": "服务器已找不到此视频：自上次扫描以来它已被删除或移动。曲目保持暂停在当前位置。",
     "unreachableTitle": "服务器没有响应",
-    "unreachableBody": "无法向服务器请求此音乐视频。请在服务器可访问后重试；曲目保持暂停在当前位置。"
+    "unreachableBody": "无法向服务器请求此音乐视频。请在服务器可访问后重试；曲目保持暂停在当前位置。",
+    "lyricsNotSynced": "这段歌词无法与此视频对齐，因此不会随视频滚动。"
   },
   "errors": {
     "offline": "离线模式已开启。",

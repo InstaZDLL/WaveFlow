@@ -35,6 +35,7 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
+pub mod align;
 pub mod bandwidth;
 pub mod beats;
 pub mod key;
@@ -282,6 +283,16 @@ struct OpenedAudio {
 /// the registry playback and the scanner use too, so what plays is what
 /// gets measured.
 fn open_audio(path: &Path) -> Result<OpenedAudio, String> {
+    open_audio_with(path, crate::audio_format::probe())
+}
+
+/// [`open_audio`] through `probe`: the track registry's, or the clip's
+/// ([`crate::audio_format::clip_probe`]). The codecs are the one registry
+/// either way.
+fn open_audio_with(
+    path: &Path,
+    probe: &symphonia::core::formats::probe::Probe,
+) -> Result<OpenedAudio, String> {
     let file = File::open(path).map_err(|e| format!("open: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -289,7 +300,7 @@ fn open_audio(path: &Path) -> Result<OpenedAudio, String> {
         hint.with_extension(ext);
     }
 
-    let format = crate::audio_format::probe()
+    let format = probe
         .probe(
             &hint,
             mss,

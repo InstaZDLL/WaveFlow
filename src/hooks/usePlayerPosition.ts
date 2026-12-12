@@ -29,7 +29,8 @@ export function getPlayerPosition(): number {
   return positionMs;
 }
 
-function subscribe(listener: () => void): () => void {
+/** Be told of every change of the position (a tick, a seek, a reset). */
+export function subscribePlayerPosition(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -38,7 +39,7 @@ function subscribe(listener: () => void): () => void {
 
 /** The playback position in ms; re-renders the caller on every tick. */
 export function usePlayerPosition(): number {
-  return useSyncExternalStore(subscribe, getPlayerPosition);
+  return useSyncExternalStore(subscribePlayerPosition, getPlayerPosition);
 }
 
 /**
@@ -46,5 +47,7 @@ export function usePlayerPosition(): number {
  * caller when that changes, not on every tick. `select` must answer a primitive.
  */
 export function usePlayerPositionValue<T>(select: (ms: number) => T): T {
-  return useSyncExternalStore(subscribe, () => select(positionMs));
+  return useSyncExternalStore(subscribePlayerPosition, () =>
+    select(positionMs),
+  );
 }

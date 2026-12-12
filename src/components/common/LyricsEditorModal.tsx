@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { holdMainPageWork } from "../../lib/mainPageWork";
 import {
   FileDown,
   Loader2,
@@ -148,6 +149,9 @@ function LyricsEditorDialog({
   const [lrcTranslations, setLrcTranslations] = useState(true);
   const [loading, setLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  // An export under way, from the first write to the file written, the
+  // dialog dismissed or the error shown.
+  const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The stored lyrics could not be read: the document shown is not them,
   // so nothing is saved or exported over them.
@@ -162,6 +166,25 @@ function LyricsEditorDialog({
   // would lose. Compared by identity, so undoing back to it is clean.
   const [savedDoc, setSavedDoc] = useState<LyricsDocument | null>(null);
   const dirty = savedDoc !== null && doc !== savedDoc;
+  // The player's speed when the editor opened, which closing it gives back
+  // (below). A page destroyed with the editor open never closes it, so it
+  // holds the window while the speed differs: the speed is the profile's,
+  // and would outlive the page.
+  const [openSpeed, setOpenSpeed] = useState<number | null>(null);
+  if (isOpen && openSpeed === null) setOpenSpeed(playbackSpeed);
+  if (!isOpen && openSpeed !== null) setOpenSpeed(null);
+  const speedChanged =
+    openSpeed !== null && Math.abs(playbackSpeed - openSpeed) > 0.001;
+  // An edit not yet saved lives only in this page: close-to-tray keeps the
+  // window hidden rather than letting its webview go while there is one,
+  // while a save or an export is under way, which would stop half done, or
+  // while the editor has the song at a speed of its own.
+  const holdsWork = dirty || isSaving || isExporting || speedChanged;
+  useLayoutEffect(() => {
+    if (!holdsWork) return;
+    holdMainPageWork("lyrics-editor", true);
+    return () => holdMainPageWork("lyrics-editor", false);
+  }, [holdsWork]);
   // The track whose lyrics were opened. Saving goes to it even if the
   // player has moved on; syncing against another song is flagged.
   const [editingTrackId, setEditingTrackId] = useState<number | null>(null);
@@ -473,6 +496,7 @@ function LyricsEditorDialog({
   const handleExportToFile = async () => {
     setError(null);
     setWarning(null);
+    setIsExporting(true);
     try {
       const content = await writeForSave();
       if (content === null) return;
@@ -494,6 +518,8 @@ function LyricsEditorDialog({
     } catch (err) {
       console.error("[LyricsEditor] export failed", err);
       setError(String(err));
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -799,7 +825,7 @@ function LyricsEditorDialog({
               <button
                 type="button"
                 onClick={handleExportToFile}
-                disabled={isSaving || readFailed || !hasText}
+                disabled={isSaving || isExporting || readFailed || !hasText}
                 className="px-4 py-2 rounded-full text-sm border border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50 flex items-center gap-2 whitespace-nowrap"
                 title={t("lyricsEditor.exportToFileHint") ?? undefined}
               >

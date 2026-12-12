@@ -8,7 +8,9 @@
     "open": "Abrir",
     "optional": "(opcional)",
     "viewArtwork": "Ver capa",
-    "loading": "Carregando…"
+    "loading": "Carregando…",
+    "playing": "Tocando",
+    "paused": "Pausado"
   },
   "lastfmReauth": {
     "title": "A sessão do Last.fm expirou",
@@ -867,7 +869,8 @@
       "requested": "Análise iniciada. Acompanhe na barra de status.",
       "alreadyRunning": "Já há uma análise em andamento.",
       "requestFailed": "Não foi possível iniciar a análise."
-    }
+    },
+    "alphabetIndex": "Índice alfabético"
   },
   "liked": {
     "badge": "Coleção",
@@ -2507,6 +2510,10 @@
       "title": "Minimizar para a bandeja do sistema",
       "subtitle": "Fechar a janela minimiza o aplicativo na bandeja"
     },
+    "releaseWebviewInTray": {
+      "title": "Liberar memória em segundo plano",
+      "subtitle": "Na bandeja, a interface é descarregada em vez de ocultada. A música continua tocando; a janela é recarregada quando você a abre de novo."
+    },
     "scanOnStart": {
       "title": "Escanear ao iniciar",
       "subtitle": "Escaneia automaticamente as bibliotecas ao abrir o programa"
@@ -4144,7 +4151,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Oficina de tags",
       "podcast_refresh": "Atualização de podcasts",
-      "podcast_download": "Download de podcast"
+      "podcast_download": "Download de podcast",
+      "clip_alignment": "Sincronizando a letra com um videoclipe"
     }
   },
   "smartRuleSummary": {
@@ -5103,7 +5111,8 @@
     "goneTitle": "Este videoclipe não está mais no servidor",
     "goneBody": "O servidor não encontra mais este vídeo: ele foi excluído ou movido desde a última varredura. A faixa fica pausada na posição atual.",
     "unreachableTitle": "O servidor não está respondendo",
-    "unreachableBody": "Não foi possível solicitar o videoclipe ao servidor. Tente de novo quando ele estiver acessível; a faixa fica pausada na posição atual."
+    "unreachableBody": "Não foi possível solicitar o videoclipe ao servidor. Tente de novo quando ele estiver acessível; a faixa fica pausada na posição atual.",
+    "lyricsNotSynced": "Esta letra não pode ser sincronizada com este vídeo, então ela não acompanha a reprodução."
   },
   "errors": {
     "offline": "O modo offline está ativado.",

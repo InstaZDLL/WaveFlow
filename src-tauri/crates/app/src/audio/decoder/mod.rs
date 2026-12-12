@@ -33,6 +33,7 @@ mod dop;
 mod episode;
 
 pub(crate) use episode::announce_speed;
+mod read_retry;
 mod tone;
 mod track;
 
@@ -1095,3 +1096,6 @@ mod load_ordering_tests;
 
 #[cfg(test)]
 mod next_track_tests;
+
+#[cfg(test)]
+mod read_retry_tests;

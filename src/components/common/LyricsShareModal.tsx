@@ -3,11 +3,14 @@ import { useTranslation } from "react-i18next";
 import { Check, Copy, Download, Loader2, Quote } from "lucide-react";
 
 import { useModalA11y } from "../../hooks/useModalA11y";
+import type { LyricsShareSource } from "../../hooks/useLyricsShare";
 import { useShareImage } from "../../hooks/useShareImage";
 import { MAX_LYRIC_LINES, renderLyricsCard } from "../../lib/lyricsCard";
+import { shownLyricsSourcePage } from "../../lib/lyricsSourcePage";
 import { resolveRemoteImage } from "../../lib/tauri/artwork";
 import type { Track } from "../../lib/tauri/track";
 import { AnimatedModalContent, AnimatedModalShell } from "./AnimatedModalShell";
+import { LyricsSourceLink } from "./LyricsSourceLink";
 
 interface LyricsShareModalProps {
   isOpen: boolean;
@@ -18,6 +21,8 @@ interface LyricsShareModalProps {
   /** The line playing when the dialog opened, selected to start with
    *  (`-1` for none). */
   initialIndex: number;
+  /** The lyrics the lines come from, as they were when it opened. */
+  source: LyricsShareSource;
 }
 
 /** How long the selection rests before the preview is redrawn: a card
@@ -30,6 +35,12 @@ const PREVIEW_DELAY_MS = 150;
  * as an image with the cover ({@link renderLyricsCard}). Opened from the
  * lyrics panel and from the immersive view's share menu; the save and
  * copy flow is `useShareImage`, shared with every other share card.
+ *
+ * Lyrics from a provider whose terms ask for a link to their page
+ * (Megalobiz) carry it twice: a link under the preview, which opens the
+ * page, and the page's address written on the card itself, since an
+ * image shared elsewhere can hold no link but can still say where its
+ * lines come from.
  */
 export function LyricsShareModal({
   isOpen,
@@ -37,6 +48,7 @@ export function LyricsShareModal({
   track,
   lines,
   initialIndex,
+  source,
 }: LyricsShareModalProps) {
   const { t } = useTranslation();
   const dialogRef = useModalA11y<HTMLDivElement>(isOpen, onClose);
@@ -59,6 +71,7 @@ export function LyricsShareModal({
     track.artwork_path ?? track.artwork_path_2x ?? track.artwork_path_1x,
     null,
   );
+  const page = shownLyricsSourcePage(source.payload, track.id, source.error);
   const labels = {
     eyebrow: t("lyrics.share.eyebrow"),
     footer: t("nowPlaying.share.footer", { app: "WaveFlow" }),
@@ -69,6 +82,7 @@ export function LyricsShareModal({
       title: track.title,
       artist: track.artist_name ?? null,
       coverSrc,
+      sourceAddress: page ? pageAddress(page.url) : null,
       labels,
     });
   const share = useShareImage(build, track.title);
@@ -193,6 +207,12 @@ export function LyricsShareModal({
                 )}
               </button>
             </div>
+            <LyricsSourceLink
+              payload={source.payload}
+              trackId={track.id}
+              error={source.error}
+              variant="dialog"
+            />
           </div>
 
           <ul
@@ -234,4 +254,11 @@ export function LyricsShareModal({
       </AnimatedModalContent>
     </AnimatedModalShell>
   );
+}
+
+/** A page's address as it is written on the card: host and path, the
+ *  scheme left out (`lyricsSourcePage` only gives `https` pages). */
+function pageAddress(url: string): string {
+  const { host, pathname } = new URL(url);
+  return pathname === "/" ? host : host + pathname;
 }

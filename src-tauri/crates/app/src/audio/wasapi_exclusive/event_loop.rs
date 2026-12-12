@@ -8,6 +8,9 @@ use std::time::Duration;
 use crossbeam_channel::Receiver;
 use rtrb::Consumer;
 
+use wasapi::{AudioClient, AudioClock};
+
+use crate::audio::output::period::PeriodRenderer;
 use crate::audio::pcm_scale;
 use crate::audio::state::SharedPlayback;
 
@@ -17,9 +20,12 @@ use super::{ExclusiveSampleFormat, ExclusiveSession, ExitReason};
 /// event. The thread blocks on the OS event handle so it costs zero
 /// CPU while idle.
 ///
-/// Mirrors the cpal callback's logic for `paused_output`,
-/// `drain_silent`, `volume` and `normalize_enabled` so the user-facing
-/// behaviour is identical regardless of backend.
+/// Runs the stage the cpal callback runs ([`render_period`]) for
+/// `paused_output`, `drain_silent`, `volume`, `normalize_enabled` and the
+/// micro-fades, so the user-facing behaviour is identical regardless of
+/// backend.
+///
+/// [`render_period`]: crate::audio::output::render_period
 ///
 /// Returns why the loop stopped so the caller can decide whether a
 /// recovery is warranted — see [`ExitReason`].
@@ -41,6 +47,7 @@ pub(super) fn run_event_loop(
         client,
         render,
         event,
+        sample_rate,
         channels,
         buffer_frames,
         format,
@@ -60,10 +67,12 @@ pub(super) fn run_event_loop(
     // the allocator.
     let mut samples: Vec<f32> = vec![0.0; need_samples];
     let mut bytes_scratch: Vec<u8> = vec![0u8; buffer_bytes];
-    let silent_buf = vec![0u8; buffer_bytes];
     // Noise source for 16-bit output, held here so the period loop
     // neither allocates nor reseeds.
     let mut dither = pcm_scale::Dither16::new();
+    let mut renderer = PeriodRenderer::new(sample_rate, channels);
+    // The session wrote one buffer of silence before starting the stream.
+    let mut latency = ExclusiveLatency::new(&client, sample_rate, u64::from(buffer_frames));
 
     // 2 s timeout is generous — for a 10 ms device period the event
     // should fire every 10 ms. A timeout means the device went away
@@ -93,43 +102,29 @@ pub(super) fn run_event_loop(
             }
         }
 
-        // Hard pause: write silence so the device underrun doesn't
-        // click and the user-perceived pause is instant (instead of
-        // waiting for the ~1 s pre-buffer to drain).
-        let bytes: &[u8] = if shared.paused_output.load(Ordering::Acquire) {
-            &silent_buf
-        } else if shared.drain_silent.load(Ordering::Acquire) {
-            // Drain-silent mode: drop whatever's queued and emit
-            // silence. Pop the entire ring so the decoder's
-            // spin-wait on a fresh `producer.slots() == RING_CAPACITY`
-            // completes within one event period.
-            while consumer.pop().is_ok() {}
-            &silent_buf
-        } else {
-            // Same fill every backend uses: volume, the normalize
-            // attenuation, and an underrun left uncredited. It lives in `output` so the three
-            // exclusive paths and the cpal callback can't drift apart.
-            let written = crate::audio::output::fill_pcm_period(
-                shared,
-                &mut consumer,
-                &mut samples,
-                channels,
-            );
+        // Same fill every backend uses: the pause (a fade, then silence
+        // so the device doesn't underrun and the pause is heard now
+        // rather than after the ~1 s pre-buffer drains), the drain (a
+        // fade, then the whole ring popped so the decoder's spin-wait on
+        // an empty ring completes within one event period), volume, the
+        // normalize attenuation, and an underrun left uncredited. It
+        // lives in `output` so the three exclusive paths and the cpal
+        // callback can't drift apart.
+        crate::audio::output::fill_pcm_period(
+            shared,
+            &mut renderer,
+            &mut consumer,
+            &mut samples,
+            latency.now(),
+        );
 
-            // Pack `samples` into the byte layout the negotiated
-            // exclusive format expects (#174). Hot path: no
-            // allocations, no branches inside the inner loop
-            // beyond the format dispatch above.
-            pack_samples(format, &samples, &mut bytes_scratch, &mut dither);
-            if written > 0 {
-                shared
-                    .samples_played
-                    .fetch_add(written, std::sync::atomic::Ordering::Relaxed);
-            }
-            &bytes_scratch
-        };
+        // Pack `samples` into the byte layout the negotiated
+        // exclusive format expects (#174). Hot path: no
+        // allocations, no branches inside the inner loop
+        // beyond the format dispatch above.
+        pack_samples(format, &samples, &mut bytes_scratch, &mut dither);
 
-        if let Err(err) = render.write_to_device(bytes, None) {
+        if let Err(err) = render.write_to_device(&bytes_scratch, None) {
             // Same teardown race as the `wait_for_event` arm above.
             if shutdown_rx.try_recv().is_ok() {
                 break ExitReason::Shutdown;
@@ -137,6 +132,7 @@ pub(super) fn run_event_loop(
             tracing::warn!(?err, "wasapi write_to_device failed");
             break ExitReason::DeviceLost(format!("wasapi write_to_device failed: {err:?}"));
         }
+        latency.wrote(need_frames as u64);
 
         // Quick non-blocking shutdown check after every buffer so a
         // user-initiated stop takes effect within one device period
@@ -157,6 +153,51 @@ pub(super) fn run_event_loop(
     std::thread::sleep(Duration::from_millis(5));
 
     exit
+}
+
+/// How long a frame written now takes to be heard on an exclusive stream:
+/// what has been written and not yet played, read against the device's
+/// clock. The clock's position is the frame playing through the speakers,
+/// so the stream's own latency (`GetStreamLatency`) is already inside
+/// that gap and is not added to it.
+struct ExclusiveLatency {
+    clock: Option<AudioClock>,
+    /// The clock's ticks per second; its unit is the driver's own.
+    frequency: u64,
+    sample_rate: u64,
+    /// Frames handed to the device since the stream started.
+    written: u64,
+}
+
+impl ExclusiveLatency {
+    /// Open the clock once, before the loop. A driver that offers no clock
+    /// leaves the position uncorrected rather than guessed.
+    fn new(client: &AudioClient, sample_rate: u32, prefilled_frames: u64) -> Self {
+        let clock = client.get_audioclock().ok();
+        let frequency = clock
+            .as_ref()
+            .and_then(|clock| clock.get_frequency().ok())
+            .unwrap_or(0);
+        Self {
+            clock: clock.filter(|_| frequency > 0),
+            frequency,
+            sample_rate: u64::from(sample_rate.max(1)),
+            written: prefilled_frames,
+        }
+    }
+
+    /// The reading for the buffer about to be written.
+    fn now(&self) -> Option<Duration> {
+        let (position, _) = self.clock.as_ref()?.get_position().ok()?;
+        let played_ns = u128::from(position) * 1_000_000_000 / u128::from(self.frequency);
+        let written_ns = u128::from(self.written) * 1_000_000_000 / u128::from(self.sample_rate);
+        let buffered = u64::try_from(written_ns.saturating_sub(played_ns)).unwrap_or(u64::MAX);
+        Some(Duration::from_nanos(buffered))
+    }
+
+    fn wrote(&mut self, frames: u64) {
+        self.written += frames;
+    }
 }
 
 /// DoP (DSD over PCM) render loop, #495. Structurally the twin of

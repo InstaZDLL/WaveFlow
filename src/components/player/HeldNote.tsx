@@ -1,7 +1,7 @@
 import { Fragment, useState, type CSSProperties } from "react";
 
 import { usePlayer } from "../../hooks/usePlayer";
-import { usePlayerPosition } from "../../hooks/usePlayerPosition";
+import { useLyricsClock, useLyricsPosition } from "../../hooks/useLyricsClock";
 import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
 import { heldNoteLetters, isLetterSegment } from "../../lib/heldNote";
 import type { LyricsWord } from "../../lib/tauri/lyrics";
@@ -47,8 +47,13 @@ export function HeldNoteText({
   word: LyricsWord;
   glow?: boolean;
 }) {
-  const { isPlaying, playbackSpeed } = usePlayer();
-  const positionMs = usePlayerPosition();
+  const player = usePlayer();
+  // The song's clock: the player's, or a music video's playing beside the
+  // lyrics (`LyricsClockContext`).
+  const clock = useLyricsClock();
+  const isPlaying = clock ? clock.playing : player.isPlaying;
+  const playbackSpeed = clock ? clock.speed : player.playbackSpeed;
+  const positionMs = useLyricsPosition();
   const reduceMotion = usePrefersReducedMotion();
   // Fixed when the word comes on screen: re-reading the position every
   // render would shift the running animations by a quarter second at a

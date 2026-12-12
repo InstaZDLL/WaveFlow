@@ -46,11 +46,34 @@ pub fn probe() -> &'static Probe {
     static PROBE: OnceLock<Probe> = OnceLock::new();
     PROBE.get_or_init(|| {
         let mut probe = Probe::default();
-        symphonia::default::register_enabled_formats(&mut probe);
-        probe.register_format::<wavpack::WavPackReader<'_>>();
-        probe.register_format::<ape::ApeReader<'_>>();
-        probe.register_metadata_at_tier::<chapter_guard::GuardedId3v2Reader<'_>>(Tier::Preferred);
-        probe.register_format_at_tier::<chapter_guard::GuardedAiffReader<'_>>(Tier::Preferred);
+        register_track_formats(&mut probe);
+        probe
+    })
+}
+
+/// The readers of [`probe`].
+fn register_track_formats(probe: &mut Probe) {
+    symphonia::default::register_enabled_formats(probe);
+    probe.register_format::<wavpack::WavPackReader<'_>>();
+    probe.register_format::<ape::ApeReader<'_>>();
+    probe.register_metadata_at_tier::<chapter_guard::GuardedId3v2Reader<'_>>(Tier::Preferred);
+    probe.register_format_at_tier::<chapter_guard::GuardedAiffReader<'_>>(Tier::Preferred);
+}
+
+/// The probe a music video's sound is read through: [`probe`]'s readers,
+/// and WebM / Matroska, the container of most clips.
+///
+/// Only for a clip, never for a track (`analysis::align` reads a clip's
+/// sound to put the track's lyrics on it). What plays as a track is decided
+/// by [`probe`] alone: a Matroska reader there would make every reader of
+/// the library — playback, the analysis, the scanner — open a container the
+/// library never lists, from inputs as hostile as a podcast enclosure.
+pub fn clip_probe() -> &'static Probe {
+    static PROBE: OnceLock<Probe> = OnceLock::new();
+    PROBE.get_or_init(|| {
+        let mut probe = Probe::default();
+        register_track_formats(&mut probe);
+        probe.register_format::<symphonia_format_mkv::MkvReader<'_>>();
         probe
     })
 }

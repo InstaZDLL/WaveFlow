@@ -77,6 +77,11 @@ pub enum AnalyticsMsg {
     /// ([`super::next_track::send_next`]), sent again on every queue
     /// change until the transition ([`super::next_track::revise`]).
     PrefetchNext,
+    /// Sent by the decoder some time before it asks for the next track
+    /// ([`Self::PrefetchNext`]), whatever the transition: read the head of the
+    /// queue's next track, so a disk gone to sleep is awake by the time the
+    /// decoder opens it ([`super::next_track::wake`]).
+    WakeNext,
     /// Sent by the decoder when a library track starts playing with
     /// AutoMix on: work out from its beats when to ask for the next track
     /// (`SharedPlayback::automix`'s cue), early enough for a fade placed
@@ -184,6 +189,7 @@ async fn handle_message(
         });
         if pause_after {
             tracing::info!("sleep-timer end-of-track armed: skipping the auto-advance");
+            crate::sleep_timer::track_end_reached(app);
             return Ok(());
         }
         // A guest's track the WaveSync host played: the shared queue moves on.
@@ -252,9 +258,9 @@ async fn handle_message(
             // Sleep-timer "end of current track" mode arms a flag
             // on SharedPlayback. Honour it BEFORE the auto-advance
             // step: skipping the queue::advance + LoadAndPlay leaves
-            // the queue cursor where it is, and the frontend's
-            // track-ended listener simultaneously fires the fade +
-            // pause. swap()'ing the flag means each arm is honoured
+            // the queue cursor where it is, and the sleep timer
+            // (`crate::sleep_timer`) is told its arm is spent.
+            // swap()'ing the flag means each arm is honoured
             // exactly once — the user can re-arm without it
             // sticking around forever.
             let engine = app.try_state::<std::sync::Arc<crate::audio::AudioEngine>>();
@@ -268,6 +274,7 @@ async fn handle_message(
                 .unwrap_or(false);
             if pause_after {
                 tracing::info!("sleep-timer end-of-track armed: skipping auto-advance");
+                crate::sleep_timer::track_end_reached(app);
             } else {
                 // Auto-advance.
                 // No engine means no claim to make and no one to send to:
@@ -408,6 +415,18 @@ async fn handle_message(
             })
             .await
             .map_err(|e| format!("next track: {e}"))?;
+        }
+        AnalyticsMsg::WakeNext => {
+            // A library track's next one, as for the prefetch above: any
+            // other track advances a queue of its own.
+            let engine = app.state::<Arc<AudioEngine>>();
+            if engine.shared().current_track_id.load(Ordering::Acquire) <= 0 {
+                return Ok(());
+            }
+            let repeat = queue::read_repeat_mode(&pool).await;
+            if let Ok(Some(next)) = queue::peek_next(&pool, repeat).await {
+                super::next_track::wake(next.file_path);
+            }
         }
         AnalyticsMsg::AutoMixCue {
             track_id,

@@ -1,7 +1,7 @@
 import { BackgroundVocals, InterludeDots } from "../../player/LyricsVoiceParts";
 import { useTranslation } from "react-i18next";
 import { usePlayer } from "../../../hooks/usePlayer";
-import { usePrefersReducedMotion } from "../../../hooks/usePrefersReducedMotion";
+import { useReducedFollowMotion } from "../../../hooks/usePrefersReducedMotion";
 import { useTrackLyrics } from "../../../hooks/useTrackLyrics";
 import {
   lyricsHighlightColor,
@@ -60,7 +60,7 @@ const LYRICS_MASK =
 export function MiniLyricsStage({ artworkUrl }: { artworkUrl: string | null }) {
   const { t } = useTranslation();
   const { currentTrack } = usePlayer();
-  const reducedMotion = usePrefersReducedMotion();
+  const reducedMotion = useReducedFollowMotion();
   const {
     payload,
     isFetching,
@@ -91,8 +91,9 @@ export function MiniLyricsStage({ artworkUrl }: { artworkUrl: string | null }) {
   useEffect(() => {
     if (!isSynced || activeIndex < 0) return;
     lineRefs.current[activeIndex]?.scrollIntoView({
-      // A reader who asked for less motion gets the jump, not the glide.
-      behavior: reducedMotion ? "auto" : "smooth",
+      // A reader who asked for less motion (the system, or reduced
+      // effects) gets the jump, not the glide.
+      behavior: reducedMotion ? "instant" : "smooth",
       block: "center",
     });
   }, [activeIndex, isSynced, reducedMotion]);

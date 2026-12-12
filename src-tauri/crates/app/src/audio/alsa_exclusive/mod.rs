@@ -662,38 +662,40 @@ fn pcm_output_thread_main(
 
     let mut samples: Vec<f32> = vec![0.0; period_frames * channels];
     let mut wire: Vec<u8> = vec![0u8; period_frames * frame_bytes];
-    // Every format in the chain is signed and little-endian, and silence
-    // in all of them is an all-zero byte pattern — so one pre-zeroed
-    // buffer serves the paused and drain paths whichever we landed on.
-    let silence: Vec<u8> = vec![0u8; period_frames * frame_bytes];
     let mut dither = pcm_scale::Dither16::new();
+    let mut renderer = super::output::period::PeriodRenderer::new(sample_rate, channels);
 
     let exit = 'run: loop {
         if shutdown_rx.try_recv().is_ok() {
             break ExitReason::Shutdown;
         }
 
-        let out: &[u8] = if shared.paused_output.load(Ordering::Acquire) {
-            // Hard pause: write silence so the device doesn't underrun
-            // and click, and so the pause is heard now rather than after
-            // the pre-buffer drains.
-            &silence
-        } else if shared.drain_silent.load(Ordering::Acquire) {
-            // Drop whatever is queued and emit silence, so the decoder's
-            // spin-wait on an empty ring completes within one period.
-            while consumer.pop().is_ok() {}
-            &silence
-        } else {
-            let written =
-                super::output::fill_pcm_period(&shared, &mut consumer, &mut samples, channels);
-            pack_samples(format, &samples, &mut wire, &mut dither);
-            if written > 0 {
-                shared.samples_played.fetch_add(written, Ordering::Relaxed);
-            }
-            &wire
-        };
+        // How long a frame written now waits before it is heard: what
+        // the device holds ahead of the application pointer. A negative
+        // delay is an underrun ALSA has not reported yet; no reading then.
+        let latency = pcm
+            .delay()
+            .ok()
+            .and_then(|frames| u64::try_from(frames).ok())
+            .map(|frames| {
+                std::time::Duration::from_secs_f64(frames as f64 / f64::from(sample_rate.max(1)))
+            });
+        // Same fill every backend uses: the pause (a fade, then silence
+        // so the device doesn't underrun and click, and the pause is heard
+        // now rather than after the pre-buffer drains), the drain (a
+        // fade, then the ring dropped so the decoder's spin-wait on an
+        // empty ring completes within one period), volume and the
+        // normalize attenuation.
+        super::output::fill_pcm_period(
+            &shared,
+            &mut renderer,
+            &mut consumer,
+            &mut samples,
+            latency,
+        );
+        pack_samples(format, &samples, &mut wire, &mut dither);
 
-        match write_full_period(&pcm, &io, out, frame_bytes, period_frames, &shutdown_rx) {
+        match write_full_period(&pcm, &io, &wire, frame_bytes, period_frames, &shutdown_rx) {
             PeriodOutcome::Written => {}
             PeriodOutcome::Shutdown => break 'run ExitReason::Shutdown,
             PeriodOutcome::DeviceLost(reason) => break 'run ExitReason::DeviceLost(reason),

@@ -92,8 +92,12 @@ pub(crate) fn setup(
     // so it has to be in place before the first user input.
     let minimize_to_tray =
         tauri::async_runtime::block_on(commands::preferences::load_minimize_to_tray(&state.app_db));
+    let release_webview_in_tray = tauri::async_runtime::block_on(
+        commands::preferences::load_release_webview_in_tray(&state.app_db),
+    );
     app.manage(commands::preferences::PreferencesState::new(
         minimize_to_tray,
+        release_webview_in_tray,
     ));
     // Before the first listing: the collation reads it on every
     // comparison.
@@ -111,6 +115,7 @@ pub(crate) fn setup(
     app.manage(desktop_lyrics::DesktopLyricsState::default());
     app.manage(crate::wavesync::WaveSync::default());
     app.manage(commands::spectrogram::SpectrogramJobs::default());
+    app.manage(commands::clip_align::ClipAlignJobs::default());
 
     // Artwork reaches the webview through `convertFileSrc`, which
     // the asset protocol gates on the static scope in
@@ -240,7 +245,12 @@ pub(crate) fn setup(
     tauri::async_runtime::block_on(async {
         let state = app.state::<AppState>();
         if let Ok(pool) = state.require_profile_pool().await {
-            commands::player::restore_profile_audio_settings(&pool, &engine).await;
+            commands::player::restore_profile_audio_settings(
+                &pool,
+                &engine,
+                commands::player::VolumeRestore::Activate,
+            )
+            .await;
         }
     });
     app.manage(engine);

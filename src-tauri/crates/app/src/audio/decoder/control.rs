@@ -67,6 +67,10 @@ pub(super) fn finished_from(stream: &ActiveStream) -> FinishedTrack {
 /// wait ends there rather than at the timeout.
 pub(super) fn drain_ring_silent(producer: &Producer<f32>, shared: &SharedPlayback) {
     if producer.slots() == super::super::output::RING_CAPACITY {
+        // Nothing to drain, but the output's fade may still be open on
+        // the last sample it took: what the caller pushes next is another
+        // position, which has to fade in from silence too.
+        shared.fade_restart.fetch_add(1, Ordering::Release);
         return;
     }
     shared.drain_silent.store(true, Ordering::Release);

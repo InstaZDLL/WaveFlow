@@ -184,18 +184,6 @@ export function playerSetVolume(value01: number): Promise<void> {
   return invoke<void>("player_set_volume", { value: clamped });
 }
 
-/**
- * Arm or disarm the backend's "pause when the current track ends"
- * flag. Used by the sleep timer's "end of current track" mode to
- * suppress the auto-advance step racing the frontend's pause call.
- * The flag is one-shot — consumed the next time a track ends
- * naturally — but disarming explicitly is supported for the cancel
- * path.
- */
-export function playerSetPauseAfterTrack(enabled: boolean): Promise<void> {
-  return invoke<void>("player_set_pause_after_track", { enabled });
-}
-
 /** Snapshot of the A-B loop endpoints. `null` = unset. */
 export interface AbLoopSnapshot {
   a_ms: number | null;

@@ -62,7 +62,9 @@ pub async fn open(path: &Path) -> AppResult<SqlitePool> {
     // A verified copy to go back to if what follows goes wrong, or the
     // user's word that it may go ahead without one. After the guards, so
     // a database this build refuses is never copied.
-    super::pre_migration_backup::ensure_backed_up(
+    // Held until the migrator is done, so no other launch copies the
+    // database while this one rewrites it.
+    let migration_lock = super::pre_migration_backup::ensure_backed_up(
         &pool,
         &migrator,
         path,
@@ -71,6 +73,7 @@ pub async fn open(path: &Path) -> AppResult<SqlitePool> {
     )
     .await?;
     migrator.run(&pool).await?;
+    drop(migration_lock);
 
     // Phase 1.g.3 — UUIDs every pre-existing `profile.canonical_id`
     // row that arrived as NULL from the `20260605000000` migration.

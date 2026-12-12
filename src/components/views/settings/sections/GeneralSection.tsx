@@ -4,6 +4,7 @@ import { LanguageDropdown } from "../LanguageDropdown";
 import { SettingsCategoryHeader } from "../SettingsCategoryHeader";
 import { SettingsGroup } from "../SettingsGroup";
 import { ToggleSwitch } from "../ToggleSwitch";
+import { ReleaseWebviewInTrayRow } from "../ReleaseWebviewInTrayRow";
 import {
   openWhatsNew,
   replayOnboarding,
@@ -284,6 +285,7 @@ export function GeneralSection({
             label={t("settings.minimizeToTray.title")}
           />
         </div>
+        <ReleaseWebviewInTrayRow minimizeToTray={minimizeToTray} />
         <div className="settings-row flex items-center justify-between">
           <div className="flex items-center space-x-4">
             <Bell size={16} className="settings-row-icon" aria-hidden="true" />

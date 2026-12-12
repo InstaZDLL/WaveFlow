@@ -20,6 +20,8 @@ interface ImmersiveSidePanelProps {
    *  (portrait window): nothing floats over it then, and the tabs have
    *  the whole line. */
   buttonBarRef?: RefObject<HTMLDivElement | null>;
+  /** Said above the lyrics when they are shown without being followed. */
+  lyricsNotice?: string | null;
 }
 
 /**
@@ -50,6 +52,7 @@ export function ImmersiveSidePanel({
   activeTab,
   onTabChange,
   buttonBarRef,
+  lyricsNotice = null,
 }: ImmersiveSidePanelProps) {
   const { t } = useTranslation();
 
@@ -243,6 +246,7 @@ export function ImmersiveSidePanel({
           onImport={() => void lyrics.importLyrics()}
           onRefetch={() => void lyrics.refetch()}
           showHeader={false}
+          notice={lyricsNotice}
         />
       ) : activeTab === "queue" ? (
         <ImmersiveQueueTab />

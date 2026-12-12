@@ -26,6 +26,10 @@ import {
  * the excerpt fits its block — down to a floor, past which the last row
  * that fits ends in an ellipsis. A right-to-left excerpt (Arabic,
  * Hebrew…) is right-aligned and mirrors the cover row.
+ *
+ * Lyrics from a provider whose terms ask for a link to their page carry
+ * its address above the footer: an image holds no link, but a reader can
+ * still find the page from it.
  */
 export interface LyricsCardOptions {
   /** The chosen lines, in song order. At most {@link MAX_LYRIC_LINES}
@@ -35,6 +39,10 @@ export interface LyricsCardOptions {
   artist: string | null;
   /** The cover, already resolved to something an `<img>` can load. */
   coverSrc: string | null;
+  /** The page the lyrics come from, written out without its scheme
+   *  (`megalobiz.com/lrc/…`), or `null` for lyrics with no page to
+   *  credit. */
+  sourceAddress?: string | null;
   labels: {
     /** "Lyrics" — above the excerpt. */
     eyebrow: string;
@@ -58,6 +66,9 @@ const MIN_FONT = 34;
  *  short, so one line cannot crowd out the others. */
 const MAX_ROWS_PER_LINE = 4;
 const COVER = 132;
+/** The source page's address, between the cover row and the footer. */
+const SOURCE_FONT = 20;
+const SOURCE_MIN_FONT = 15;
 
 export async function renderLyricsCard(opts: LyricsCardOptions): Promise<Blob> {
   const canvas = document.createElement("canvas");
@@ -175,6 +186,30 @@ export async function renderLyricsCard(opts: LyricsCardOptions): Promise<Blob> {
     ctx.fillStyle = "rgba(255,255,255,0.75)";
     ctx.font = cardFont(500, 28);
     ctx.fillText(truncate(ctx, opts.artist, textWidth), textX, coverY + 100);
+  }
+
+  // ----- Source page --------------------------------------------------
+  // Between the cover row and the footer, centred like the footer. An
+  // address too long for the card shrinks first, and only past the
+  // smallest size is it cut short.
+  if (opts.sourceAddress) {
+    ctx.direction = "ltr";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(255,255,255,0.6)";
+    let font = SOURCE_FONT;
+    ctx.font = cardFont(500, font);
+    while (
+      font > SOURCE_MIN_FONT &&
+      ctx.measureText(opts.sourceAddress).width > width
+    ) {
+      font -= 1;
+      ctx.font = cardFont(500, font);
+    }
+    ctx.fillText(
+      truncate(ctx, opts.sourceAddress, width),
+      SIZE / 2,
+      SIZE - 64,
+    );
   }
 
   // ----- Accent strip + brand ----------------------------------------

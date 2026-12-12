@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 
 import { usePlayer } from "../../hooks/usePlayer";
@@ -15,6 +15,7 @@ import {
   type ClipExit,
 } from "../../lib/clipPlayer";
 import { playerSetClipOpen, type ClipControl } from "../../lib/tauri/clip";
+import { holdMainPageWork } from "../../lib/mainPageWork";
 
 /** A position within this much of the track's end counts as its end. */
 const END_SLACK_MS = 500;
@@ -155,6 +156,16 @@ export function ClipHost() {
   useEffect(() => {
     if (clipKey !== null && !hasSurface) requestBackToAudio("user");
   }, [clipKey, hasSurface]);
+
+  // Its sound is the page's: while it is open, the page answers
+  // close-to-tray's question that it holds work, and the window is hidden
+  // rather than let go. A layout effect, set by the time the render that
+  // opened it has committed.
+  useLayoutEffect(() => {
+    if (clipKey === null) return;
+    holdMainPageWork("clip", true);
+    return () => holdMainPageWork("clip", false);
+  }, [clipKey]);
 
   // Media keys, the tray, the taskbar, the global shortcut and MPD reach
   // the clip while it is open.

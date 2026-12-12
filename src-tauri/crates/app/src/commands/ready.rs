@@ -113,6 +113,9 @@ pub fn signal(source: &'static str, timings: FrontendTimings) {
         "splash handoff: frontend reported ready"
     );
     gate().notify.notify_one();
+    // A main window rebuilt after it was released to the tray waits for
+    // the same signal; nothing does at launch.
+    crate::main_window::page_ready();
 }
 
 /// Called by the frontend once React has committed its first render,

@@ -9,6 +9,7 @@ use crate::playback::channels::{ChannelLayout, ChannelMixer};
 use crate::playback::resampler::Resampler;
 
 use super::dsd::{interleave_stride, read_full_block, sub_stride_trim};
+use super::resume::{ticks_to_frames, DecodeError};
 use super::{should_give_way, ActiveStream, StreamBackend, StreamExtent, DSD_READ_CHUNK};
 
 impl ActiveStream {
@@ -19,7 +20,7 @@ impl ActiveStream {
         interleaved_scratch: &mut Vec<f32>,
         dst_sample_rate: u32,
         dst_layout: &ChannelLayout,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, DecodeError> {
         // The first stream's song, now that this load is the one being served.
         // Later ones are read where the reader reports the change, below.
         if let (Some(watch), StreamBackend::Symphonia { format, .. }) =
@@ -45,6 +46,7 @@ impl ActiveStream {
                 symphonia_track_id,
                 spec_captured,
                 extent,
+                resume_at,
             } => loop {
                 let packet = match format.next_packet() {
                     Ok(Some(p)) => p,
@@ -98,7 +100,12 @@ impl ActiveStream {
                         );
                         return Ok(true);
                     }
-                    Err(e) => return Err(format!("next_packet: {e}")),
+                    // The source did not answer: the caller may open it again
+                    // and carry on ([`ActiveStream::reopen`]).
+                    Err(SymphoniaError::IoError(e)) => {
+                        return Err(DecodeError::read("next_packet", &e));
+                    }
+                    Err(e) => return Err(format!("next_packet: {e}").into()),
                 };
                 if packet.track_id != *symphonia_track_id {
                     skipped += 1;
@@ -127,8 +134,41 @@ impl ActiveStream {
                         }
                         continue;
                     }
-                    Err(e) => return Err(format!("decode fatal: {e}")),
+                    Err(e) => return Err(format!("decode fatal: {e}").into()),
                 };
+                // After a reopen that landed ahead of where decoding had got
+                // to: what was already played is decoded again, to prime the
+                // decoder, and dropped, up to the frame it had reached.
+                let mut drop_frames = 0;
+                if let Some(until) = *resume_at {
+                    let (pts, dur) = (packet.pts.get(), packet.dur.get());
+                    if pts.saturating_add(i64::try_from(dur).unwrap_or(i64::MAX)) <= until {
+                        skipped += 1;
+                        if should_give_way(skipped, started) {
+                            return Ok(false);
+                        }
+                        continue;
+                    }
+                    *resume_at = None;
+                    let ahead = u64::try_from(until.saturating_sub(pts)).unwrap_or(0);
+                    if ahead > 0 {
+                        let base = format
+                            .tracks()
+                            .iter()
+                            .find(|t| t.id == *symphonia_track_id)
+                            .and_then(|t| t.time_base);
+                        drop_frames = base
+                            .and_then(|tb| {
+                                ticks_to_frames(
+                                    ahead,
+                                    decoded.spec().rate(),
+                                    tb.numer.get(),
+                                    tb.denom.get(),
+                                )
+                            })
+                            .unwrap_or(0) as usize;
+                    }
+                }
                 // After the decode, not before: a packet skipped as
                 // undecodable is audio that did not play.
                 extent.read(packet.pts.get(), packet.dur.get());
@@ -157,6 +197,13 @@ impl ActiveStream {
                     *spec_captured = true;
                 }
                 decoded.copy_to_vec_interleaved(decoded_interleaved);
+                if drop_frames > 0 {
+                    let channels = decoded.spec().channels().count();
+                    let dropped = drop_frames
+                        .saturating_mul(channels)
+                        .min(decoded_interleaved.len());
+                    decoded_interleaved.drain(..dropped);
+                }
                 interleaved_scratch.clear();
                 mixer_for(&mut self.mixer, &self.src_layout, dst_layout)
                     .convert(decoded_interleaved, interleaved_scratch);
@@ -210,8 +257,8 @@ impl ActiveStream {
                     aligned as usize
                 };
                 dsd_scratch.resize(want, 0);
-                let read =
-                    read_full_block(file, dsd_scratch).map_err(|e| format!("dsd read: {e}"))?;
+                let read = read_full_block(file, dsd_scratch)
+                    .map_err(|e| DecodeError::read("dsd read", &e))?;
                 // A short return means the payload ended earlier than
                 // the header claimed (truncated file / bad `data_len`),
                 // so it can land mid-cycle. Drop the sub-stride
@@ -275,9 +322,10 @@ impl ActiveStream {
             // which produces raw 24-bit words with no resampling. Reaching
             // the PCM decode path for it is a wiring bug, not a runtime
             // condition — surface it rather than emit silence.
-            StreamBackend::Dop { .. } => {
-                Err("decode_next called on a DoP stream (use decode_dop_block)".into())
-            }
+            StreamBackend::Dop { .. } => Err(String::from(
+                "decode_next called on a DoP stream (use decode_dop_block)",
+            )
+            .into()),
         }
     }
 }

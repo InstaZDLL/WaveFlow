@@ -44,8 +44,13 @@ export type ClipFailure = "unplayable" | "gone" | "unreachable";
 export interface ClipState {
   clip: OpenClip | null;
   positionMs: number;
-  /** 0 until the video's metadata has loaded. */
+  /** 0 until the video's metadata has loaded, and after it when the file
+   *  declares no length (see `lengthUnknown`). */
   durationMs: number;
+  /** The metadata has loaded and the file declares no length (a WebM
+   *  written as a stream, whose duration reads `Infinity`): `durationMs`
+   *  will stay 0, and must not be read as "not known yet". */
+  lengthUnknown: boolean;
   paused: boolean;
   /** Why it is not playing, once it cannot: the webview could not read
    *  it, the server no longer has it, or the server could not be reached. */
@@ -59,6 +64,7 @@ const CLOSED: ClipState = {
   clip: null,
   positionMs: 0,
   durationMs: 0,
+  lengthUnknown: false,
   paused: true,
   failed: null,
   aspect: null,
@@ -227,8 +233,10 @@ export function onClipExit(handler: ExitHandler | null): void {
 
 /** The clip's position: the element's once it has been put there, the
  *  store's before (a switch back before the metadata loaded, or a format
- *  that failed, keeps the position the clip was opened at). */
-function currentPositionMs(): number {
+ *  that failed, keeps the position the clip was opened at). Read live, so
+ *  a frame loop (the lyrics' karaoke fill on a clip) gets the element's
+ *  time between two of its `timeupdate` events. */
+export function clipPositionNow(): number {
   if (video && videoPositioned && isCurrentClipSession(video.session)) {
     return Math.round(video.element.currentTime * 1000);
   }
@@ -238,7 +246,7 @@ function currentPositionMs(): number {
 /** Back to the track's audio, at the clip's position. */
 export function requestBackToAudio(exit: ClipExit = "user"): void {
   if (state.clip === null) return;
-  const positionMs = currentPositionMs();
+  const positionMs = clipPositionNow();
   if (exitHandler) exitHandler(exit, positionMs);
   else closeClip();
 }
@@ -362,7 +370,9 @@ export function seekClip(ms: number): void {
   set({ positionMs: Math.round(target.currentTime * 1000) });
 }
 
-function subscribe(listener: () => void) {
+/** Be told of every change of the store: a position the element
+ *  reported, a play or a pause, an opening or a closing. */
+export function subscribeClip(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -371,7 +381,7 @@ function subscribe(listener: () => void) {
 
 export function useClipState(): ClipState {
   return useSyncExternalStore(
-    subscribe,
+    subscribeClip,
     () => state,
     () => CLOSED,
   );

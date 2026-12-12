@@ -41,7 +41,8 @@ impl SpectrumAnalyzer {
                     "player:spectrum",
                     SpectrumPayload {
                         bands: bands.to_vec(),
-                        delay_ms: delay_ms(queued_samples, midpoint, channels, sample_rate),
+                        delay_ms: delay_ms(queued_samples, midpoint, channels, sample_rate)
+                            .saturating_add(shared.output_latency_ms()),
                     },
                 );
             });
@@ -51,9 +52,11 @@ impl SpectrumAnalyzer {
 #[derive(Clone, serde::Serialize)]
 struct SpectrumPayload {
     bands: Vec<f32>,
+    /// How long until the middle of this frame's window is heard.
     delay_ms: u32,
 }
 
+/// Time until the window midpoint reaches the device, before output latency.
 fn delay_ms(queued_samples: u64, midpoint: i64, channels: usize, sample_rate: f32) -> u32 {
     let frames = (queued_samples / channels as u64).saturating_add_signed(midpoint);
     (frames as f64 * 1000.0 / f64::from(sample_rate.max(1.0))).round() as u32

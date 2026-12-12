@@ -1172,3 +1172,530 @@ fn a_stream_keeps_the_path_it_was_opened_from() {
     .unwrap();
     assert_eq!(from_bytes.source_path, None);
 }
+
+/// A file that stops answering for a moment once reading has passed
+/// `fail_at`: each read past it fails while `failures` is above zero, which
+/// the test sets once the stream is open (the probe reads the head and the
+/// tail of the file).
+struct Flaky {
+    file: File,
+    fail_at: u64,
+    failures: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    kind: std::io::ErrorKind,
+    pos: u64,
+}
+
+impl std::io::Read for Flaky {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::sync::atomic::Ordering;
+        if self.pos >= self.fail_at && self.failures.load(Ordering::SeqCst) > 0 {
+            self.failures.fetch_sub(1, Ordering::SeqCst);
+            return Err(std::io::Error::new(self.kind, "the disk went away"));
+        }
+        let n = self.file.read(buf)?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl std::io::Seek for Flaky {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.pos = self.file.seek(to)?;
+        Ok(self.pos)
+    }
+}
+
+impl MediaSource for Flaky {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+    fn byte_len(&self) -> Option<u64> {
+        self.file.metadata().ok().map(|m| m.len())
+    }
+}
+
+/// `path` opened through a [`Flaky`] reader that fails `failures` times once
+/// past `fail_at`, as a library track of `duration_ms`.
+fn open_flaky(
+    path: &Path,
+    fail_at: u64,
+    failures: u32,
+    kind: std::io::ErrorKind,
+    duration_ms: u64,
+) -> ActiveStream {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let armed = std::sync::Arc::new(AtomicU32::new(0));
+    let ext = path.extension().and_then(|e| e.to_str());
+    let mut stream = ActiveStream::open_from_source(
+        Box::new(Flaky {
+            file: File::open(path).unwrap(),
+            fail_at,
+            failures: std::sync::Arc::clone(&armed),
+            kind,
+            pos: 0,
+        }),
+        ext,
+        1,
+        duration_ms,
+        "local".to_string(),
+        None,
+        TrackGain::default(),
+    )
+    .unwrap();
+    // What `ActiveStream::open` records: the file to open again.
+    stream.source_path = Some(path.to_path_buf());
+    armed.store(failures, Ordering::SeqCst);
+    stream
+}
+
+/// How a [`decode_resuming`] went: how often the file was opened again, and
+/// whether a reopened reader landed ahead of the frame decoding had reached.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Resumed {
+    reopened: u32,
+    landed_ahead: bool,
+}
+
+/// Decode to the end the way the player does: a read that failed and can
+/// be resumed opens the file again, at most three times in a row.
+fn decode_resuming(
+    stream: &mut ActiveStream,
+    rate: u32,
+) -> Result<(Vec<f32>, Resumed), DecodeError> {
+    let (mut out, mut scratch) = (Vec::new(), Vec::new());
+    let mut resumed = Resumed::default();
+    loop {
+        match stream.decode_next(&mut out, &mut scratch, rate, &stereo()) {
+            Ok(true) => return Ok((out, resumed)),
+            Ok(false) => {}
+            Err(err) if stream.can_resume_after(&err) && resumed.reopened < 3 => {
+                stream.reopen().map_err(DecodeError::from)?;
+                resumed.reopened += 1;
+                resumed.landed_ahead |= matches!(
+                    stream.backend,
+                    StreamBackend::Symphonia {
+                        resume_at: Some(_),
+                        ..
+                    }
+                );
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn decode_plain(path: &Path, rate: u32) -> Vec<f32> {
+    let mut stream = ActiveStream::open(
+        path,
+        1,
+        1_000,
+        "local".to_string(),
+        None,
+        TrackGain::default(),
+        64,
+        false,
+    )
+    .unwrap();
+    let (out, resumed) = decode_resuming(&mut stream, rate).unwrap();
+    assert_eq!(resumed, Resumed::default());
+    out
+}
+
+/// A disk that stops answering mid-track: the file is opened again and the
+/// track carries on from the frame it had reached, sample for sample what
+/// it would have been. Before, the track failed there ("cannot play this
+/// track") with a second and a half of it left.
+#[test]
+fn a_read_that_fails_mid_track_carries_on_from_the_same_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tone.wav");
+    write_sine_wav(&path, 440.0, 3.0);
+    let whole = decode_plain(&path, 48_000);
+
+    for kind in [
+        std::io::ErrorKind::NotConnected,
+        std::io::ErrorKind::TimedOut,
+        std::io::ErrorKind::Other,
+    ] {
+        let mut stream = open_flaky(&path, 300_000, 1, kind, 3_000);
+        let (out, resumed) = decode_resuming(&mut stream, 48_000).unwrap();
+        assert_eq!(resumed.reopened, 1, "{kind:?}");
+        assert_eq!(out.len(), whole.len(), "{kind:?}");
+        assert!(out == whole, "{kind:?}: the audio differs after the reopen");
+    }
+}
+
+/// The same through the other readers a library holds: each lands on the
+/// frame when the file is opened again, so the decoder keeps what it holds.
+#[test]
+fn every_reader_carries_on_from_the_same_frame() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let dir = tempfile::tempdir().unwrap();
+    let mp3 = dir.path().join("silence.mp3");
+    std::fs::write(&mp3, silent_mp3(1)).unwrap();
+    // The tone's last read fails with all its packets decoded: the end of
+    // its last one, in its padding, is past where the reopened reader can
+    // land, so it lands a few packets back and decodes up to there again.
+    for (path, landed_ahead) in [
+        (fixtures.join("lossless/seek_blocks.wv"), false),
+        (fixtures.join("lossless/seek_frames_c1000.ape"), false),
+        (fixtures.join("formats/tone.mp3"), true),
+        (mp3, false),
+    ] {
+        let whole = decode_plain(&path, 44_100);
+        let len = std::fs::metadata(&path).unwrap().len();
+        let mut stream = open_flaky(&path, len * 2 / 3, 1, std::io::ErrorKind::Other, 1_000);
+        let (out, resumed) = decode_resuming(&mut stream, 44_100)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let expected = Resumed {
+            reopened: 1,
+            landed_ahead,
+        };
+        assert_eq!(resumed, expected, "{}", path.display());
+        assert_eq!(out.len(), whole.len(), "{}", path.display());
+        assert!(out == whole, "{}: the audio differs", path.display());
+    }
+}
+
+/// A file that is not there when it is opened again fails the reopen, and
+/// the next try finds it back.
+#[test]
+fn a_file_back_after_a_failed_reopen_carries_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tone.wav");
+    let away = dir.path().join("elsewhere.wav");
+    write_sine_wav(&path, 440.0, 3.0);
+    let whole = decode_plain(&path, 44_100);
+
+    let mut stream = open_flaky(&path, 300_000, 1, std::io::ErrorKind::Other, 3_000);
+    let (mut out, mut scratch) = (Vec::new(), Vec::new());
+    let err = loop {
+        match stream.decode_next(&mut out, &mut scratch, 44_100, &stereo()) {
+            Ok(done) => assert!(!done, "the read fails before the end"),
+            Err(err) => break err,
+        }
+    };
+    assert!(stream.can_resume_after(&err));
+    std::fs::rename(&path, &away).unwrap();
+    assert!(stream.reopen().is_err(), "nothing to open");
+    std::fs::rename(&away, &path).unwrap();
+    stream.reopen().unwrap();
+    while !stream
+        .decode_next(&mut out, &mut scratch, 44_100, &stereo())
+        .unwrap()
+    {}
+    assert!(out == whole);
+}
+
+/// A file opened again on another thread while the stream moved (a seek
+/// asked for meanwhile) is not put in place: it was placed where the stream
+/// no longer is. A job made from where it now stands is.
+#[test]
+fn a_file_opened_again_before_a_seek_is_not_used_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tone.wav");
+    write_sine_wav(&path, 440.0, 3.0);
+
+    let mut stream = open_flaky(&path, 300_000, 1, std::io::ErrorKind::Other, 3_000);
+    let (mut out, mut scratch) = (Vec::new(), Vec::new());
+    let err = loop {
+        match stream.decode_next(&mut out, &mut scratch, 44_100, &stereo()) {
+            Ok(done) => assert!(!done, "the read fails before the end"),
+            Err(err) => break err,
+        }
+    };
+    assert!(stream.can_resume_after(&err));
+    let stale = stream.reopen_job().unwrap();
+    stream.seek_ms(2_000);
+    let stale = std::thread::spawn(move || stale.run(None))
+        .join()
+        .unwrap()
+        .unwrap();
+    assert!(!stream.apply_reopened(stale), "the stream moved since");
+
+    let fresh = stream.reopen_job().unwrap().run(None).unwrap();
+    assert!(stream.apply_reopened(fresh));
+    out.clear();
+    while !stream
+        .decode_next(&mut out, &mut scratch, 44_100, &stereo())
+        .unwrap()
+    {}
+    // About the last second, from the place the seek asked for.
+    let frames = out.len() / 2;
+    assert!((40_000..=48_000).contains(&frames), "{frames} frames");
+}
+
+/// A file opened again for one stream is never put in another, even one
+/// standing at the same place: two tracks that failed at the same frame
+/// would otherwise swap files, the second decoding the first's under its
+/// own id.
+#[test]
+fn a_file_opened_again_for_another_stream_is_not_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
+    write_sine_wav(&a, 440.0, 3.0);
+    write_sine_wav(&b, 440.0, 3.0);
+
+    let fail = |path: &std::path::Path| {
+        let mut stream = open_flaky(path, 300_000, 1, std::io::ErrorKind::Other, 3_000);
+        let (mut out, mut scratch) = (Vec::new(), Vec::new());
+        let err = loop {
+            match stream.decode_next(&mut out, &mut scratch, 44_100, &stereo()) {
+                Ok(done) => assert!(!done, "the read fails before the end"),
+                Err(err) => break err,
+            }
+        };
+        assert!(stream.can_resume_after(&err));
+        stream
+    };
+    let mut first = fail(&a);
+    let second = fail(&b);
+    assert_eq!(first.read_mark(), second.read_mark(), "the same place");
+
+    let for_second = second.reopen_job().unwrap().run(None).unwrap();
+    assert!(!first.apply_reopened(for_second), "another stream's file");
+    let for_first = first.reopen_job().unwrap().run(None).unwrap();
+    assert!(first.apply_reopened(for_first));
+}
+
+/// A seek past the end asked for while the file is away lands on the end,
+/// not past it: a reopen there still opens, and the track ends.
+#[test]
+fn a_seek_past_the_end_while_the_file_is_away_lands_on_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tone.wav");
+    write_sine_wav(&path, 440.0, 3.0);
+
+    let mut stream = open_flaky(&path, 300_000, 1, std::io::ErrorKind::Other, 3_000);
+    let (mut out, mut scratch) = (Vec::new(), Vec::new());
+    let err = loop {
+        match stream.decode_next(&mut out, &mut scratch, 44_100, &stereo()) {
+            Ok(done) => assert!(!done, "the read fails before the end"),
+            Err(err) => break err,
+        }
+    };
+    assert!(stream.can_resume_after(&err));
+    let landed = stream.seek_when_reopened_ms(60_000);
+    assert!((2_900..=3_000).contains(&landed), "landed at {landed} ms");
+    stream.reopen().unwrap();
+    out.clear();
+    while !stream
+        .decode_next(&mut out, &mut scratch, 44_100, &stereo())
+        .unwrap()
+    {}
+    assert!(
+        out.len() / 2 < 4_410,
+        "{} frames past the end",
+        out.len() / 2
+    );
+}
+
+/// A seek asked for while the file is away reads nothing: the place is
+/// where the reopened file carries on from, to the frame.
+#[test]
+fn a_seek_while_the_file_is_away_lands_once_it_is_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tone.wav");
+    write_sine_wav(&path, 440.0, 3.0);
+    let whole = decode_plain(&path, 44_100);
+
+    let mut stream = open_flaky(&path, 300_000, 1, std::io::ErrorKind::Other, 3_000);
+    let (mut out, mut scratch) = (Vec::new(), Vec::new());
+    let err = loop {
+        match stream.decode_next(&mut out, &mut scratch, 44_100, &stereo()) {
+            Ok(done) => assert!(!done, "the read fails before the end"),
+            Err(err) => break err,
+        }
+    };
+    assert!(stream.can_resume_after(&err));
+    assert_eq!(stream.seek_when_reopened_ms(2_000), 2_000);
+    stream.reset_decoder();
+    stream.reopen().unwrap();
+    out.clear();
+    while !stream
+        .decode_next(&mut out, &mut scratch, 44_100, &stereo())
+        .unwrap()
+    {}
+    let from = 2 * 44_100 * 2;
+    assert_eq!(out.len(), whole.len() - from);
+    assert!(out == whole[from..], "the audio differs");
+}
+
+/// A seek asked while the disk was away goes where it was asked once the
+/// file is back, not back to where the stream stood. An MP3 has no index, so
+/// its accurate seek reads its way there, and that read is what fails. The
+/// reopened reader cannot land on the place asked for: it lands a few packets
+/// before, the decoder starts over there and what comes before the place is
+/// decoded and dropped, so the audio from the place on is the audio a clean
+/// read gives there, sample for sample, on a tone rather than silence.
+#[test]
+fn a_seek_that_failed_with_the_read_lands_once_the_file_is_back() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formats/tone.mp3");
+    let whole = decode_plain(&path, 44_100);
+
+    // The first read after the open fails, the seek's, and the next one too.
+    let mut stream = open_flaky(&path, 0, 2, std::io::ErrorKind::Other, 3_000);
+    stream.seek_ms(1_500);
+    stream.reset_decoder();
+    let (out, resumed) = decode_resuming(&mut stream, 44_100).unwrap();
+    let expected = Resumed {
+        reopened: 1,
+        landed_ahead: true,
+    };
+    assert_eq!(resumed, expected);
+    // From 1.500 s on, to the frame, and the same audio as a clean read
+    // there: the decoder started over a few packets before and dropped
+    // what it decoded up to the place.
+    let from = 1_500 * 44_100 / 1_000 * 2;
+    assert_eq!(out.len(), whole.len() - from);
+    let worst = out
+        .iter()
+        .zip(&whole[from..])
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(out == whole[from..], "the audio differs, by up to {worst}");
+}
+
+/// What is not worth a reopen: data that is wrong rather than late, a read
+/// let go for a command, a station, bytes with no file behind them, a share
+/// whose reader retries on its own.
+#[test]
+fn what_a_reopen_cannot_mend_is_not_retried() {
+    use std::io::{Error, ErrorKind};
+    for kind in [
+        ErrorKind::InvalidData,
+        ErrorKind::InvalidInput,
+        ErrorKind::UnexpectedEof,
+        ErrorKind::Unsupported,
+        ErrorKind::OutOfMemory,
+    ] {
+        let err = DecodeError::read("next_packet", &Error::new(kind, "no"));
+        assert!(!err.is_transient(), "{kind:?}");
+    }
+    let released = DecodeError::read(
+        "next_packet",
+        &Error::new(
+            ErrorKind::ConnectionAborted,
+            super::super::read_ahead::READ_RELEASED,
+        ),
+    );
+    assert!(!released.is_transient());
+    assert!(!DecodeError::from("decode fatal: bad".to_string()).is_transient());
+    let late = DecodeError::read("next_packet", &Error::other("the disk went away"));
+    assert!(late.is_transient());
+    assert_eq!(late.message(), "next_packet: the disk went away");
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tone.wav");
+    write_wav(&path);
+    let track = open_flaky(&path, 0, 0, ErrorKind::Other, 1_000);
+    assert!(track.can_resume_after(&late));
+    // A station: nowhere to go back to.
+    let station = open_flaky(&path, 0, 0, ErrorKind::Other, 0);
+    assert!(!station.can_resume_after(&late));
+    // Bytes handed over: no file to open again.
+    let mut bytes = open_flaky(&path, 0, 0, ErrorKind::Other, 1_000);
+    bytes.source_path = None;
+    assert!(!bytes.can_resume_after(&late));
+    assert!(bytes.reopen().is_err());
+    // A share read directly: its reader waits and retries on its own.
+    let mut share = open_flaky(&path, 0, 0, ErrorKind::Other, 1_000);
+    share.source_path = Some(std::path::PathBuf::from("wfnet://nas/Music/a.wav"));
+    assert!(!share.can_resume_after(&late));
+    assert!(share.reopen().is_err());
+}
+
+#[test]
+fn ticks_and_frames_convert_both_ways() {
+    // FLAC and WAV: one tick per frame.
+    assert_eq!(
+        resume::ticks_to_frames(1_152, 44_100, 1, 44_100),
+        Some(1_152)
+    );
+    // A millisecond time base (Matroska) at 48 kHz.
+    assert_eq!(resume::ticks_to_frames(20, 48_000, 1, 1_000), Some(960));
+    assert_eq!(frames_to_ticks(960, 48_000, 1, 1_000), Some(20));
+    assert_eq!(resume::ticks_to_frames(1, 48_000, 1, 0), None);
+}
+
+/// A DSD stream opened again carries on from the byte it had reached.
+#[test]
+fn a_dsd_stream_opened_again_carries_on_from_the_same_byte() {
+    // Half a second of stereo DSD64, a DSF with a payload that is not
+    // constant, so a byte read twice or skipped shows.
+    let samples_per_channel: u64 = 2_822_400 / 2;
+    let payload = (samples_per_channel / 8) * 2;
+    let mut bytes = Vec::new();
+    bytes.extend(b"DSD ");
+    bytes.extend(28_u64.to_le_bytes());
+    bytes.extend(0_u64.to_le_bytes());
+    bytes.extend(0_u64.to_le_bytes());
+    bytes.extend(b"fmt ");
+    bytes.extend(52_u64.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend(2_u32.to_le_bytes());
+    bytes.extend(2_822_400_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(samples_per_channel.to_le_bytes());
+    bytes.extend(4096_u32.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend(b"data");
+    bytes.extend((payload + 12).to_le_bytes());
+    bytes.extend((0..payload).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("noise.dsf");
+    std::fs::write(&path, bytes).unwrap();
+
+    let open = || {
+        ActiveStream::open(
+            &path,
+            1,
+            500,
+            "local".to_string(),
+            None,
+            TrackGain::default(),
+            64,
+            false,
+        )
+        .unwrap()
+    };
+    let decode_rest = |stream: &mut ActiveStream, out: &mut Vec<f32>| {
+        let mut scratch = Vec::new();
+        while !stream
+            .decode_next(out, &mut scratch, 44_100, &stereo())
+            .unwrap()
+        {}
+    };
+    let mut whole = Vec::new();
+    decode_rest(&mut open(), &mut whole);
+
+    let mut stream = open();
+    let (mut out, mut scratch) = (Vec::new(), Vec::new());
+    for _ in 0..4 {
+        assert!(!stream
+            .decode_next(&mut out, &mut scratch, 44_100, &stereo())
+            .unwrap());
+    }
+    stream.reopen().unwrap();
+    decode_rest(&mut stream, &mut out);
+    assert_eq!(out.len(), whole.len());
+    assert!(out == whole);
+}
+
+/// Waking a file reads its head, at most [`WAKE_BYTES`], and keeps nothing.
+#[test]
+fn waking_a_file_reads_its_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.wav");
+    write_wav(&small);
+    assert_eq!(
+        wake(&small).unwrap(),
+        std::fs::metadata(&small).unwrap().len()
+    );
+    let large = dir.path().join("large.bin");
+    std::fs::write(&large, vec![0_u8; (WAKE_BYTES + 1000) as usize]).unwrap();
+    assert_eq!(wake(&large).unwrap(), WAKE_BYTES);
+    assert!(wake(&dir.path().join("gone.flac")).is_err());
+}

@@ -8,7 +8,9 @@
     "open": "Aç",
     "optional": "(isteğe bağlı)",
     "viewArtwork": "Kapağı görüntüle",
-    "loading": "Yükleniyor…"
+    "loading": "Yükleniyor…",
+    "playing": "Çalıyor",
+    "paused": "Duraklatıldı"
   },
   "lastfmReauth": {
     "title": "Last.fm oturumu sona erdi",
@@ -831,7 +833,8 @@
       "requested": "Analiz başladı. Durum çubuğundan izle.",
       "alreadyRunning": "Zaten bir analiz sürüyor.",
       "requestFailed": "Analiz başlatılamadı."
-    }
+    },
+    "alphabetIndex": "Alfabetik dizin"
   },
   "liked": {
     "badge": "Koleksiyon",
@@ -2428,6 +2431,10 @@
     "minimizeToTray": {
       "title": "Sistem tepsisine küçült",
       "subtitle": "Pencereyi kapatınca uygulama sistem tepsisine küçülür"
+    },
+    "releaseWebviewInTray": {
+      "title": "Arka planda belleği boşalt",
+      "subtitle": "Sistem tepsisindeyken arayüz gizlenmek yerine kaldırılır. Müzik çalmaya devam eder; pencere yeniden açıldığında tekrar yüklenir."
     },
     "scanOnStart": {
       "title": "Başlangıçta tara",
@@ -4034,7 +4041,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Etiket atölyesi",
       "podcast_refresh": "Podcast yenileme",
-      "podcast_download": "Podcast indirme"
+      "podcast_download": "Podcast indirme",
+      "clip_alignment": "Şarkı sözleri bir klibe eşleştiriliyor"
     }
   },
   "smartRuleSummary": {
@@ -4949,7 +4957,8 @@
     "goneTitle": "Bu müzik videosu artık sunucuda değil",
     "goneBody": "Sunucu bu videoyu artık bulamıyor: son taramadan bu yana silinmiş veya taşınmış. Parça bulunduğu konumda duraklatılmış olarak kalır.",
     "unreachableTitle": "Sunucu yanıt vermiyor",
-    "unreachableBody": "Müzik videosu sunucudan istenemedi. Sunucuya yeniden ulaşılabildiğinde tekrar deneyin; parça bulunduğu konumda duraklatılmış olarak kalır."
+    "unreachableBody": "Müzik videosu sunucudan istenemedi. Sunucuya yeniden ulaşılabildiğinde tekrar deneyin; parça bulunduğu konumda duraklatılmış olarak kalır.",
+    "lyricsNotSynced": "Bu şarkı sözleri bu videoyla eşleştirilemiyor, bu yüzden videoyla birlikte kaymıyor."
   },
   "errors": {
     "offline": "Çevrimdışı mod açık.",

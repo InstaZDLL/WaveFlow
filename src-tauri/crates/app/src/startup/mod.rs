@@ -19,3 +19,4 @@ pub(crate) use preflight::{
 };
 pub(crate) use preflight::{preflight_render_mode, preflight_schema_guard};
 pub(crate) use setup::setup;
+pub(crate) use window::restore_bounds_and_reveal;

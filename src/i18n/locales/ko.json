@@ -8,7 +8,9 @@
     "open": "열기",
     "optional": "(선택 사항)",
     "viewArtwork": "커버 보기",
-    "loading": "불러오는 중…"
+    "loading": "불러오는 중…",
+    "playing": "재생 중",
+    "paused": "일시정지됨"
   },
   "lastfmReauth": {
     "title": "Last.fm 세션이 만료되었습니다",
@@ -829,7 +831,8 @@
       "requested": "분석을 시작했습니다. 상태 표시줄에서 확인하세요.",
       "alreadyRunning": "이미 분석이 진행 중입니다.",
       "requestFailed": "분석을 시작할 수 없습니다."
-    }
+    },
+    "alphabetIndex": "알파벳 색인"
   },
   "liked": {
     "badge": "컬렉션",
@@ -2438,6 +2441,10 @@
       "title": "시스템 트레이로 최소화",
       "subtitle": "창을 닫으면 앱이 시스템 트레이로 최소화됩니다"
     },
+    "releaseWebviewInTray": {
+      "title": "백그라운드에서 메모리 확보",
+      "subtitle": "시스템 트레이에 있는 동안 인터페이스를 숨기는 대신 내려놓습니다. 음악은 계속 재생되며, 창을 다시 열면 새로 불러옵니다."
+    },
     "scanOnStart": {
       "title": "시작 시 스캔",
       "subtitle": "앱을 실행할 때 라이브러리를 자동으로 다시 스캔합니다"
@@ -4031,7 +4038,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "태그 작업실",
       "podcast_refresh": "팟캐스트 새로 고침",
-      "podcast_download": "팟캐스트 다운로드"
+      "podcast_download": "팟캐스트 다운로드",
+      "clip_alignment": "가사를 뮤직비디오에 맞추는 중"
     }
   },
   "smartRuleSummary": {
@@ -4943,7 +4951,8 @@
     "goneTitle": "이 뮤직비디오는 더 이상 서버에 없습니다",
     "goneBody": "서버에서 이 동영상을 더 이상 찾을 수 없습니다. 마지막 스캔 이후 삭제되었거나 이동되었습니다. 트랙은 현재 위치에서 일시정지 상태로 유지됩니다.",
     "unreachableTitle": "서버가 응답하지 않습니다",
-    "unreachableBody": "서버에 뮤직비디오를 요청할 수 없었습니다. 서버에 다시 연결되면 다시 시도하세요. 트랙은 현재 위치에서 일시정지 상태로 유지됩니다."
+    "unreachableBody": "서버에 뮤직비디오를 요청할 수 없었습니다. 서버에 다시 연결되면 다시 시도하세요. 트랙은 현재 위치에서 일시정지 상태로 유지됩니다.",
+    "lyricsNotSynced": "이 가사는 이 영상에 맞출 수 없어 영상과 함께 스크롤되지 않습니다."
   },
   "errors": {
     "offline": "오프라인 모드가 켜져 있습니다.",

@@ -8,7 +8,9 @@
     "open": "Openen",
     "optional": "(optioneel)",
     "viewArtwork": "Albumhoes bekijken",
-    "loading": "Laden…"
+    "loading": "Laden…",
+    "playing": "Speelt af",
+    "paused": "Gepauzeerd"
   },
   "lastfmReauth": {
     "title": "Last.fm-sessie verlopen",
@@ -831,7 +833,8 @@
       "requested": "Analyse gestart. Volg haar in de statusbalk.",
       "alreadyRunning": "Er loopt al een analyse.",
       "requestFailed": "De analyse kon niet worden gestart."
-    }
+    },
+    "alphabetIndex": "Alfabetische index"
   },
   "liked": {
     "badge": "Verzameling",
@@ -2428,6 +2431,10 @@
     "minimizeToTray": {
       "title": "Naar het systeemvak minimaliseren",
       "subtitle": "Het sluiten van het venster minimaliseert de app naar het systeemvak"
+    },
+    "releaseWebviewInTray": {
+      "title": "Geheugen vrijmaken op de achtergrond",
+      "subtitle": "In het systeemvak wordt de interface ontladen in plaats van verborgen. De muziek blijft spelen; het venster wordt opnieuw geladen als je het weer opent."
     },
     "scanOnStart": {
       "title": "Scannen bij opstart",
@@ -4034,7 +4041,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Tagwerkplaats",
       "podcast_refresh": "Podcasts vernieuwen",
-      "podcast_download": "Podcastdownload"
+      "podcast_download": "Podcastdownload",
+      "clip_alignment": "Songtekst afstemmen op een videoclip"
     }
   },
   "smartRuleSummary": {
@@ -4949,7 +4957,8 @@
     "goneTitle": "Deze videoclip staat niet meer op de server",
     "goneBody": "De server kan deze video niet meer vinden: hij is sinds de laatste scan verwijderd of verplaatst. Het nummer blijft gepauzeerd op zijn positie.",
     "unreachableTitle": "De server reageert niet",
-    "unreachableBody": "De videoclip kon niet bij de server worden opgevraagd. Probeer het opnieuw zodra die bereikbaar is; het nummer blijft gepauzeerd op zijn positie."
+    "unreachableBody": "De videoclip kon niet bij de server worden opgevraagd. Probeer het opnieuw zodra die bereikbaar is; het nummer blijft gepauzeerd op zijn positie.",
+    "lyricsNotSynced": "Deze songtekst kan niet op deze video worden afgestemd en scrolt daarom niet mee."
   },
   "errors": {
     "offline": "De offlinemodus staat aan.",

@@ -8,7 +8,9 @@
     "open": "Apri",
     "optional": "(opzionale)",
     "viewArtwork": "Mostra copertina",
-    "loading": "Caricamento…"
+    "loading": "Caricamento…",
+    "playing": "In riproduzione",
+    "paused": "In pausa"
   },
   "lastfmReauth": {
     "title": "Sessione Last.fm scaduta",
@@ -865,7 +867,8 @@
       "requested": "Analisi avviata. Seguila nella barra di stato.",
       "alreadyRunning": "È già in corso un’analisi.",
       "requestFailed": "Impossibile avviare l’analisi."
-    }
+    },
+    "alphabetIndex": "Indice alfabetico"
   },
   "liked": {
     "badge": "Raccolta",
@@ -2494,6 +2497,10 @@
     "minimizeToTray": {
       "title": "Riduci nell'area di notifica",
       "subtitle": "Chiudendo la finestra l'app viene ridotta nell'area di notifica"
+    },
+    "releaseWebviewInTray": {
+      "title": "Libera memoria in background",
+      "subtitle": "Nell'area di notifica l'interfaccia viene scaricata invece di essere nascosta. La musica continua; la finestra si ricarica quando la riapri."
     },
     "scanOnStart": {
       "title": "Scansiona all'avvio",
@@ -4140,7 +4147,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "Laboratorio tag",
       "podcast_refresh": "Aggiornamento dei podcast",
-      "podcast_download": "Download di podcast"
+      "podcast_download": "Download di podcast",
+      "clip_alignment": "Sincronizzazione del testo con un videoclip"
     }
   },
   "smartRuleSummary": {
@@ -5093,7 +5101,8 @@
     "goneTitle": "Questo videoclip non è più sul server",
     "goneBody": "Il server non trova più questo video: è stato eliminato o spostato dall'ultima scansione. Il brano resta in pausa nella sua posizione.",
     "unreachableTitle": "Il server non risponde",
-    "unreachableBody": "Non è stato possibile richiedere il videoclip al server. Riprova quando sarà raggiungibile; il brano resta in pausa nella sua posizione."
+    "unreachableBody": "Non è stato possibile richiedere il videoclip al server. Riprova quando sarà raggiungibile; il brano resta in pausa nella sua posizione.",
+    "lyricsNotSynced": "Questo testo non può essere sincronizzato con questo video, quindi non scorre insieme a esso."
   },
   "errors": {
     "offline": "La modalità offline è attiva.",

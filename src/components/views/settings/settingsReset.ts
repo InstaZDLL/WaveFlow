@@ -30,11 +30,13 @@ import {
 import {
   getAutoStart,
   getMinimizeToTray,
+  getReleaseWebviewInTray,
   getSortIgnoreArticles,
   getUiZoom,
   getWindowChrome,
   setAutoStart,
   setMinimizeToTray,
+  setReleaseWebviewInTray,
   UI_ZOOM_CHANGED_EVENT,
 } from "../../../lib/tauri/preferences";
 import {
@@ -620,6 +622,11 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
     "app.minimize_to_tray",
     getMinimizeToTray,
     setMinimizeToTray,
+  ),
+  "app.release_webview_in_tray": command(
+    "app.release_webview_in_tray",
+    getReleaseWebviewInTray,
+    setReleaseWebviewInTray,
   ),
   "notifications.track_change": command(
     "notifications.track_change",

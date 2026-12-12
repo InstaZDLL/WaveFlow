@@ -8,7 +8,9 @@
     "open": "開く",
     "optional": "（任意）",
     "viewArtwork": "アートワークを表示",
-    "loading": "読み込み中…"
+    "loading": "読み込み中…",
+    "playing": "再生中",
+    "paused": "一時停止中"
   },
   "lastfmReauth": {
     "title": "Last.fmのセッションが期限切れになりました",
@@ -829,7 +831,8 @@
       "requested": "解析を開始しました。ステータスバーで進行を確認できます。",
       "alreadyRunning": "すでに解析が実行中です。",
       "requestFailed": "解析を開始できませんでした。"
-    }
+    },
+    "alphabetIndex": "アルファベット索引"
   },
   "liked": {
     "badge": "コレクション",
@@ -2404,6 +2407,10 @@
     "minimizeToTray": {
       "title": "システムトレイに最小化",
       "subtitle": "ウィンドウを閉じると、アプリケーションがシステムトレイに最小化されます"
+    },
+    "releaseWebviewInTray": {
+      "title": "バックグラウンドでメモリを解放",
+      "subtitle": "システムトレイにある間、インターフェイスを隠すのではなく解放します。音楽は再生を続け、ウィンドウを開き直すと再読み込みされます。"
     },
     "scanOnStart": {
       "title": "起動時にスキャンする",
@@ -4031,7 +4038,8 @@
       "release_radar": "Release Radar",
       "tag_workshop": "タグ工房",
       "podcast_refresh": "ポッドキャストの更新",
-      "podcast_download": "ポッドキャストのダウンロード"
+      "podcast_download": "ポッドキャストのダウンロード",
+      "clip_alignment": "歌詞をミュージックビデオに合わせています"
     }
   },
   "smartRuleSummary": {
@@ -4943,7 +4951,8 @@
     "goneTitle": "このミュージックビデオはサーバー上にありません",
     "goneBody": "サーバーがこの動画を見つけられません。前回のスキャン以降に削除または移動されました。トラックは現在の位置で一時停止したままです。",
     "unreachableTitle": "サーバーが応答しません",
-    "unreachableBody": "サーバーにミュージックビデオを要求できませんでした。接続できるようになったら再試行してください。トラックは現在の位置で一時停止したままです。"
+    "unreachableBody": "サーバーにミュージックビデオを要求できませんでした。接続できるようになったら再試行してください。トラックは現在の位置で一時停止したままです。",
+    "lyricsNotSynced": "この歌詞はこのビデオに合わせられないため、再生に合わせてスクロールしません。"
   },
   "errors": {
     "offline": "オフラインモードが有効です。",

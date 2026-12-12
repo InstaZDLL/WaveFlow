@@ -1,3 +1,5 @@
+import { useTranslation } from "react-i18next";
+
 interface PlayingIndicatorProps {
   isPlaying: boolean;
   className?: string;
@@ -9,10 +11,11 @@ export function PlayingIndicator({
   isPlaying,
   className = "",
 }: PlayingIndicatorProps) {
+  const { t } = useTranslation();
   return (
     <span
       role="img"
-      aria-label={isPlaying ? "Playing" : "Paused"}
+      aria-label={isPlaying ? t("common.playing") : t("common.paused")}
       className={`inline-flex items-end justify-center gap-[2px] h-3.5 w-3.5 ${className}`}
     >
       {BAR_DELAYS.map((delay, i) => (

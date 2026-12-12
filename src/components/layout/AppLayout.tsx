@@ -31,6 +31,7 @@ import { useWindowChrome } from "../../hooks/useWindowChrome";
 import { useWindowFrameColors } from "../../hooks/useWindowFrameColors";
 import { AppTitleBar } from "./AppTitleBar";
 import { useMainWindowBounds } from "../../hooks/useMainWindowBounds";
+import { useAnswerReleaseAsk } from "../../hooks/useAnswerReleaseAsk";
 import { AnimatePresence, motion } from "framer-motion";
 import { TopBar } from "./TopBar";
 import { QueuePanel } from "./QueuePanel";
@@ -69,6 +70,7 @@ import {
   type TagWorkshopRequest,
 } from "../../lib/tagWorkshop";
 import { PageScrollContext } from "../../contexts/PageScrollContext";
+import { useReleaseWebviewInTray } from "../../hooks/useReleaseWebviewInTray";
 
 const HomeView = retryableLazy(() =>
   import("../views/HomeView").then((module) => module.HomeView),
@@ -84,6 +86,11 @@ const LibraryView = retryableLazy(() => {
 // same way Settings does.
 import type { SettingsCategory } from "../views/SettingsView";
 import type { SettingsGroupId } from "../views/settings/settingsCatalog";
+import {
+  forgetMainWindow,
+  rememberMainWindow,
+  restoredMainWindow,
+} from "../../lib/mainWindowRestore";
 
 const SettingsView = retryableLazy(() => {
   void import("../views/settings/sections").then((m) =>
@@ -220,6 +227,46 @@ type HistoryEntry =
       icon?: string | null;
     };
 
+type NavState = { history: HistoryEntry[]; index: number };
+
+/** What `mainWindowRestore` hands back has the shape of a navigation: a
+ *  history of entries with an id, and an index inside it. The ids are the
+ *  page's own, written by this same build. */
+const LIBRARY_TABS: readonly LibraryTab[] = [
+  "tracks",
+  "albums",
+  "artists",
+  "genres",
+  "years",
+  "playlists",
+  "folders",
+  "needs-attention",
+  "quality",
+];
+
+function isLibraryTab(value: unknown): value is LibraryTab {
+  return (LIBRARY_TABS as readonly unknown[]).includes(value);
+}
+
+function isNavState(value: unknown): value is NavState {
+  if (typeof value !== "object" || value === null) return false;
+  const { history, index } = value as { history?: unknown; index?: unknown };
+  return (
+    Array.isArray(history) &&
+    history.length > 0 &&
+    history.every(
+      (entry) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof (entry as { id?: unknown }).id === "string",
+    ) &&
+    typeof index === "number" &&
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index < history.length
+  );
+}
+
 /**
  * Where the page lands when another profile becomes active. Every id an
  * entry carries — an album, a playlist, a channel, a server's album — is
@@ -289,17 +336,27 @@ export function AppLayout() {
   // would let rapid back-to-back navigations queue setters that all read
   // the same stale index, losing entries and leaving `index` past
   // `history.length - 1`.
-  const [navState, setNavState] = useState<{
-    history: HistoryEntry[];
-    index: number;
-  }>({ history: [{ id: "home" }], index: 0 });
+  // A main window rebuilt after its webview was let go in the tray comes
+  // back where the user left it, history included (`mainWindowRestore`).
+  const [restored] = useState(() =>
+    restoredMainWindow(isNavState, isLibraryTab),
+  );
+  const [navState, setNavState] = useState<NavState>(
+    () =>
+      restored?.nav ?? {
+        history: [{ id: "home" }],
+        index: 0,
+      },
+  );
   const viewHistory = navState.history;
   const historyIndex = navState.index;
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   // What a library entry WITHOUT a tab falls back to: the last one the
   // user picked. The rendered tab is derived below — the entry wins
   // whenever it names one.
-  const [lastLibraryTab, setLastLibraryTab] = useState<LibraryTab>("tracks");
+  const [lastLibraryTab, setLastLibraryTab] = useState<LibraryTab>(
+    () => restored?.lastLibraryTab ?? "tracks",
+  );
 
   // Sidebar width (#167): full, icons only, or hidden, cycled in that
   // order by the top bar's one button. Persisted in localStorage rather
@@ -372,9 +429,22 @@ export function AppLayout() {
   // `profileSwitches` counts the switches; the views and the top bar are
   // keyed on it, so a switch mounts them afresh and the boot does not.
   const profileId = activeProfile?.id ?? null;
-  const [navProfileId, setNavProfileId] = useState(profileId);
+  // A restored navigation counts as its own profile's: if the profile that
+  // loads is another one (the window was let go during a switch), the
+  // reset below takes it back to the fallback, as a switch would.
+  const [navProfileId, setNavProfileId] = useState(() =>
+    restored ? restored.profileId : profileId,
+  );
+  // Until the first profile loads, a restored navigation has nothing to be
+  // compared with: the `null` of the boot is not a switch.
+  const [awaitingProfile, setAwaitingProfile] = useState(
+    () => restored !== null && profileId === null,
+  );
+  if (awaitingProfile && (profileId !== null || !isProfileLoading)) {
+    setAwaitingProfile(false);
+  }
   const [profileSwitches, setProfileSwitches] = useState(0);
-  if (navProfileId !== profileId) {
+  if (!awaitingProfile && navProfileId !== profileId) {
     setNavProfileId(profileId);
     if (navProfileId !== null) {
       setProfileSwitches((n) => n + 1);
@@ -384,6 +454,23 @@ export function AppLayout() {
       }));
     }
   }
+  // Kept for a rebuilt page while the setting is on, dropped when it is off.
+  const releaseInTray = useReleaseWebviewInTray();
+  // Close-to-tray asks the page before its webview goes.
+  useAnswerReleaseAsk();
+  useEffect(() => {
+    if (releaseInTray === null) return;
+    if (!releaseInTray) {
+      forgetMainWindow();
+      return;
+    }
+    if (awaitingProfile) return;
+    rememberMainWindow({
+      profileId: navProfileId,
+      nav: navState,
+      lastLibraryTab,
+    });
+  }, [releaseInTray, awaitingProfile, navProfileId, navState, lastLibraryTab]);
   const [showOnboarding, setShowOnboarding] = useState(false);
   // Opened from Settings rather than by the first-run gate.
   const [onboardingReplay, setOnboardingReplay] = useState(false);
@@ -1205,7 +1292,10 @@ export function AppLayout() {
                           exit={{ opacity: 0, y: -4 }}
                           transition={{ duration: 0.18, ease: "easeOut" }}
                         >
-                          {renderView()}
+                          {/* A restored view waits for its profile to be
+                              known: mounted earlier, it would ask the
+                              active profile for the other one's ids. */}
+                          {awaitingProfile ? null : renderView()}
                         </motion.div>
                       </AnimatePresence>
                     </Suspense>

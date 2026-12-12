@@ -103,6 +103,13 @@ export const SETTINGS = {
     true,
     "settings.minimizeToTray.title",
   ),
+  "app.release_webview_in_tray": setting(
+    "general",
+    "app",
+    "bool",
+    false,
+    "settings.releaseWebviewInTray.title",
+  ),
   "notifications.track_change": setting(
     "general",
     "app",

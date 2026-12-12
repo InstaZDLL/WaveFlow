@@ -51,6 +51,8 @@ export const SETTINGS_CATEGORIES = [
           "settings.autoStart.subtitle",
           "settings.minimizeToTray.title",
           "settings.minimizeToTray.subtitle",
+          "settings.releaseWebviewInTray.title",
+          "settings.releaseWebviewInTray.subtitle",
           "settings.integrations.notifications.title",
           "settings.integrations.notifications.subtitle",
         ],

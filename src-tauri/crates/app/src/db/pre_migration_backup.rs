@@ -35,8 +35,26 @@
 //! (a profile opened for the first time since the upgrade, an imported
 //! archive) the dialog installed by [`install_prompt`] asks instead. In
 //! between, inside `setup`, nothing can be shown, and the open is refused.
+//!
+//! **One launch at a time per database.** The pre-flight runs before the
+//! single-instance lock, so two launches at once (a double click, an
+//! autostart and a click) both reach it. Without more, the second copied
+//! the database while the first was already migrating it, and its copy,
+//! named for the same migration, replaced the only one taken before it.
+//! So the copy and the migration after it happen under a lock on a file
+//! beside the database (`data.db.migrate.lock`, [`MigrationLock`]): the
+//! pre-flight takes it and hands it to the open that follows, which
+//! keeps it until the migrator is done. A pre-flight that finds it taken
+//! waits for it, as long as it is held: the launch holding it reaches the
+//! single-instance lock first, becomes the instance and migrates, and this
+//! one then finds nothing pending and is turned away, its arguments handed
+//! over; or the holder quits at the copy question, and this one takes the
+//! lock and asks its own. An open waits for it the same way, then finds
+//! the migrations applied and copies nothing; one with nothing pending
+//! does not wait at all.
 
 use std::collections::HashSet;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -76,28 +94,147 @@ pub enum Choice {
 /// they answer.
 pub type Prompt<'a> = dyn Fn(DbScope, &SnapshotFailure) -> Choice + Send + Sync + 'a;
 
-/// Make sure `path` has a verified copy before `migrator` touches it, or
-/// that the user agreed to go on without one.
+/// The lock that makes one launch at a time copy and migrate a database:
+/// an exclusive lock on `<database>.migrate.lock`, released when this is
+/// dropped or the process ends, a crash included. Keep it until the
+/// migrator has run.
 ///
-/// Nothing to do when nothing is pending, or when the pre-flight already
-/// settled this database at this migration. Otherwise a snapshot is
-/// taken; when it fails, `ask` decides: [`Choice::Retry`] tries again,
-/// [`Choice::Continue`] returns `Ok` without a copy, [`Choice::Quit`]
-/// fails with [`AppError::PreMigrationBackupDeclined`] and nothing is
-/// migrated. Every choice is logged.
+/// A lock file that cannot be opened (a read-only folder) does not stop
+/// the launch: it goes on unlocked, as it did before there was a lock,
+/// and the copy beside the database fails and asks, if it must.
+#[derive(Debug)]
+pub struct MigrationLock {
+    _file: Option<File>,
+}
+
+// `File::lock` and `File::try_lock` are stable since Rust 1.89; clippy
+// infers a lower MSRV from the edition since the workspace declares no
+// `rust-version`.
+#[allow(clippy::incompatible_msrv)]
+impl MigrationLock {
+    /// Wait for the lock. Waits in a blocking thread, not the runtime's.
+    async fn acquire(path: &Path) -> Self {
+        let Some(file) = open_lock_file(path) else {
+            return Self { _file: None };
+        };
+        match file.try_lock() {
+            Ok(()) => return Self { _file: Some(file) },
+            Err(TryLockError::WouldBlock) => {
+                tracing::info!(db = %path.display(), "another launch is copying or migrating this database; waiting for it");
+            }
+            Err(TryLockError::Error(e)) => {
+                tracing::warn!(db = %path.display(), error = %e, "cannot lock the database for its migration; going on unlocked");
+                return Self { _file: None };
+            }
+        }
+        let locked = tokio::task::spawn_blocking(move || file.lock().map(|()| file)).await;
+        match locked {
+            Ok(Ok(file)) => Self { _file: Some(file) },
+            Ok(Err(e)) => {
+                tracing::warn!(db = %path.display(), error = %e, "cannot lock the database for its migration; going on unlocked");
+                Self { _file: None }
+            }
+            Err(e) => {
+                tracing::warn!(db = %path.display(), error = %e, "the wait for the migration lock failed; going on unlocked");
+                Self { _file: None }
+            }
+        }
+    }
+
+    /// The lock if it is free; `None` while another launch holds it.
+    #[cfg(test)]
+    fn try_acquire(path: &Path) -> Option<Self> {
+        let Some(file) = open_lock_file(path) else {
+            return Some(Self { _file: None });
+        };
+        match file.try_lock() {
+            Ok(()) => Some(Self { _file: Some(file) }),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Error(e)) => {
+                tracing::warn!(db = %path.display(), error = %e, "cannot lock the database for its migration; going on unlocked");
+                Some(Self { _file: None })
+            }
+        }
+    }
+}
+
+/// `<file name>.migrate.lock`, next to the database, created if missing.
+/// Never removed: deleting a lock file lets a launch that opened it a
+/// moment before lock a file nobody else can see any more.
+fn open_lock_file(path: &Path) -> Option<File> {
+    let lock_path = lock_path(path)?;
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+    {
+        Ok(file) => Some(file),
+        Err(e) => {
+            tracing::warn!(lock = %lock_path.display(), error = %e, "cannot open the migration lock file; going on unlocked");
+            None
+        }
+    }
+}
+
+fn lock_path(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_string_lossy();
+    Some(path.with_file_name(format!("{name}.migrate.lock")))
+}
+
+/// Make sure `path` has a verified copy before `migrator` touches it, or
+/// that the user agreed to go on without one, and keep other launches
+/// away from it until the migrator has run: the [`MigrationLock`] this
+/// returns is to be held until then.
+///
+/// Nothing to copy when the pre-flight already settled this database at
+/// this migration, whose lock it then returns, or when it is up to date
+/// (migrated before, nothing pending), in which case it returns no lock
+/// and does not wait for one: the migrator has nothing to do here, and
+/// waiting would hold whatever lock this launch already keeps (its
+/// profile's, settled by the pre-flight) while it waits for `app.db`'s,
+/// the reverse of the order every launch takes them in. Another build sharing the databases, with an `app.db`
+/// migration this one lacks, then holds `app.db` while it waits for the
+/// profile, and neither launch ever goes on.
+/// Otherwise it waits for the lock, so a launch still migrating the
+/// database finishes first, and takes a snapshot; when that fails, `ask`
+/// decides: [`Choice::Retry`] tries again, [`Choice::Continue`] returns
+/// `Ok` without a copy, [`Choice::Quit`] fails with
+/// [`AppError::PreMigrationBackupDeclined`] and nothing is migrated. Every
+/// choice is logged.
 pub async fn ensure_backed_up(
     pool: &SqlitePool,
     migrator: &Migrator,
     path: &Path,
     scope: DbScope,
     ask: &Prompt<'_>,
-) -> AppResult<()> {
-    let pending = first_pending_version(pool, migrator).await;
-    if let Ok(Some(version)) = pending {
-        if take_settled(path, version) {
-            return Ok(());
+) -> AppResult<MigrationLock> {
+    if let Some((version, lock)) = take_settled(path) {
+        if matches!(first_pending_version(pool, migrator).await, Ok(Some(v)) if v == version) {
+            return Ok(lock);
         }
+        // Settled for another migration: let go before locking again,
+        // which would otherwise wait on this very lock.
+        drop(lock);
     }
+    if is_up_to_date(pool, migrator).await {
+        return Ok(MigrationLock { _file: None });
+    }
+    let lock = MigrationLock::acquire(path).await;
+    back_up_or_ask(pool, migrator, path, scope, ask).await?;
+    Ok(lock)
+}
+
+/// The snapshot, and the user's answer when it fails: the half of
+/// [`ensure_backed_up`] that runs under the lock.
+async fn back_up_or_ask(
+    pool: &SqlitePool,
+    migrator: &Migrator,
+    path: &Path,
+    scope: DbScope,
+    ask: &Prompt<'_>,
+) -> AppResult<()> {
     loop {
         let failure = match snapshot_if_pending(pool, migrator, path).await {
             Ok(_) => return Ok(()),
@@ -128,42 +265,90 @@ pub async fn ensure_backed_up(
 }
 
 /// [`ensure_backed_up`] for the pre-flight, which then remembers the
-/// database as settled at its first pending migration, so the open that
-/// `setup` makes right after neither copies it again nor asks. Only here:
-/// a settled database is one the next open migrates without a copy of
-/// its own, and only the pre-flight knows that open is coming.
+/// database as settled at its first pending migration, with its lock, so
+/// the open that `setup` makes right after neither copies it again nor
+/// asks, and no other launch copies it before that open has migrated it.
+/// Only here: a settled database is one the next open migrates without a
+/// copy of its own, and only the pre-flight knows that open is coming.
+///
+/// A database another launch holds the lock on is waited for, as long as
+/// it is held, so that launch, which took the lock first, also reaches the
+/// single-instance lock first: it becomes the instance and migrates, and
+/// this one, finding nothing pending, is turned away with its arguments
+/// handed over. Should the holder quit at the copy question instead, this
+/// one takes the lock and asks its own. What holds the lock is a copy, a
+/// migration, or a dialog on screen. Skipping the copy instead let this
+/// one get there first, become the instance and wait in `setup` for a
+/// lock the other kept while it tried to hand its arguments over to it;
+/// giving up after a while and quitting lost those arguments.
+///
+/// `Ok(true)` when the database is settled, its lock kept, or found with
+/// nothing pending; `Ok(false)` when its state could not be read after
+/// the copy, so nothing is kept and the open in `setup` will lock it
+/// again: the pre-flight then goes no further than this database, since
+/// a lock kept on the next one would be held while that open waits.
 pub async fn settle_before_launch(
     pool: &SqlitePool,
     migrator: &Migrator,
     path: &Path,
     scope: DbScope,
     ask: &Prompt<'_>,
-) -> AppResult<()> {
-    ensure_backed_up(pool, migrator, path, scope, ask).await?;
-    if let Ok(Some(version)) = first_pending_version(pool, migrator).await {
-        let mut settled = settled().lock().unwrap_or_else(|e| e.into_inner());
-        settled.retain(|(p, _)| p != path);
-        settled.push((path.to_path_buf(), version));
+) -> AppResult<bool> {
+    let lock = MigrationLock::acquire(path).await;
+    back_up_or_ask(pool, migrator, path, scope, ask).await?;
+    match first_pending_version(pool, migrator).await {
+        Ok(Some(version)) => {
+            let mut settled = settled().lock().unwrap_or_else(|e| e.into_inner());
+            settled.retain(|(p, _, _)| p != path);
+            settled.push((path.to_path_buf(), version, lock));
+            Ok(true)
+        }
+        Ok(None) => Ok(true),
+        Err(e) => {
+            tracing::warn!(db = %path.display(), error = %e, "pre-migration backup: cannot read migration state after the copy; not keeping the lock");
+            Ok(false)
+        }
     }
-    Ok(())
 }
 
-/// Databases whose copy question has been answered this run, with the
-/// first pending migration it was answered for. Written by the
-/// pre-flight, read once by the open that follows it.
-fn settled() -> &'static Mutex<Vec<(PathBuf, i64)>> {
-    static SETTLED: OnceLock<Mutex<Vec<(PathBuf, i64)>>> = OnceLock::new();
+/// A database settled by the pre-flight: its path, the first pending
+/// migration the copy question was answered for, and the lock kept for
+/// the open that migrates it.
+type Settled = (PathBuf, i64, MigrationLock);
+
+/// Databases whose copy question has been answered this run. Written by
+/// the pre-flight, read once by the open that follows it.
+fn settled() -> &'static Mutex<Vec<Settled>> {
+    static SETTLED: OnceLock<Mutex<Vec<Settled>>> = OnceLock::new();
     SETTLED.get_or_init(Default::default)
 }
 
-/// Whether `path` was settled at `version`, forgetting it either way: an
+/// The migration `path` was settled at and its lock, forgetting it: an
 /// answer covers one open, the one it was given for.
-fn take_settled(path: &Path, version: i64) -> bool {
+fn take_settled(path: &Path) -> Option<(i64, MigrationLock)> {
     let mut settled = settled().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(index) = settled.iter().position(|(p, _)| p == path) else {
-        return false;
-    };
-    settled.swap_remove(index).1 == version
+    let index = settled.iter().position(|(p, _, _)| p == path)?;
+    let (_, version, lock) = settled.swap_remove(index);
+    Some((version, lock))
+}
+
+/// Let go of every database the pre-flight settled and no open took:
+/// `setup` opened another profile than the one the pre-flight vetted (the
+/// remembered profile changed in between), or none at all. Kept, its lock
+/// would hold every later launch in its pre-flight, unable to hand its
+/// arguments over, for as long as this one runs; a later open of that
+/// database copies it, or asks, as any open does. Called once the startup
+/// opens are done.
+pub fn release_unclaimed() {
+    let mut settled = settled().lock().unwrap_or_else(|e| e.into_inner());
+    for path in release_all(&mut settled) {
+        tracing::info!(db = %path.display(), "pre-migration backup: startup did not open a database the pre-flight settled; letting go of it");
+    }
+}
+
+/// Empty `settled`, dropping its locks; returns the paths let go of.
+fn release_all(settled: &mut Vec<Settled>) -> Vec<PathBuf> {
+    settled.drain(..).map(|(path, _, _)| path).collect()
 }
 
 /// The question the opens ask once the app is running. Unset until
@@ -332,6 +517,20 @@ async fn verify_copy(copy: &Path) -> Result<(), String> {
         )),
         Err(e) => Err(format!("the copy could not be checked: {e}")),
     }
+}
+
+/// Whether `pool` has been migrated before and has nothing pending. A
+/// database never migrated (no `_sqlx_migrations` yet) is not: nothing to
+/// copy there, but its first migrations still run under the lock, so two
+/// opens of a profile being created do not both create its tables.
+async fn is_up_to_date(pool: &SqlitePool, migrator: &Migrator) -> bool {
+    let has_table: Result<Option<i64>, _> = sqlx::query_scalar(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+    )
+    .fetch_optional(pool)
+    .await;
+    matches!(has_table, Ok(Some(_)))
+        && matches!(first_pending_version(pool, migrator).await, Ok(None))
 }
 
 /// The oldest migration `migrator` ships that `pool` has not applied, or

@@ -89,7 +89,9 @@ pub async fn open(path: &Path, app_db_path: &Path) -> AppResult<SqlitePool> {
     // A verified copy to go back to if what follows goes wrong, or the
     // user's word that it may go ahead without one. After the guards, so
     // a database this build refuses is never copied.
-    super::pre_migration_backup::ensure_backed_up(
+    // Held until the migrator is done, so no other launch copies the
+    // database while this one rewrites it.
+    let migration_lock = super::pre_migration_backup::ensure_backed_up(
         &pool,
         &migrator,
         path,
@@ -98,6 +100,7 @@ pub async fn open(path: &Path, app_db_path: &Path) -> AppResult<SqlitePool> {
     )
     .await?;
     migrator.run(&pool).await?;
+    drop(migration_lock);
 
     // Pinyin for the rows that predate the column (#579). Detached, and
     // deliberately not awaited: a library scanned before the feature

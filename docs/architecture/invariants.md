@@ -95,6 +95,12 @@ Both funnel into `resume_last`, which holds a one-at-a-time guard (`AudioEngine:
 
 While a [music video](../features/ui.md#music-videos) is open, `play_and_wait` (and so `play`), `toggle_play_pause` and `player_actions::pause` (the overlay's separate Pause) hand the press to the clip as a `clip:control` event instead of driving the engine: the frontend raises the flag with `player_set_clip_open`. A new surface with a play or pause control goes through these three for that reason too, or its Pause would start the track under a playing video.
 
+### The main window's page may not exist while the music plays
+
+With "Free memory in the background" on ([ui.md](../features/ui.md#free-memory-in-the-background)), close-to-tray destroys the main window, and with it every timer, listener and piece of state its page held, while the engine plays on. Anything that must keep happening while the music plays — advancing, stopping, fading, recording, announcing — lives in the backend; a page only shows it and asks for it. The sleep timer was the one thing that did not, and moved to [`sleep_timer.rs`](../../src-tauri/crates/app/src/sleep_timer.rs) for that reason; a music video, whose sound is the page's, and work only the page holds (the tag workshop's edits not yet applied) keep the window hidden instead: the close hides it, asks the page what it holds at that moment, and destroys it only on an answer of nothing (`main_window::ask_release`). What the page asked of the backend and gives back only from its own cleanup — the theater view's display hold — is given back by `main_window::on_destroyed`.
+
+On the backend side: a `get_webview_window("main")` may find nothing, and showing the main window goes through `main_window::show`, never a `show()` on what that lookup returns, which would leave a released window released. A window is built again under its label only after its `Destroyed`, as the desktop lyrics overlay already waited: Tauri forgets a window by label (`AppManager::on_window_close`), so an old window still on its way out takes the new one's entry, listeners and channel queue with it (#726).
+
 ---
 
 ## Database
@@ -258,7 +264,7 @@ Anything that treats channels differently goes through `playback::channels::Chan
 
 ### The audio callback is hot
 
-The cpal callback (and the WASAPI exclusive thread) MUST NOT allocate, lock, or log. Only `rtrb::Consumer` reads and `Atomic*` loads. All heavy work (EQ, ReplayGain, resampling, FFT, BLAKE3) runs on the decoder thread before samples reach the SPSC ring.
+The cpal callback (and the exclusive render threads) MUST NOT allocate, lock, or log. Only `rtrb::Consumer` reads and `Atomic*` loads. All heavy work (EQ, ReplayGain, resampling, FFT, BLAKE3) runs on the decoder thread before samples reach the SPSC ring. What the output does itself is one stage, [`output::render_period`](../../src-tauri/crates/app/src/audio/output/mod.rs): volume, normalization, the 5 ms fades and the latency estimate, arithmetic on what it pops, its state (`output::period::PeriodRenderer`) built before the stream starts. A latency that needs a system call the render thread must not make (CoreAudio's properties) is read once at open.
 
 The decoder's last stage is a `[-1.0, 1.0]` safety clamp ([`decoder::clamp_to_unity`](../../src-tauri/crates/app/src/audio/decoder/track.rs)) applied to every buffer right before `push_samples` — identity for an untouched stream (so bit-perfect output is preserved), it only bites when a gain stage overshoots unity and would otherwise hard-clip the DAC.
 
@@ -348,6 +354,11 @@ Two consequences worth stating:
   answers yes for a stream it will then turn down, so the probe stops with
   "unsupported". Answering no sends the probe on through the file's bytes
   until something looks like an MP3 sync word, and that plays as noise.
+- **A music video is opened with `clip_probe()`**, the same registry plus a
+  Matroska reader for `webm` and `mkv`, when the alignment behind
+  [lyrics beside a clip](../features/ui.md#lyrics-beside-a-music-video)
+  decodes its sound. It stays out of `probe()`: no track is a Matroska
+  file, and the scanner, playback and analysis keep answering one question.
 - **The registry lives in `core`**, not in the app, because the
   analysis pass and the scanner are core's and the future
   `waveflow-server` transcoder will want the same answer.
@@ -429,7 +440,7 @@ As the sung word moves on, a word may transition its colour and nothing else: it
 
 WebKit, on macOS and in WebKitGTK, runs an opacity or transform transition on a compositing layer of its own, created when the transition starts and dropped when it ends, and the text of the line is redrawn snapped to the device pixel each time. Every word of the active line then shifts by 0.2 to 0.45 device pixels at each word change, a shake the eye catches at once. The layout does not move — measured in the app on a Mac, every other word keeps its box to the thousandth of a pixel — so nothing in the DOM shows it; Chromium keeps the sub-pixel offset of a composited layer, so Windows never shows it either. Removing the transitions removed the shake on the Mac; removing only the zoom did not. A colour transition is a plain repaint and creates no layer.
 
-The one exception is opt-in: with **Expressive lyrics motion** on (`profile_setting['lyrics.expressive_motion']`, default off), a word rises as it is sung and stays up until its line ends, its transform carried by [`LYRICS_WORD_LIFT_TRANSITION`](../../src/lib/lyricsLine.ts) through `lyricsWordTransform`, in the side panel and the immersive column. That brings the shake back on WebKit, which the setting's description says in every locale; `prefers-reduced-motion` turns the rise off. Every other surface, and these two with the setting off, keeps the rule.
+The one exception is opt-in: with **Expressive lyrics motion** on (`profile_setting['lyrics.expressive_motion']`, default off), a word rises as it is sung and stays up until its line ends, its transform carried by [`LYRICS_WORD_LIFT_TRANSITION`](../../src/lib/lyricsLine.ts) through `lyricsWordTransform`, in the side panel and the immersive column. That brings the shake back on WebKit, which the setting's description says in every locale; `prefers-reduced-motion` or the reduced effects level turns the rise off (`useReducedFollowMotion`). Every other surface, and these two with the setting off, keeps the rule.
 
 ### Right panels are flex siblings, not overlays
 

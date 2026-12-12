@@ -5,6 +5,7 @@ import { Artwork } from "../common/Artwork";
 import { MotionCoverOverlay } from "./MotionCoverOverlay";
 import { CanvasStage } from "./CanvasStage";
 import { CoverSlideshow } from "./CoverSlideshow";
+import { ImmersiveClipFrame } from "./ImmersiveClipFrame";
 import { AlbumLink } from "../common/AlbumLink";
 import { NowPlayingTitleLink } from "./NowPlayingTitleLink";
 import { ArtistLink } from "../common/ArtistLink";
@@ -42,6 +43,9 @@ interface ImmersiveNowPlayingProps {
   /** The panel is docked below (portrait window, #1077): the column has
    *  only part of the height, and its parent is a size container. */
   stacked?: boolean;
+  /** The track's music video plays in the cover's place, beside the lyrics
+   *  that follow it; `onEnlarge` shows it over the whole view. */
+  clipFrame?: { onEnlarge: () => void; focusEnlarge?: boolean } | null;
 }
 
 /** The cover's cap. `42vh` assumes the column has the whole height; docked
@@ -78,6 +82,7 @@ export function ImmersiveNowPlaying({
   isLiked,
   onToggleLike,
   stacked = false,
+  clipFrame = null,
 }: ImmersiveNowPlayingProps) {
   const { t } = useTranslation();
   // The Fluid skin draws the progress as its wave, as in the player bar.
@@ -188,46 +193,54 @@ export function ImmersiveNowPlaying({
       } gap-7 min-h-0`}
     >
       {trackMenu.render()}
-      <div
-        className={`relative w-full ${stacked ? STACKED_COVER_CAP : COVER_CAP} aspect-square shrink-0`}
-      >
-        <Artwork
-          path={currentTrack?.artwork_path ?? null}
-          path1x={currentTrack?.artwork_path_1x ?? null}
-          path2x={currentTrack?.artwork_path_2x ?? null}
-          size="full"
-          className="w-full h-full shadow-2xl"
-          iconSize={96}
-          alt={title}
-          rounded="2xl"
+      {clipFrame ? (
+        <ImmersiveClipFrame
+          stacked={stacked}
+          onEnlarge={clipFrame.onEnlarge}
+          focusEnlarge={clipFrame.focusEnlarge}
         />
-        {!canvasActive && (
-          <MotionCoverOverlay
-            artist={currentTrack?.artist_name}
-            album={currentTrack?.album_title}
-            albumId={currentTrack?.album_id}
+      ) : (
+        <div
+          className={`relative w-full ${stacked ? STACKED_COVER_CAP : COVER_CAP} aspect-square shrink-0`}
+        >
+          <Artwork
+            path={currentTrack?.artwork_path ?? null}
+            path1x={currentTrack?.artwork_path_1x ?? null}
+            path2x={currentTrack?.artwork_path_2x ?? null}
+            size="full"
+            className="w-full h-full shadow-2xl"
+            iconSize={96}
+            alt={title}
             rounded="2xl"
-            className="shadow-2xl"
           />
-        )}
-        {/* The hero keeps the square frame even for a 9:16 clip, where the
+          {!canvasActive && (
+            <MotionCoverOverlay
+              artist={currentTrack?.artist_name}
+              album={currentTrack?.album_title}
+              albumId={currentTrack?.album_id}
+              rounded="2xl"
+              className="shadow-2xl"
+            />
+          )}
+          {/* The hero keeps the square frame even for a 9:16 clip, where the
             now-playing panel gives it its own (#694): this column does not
             scroll, and the hero shares its height with the metadata and the
             transport below, so a frame tall enough to hold a vertical clip
             would push the controls off a short window. */}
-        <CanvasStage
-          path={canvasPath}
-          enabled={canvasEnabled && !reducedMotion}
-          rounded="2xl"
-          className="shadow-2xl"
-        />
-        <CoverSlideshow
-          artistSrc={slideshow.artistSrc}
-          enabled={slideshow.active}
-          rounded="2xl"
-          className="shadow-2xl"
-        />
-      </div>
+          <CanvasStage
+            path={canvasPath}
+            enabled={canvasEnabled && !reducedMotion}
+            rounded="2xl"
+            className="shadow-2xl"
+          />
+          <CoverSlideshow
+            artistSrc={slideshow.artistSrc}
+            enabled={slideshow.active}
+            rounded="2xl"
+            className="shadow-2xl"
+          />
+        </div>
+      )}
 
       {/* Track info — title + clickable artist + album. */}
       <div className="text-center max-w-2xl w-full shrink-0">
