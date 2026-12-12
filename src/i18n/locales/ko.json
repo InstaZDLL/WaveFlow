@@ -3834,6 +3834,9 @@
       "failedChangesDismiss": "닫기"
     },
     "queue": {
+      "sharedSave": "서버에 저장",
+      "sharedResume": "저장된 대기열에서 이어서 재생",
+      "sharedSaved": "재생 대기열을 서버에 저장했습니다.",
       "empty": "재생 대기열이 비어 있습니다.",
       "nowPlaying": "지금 재생 중",
       "upNext": "다음 곡"

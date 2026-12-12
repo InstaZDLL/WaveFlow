@@ -3927,6 +3927,9 @@
       "failedChangesDismiss": "Ignora"
     },
     "queue": {
+      "sharedSave": "Salva sul server",
+      "sharedResume": "Riprendi la coda salvata",
+      "sharedSaved": "Coda di riproduzione salvata sul server.",
       "empty": "Nessun brano in coda.",
       "nowPlaying": "In riproduzione",
       "upNext": "Prossimi"

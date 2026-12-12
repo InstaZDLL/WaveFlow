@@ -3837,6 +3837,9 @@
       "failedChangesDismiss": "Göz ardı et"
     },
     "queue": {
+      "sharedSave": "Sunucuya kaydet",
+      "sharedResume": "Kayıtlı çalma sırasını sürdür",
+      "sharedSaved": "Çalma sırası sunucuya kaydedildi.",
       "empty": "Sırada hiçbir şey yok.",
       "nowPlaying": "Şimdi çalıyor",
       "upNext": "Sıradaki"

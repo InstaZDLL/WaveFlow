@@ -3924,6 +3924,9 @@
       "failedChangesDismiss": "Descartar"
     },
     "queue": {
+      "sharedSave": "Guardar en el servidor",
+      "sharedResume": "Reanudar la cola guardada",
+      "sharedSaved": "La cola de reproducción se ha guardado en el servidor.",
       "empty": "No hay nada en la cola.",
       "nowPlaying": "Reproduciendo ahora",
       "upNext": "A continuación"
