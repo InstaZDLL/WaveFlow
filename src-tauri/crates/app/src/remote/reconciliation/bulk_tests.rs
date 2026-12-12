@@ -418,10 +418,28 @@ async fn a_stop_keeps_the_batches_already_written_and_nothing_after() {
     assert_eq!(outcome.applied, BulkCounts::default());
     assert_eq!(queued(&pool).await, 0);
 
-    // Stopped after the first batch: that batch, whole, and nothing more.
+    // Stopped while the first batch waited for the write lock: the stop
+    // is read again once the lock is held, and that batch is not written.
     let asked = std::sync::atomic::AtomicUsize::new(0);
-    let cancelled = || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1;
-    let outcome = apply_bulk(&pool, action, &cancelled, &|_, _| {})
+    let after_the_lock = || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 1;
+    let outcome = apply_bulk(&pool, action, &after_the_lock, &|_, _| {})
+        .await
+        .map_err(|failure| failure.error)
+        .unwrap();
+    assert!(outcome.cancelled);
+    assert_eq!(outcome.applied, BulkCounts::default());
+    assert_eq!(queued(&pool).await, 0);
+
+    // Stopped once the first batch is written: that batch, whole, and
+    // nothing more.
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let cancelled = || stop.load(std::sync::atomic::Ordering::SeqCst);
+    let progress = |visited: u64, _total: u64| {
+        if visited > 0 {
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    };
+    let outcome = apply_bulk(&pool, action, &cancelled, &progress)
         .await
         .map_err(|failure| failure.error)
         .unwrap();
