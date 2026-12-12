@@ -1,5 +1,7 @@
 //! Read the v1 portable profile exported by WaveFlow's Tauri app.
 
+pub(crate) mod history_db;
+
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha384};
@@ -338,7 +340,7 @@ async fn read_database(path: &Path) -> Result<Projection> {
                     .collect();
         }
     }
-    result.history = read_history(&mut db, &tables, &paths).await?;
+    result.history = read_history(&mut db, &paths).await?;
     let extras: Option<String> =
         sqlx::query_scalar("SELECT value FROM profile_setting WHERE key = ?")
             .bind(crate::profile_export::NATIVE_EXTRAS)
@@ -726,7 +728,6 @@ fn playlist_color(id: &str) -> Option<u32> {
 
 async fn read_history(
     db: &mut SqliteConnection,
-    tables: &HashSet<String>,
     paths: &BTreeMap<i64, PathBuf>,
 ) -> Result<History> {
     let (path, title, artist) = if has_column(db, "play_event", "snapshot_path").await? {
@@ -738,7 +739,7 @@ async fn read_history(
     } else {
         ("NULL", "NULL", "NULL")
     };
-    let credits = if tables.contains("track_artist") {
+    let credits = if has_column(db, "track_artist", "position").await? {
         "(SELECT GROUP_CONCAT(name, ', ') FROM (
             SELECT credit.name FROM track_artist
             JOIN artist AS credit ON credit.id = track_artist.artist_id
@@ -747,51 +748,82 @@ async fn read_history(
     } else {
         "NULL"
     };
+    let detail = history_db::DETAIL_PREFIX;
     let query = format!(
-        "SELECT event.track_id, event.played_at, {path},
-                COALESCE(track.title, {title}, ''),
-                COALESCE({credits}, artist.name, {artist}, ''),
+        "SELECT event.track_id, event.played_at, {path}, track.file_path,
+                COALESCE(CASE WHEN detail.value IS NOT NULL THEN {title} END,
+                         track.title, {title}, ''),
+                COALESCE(CASE WHEN detail.value IS NOT NULL THEN {artist} END,
+                         {credits}, artist.name, {artist}, ''),
                 COALESCE(album.title, ''),
                 COALESCE(track.duration_ms, event.listened_ms),
-                event.listened_ms, event.completed, event.skipped
+                event.listened_ms, event.completed, event.skipped, detail.value
          FROM play_event AS event
          LEFT JOIN track ON track.id = event.track_id
          LEFT JOIN artist ON artist.id = track.primary_artist
          LEFT JOIN album ON album.id = track.album_id
+         LEFT JOIN profile_setting AS detail
+              ON detail.key = '{detail}' || event.id || '.' || event.played_at
          ORDER BY event.played_at, event.id"
     );
     let mut history = History::default();
-    for (track, ts, fallback, title, artist, album, duration, listened, completed, skipped) in
-        sqlx::query_as::<
-            _,
-            (
-                Option<i64>,
-                i64,
-                Option<String>,
-                String,
-                String,
-                String,
-                i64,
-                i64,
-                bool,
-                bool,
-            ),
-        >(AssertSqlSafe(query)) // Interpolated expressions are project-owned constants.
-        .fetch_all(db)
-        .await?
+    for (
+        track,
+        ts,
+        fallback,
+        file_path,
+        title,
+        artist,
+        album,
+        duration,
+        listened,
+        completed,
+        skipped,
+        detail,
+    ) in sqlx::query_as::<
+        _,
+        (
+            Option<i64>,
+            i64,
+            Option<String>,
+            Option<String>,
+            String,
+            String,
+            String,
+            i64,
+            i64,
+            bool,
+            bool,
+            Option<String>,
+        ),
+    >(AssertSqlSafe(query)) // Interpolated expressions are project-owned constants.
+    .fetch_all(db)
+    .await?
     {
         let path = track
             .and_then(|id| paths.get(&id).cloned())
+            .or_else(|| file_path.as_deref().and_then(local_path))
             .or_else(|| fallback.as_deref().and_then(local_path))
             .unwrap_or_default();
+        let (album, duration, listened_ms) = if let Some(detail) = detail {
+            let detail: history_db::Detail =
+                serde_json::from_str(&detail).context("Invalid listening history snapshot")?;
+            (detail.album, detail.duration, detail.listened_ms)
+        } else {
+            (
+                album,
+                duration.max(0) as u64,
+                u64::try_from(listened).ok().filter(|&value| value > 0),
+            )
+        };
         history.events.push(Play {
             path,
             ts,
             title,
             artist,
             album,
-            duration: duration.max(0) as u64,
-            listened_ms: u64::try_from(listened).ok().filter(|&value| value > 0),
+            duration,
+            listened_ms,
             completed,
             skipped,
         });

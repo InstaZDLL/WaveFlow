@@ -17,7 +17,7 @@ use waveflow_core::{
 
 use crate::{
     library::{credit_names, LyricsLocalization, Settings, Track},
-    profile_migration::{Play, PROFILE_MIGRATOR},
+    profile_migration::{history_db::insert_play, Play, PROFILE_MIGRATOR},
 };
 
 use super::{artwork::Bundle, portable_path, NativeExtras, Snapshot, NATIVE_EXTRAS};
@@ -655,13 +655,13 @@ impl<'a> Catalogue<'a> {
             let path = (!play.path.as_os_str().is_empty())
                 .then(|| portable_path(&play.path))
                 .transpose()?;
-            sqlx::query(
-                "INSERT INTO play_event
-                    (track_id, played_at, listened_ms, completed, skipped, snapshot_hash, snapshot_path, snapshot_title, snapshot_artist)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            ).bind(row.map(|track| track.id)).bind(play.ts).bind(number(play.listened_ms.unwrap_or(0)))
-                .bind(play.completed).bind(play.skipped).bind(row.map(|track| track.hash.as_str()).filter(|hash| !hash.is_empty()))
-                .bind(path).bind(&play.title).bind(&play.artist).execute(&mut *db).await?;
+            insert_play(
+                db,
+                play,
+                row.map(|track| (track.id, track.hash.as_str())),
+                path,
+            )
+            .await?;
         }
         Ok(())
     }

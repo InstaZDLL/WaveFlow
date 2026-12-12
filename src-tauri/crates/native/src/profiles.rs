@@ -6,7 +6,11 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::{library::Settings, profile_migration::Import, theme::Rgb};
+use crate::{
+    library::Settings,
+    profile_migration::{history_db::LEGACY_FILE, Import, DATABASE_ENTRY},
+    theme::Rgb,
+};
 
 #[derive(Clone, Copy)]
 pub struct ProfileColor {
@@ -155,9 +159,12 @@ impl Catalogue {
         // parent also holds the catalogue and the other profiles.
         if id == 0 {
             remove_if_present(std::fs::remove_file(&path))?;
-            remove_if_present(std::fs::remove_file(
-                path.with_file_name("listening-history.json"),
-            ))?;
+            remove_if_present(std::fs::remove_file(path.with_file_name(LEGACY_FILE)))?;
+            for suffix in ["", "-journal", "-wal", "-shm"] {
+                remove_if_present(std::fs::remove_file(
+                    path.with_file_name(format!("{DATABASE_ENTRY}{suffix}")),
+                ))?;
+            }
             remove_if_present(std::fs::remove_file(path.with_file_name("avatar.png")))?;
             remove_if_present(std::fs::remove_dir_all(
                 path.with_file_name("playlist-covers"),
@@ -259,7 +266,7 @@ impl Catalogue {
                 *path = remap_path(path, &remaps);
             }
             waveflow_core::atomic_write::write_bytes(
-                &directory.join("listening-history.json"),
+                &directory.join(LEGACY_FILE),
                 &serde_json::to_vec(&archive.history)?,
             )?;
             settings.save()?;

@@ -15,7 +15,7 @@ use crate::{
     assets::icons,
     library::Settings,
     online::server::catalogue::Route,
-    profile_migration::{History as SavedHistory, Play},
+    profile_migration::{history_db, History as SavedHistory, Play, DATABASE_ENTRY},
     theme::Theme,
     ui::{cover, icon, icon_button, pill, tracked, StudioStyled as _},
 };
@@ -25,6 +25,9 @@ const PAGE_SIZE: usize = 100;
 #[derive(Default)]
 pub(in crate::shell) struct History {
     data: SavedHistory,
+    store: Option<history_db::Store>,
+    pending: Vec<Play>,
+    storage_error: Option<String>,
     heard_ms: u64,
     credited: bool,
     days: Option<i64>,
@@ -34,33 +37,33 @@ pub(in crate::shell) struct History {
 
 impl History {
     fn path(settings: &Settings) -> Option<PathBuf> {
-        (!settings.transient)
-            .then(|| settings.path())
-            .flatten()
-            .map(|path| path.with_file_name("listening-history.json"))
+        (!settings.transient).then(|| settings.path()).flatten()
     }
 
     pub(in crate::shell) fn load(settings: &Settings) -> Self {
-        let path = Self::path(settings);
-        let data = match path.as_ref().map(std::fs::read) {
-            Some(Ok(bytes)) => serde_json::from_slice(&bytes).unwrap_or_default(),
-            Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                let data = SavedHistory {
-                    events: Vec::new(),
-                    undated: settings.recent.clone(),
-                };
-                if !data.undated.is_empty() {
-                    let _ = persist_history(settings, &data);
-                }
-                data
-            }
-            _ => SavedHistory::default(),
-        };
-        Self {
-            data,
+        let mut history = Self {
             pages: 1,
             ..Self::default()
+        };
+        if let Some(path) = Self::path(settings).filter(|path| {
+            path.with_file_name(DATABASE_ENTRY).exists()
+                || path.with_file_name(history_db::LEGACY_FILE).exists()
+                || !settings.recent.is_empty()
+        }) {
+            match history_db::Store::open(&path, &settings.recent) {
+                Ok((store, data)) => {
+                    history.store = Some(store);
+                    history.data = data;
+                }
+                Err(error) => {
+                    history.data =
+                        history_db::read_legacy(&path, &settings.recent).unwrap_or_default();
+                    history.storage_error =
+                        Some(format!("Could not open listening history: {error:#}"));
+                }
+            }
         }
+        history
     }
 
     pub(in crate::shell) fn begin_play(&mut self) {
@@ -70,6 +73,37 @@ impl History {
 
     pub(in crate::shell) fn snapshot(&self) -> SavedHistory {
         self.data.clone()
+    }
+
+    fn record(&mut self, settings: &Settings, event: Play) -> anyhow::Result<()> {
+        self.data.events.push(event.clone());
+        let Some(path) = Self::path(settings) else {
+            return Ok(());
+        };
+        self.pending.push(event);
+        let result = self.flush(&path);
+        self.storage_error = result
+            .as_ref()
+            .err()
+            .map(|error| format!("Could not save listening history: {error:#}"));
+        result
+    }
+
+    fn flush(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
+        if let Some(store) = &mut self.store {
+            if let Err(error) = store.append(&self.pending) {
+                self.store = None;
+                return Err(error);
+            }
+        } else {
+            let (mut store, mut data) = history_db::Store::open(path, &self.data.undated)?;
+            store.append(&self.pending)?;
+            data.events.append(&mut self.pending);
+            self.data = data;
+            self.store = Some(store);
+        }
+        self.pending.clear();
+        Ok(())
     }
 
     pub(in crate::shell) fn smart_plays(
@@ -83,16 +117,6 @@ impl History {
         }
         index
     }
-}
-
-fn persist_history(settings: &Settings, data: &SavedHistory) -> anyhow::Result<()> {
-    if let Some(path) = History::path(settings) {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        waveflow_core::atomic_write::write_bytes(&path, &serde_json::to_vec(data)?)?;
-    }
-    Ok(())
 }
 
 impl Shell {
@@ -126,9 +150,12 @@ impl Shell {
             skipped: false,
         };
         self.listening_history.credited = true;
-        self.listening_history.data.events.push(event);
-        if let Err(error) = persist_history(&self.settings, &self.listening_history.data) {
-            self.notice = Some(format!("Could not save listening history: {error}"));
+        if self
+            .listening_history
+            .record(&self.settings, event)
+            .is_err()
+        {
+            self.notice = self.listening_history.storage_error.clone();
         }
         if self.settings.playlists.iter().any(|list| {
             list.smart
@@ -310,6 +337,12 @@ pub(super) fn recent(
                 .typeset(13., 19., FontWeight::NORMAL)
                 .text_color(theme.studio.ink_3)
                 .child(format!("Server history · {error}"))
+        }))
+        .children(history.storage_error.as_ref().map(|error| {
+            div()
+                .typeset(13., 19., FontWeight::NORMAL)
+                .text_color(theme.studio.ink_3)
+                .child(error.clone())
         }))
         .child(
             div().flex().flex_wrap().gap(px(8.)).children(
