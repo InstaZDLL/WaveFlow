@@ -628,4 +628,4 @@ fn normalize(routes: &mut [Route], dst_channels: usize) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
