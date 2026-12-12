@@ -3834,6 +3834,9 @@
       "failedChangesDismiss": "忽略"
     },
     "queue": {
+      "sharedSave": "保存到服务器",
+      "sharedResume": "继续播放已保存的队列",
+      "sharedSaved": "播放队列已保存到服务器。",
       "empty": "队列为空。",
       "nowPlaying": "正在播放",
       "upNext": "接下来"

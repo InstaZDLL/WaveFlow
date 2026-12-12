@@ -3837,6 +3837,9 @@
       "failedChangesDismiss": "खारिज करें"
     },
     "queue": {
+      "sharedSave": "सर्वर पर सहेजें",
+      "sharedResume": "सहेजी गई क्यू से फिर चलाएँ",
+      "sharedSaved": "प्ले क्यू सर्वर पर सहेजी गई।",
       "empty": "क्यू में कुछ नहीं।",
       "nowPlaying": "अभी चल रहा है",
       "upNext": "आगे"

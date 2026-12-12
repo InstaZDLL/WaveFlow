@@ -3925,6 +3925,9 @@
       "failedChangesDismiss": "Ignorar"
     },
     "queue": {
+      "sharedSave": "Guardar no servidor",
+      "sharedResume": "Retomar a fila guardada",
+      "sharedSaved": "Fila de reprodução guardada no servidor.",
       "empty": "Nada na fila.",
       "nowPlaying": "A reproduzir",
       "upNext": "A seguir"

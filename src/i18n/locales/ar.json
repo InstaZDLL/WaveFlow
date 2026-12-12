@@ -4143,6 +4143,9 @@
       "failedChangesDismiss": "تجاهل"
     },
     "queue": {
+      "sharedSave": "حفظ على الخادم",
+      "sharedResume": "استئناف قائمة الانتظار المحفوظة",
+      "sharedSaved": "تم حفظ قائمة الانتظار على الخادم.",
       "empty": "قائمة الانتظار فارغة.",
       "nowPlaying": "قيد التشغيل الآن",
       "upNext": "التالي"

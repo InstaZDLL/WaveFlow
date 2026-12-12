@@ -3834,6 +3834,9 @@
       "failedChangesDismiss": "Abaikan"
     },
     "queue": {
+      "sharedSave": "Simpan ke server",
+      "sharedResume": "Lanjutkan antrean tersimpan",
+      "sharedSaved": "Antrean putar disimpan ke server.",
       "empty": "Tidak ada antrean.",
       "nowPlaying": "Sedang diputar",
       "upNext": "Berikutnya"

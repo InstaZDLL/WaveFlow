@@ -3834,6 +3834,9 @@
       "failedChangesDismiss": "閉じる"
     },
     "queue": {
+      "sharedSave": "サーバーに保存",
+      "sharedResume": "保存済みのキューから再開",
+      "sharedSaved": "再生キューをサーバーに保存しました。",
       "empty": "キューは空です。",
       "nowPlaying": "再生中",
       "upNext": "次に再生"

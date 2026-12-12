@@ -3837,6 +3837,9 @@
       "failedChangesDismiss": "Schließen"
     },
     "queue": {
+      "sharedSave": "Auf dem Server speichern",
+      "sharedResume": "Gespeicherte Warteschlange fortsetzen",
+      "sharedSaved": "Wiedergabewarteschlange auf dem Server gespeichert.",
       "empty": "Warteschlange leer.",
       "nowPlaying": "Wird gespielt",
       "upNext": "Als Nächstes"

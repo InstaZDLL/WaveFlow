@@ -3837,6 +3837,9 @@
       "failedChangesDismiss": "Negeren"
     },
     "queue": {
+      "sharedSave": "Opslaan op de server",
+      "sharedResume": "Opgeslagen wachtrij hervatten",
+      "sharedSaved": "Afspeelwachtrij opgeslagen op de server.",
       "empty": "Niets in de wachtrij.",
       "nowPlaying": "Speelt nu",
       "upNext": "Volgende"

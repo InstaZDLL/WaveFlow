@@ -3834,6 +3834,9 @@
       "failedChangesDismiss": "關閉"
     },
     "queue": {
+      "sharedSave": "儲存至伺服器",
+      "sharedResume": "繼續播放已儲存的佇列",
+      "sharedSaved": "播放佇列已儲存至伺服器。",
       "empty": "佇列中沒有項目。",
       "nowPlaying": "正在播放",
       "upNext": "接下來"
