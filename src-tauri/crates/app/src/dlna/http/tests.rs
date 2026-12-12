@@ -308,9 +308,11 @@ async fn a_hostile_range_is_answered_and_never_breaks_the_stream() {
         labels: Default::default(),
     });
 
+    // From bytes: `from_str` refuses text that is not ASCII, and one entry
+    // is not.
     let mut values: Vec<HeaderValue> = HOSTILE_RANGES
         .iter()
-        .map(|raw| HeaderValue::from_str(raw).unwrap())
+        .map(|raw| HeaderValue::from_bytes(raw.as_bytes()).unwrap())
         .collect();
     values.push(HeaderValue::from_bytes(b"bytes=\xff0-1").unwrap());
 

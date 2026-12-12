@@ -80,6 +80,7 @@ plugins = [
     "dep:wasmtime-wasi",
     "dep:waveflow-plugin-sdk",
     "dep:toml",
+    "dep:globset",
     "dep:sha2",
 ]
 
@@ -117,7 +118,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # pattern like `https://*.radio-browser.info/*` into a finite
 # automaton that matches at request time without per-request regex
 # compilation. Tiny dep, single-purpose.
-globset = "0.4"
+globset = { version = "0.4", optional = true }
 # Last.fm signed write methods (`auth.getMobileSession`, `track.scrobble`,
 # `track.updateNowPlaying`) require an md5 of the param block + secret;
 # `hex` encodes the digest into the canonical 32-char lowercase string

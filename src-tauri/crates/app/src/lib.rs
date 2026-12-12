@@ -76,6 +76,10 @@ mod webview_memory;
 use std::sync::atomic::AtomicBool;
 
 use tauri::WebviewUrl;
+// Only release builds use the updater: name it so a debug build does not
+// report the dependency as unused.
+#[cfg(all(debug_assertions, feature = "updater"))]
+use tauri_plugin_updater as _;
 
 use state::AppState;
 

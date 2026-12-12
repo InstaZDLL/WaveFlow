@@ -259,12 +259,7 @@ tiny_http = "0.12"
 # - `if-addrs` enumerates the host's LAN IPs so the SSDP LOCATION
 #   header advertises the address the client can actually reach
 #   (rather than 127.0.0.1).
-# - `mac_address` derives a stable v4 UUID for the device so
-#   controllers don't see a new MediaServer each launch.
-# - `tower-http` adds the `Range` request handling for /stream — the
-#   built-in axum body types don't ship Range support.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
-tower-http = { version = "0.7", features = ["fs"] }
 # Adapter that wraps a tokio AsyncRead as a Stream<Bytes>, used to
 # pipe a fs::File limited to a Range window into axum::body::Body
 # without buffering the whole window in memory.
@@ -275,7 +270,6 @@ quick-xml = { version = "0.42", features = ["serialize"] }
 smb2 = "=0.39.0"
 socket2 = "0.6"
 if-addrs = "0.15"
-mac_address = "1"
 uuid = { version = "1", features = ["v4", "v5"] }
 
 # Profile export / import: bundle the per-profile `data.db` + the
