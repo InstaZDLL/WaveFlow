@@ -114,7 +114,12 @@ function sessionElement(session: number, source: ClipSource): HTMLVideoElement {
         : null;
     positioned = true;
     markClipPositioned(session, element);
-    reportClipProgress(session, { durationMs, positionMs: target, aspect });
+    reportClipProgress(session, {
+      durationMs,
+      lengthUnknown: durationMs <= 0,
+      positionMs: target,
+      aspect,
+    });
     // Autoplay with sound can be refused by the webview: the store then
     // says paused, and the player bar's Play button starts it.
     if (!paused) playClipElement(session, element);

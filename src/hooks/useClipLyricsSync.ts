@@ -77,7 +77,7 @@ export function useClipLyricsSync(
   clock: LyricsClock | null;
   seekToSong: (songMs: number) => void;
 } {
-  const { clip, durationMs, paused } = useClipState();
+  const { clip, durationMs, lengthUnknown, paused } = useClipState();
   const ofTrack = clip !== null && isClipOfTrack(clip, track);
   const session = ofTrack ? clip.session : null;
   const trackMs = track?.duration_ms ?? 0;
@@ -89,8 +89,14 @@ export function useClipLyricsSync(
   // What is known without asking the backend.
   let known: ClipLyricsSync | null;
   if (session === null) known = NONE;
-  else if (durationMs <= 0) known = PENDING;
-  else if (trackMs > 0 && Math.abs(durationMs - trackMs) <= SAME_LENGTH_MS)
+  // A file that declares no length is never "the same length": it is
+  // aligned like any other clip, or not followed.
+  else if (durationMs <= 0 && !lengthUnknown) known = PENDING;
+  else if (
+    !lengthUnknown &&
+    trackMs > 0 &&
+    Math.abs(durationMs - trackMs) <= SAME_LENGTH_MS
+  )
     known = SAME_TIME;
   else if (!alignable) known = UNSYNCED;
   else known = null;
