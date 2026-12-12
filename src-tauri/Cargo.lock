@@ -8176,6 +8176,7 @@ dependencies = [
  "waveflow-plugin-sdk",
  "wavicle",
  "windows-sys 0.101.0",
+ "zip",
 ]
 
 [[package]]
