@@ -1,0 +1,17 @@
+# Read by `cargo audit` when it is run from `src-tauri/`.
+#
+# RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, wrong scalar multiplication in
+# the AVX-512 backend):
+# - the crate comes from `spake2` 0.4, the code exchange of WaveSync and of
+#   the phone link;
+# - 4.1.3 compiles that backend under a nightly compiler only:
+#   `#[cfg(all(curve25519_dalek_backend = "simd", nightly))]` in
+#   `src/backend/mod.rs`, `nightly` being set by its `build.rs`;
+# - WaveFlow is built with the stable release pinned in `rust-toolchain.toml`,
+#   so the faulty code is never in the binary (a nightly build would have it);
+# - the fix is `curve25519-dalek` >= 5.1, which no stable `spake2` release
+#   depends on yet.
+#
+# Remove this exception once `spake2` moves to dalek 5.
+[advisories]
+ignore = ["RUSTSEC-2026-0620"]
