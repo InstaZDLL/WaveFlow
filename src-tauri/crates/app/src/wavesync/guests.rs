@@ -715,10 +715,10 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
                 return true;
             }
             let replay_gain = crate::commands::player::fetch_replay_gain(&pool, track.id).await;
-            // A row the user set to play from the server, under the ticket
-            // minted ahead for it; its file when that ticket is not in hand,
-            // since this answer is not sent again once it is.
-            let path = crate::commands::player::plan_path(&pool, profile_id, &track)
+            // A row the user set to play from the server, from the whole
+            // copy fetched ahead for it; its file when that copy is not on
+            // disk, since this answer is not sent again once it is.
+            let path = crate::commands::player::plan_next_path(&pool, profile_id, &track)
                 .await
                 .ready()
                 .unwrap_or_else(|| track.as_path());

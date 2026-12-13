@@ -425,8 +425,8 @@ async fn handle_message(
             })
             .await
             .map_err(|e| format!("next track: {e}"))?;
-            // A next track that plays from the server and whose ticket is not
-            // in hand was not offered: this mints it, and offers it then.
+            // A next track that plays from the server and whose copy is not
+            // whole yet was not offered: this fetches it, and offers it then.
             #[cfg(feature = "sync_v2")]
             super::next_track::prewarm_soon(app);
         }
@@ -439,11 +439,6 @@ async fn handle_message(
             }
             let repeat = queue::read_repeat_mode(&pool).await;
             if let Ok(Some(next)) = queue::peek_next(&pool, repeat).await {
-                // A next track that plays from the server: its server asked
-                // again now, so one gone since its ticket was minted is known
-                // before the track is offered for the transition.
-                #[cfg(feature = "sync_v2")]
-                super::next_track::recheck_server(app, &pool, profile_id, &next).await;
                 super::next_track::wake(next.file_path);
             }
         }

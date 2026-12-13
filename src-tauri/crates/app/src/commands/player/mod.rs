@@ -190,6 +190,29 @@ pub(crate) async fn plan_path(
     }
 }
 
+/// [`plan_path`] for the track offered to follow the one playing: a server
+/// copy only once it is whole on disk, so the decoder's transition opens a
+/// file ([`crate::remote::server_source::resolve_next`]).
+pub(crate) async fn plan_next_path(
+    pool: &sqlx::SqlitePool,
+    profile_id: i64,
+    track: &crate::queue::QueueTrack,
+) -> PlannedPath {
+    #[cfg(feature = "sync_v2")]
+    {
+        use crate::remote::server_source::{resolve_next, Resolution};
+        match resolve_next(pool, profile_id, track.id, &track.file_path).await {
+            Resolution::Ready(path) => PlannedPath::Ready(path),
+            Resolution::Pending(pending) => PlannedPath::Pending(pending),
+        }
+    }
+    #[cfg(not(feature = "sync_v2"))]
+    {
+        let _ = (pool, profile_id);
+        PlannedPath::Ready(track.as_path())
+    }
+}
+
 /// What a step resolving its track under the publish lock loads, without
 /// the network: the server copy under a ticket in hand ([`mint_ahead`]
 /// minted it before the lock), else the file. A ticket still to mint here
@@ -249,9 +272,12 @@ pub(crate) async fn mint(
 ) -> std::path::PathBuf {
     pending
         .mint(|remote_id| async move {
-            crate::remote::stream::ticket_url(state, profile_id, &remote_id)
+            let url = crate::remote::stream::ticket_url(state, profile_id, &remote_id)
                 .await
-                .ok()
+                .ok()?;
+            let cache =
+                crate::remote::playback::stream_cache_target(state, profile_id, &remote_id).await;
+            Some(crate::remote::server_source::Minted { url, cache })
         })
         .await
 }

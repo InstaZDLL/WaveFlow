@@ -16,22 +16,37 @@
 //! the locator, which is logged.
 //!
 //! The server is reachable when a ticket can be minted for the track, and
-//! when the stream then opens: a mint or a first open that fails plays the
-//! file, and the next minute plays the profile's files without asking again,
-//! so a server that is down costs one wait, not one per track.
+//! when the stream then opens and reads: a mint, an open or a read that fails
+//! plays the file, and the next minute plays the profile's files without
+//! asking again, so a server that is down costs one wait, not one per track.
+//! A stream that fails once it has played carries on in the file at the byte
+//! it had reached, when the file holds the same bytes ([`Fallback`]).
+//!
+//! A load opens the stream on the decoder thread, which is then between two
+//! tracks. A gapless or crossfade transition opens the next track while the
+//! one before it still plays from about a second of queued audio, so the next
+//! track is never offered until its whole copy is on disk ([`resolve_next`],
+//! [`fetch`]), as a share's track is not offered until it is in the cache:
+//! the transition opens a file, never the network.
 //!
 //! Resolving asks no network ([`resolve`]); a ticket not in hand is a
 //! [`Pending`] the caller mints when it holds no lock ([`Pending::mint`]).
 
 use std::collections::HashMap;
+use std::fs::File;
 use std::future::Future;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use sqlx::SqlitePool;
 use symphonia::core::io::MediaSource;
 use waveflow_core::network_locator;
+
+use crate::audio::http_source::HttpMediaSource;
+use crate::audio::stream_cache::{self, CacheTarget};
 
 /// The locator source a server stream is opened under.
 pub const LOCATOR_SOURCE: &str = "waveflow-server";
@@ -41,7 +56,7 @@ pub const LOCATOR_SOURCE: &str = "waveflow-server";
 /// redeems the same one, so it is reused well inside that.
 const TICKET_REUSE: Duration = Duration::from_secs(30 * 60);
 
-/// How long after a mint or an open failed the server is taken as
+/// How long after a mint, an open or a read failed the server is taken as
 /// unreachable.
 const UNREACHABLE_FOR: Duration = Duration::from_secs(60);
 
@@ -53,24 +68,27 @@ const MINT_TIMEOUT: Duration = Duration::from_secs(4);
 /// playing is opened again from its own by an output rebuild.
 const MAX_ROUTES: usize = 32;
 
+/// Bytes taken from the stream per read while a copy is fetched.
+const FETCH_CHUNK: usize = 256 * 1024;
+
 struct Route {
     url: String,
     minted: Instant,
     profile_id: i64,
-    /// The library file, opened instead when the stream does not open
-    /// before it has played.
+    /// The library file, opened instead when the stream does not open or
+    /// stops reading.
     file: PathBuf,
-    /// The stream opened since the last load resolved to it. An open after
-    /// that is a re-open of a track that was playing (an output rebuild, a
-    /// read that failed), which this does not hand to the file.
-    opened: bool,
+    /// Where the stream's bytes are kept, in the profile's stream cache:
+    /// filled as it plays, and fetched whole before the track is offered
+    /// for a transition. `None` when they cannot be kept.
+    cache: Option<CacheTarget>,
 }
 
 #[derive(Default)]
 struct Registry {
     /// By locator.
     routes: HashMap<String, Route>,
-    /// By profile: when its server last failed a mint or an open.
+    /// By profile: when its server last failed a mint, an open or a read.
     unreachable: HashMap<i64, Instant>,
 }
 
@@ -90,6 +108,16 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
+fn mark_unreachable(profile_id: i64) {
+    registry().unreachable.insert(profile_id, Instant::now());
+}
+
+/// The whole copy kept for a cache target, read outside the registry's lock.
+fn whole_copy(cache: Option<&CacheTarget>) -> Option<PathBuf> {
+    let cache = cache?;
+    stream_cache::lookup(&cache.dir, &cache.name)
+}
+
 /// The locator `remote_id` of `profile_id`'s server plays under. `None` for an
 /// identifier a locator cannot hold (a `..` segment, a backslash).
 pub fn locator(profile_id: i64, remote_id: &str) -> Option<String> {
@@ -102,11 +130,12 @@ pub fn locator(profile_id: i64, remote_id: &str) -> Option<String> {
 pub enum Resolution {
     /// The file, or the server under a ticket in hand.
     Ready(PathBuf),
-    /// The server, once a ticket is minted.
+    /// The server, once a ticket is minted (and, for a next track, once its
+    /// copy is fetched).
     Pending(Pending),
 }
 
-/// A `server_first` track whose ticket is not in hand.
+/// A `server_first` track whose ticket, or whose copy, is not in hand.
 #[derive(Debug)]
 pub struct Pending {
     profile_id: i64,
@@ -114,6 +143,12 @@ pub struct Pending {
     file: PathBuf,
     remote_id: String,
     locator: String,
+}
+
+/// What a mint hands back: the stream URL, and where its bytes are kept.
+pub struct Minted {
+    pub url: String,
+    pub cache: Option<CacheTarget>,
 }
 
 /// The server track a library track would play from, by its link alone:
@@ -148,14 +183,37 @@ fn is_dsd(file_path: &str) -> bool {
 
 /// What a load of the library track `track_id`, stored at `file_path`, opens,
 /// without the network: the locator of its server copy when the pair is
-/// `server_first`, offline mode is off and a ticket is in hand; a
-/// [`Pending`] when the ticket is still to mint; the file otherwise, and
-/// for a minute after the server failed.
+/// `server_first`, offline mode is off and a ticket (or a whole copy) is in
+/// hand; a [`Pending`] when the ticket is still to mint; the file otherwise,
+/// and for a minute after the server failed.
 pub async fn resolve(
     pool: &SqlitePool,
     profile_id: i64,
     track_id: i64,
     file_path: &str,
+) -> Resolution {
+    resolve_for(pool, profile_id, track_id, file_path, false).await
+}
+
+/// [`resolve`] for a track offered to follow the one playing, which the
+/// decoder opens with about a second of audio queued: its locator only once
+/// its whole copy is on disk, so the transition opens a file; a [`Pending`]
+/// to [`fetch`] until then.
+pub async fn resolve_next(
+    pool: &SqlitePool,
+    profile_id: i64,
+    track_id: i64,
+    file_path: &str,
+) -> Resolution {
+    resolve_for(pool, profile_id, track_id, file_path, true).await
+}
+
+async fn resolve_for(
+    pool: &SqlitePool,
+    profile_id: i64,
+    track_id: i64,
+    file_path: &str,
+    transition: bool,
 ) -> Resolution {
     let file = PathBuf::from(file_path);
     let Some((remote_id, locator)) = server_track(pool, profile_id, track_id, file_path).await
@@ -163,14 +221,22 @@ pub async fn resolve(
         return Resolution::Ready(file);
     };
     let now = Instant::now();
-    let mut registry = registry();
-    if registry.is_unreachable(profile_id, now) {
-        return Resolution::Ready(file);
-    }
-    if let Some(route) = registry.routes.get_mut(&locator) {
-        if now.duration_since(route.minted) < TICKET_REUSE {
-            // A load of its own: its first open may still hand it to the file.
-            route.opened = false;
+    let (fresh, cache) = {
+        let registry = registry();
+        if registry.is_unreachable(profile_id, now) {
+            return Resolution::Ready(file);
+        }
+        match registry.routes.get(&locator) {
+            Some(route) => (
+                now.duration_since(route.minted) < TICKET_REUSE,
+                route.cache.clone(),
+            ),
+            None => (false, None),
+        }
+    };
+    let copied = whole_copy(cache.as_ref()).is_some();
+    if copied || (fresh && !transition) {
+        if let Some(route) = registry().routes.get_mut(&locator) {
             route.file = file;
             return Resolution::Ready(PathBuf::from(locator));
         }
@@ -178,20 +244,21 @@ pub async fn resolve(
     Resolution::Pending(Pending {
         profile_id,
         track_id,
-        file,
+        file: PathBuf::from(file_path),
         remote_id,
         locator,
     })
 }
 
 impl Pending {
-    /// Ask `mint` for the stream URL, [`MINT_TIMEOUT`] at most: the locator
-    /// once it answers, the file when it does not, or when offline mode was
-    /// switched on meanwhile.
+    /// The locator once a ticket is in hand: the one already minted when it
+    /// is still fresh, else asked of `mint`, [`MINT_TIMEOUT`] at most. The
+    /// file when the mint does not answer, or when offline mode was switched
+    /// on meanwhile.
     pub async fn mint<M, F>(self, mint: M) -> PathBuf
     where
         M: FnOnce(String) -> F,
-        F: Future<Output = Option<String>>,
+        F: Future<Output = Option<Minted>>,
     {
         let Pending {
             profile_id,
@@ -200,7 +267,13 @@ impl Pending {
             remote_id,
             locator,
         } = self;
-        let url = tokio::time::timeout(MINT_TIMEOUT, mint(remote_id))
+        if let Some(route) = registry().routes.get_mut(&locator) {
+            if route.minted.elapsed() < TICKET_REUSE {
+                route.file = file;
+                return PathBuf::from(locator);
+            }
+        }
+        let minted = tokio::time::timeout(MINT_TIMEOUT, mint(remote_id))
             .await
             .ok()
             .flatten();
@@ -210,10 +283,10 @@ impl Pending {
             return file;
         }
         let mut registry = registry();
-        match url {
-            Some(url) => {
+        match minted {
+            Some(minted) => {
                 registry.unreachable.remove(&profile_id);
-                keep(&mut registry, locator.clone(), url, profile_id, file);
+                keep(&mut registry, locator.clone(), minted, profile_id, file);
                 PathBuf::from(locator)
             }
             None => {
@@ -229,31 +302,7 @@ impl Pending {
     }
 }
 
-/// A fresh ticket for a `server_first` track, even with one in hand: asked
-/// shortly before the track is offered for a transition, so a server that
-/// went away since its ticket was minted is known before the decoder opens
-/// it with a second of audio queued. `None` when the track does not play
-/// from the server, or the server is already known to be out of reach.
-pub async fn recheck(
-    pool: &SqlitePool,
-    profile_id: i64,
-    track_id: i64,
-    file_path: &str,
-) -> Option<Pending> {
-    let (remote_id, locator) = server_track(pool, profile_id, track_id, file_path).await?;
-    if registry().is_unreachable(profile_id, Instant::now()) {
-        return None;
-    }
-    Some(Pending {
-        profile_id,
-        track_id,
-        file: PathBuf::from(file_path),
-        remote_id,
-        locator,
-    })
-}
-
-fn keep(registry: &mut Registry, locator: String, url: String, profile_id: i64, file: PathBuf) {
+fn keep(registry: &mut Registry, locator: String, minted: Minted, profile_id: i64, file: PathBuf) {
     if !registry.routes.contains_key(&locator) {
         while registry.routes.len() >= MAX_ROUTES {
             let Some(oldest) = registry
@@ -270,25 +319,120 @@ fn keep(registry: &mut Registry, locator: String, url: String, profile_id: i64, 
     registry.routes.insert(
         locator,
         Route {
-            url,
+            url: minted.url,
             minted: Instant::now(),
             profile_id,
             file,
-            opened: false,
+            cache: minted.cache,
         },
     );
 }
 
-/// Open the stream a locator of [`LOCATOR_SOURCE`] names, for the decoder: a
-/// range-capable read of the server's copy, under the ticket minted for it.
+/// The download running, so that a track no longer next stops its own.
+fn current_fetch() -> &'static Mutex<Option<(String, Arc<AtomicBool>)>> {
+    static CURRENT: OnceLock<Mutex<Option<(String, Arc<AtomicBool>)>>> = OnceLock::new();
+    CURRENT.get_or_init(|| Mutex::new(None))
+}
+
+/// Fetch the whole stream a minted locator names into the profile's stream
+/// cache, for the transition to it to open a file. Blocking: run it off the
+/// async workers. One at a time: a fetch for another track stops this one,
+/// and a second ask for the same track leaves the first to finish.
 ///
-/// A stream that does not open the first time after a load chose it — the
-/// server went away since the ticket — opens the library file instead, and
-/// the profile plays its files for the next minute. Once it has opened, an
-/// open again (an output rebuild, a read that failed) that fails is the
-/// track's failure.
+/// `true` once the copy is whole, or already was. A stream that cannot be
+/// kept (no declared length, no cache) leaves the route without a cache, so
+/// the track is not fetched again for nothing; a stream that fails marks
+/// the server unreachable, which has the file offered instead.
+pub fn fetch(locator: &str) -> bool {
+    let Some((url, cache, profile_id)) = registry()
+        .routes
+        .get(locator)
+        .map(|route| (route.url.clone(), route.cache.clone(), route.profile_id))
+    else {
+        return false;
+    };
+    let Some(cache) = cache else {
+        return false;
+    };
+    if whole_copy(Some(&cache)).is_some() {
+        return true;
+    }
+    if crate::offline::is_offline() {
+        return false;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut current = current_fetch()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some((running, previous)) = current.as_ref() {
+            if running == locator && !previous.load(Ordering::Acquire) {
+                return false;
+            }
+            previous.store(true, Ordering::Release);
+        }
+        *current = Some((locator.to_string(), Arc::clone(&cancel)));
+    }
+    let read = (|| -> Result<bool, String> {
+        let mut source = HttpMediaSource::open_seekable_caching(&url, cache.clone())?;
+        let mut buf = vec![0u8; FETCH_CHUNK];
+        loop {
+            if cancel.load(Ordering::Acquire) {
+                return Ok(false);
+            }
+            match source.read(&mut buf) {
+                Ok(0) => return Ok(true),
+                Ok(_) => {}
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(format!("read: {err}")),
+            }
+        }
+    })();
+    {
+        let mut current = current_fetch()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if current
+            .as_ref()
+            .is_some_and(|(_, running)| Arc::ptr_eq(running, &cancel))
+        {
+            *current = None;
+        }
+    }
+    match read {
+        Ok(true) => {
+            // The writer publishes at the last byte it covers: a body that
+            // declared no length leaves nothing to publish.
+            if whole_copy(Some(&cache)).is_some() {
+                return true;
+            }
+            tracing::debug!("server-first track: stream not kept; not offered for a transition");
+            if let Some(route) = registry().routes.get_mut(locator) {
+                route.cache = None;
+            }
+            false
+        }
+        Ok(false) => false,
+        Err(err) => {
+            tracing::warn!(%err, "server-first track: copy not fetched; playing the file");
+            mark_unreachable(profile_id);
+            false
+        }
+    }
+}
+
+/// Open the stream a locator of [`LOCATOR_SOURCE`] names, for the decoder.
+///
+/// A whole copy opens without the network: the next track of a transition
+/// always has one, and an output rebuild finds the one the stream filled.
+/// Otherwise a range-capable read of the server's copy under the ticket
+/// minted for it, filling the copy as it plays, and carrying on in the file
+/// if it stops reading ([`Fallback`]). A stream that does not open — the
+/// server went away since its ticket, at a load or at an output rebuild's
+/// re-open — opens the library file instead, at the place the decoder asks
+/// for, and the profile plays its files for the next minute.
 pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
-    let (url, file, first, profile_id) = {
+    let (url, file, cache, profile_id) = {
         let registry = registry();
         let route = registry
             .routes
@@ -297,35 +441,153 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
         (
             route.url.clone(),
             route.file.clone(),
-            !route.opened,
+            route.cache.clone(),
             route.profile_id,
         )
     };
+    if let Some(copy) = whole_copy(cache.as_ref()) {
+        if let Ok(copy) = File::open(copy) {
+            return Ok(Box::new(copy));
+        }
+    }
     let opened = if crate::offline::is_offline() {
         Err("offline mode is enabled".to_string())
     } else {
-        crate::audio::http_source::HttpMediaSource::open_seekable(&url)
-            .map(|source| Box::new(source) as Box<dyn MediaSource>)
-    };
-    let mut registry = registry();
-    match opened {
-        Ok(source) => {
-            if let Some(route) = registry.routes.get_mut(locator) {
-                route.opened = true;
-            }
-            Ok(source)
+        match cache {
+            Some(cache) => HttpMediaSource::open_seekable_caching(&url, cache),
+            None => HttpMediaSource::open_seekable(&url),
         }
+    };
+    match opened {
+        Ok(stream) => Ok(Box::new(Fallback::new(stream, file, profile_id))),
         Err(err) => {
-            registry.unreachable.insert(profile_id, Instant::now());
-            if !first {
-                return Err(err);
-            }
-            drop(registry);
+            mark_unreachable(profile_id);
             tracing::warn!(%err, "server-first track: stream did not open; playing the file");
-            std::fs::File::open(&file)
+            File::open(&file)
                 .map(|file| Box::new(file) as Box<dyn MediaSource>)
                 .map_err(|io| format!("open: {io}"))
         }
+    }
+}
+
+/// A server stream that carries on in the library file when it stops
+/// reading, at the byte it had reached.
+///
+/// A confirmed link is an exact content match, so the server's original
+/// bytes are the file's: the decoder reads on from the same offset and never
+/// sees the switch. Only when the file is as long as the stream, which a
+/// transcode (another codec, other bytes) never is: such a stream's failure
+/// stays the track's failed read. A seek the stream cannot make lands in the
+/// file the same way. The server is then taken as unreachable for a minute.
+pub(crate) struct Fallback<S> {
+    stream: Option<S>,
+    file_path: PathBuf,
+    file: Option<File>,
+    pos: u64,
+    len: Option<u64>,
+    seekable: bool,
+    profile_id: i64,
+}
+
+impl<S: MediaSource> Fallback<S> {
+    pub(crate) fn new(stream: S, file_path: PathBuf, profile_id: i64) -> Self {
+        Self {
+            len: stream.byte_len(),
+            seekable: stream.is_seekable(),
+            stream: Some(stream),
+            file_path,
+            file: None,
+            pos: 0,
+            profile_id,
+        }
+    }
+
+    /// Whether the stream's reads now come from the file.
+    #[cfg(test)]
+    pub(crate) fn in_file(&self) -> bool {
+        self.file.is_some()
+    }
+
+    /// The stream failed with `err`: open the file at byte `at`, when it
+    /// holds the same bytes; `err` otherwise.
+    fn take_over(&mut self, at: u64, err: io::Error) -> io::Result<&mut File> {
+        let same = self.len.is_some_and(|len| {
+            std::fs::metadata(&self.file_path).is_ok_and(|meta| meta.is_file() && meta.len() == len)
+        });
+        if !same {
+            return Err(err);
+        }
+        let Ok(mut file) = File::open(&self.file_path) else {
+            return Err(err);
+        };
+        file.seek(SeekFrom::Start(at))?;
+        mark_unreachable(self.profile_id);
+        tracing::warn!(error = %err, at, "server-first track: stream failed; carrying on in the file");
+        self.stream = None;
+        Ok(self.file.insert(file))
+    }
+}
+
+impl<S: MediaSource> Read for Fallback<S> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = match (self.file.as_mut(), self.stream.as_mut()) {
+            (Some(file), _) => file.read(buf)?,
+            (None, Some(stream)) => match stream.read(buf) {
+                Ok(n) => n,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => return Err(err),
+                Err(err) => {
+                    let at = self.pos;
+                    self.take_over(at, err)?.read(buf)?
+                }
+            },
+            (None, None) => return Err(io::Error::other("server stream closed")),
+        };
+        self.pos += read as u64;
+        Ok(read)
+    }
+}
+
+impl<S: MediaSource> Seek for Fallback<S> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        if let Some(file) = self.file.as_mut() {
+            self.pos = file.seek(to)?;
+            return Ok(self.pos);
+        }
+        let Some(stream) = self.stream.as_mut() else {
+            return Err(io::Error::other("server stream closed"));
+        };
+        match stream.seek(to) {
+            Ok(at) => {
+                self.pos = at;
+                Ok(at)
+            }
+            // A stream that never could seek did not fail: the server is
+            // there, it only does not answer ranges.
+            Err(err) if err.kind() == io::ErrorKind::Unsupported => Err(err),
+            Err(err) => {
+                let target = match to {
+                    SeekFrom::Start(at) => Some(at),
+                    SeekFrom::Current(delta) => self.pos.checked_add_signed(delta),
+                    SeekFrom::End(delta) => self.len.and_then(|len| len.checked_add_signed(delta)),
+                };
+                let Some(target) = target else {
+                    return Err(err);
+                };
+                self.take_over(target, err)?;
+                self.pos = target;
+                Ok(target)
+            }
+        }
+    }
+}
+
+impl<S: MediaSource> MediaSource for Fallback<S> {
+    fn is_seekable(&self) -> bool {
+        self.seekable || self.file.is_some()
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.len
     }
 }
 

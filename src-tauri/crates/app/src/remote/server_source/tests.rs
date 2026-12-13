@@ -5,6 +5,7 @@
 //! find a ticket, or a failed mint, another one left.
 
 use std::cell::Cell;
+use std::io::Write;
 use std::str::FromStr;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -83,11 +84,19 @@ async fn play_path<M, F>(
 ) -> PathBuf
 where
     M: FnOnce(String) -> F,
-    F: Future<Output = Option<String>>,
+    F: Future<Output = Option<Minted>>,
 {
     match resolve(pool, profile_id, track_id, file_path).await {
         Resolution::Ready(path) => path,
         Resolution::Pending(pending) => pending.mint(mint).await,
+    }
+}
+
+/// A ticket for `url`, its bytes kept nowhere.
+fn minted(url: &str) -> Minted {
+    Minted {
+        url: url.to_owned(),
+        cache: None,
     }
 }
 
@@ -110,7 +119,7 @@ async fn play(
 ) -> PathBuf {
     play_path(pool, profile_id, 1, path, |_| async move {
         mints.set(mints.get() + 1);
-        answer.map(str::to_owned)
+        answer.map(minted)
     })
     .await
 }
@@ -226,7 +235,13 @@ async fn a_failed_mint_plays_the_file_and_is_not_retried_at_once() {
         ),
         "the next track is offered from its file meanwhile"
     );
-    assert!(recheck(&pool, 9106, 1, &path).await.is_none());
+    assert!(
+        matches!(
+            resolve_next(&pool, 9106, 1, &path).await,
+            Resolution::Ready(p) if p.as_path() == std::path::Path::new(&path)
+        ),
+        "and offered for a transition from its file"
+    );
 }
 
 /// Offline mode switched on while the ticket was on its way: the file.
@@ -239,35 +254,65 @@ async fn offline_during_the_mint_plays_the_file() {
 
     let played = play_path(&pool, 9107, 1, &path, |_| async {
         crate::offline::flip_on_this_thread(true);
-        Some(URL.to_owned())
+        Some(minted(URL))
     })
     .await;
 
     assert_eq!(played, PathBuf::from(&path));
 }
 
-/// The next track is offered without the network: not until its ticket is
-/// minted, then under it.
+/// A load streams under a ticket in hand; a transition, which the decoder
+/// opens with a second of audio queued, waits for the whole copy on disk.
 #[tokio::test]
-async fn the_next_track_waits_for_its_ticket() {
+async fn the_next_track_waits_for_its_whole_copy() {
     let pool = pool().await;
     let (_dir, path) = present_file();
+    let cache_dir = tempfile::tempdir().unwrap();
     linked(&pool, &path, "sf-next", "confirmed", "server_first").await;
 
-    let Resolution::Pending(pending) = resolve(&pool, 9108, 1, &path).await else {
+    let Resolution::Pending(pending) = resolve_next(&pool, 9108, 1, &path).await else {
         panic!("a ticket is still to mint");
     };
     let expected = PathBuf::from(locator(9108, "sf-next").unwrap());
+    let target = CacheTarget {
+        dir: cache_dir.path().to_path_buf(),
+        name: "sf-next.flac".into(),
+    };
+    let cache = target.clone();
     assert_eq!(
-        pending.mint(|_| async { Some(URL.to_owned()) }).await,
+        pending
+            .mint(|_| async move {
+                Some(Minted {
+                    url: URL.to_owned(),
+                    cache: Some(cache),
+                })
+            })
+            .await,
         expected
     );
     assert!(matches!(
         resolve(&pool, 9108, 1, &path).await,
         Resolution::Ready(p) if p == expected
     ));
-    // Asked again before the transition, even with a ticket in hand.
-    assert!(recheck(&pool, 9108, 1, &path).await.is_some());
+    let Resolution::Pending(pending) = resolve_next(&pool, 9108, 1, &path).await else {
+        panic!("not offered for a transition before its copy is whole");
+    };
+    // The ticket in hand is used again by the fetch: no second request.
+    let mints = Cell::new(0);
+    let again = pending
+        .mint(|_| async {
+            mints.set(1);
+            None
+        })
+        .await;
+    assert_eq!(again, expected);
+    assert_eq!(mints.get(), 0);
+
+    std::fs::write(target.dir.join(&target.name), b"audio").unwrap();
+    assert!(matches!(
+        resolve_next(&pool, 9108, 1, &path).await,
+        Resolution::Ready(p) if p == expected
+    ));
 }
 
 /// A DSD file has its own decoder, which a stream never reaches.
@@ -305,40 +350,245 @@ fn the_opener_refuses_a_locator_it_minted_nothing_for() {
     assert!(err.contains("no stream ticket"), "{err}");
 }
 
-/// A stream that does not open the first time after a load chose it — the
-/// server went away since the ticket — opens the file, and the profile's
-/// files play for the next minute. Plain tests: the opener is blocking.
+/// A stream that does not open — the server went away since the ticket, at
+/// a load or at an output rebuild's re-open — opens the file, and the
+/// profile's files play for the next minute. Plain tests: the opener blocks.
 #[test]
-fn a_first_open_that_fails_plays_the_file() {
+fn a_stream_that_does_not_open_plays_the_file() {
     let (_dir, path) = present_file();
     let locator = locator(9111, "sf-gone").unwrap();
     keep(
         &mut registry(),
         locator.clone(),
-        "http://127.0.0.1:9/api/v2/stream/ticket".into(),
+        minted("http://127.0.0.1:9/api/v2/stream/ticket"),
         9111,
         PathBuf::from(&path),
     );
 
-    assert!(open(&locator).is_ok(), "the file opens instead");
+    let mut opened = open(&locator).expect("the file opens instead");
+    let mut read = Vec::new();
+    opened.read_to_end(&mut read).unwrap();
+    assert_eq!(read, b"audio");
     assert!(registry().is_unreachable(9111, Instant::now()));
 }
 
-/// Once the stream has opened, an open again that fails (an output rebuild,
-/// a read that failed) is the track's failure, not a switch to the file.
+/// A whole copy opens without asking the server: what the decoder opens for
+/// a transition, with a second of audio queued.
 #[test]
-fn a_reopen_that_fails_is_not_handed_to_the_file() {
+fn a_whole_copy_opens_without_the_network() {
     let (_dir, path) = present_file();
-    let locator = locator(9112, "sf-reopen").unwrap();
+    let cache_dir = tempfile::tempdir().unwrap();
+    std::fs::write(cache_dir.path().join("copy.flac"), b"copied").unwrap();
+    let locator = locator(9112, "sf-copied").unwrap();
     keep(
         &mut registry(),
         locator.clone(),
-        "http://127.0.0.1:9/api/v2/stream/ticket".into(),
+        Minted {
+            url: "http://127.0.0.1:9/api/v2/stream/ticket".into(),
+            cache: Some(CacheTarget {
+                dir: cache_dir.path().to_path_buf(),
+                name: "copy.flac".into(),
+            }),
+        },
         9112,
         PathBuf::from(&path),
     );
-    registry().routes.get_mut(&locator).unwrap().opened = true;
 
-    assert!(open(&locator).is_err());
-    assert!(registry().is_unreachable(9112, Instant::now()));
+    let mut opened = open(&locator).unwrap();
+    let mut read = Vec::new();
+    opened.read_to_end(&mut read).unwrap();
+    assert_eq!(read, b"copied");
+    assert!(!registry().is_unreachable(9112, Instant::now()));
+}
+
+/// The bytes of a track, as a file and a server would hold them.
+fn track_bytes() -> Vec<u8> {
+    (0..100_000u32).map(|i| (i * 7 % 251) as u8).collect()
+}
+
+fn file_holding(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.flac");
+    std::fs::write(&path, bytes).unwrap();
+    (dir, path)
+}
+
+/// A server stream that stops answering once it has handed `fails_at` bytes.
+struct Breaks {
+    data: Vec<u8>,
+    len: u64,
+    pos: u64,
+    fails_at: u64,
+}
+
+impl Read for Breaks {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.fails_at {
+            return Err(io::Error::new(io::ErrorKind::ConnectionReset, "reset"));
+        }
+        let end = (self.pos + buf.len() as u64)
+            .min(self.fails_at)
+            .min(self.data.len() as u64);
+        let n = (end - self.pos) as usize;
+        buf[..n].copy_from_slice(&self.data[self.pos as usize..end as usize]);
+        self.pos = end;
+        Ok(n)
+    }
+}
+
+impl Seek for Breaks {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        if self.pos >= self.fails_at {
+            return Err(io::Error::new(io::ErrorKind::ConnectionReset, "reset"));
+        }
+        let SeekFrom::Start(at) = to else {
+            unreachable!("the tests seek from the start");
+        };
+        self.pos = at;
+        Ok(at)
+    }
+}
+
+impl MediaSource for Breaks {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.len)
+    }
+}
+
+fn read_all(source: &mut impl Read) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        match source.read(&mut buf)? {
+            0 => return Ok(out),
+            n => out.extend_from_slice(&buf[..n]),
+        }
+    }
+}
+
+/// A stream that opens, plays, then fails carries on in the file at the
+/// byte it had reached: what the decoder reads is the track, whole, with no
+/// byte skipped or read twice.
+#[test]
+fn a_stream_that_fails_while_playing_carries_on_in_the_file_where_it_was() {
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let stream = Breaks {
+        data: bytes.clone(),
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: 30_001,
+    };
+    let mut source = Fallback::new(stream, path, 9113);
+
+    let read = read_all(&mut source).unwrap();
+
+    assert!(source.in_file());
+    assert_eq!(read.len(), bytes.len());
+    assert!(read == bytes, "the file takes over at the byte reached");
+    assert!(registry().is_unreachable(9113, Instant::now()));
+}
+
+/// A seek the stream can no longer make lands in the file, at the place
+/// asked for.
+#[test]
+fn a_seek_after_the_stream_failed_lands_in_the_file() {
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let stream = Breaks {
+        data: bytes.clone(),
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: 10_000,
+    };
+    let mut source = Fallback::new(stream, path, 9114);
+    let mut head = vec![0u8; 10_000];
+    source.read_exact(&mut head).unwrap();
+    assert!(!source.in_file());
+
+    assert_eq!(source.seek(SeekFrom::Start(60_000)).unwrap(), 60_000);
+    let mut part = vec![0u8; 100];
+    source.read_exact(&mut part).unwrap();
+
+    assert!(source.in_file());
+    assert_eq!(part, bytes[60_000..60_100]);
+}
+
+/// A transcoded stream holds other bytes than the file: its failure is the
+/// track's failed read, never a switch to bytes from another codec.
+#[test]
+fn a_transcoded_stream_is_not_handed_to_the_file() {
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let stream = Breaks {
+        data: bytes[..40_000].to_vec(),
+        len: 40_000,
+        pos: 0,
+        fails_at: 20_000,
+    };
+    let mut source = Fallback::new(stream, path, 9116);
+
+    assert!(read_all(&mut source).is_err());
+    assert!(!source.in_file());
+    assert!(!registry().is_unreachable(9116, Instant::now()));
+}
+
+/// A server on this machine that answers one GET with `body`.
+fn serve_once(body: Vec<u8>) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut request = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => request.extend_from_slice(&buf[..n]),
+            }
+        }
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n\
+             Content-Type: audio/flac\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&body);
+    });
+    format!("http://{addr}/api/v2/stream/ticket")
+}
+
+/// The fetch keeps the whole stream in the cache, where the opener then
+/// finds it for the transition.
+#[test]
+fn a_fetch_keeps_the_whole_stream() {
+    let _online = crate::offline::scoped_to_this_thread(false);
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(b"audio");
+    let cache_dir = tempfile::tempdir().unwrap();
+    let locator = locator(9115, "sf-fetch").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        Minted {
+            url: serve_once(bytes.clone()),
+            cache: Some(CacheTarget {
+                dir: cache_dir.path().to_path_buf(),
+                name: "fetched.flac".into(),
+            }),
+        },
+        9115,
+        path,
+    );
+
+    assert!(fetch(&locator));
+    assert!(std::fs::read(cache_dir.path().join("fetched.flac")).unwrap() == bytes);
+    let mut opened = open(&locator).unwrap();
+    assert!(read_all(&mut opened).unwrap() == bytes);
 }

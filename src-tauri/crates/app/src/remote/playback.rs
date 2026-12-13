@@ -546,7 +546,7 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
 ///
 /// The key half stays `"raw"` in that case: what identifies the request is
 /// that no transcode was asked for, not which container happened to answer.
-async fn cached_format(
+pub(crate) async fn cached_format(
     pool: &sqlx::SqlitePool,
     track_id: &str,
     preference: crate::remote::stream::TranscodePreference,
@@ -569,6 +569,31 @@ async fn cached_format(
             ("raw", suffix)
         }
     }
+}
+
+/// Where the stream cache keeps `track_id`'s bytes as `profile_id` streams
+/// them now: the key a remote-queue play of it fills, so the two paths share
+/// one copy.
+pub(crate) async fn stream_cache_target(
+    state: &AppState,
+    profile_id: i64,
+    track_id: &str,
+) -> Option<crate::audio::stream_cache::CacheTarget> {
+    let pool = state
+        .require_profile_pool_for(Some(profile_id))
+        .await
+        .ok()?;
+    let preference = crate::remote::stream::preference(&pool).await;
+    let (format_key, extension) = cached_format(&pool, track_id, preference).await;
+    Some(crate::audio::stream_cache::CacheTarget {
+        dir: state.paths.profile_remote_stream_dir(profile_id),
+        name: crate::audio::stream_cache::file_name(
+            track_id,
+            format_key,
+            preference.bitrate,
+            &extension,
+        ),
+    })
 }
 
 #[cfg(test)]
