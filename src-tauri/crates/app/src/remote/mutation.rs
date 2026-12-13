@@ -380,6 +380,16 @@ pub async fn remove(conn: &mut SqliteConnection, id: i64) -> AppResult<()> {
     Ok(())
 }
 
+/// Whether entry `id` is still queued. The ids are `AUTOINCREMENT`, so an
+/// entry a purge took never comes back under the same id.
+pub async fn is_queued(conn: &mut SqliteConnection, id: i64) -> AppResult<bool> {
+    let found: Option<i64> = sqlx::query_scalar("SELECT 1 FROM remote_mutation WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(found.is_some())
+}
+
 /// Record an attempt that failed but may still succeed later.
 pub async fn record_attempt(conn: &mut SqliteConnection, id: i64, error: &str) -> AppResult<()> {
     sqlx::query(

@@ -217,10 +217,11 @@ async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<Drai
 /// that binds the new one. So the pass sends only while the binding is still
 /// the one `client` was built from ([`RemoteClient::binding_identity`]):
 /// read once `PASS` is held, again before each request, and again under the
-/// write lock before a reply is written. On another one it stops with
-/// nothing more sent, the entries it already read included — they are the
-/// old account's, and what is queued now is the new one's, which its own
-/// client sends.
+/// write lock before a reply is written, each time with the entry itself
+/// still queued, since forgetting the server empties the queue too. On
+/// another binding, or an entry gone, it stops with nothing more sent, the
+/// entries it already read included — they are the old account's, and what
+/// is queued now is the new one's, which its own client sends.
 async fn pass(
     state: &AppState,
     profile_id: i64,
@@ -265,7 +266,7 @@ async fn pass(
         // Read after the batch, so the first check also vouches for what
         // the batch read; then before every later request, since a sign-in
         // can land while one is out.
-        if !client.still_bound(&mut *pool.acquire().await?).await? {
+        if !holds(client, &mut *pool.acquire().await?, entry.id).await? {
             return Err(account_changed());
         }
         match send(client, &entry).await {
@@ -274,7 +275,7 @@ async fn pass(
                 // The reply is the old account's once another signed in
                 // while the request was out: its identifier or its track
                 // would land in the new account's projection.
-                if !client.still_bound(&mut tx).await? {
+                if !holds(client, &mut tx, entry.id).await? {
                     tx.rollback().await?;
                     return Err(account_changed());
                 }
@@ -330,6 +331,19 @@ async fn pass(
     }
 
     Ok(report)
+}
+
+/// Whether `client` may still send entry `id`, or write its reply: the
+/// binding is still the one `client` was built from, and the entry is still
+/// queued. The identity alone does not vouch for the entry: a server
+/// forgotten and signed in again under the same account and device binds the
+/// same identity, over a queue its forgetting emptied.
+async fn holds(
+    client: &RemoteClient<'_>,
+    conn: &mut sqlx::SqliteConnection,
+    id: i64,
+) -> AppResult<bool> {
+    Ok(client.still_bound(&mut *conn).await? && mutation::is_queued(conn, id).await?)
 }
 
 fn account_changed() -> AppError {
