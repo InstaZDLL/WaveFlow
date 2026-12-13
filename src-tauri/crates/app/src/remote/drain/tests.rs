@@ -50,7 +50,7 @@ pub(crate) enum First {
     ForgetThenSignInBack,
     /// A's token is refused (`401`); the refresh lets the server be
     /// forgotten and A sign in again under another device while it is out,
-    /// then answers that device a rotated pair. The replay is accepted.
+    /// then answers that device a rotated pair. A replay would be accepted.
     ForgetDuringRetry,
 }
 
@@ -555,20 +555,12 @@ async fn a_refresh_that_adopts_a_new_sign_in_does_not_revive_the_purged_queue() 
     let bench = Bench::new(First::ForgetDuringRetry, &["a-one", "a-two"]).await;
     let client = bench.client().await;
 
-    let error = pass(bench.state, PROFILE, &client).await.unwrap_err();
+    let report = pass(bench.state, PROFILE, &client).await.unwrap();
 
-    assert!(matches!(
-        error,
-        AppError::Shown {
-            kind: crate::error::ShownKind::RemoteAccountChanged,
-            ..
-        }
-    ));
-    // The request in flight is replayed under the new sign-in; the second
-    // entry, purged meanwhile, never goes out.
-    assert_eq!(
-        bench.seen(),
-        vec![favorite("a-one", TOKEN_A), favorite("a-one", TOKEN_A_AGAIN)]
-    );
+    // The refused entry is not replayed under the new sign-in once the purge
+    // has taken it, and nothing behind it goes out: the refused token stands.
+    assert_eq!(report.sent, 0);
+    assert!(report.stopped_early);
+    assert_eq!(bench.seen(), vec![favorite("a-one", TOKEN_A)]);
     assert!(bench.queued().await.is_empty());
 }
