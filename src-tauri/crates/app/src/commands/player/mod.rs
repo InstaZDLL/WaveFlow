@@ -193,8 +193,10 @@ pub(crate) async fn plan_path(
 /// What a step resolving its track under the publish lock loads, without
 /// the network: the server copy under a ticket in hand ([`mint_ahead`]
 /// minted it before the lock), else the file. A ticket still to mint here
-/// means the queue moved between the two peeks: the file plays this once
-/// rather than the lock waiting on the server.
+/// means the queue moved between the two peeks, or the step landed on a
+/// track autoplay added under the lock (the peek before it found the end
+/// of the queue): the file plays this once rather than the lock waiting
+/// on the server.
 pub(crate) async fn path_now(
     pool: &sqlx::SqlitePool,
     profile_id: i64,
