@@ -57,7 +57,7 @@ use std::{
 /// are evicted. Audio files are two orders of magnitude larger than covers,
 /// so this is a real budget rather than the incidental one the cover cache
 /// gets away with.
-const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Where a stream should be cached, named before the response is opened.
 ///

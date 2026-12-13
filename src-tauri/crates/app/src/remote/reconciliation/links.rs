@@ -340,7 +340,9 @@ pub async fn linked_remote_track(
 ///
 /// [`preferred_local_playback`] read from the other side. Only a `confirmed`
 /// link counts, as for [`linked_remote_track`]: a stale one no longer vouches
-/// that the two are the same recording, so the file plays.
+/// that the two are the same recording, so the file plays. And only while the
+/// profile is bound to a WaveFlow server: a link outlives a forgotten server,
+/// whose tickets must no longer be asked for.
 pub async fn server_first_remote_track(
     pool: &SqlitePool,
     local_track_id: i64,
@@ -350,6 +352,7 @@ pub async fn server_first_remote_track(
           WHERE local_track_id = ?
             AND status = 'confirmed'
             AND playback_preference = 'server_first'
+            AND EXISTS (SELECT 1 FROM remote_binding WHERE flavour = 'waveflow')
           LIMIT 1",
     )
     .bind(local_track_id)

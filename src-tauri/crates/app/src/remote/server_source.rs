@@ -121,6 +121,10 @@ struct Registry {
     /// file must still be there to open ([`open_failed`]).
     stand_ins: HashMap<PathBuf, (PathBuf, u64)>,
     handed: u64,
+    /// By profile: how many times its server account left
+    /// ([`account_left`]). A mint is kept only under the count it was
+    /// resolved under.
+    accounts_left: HashMap<i64, u64>,
 }
 
 impl Registry {
@@ -218,6 +222,9 @@ pub enum Resolution {
 #[derive(Debug)]
 pub struct Pending {
     profile_id: i64,
+    /// [`Registry::accounts_left`] when it was resolved: a ticket minted
+    /// after the account left is not kept.
+    epoch: u64,
     track_id: i64,
     file: LibraryFile,
     preference: TranscodePreference,
@@ -307,19 +314,25 @@ async fn resolve_for(
     };
     let preference = crate::remote::stream::preference(pool).await;
     let now = Instant::now();
-    let (fresh, cache) = {
+    let (fresh, cache, epoch) = {
         let registry = registry();
         if registry.is_unreachable(profile_id, now) {
             return Resolution::Ready(file.path);
         }
+        let epoch = registry
+            .accounts_left
+            .get(&profile_id)
+            .copied()
+            .unwrap_or(0);
         match registry.routes.get(&locator) {
             // A ticket and a copy of another transcode than the one asked
             // for now are not used again: the load mints its own.
             Some(route) if route.preference == preference => (
                 now.duration_since(route.minted) < TICKET_REUSE,
                 route.cache.clone(),
+                epoch,
             ),
-            _ => (false, None),
+            _ => (false, None, epoch),
         }
     };
     let copy = whole_copy(cache.as_ref());
@@ -342,6 +355,7 @@ async fn resolve_for(
     }
     Resolution::Pending(Pending {
         profile_id,
+        epoch,
         track_id,
         file,
         preference,
@@ -362,6 +376,7 @@ impl Pending {
     {
         let Pending {
             profile_id,
+            epoch,
             track_id,
             file,
             preference,
@@ -389,6 +404,17 @@ impl Pending {
             return file.path;
         }
         let mut registry = registry();
+        // The account left while the ticket was on its way: it is the
+        // server forgotten's, or another account's.
+        if registry
+            .accounts_left
+            .get(&profile_id)
+            .copied()
+            .unwrap_or(0)
+            != epoch
+        {
+            return file.path;
+        }
         match minted {
             Some(minted) => {
                 registry.unreachable.remove(&profile_id);
@@ -503,15 +529,30 @@ pub fn profile_changed(profile_id: Option<i64>) {
     }
 }
 
-/// Stop the fetch running, asked from the status bar. The next track then
-/// waits for its copy, or plays its file, as for any copy not whole.
-fn cancel_fetch() {
-    if let Some((_, cancel)) = current_fetch()
+/// `profile_id`'s server was forgotten, or another account signed in: its
+/// tickets go, with any fetch and any mint on its way, so a locator already
+/// handed to the decoder (an output rebuild's) opens the library file it
+/// stands for ([`open_failed`]) and nothing asks the server left again.
+pub fn account_left(profile_id: i64) {
+    let mut current = current_fetch()
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
+        .unwrap_or_else(PoisonError::into_inner);
     {
-        cancel.store(true, Ordering::Release);
+        let mut registry = registry();
+        *registry.accounts_left.entry(profile_id).or_insert(0) += 1;
+        registry
+            .routes
+            .retain(|_, route| route.profile_id != profile_id);
+    }
+    let its_own = current.as_ref().is_some_and(|(running, _)| {
+        network_locator::parse(running)
+            .and_then(|parsed| parsed.path.split('/').next())
+            .is_some_and(|profile| profile == profile_id.to_string())
+    });
+    if its_own {
+        if let Some((_, cancel)) = current.take() {
+            cancel.store(true, Ordering::Release);
+        }
     }
 }
 
@@ -561,7 +602,13 @@ pub fn fetch(
         let mut current = current_fetch()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if !may_start(profile_id, generation) {
+        // Its route still there, the same ticket: an account that left
+        // since took it away ([`account_left`]).
+        let still = registry()
+            .routes
+            .get(locator)
+            .is_some_and(|route| route.url == url);
+        if !still || !may_start(profile_id, generation) {
             return false;
         }
         if let Some((running, previous)) = current.as_ref() {
@@ -572,16 +619,28 @@ pub fn fetch(
         }
         *current = Some((locator.to_string(), Arc::clone(&cancel)));
     }
-    let task = task(crate::tasks::cancel_fn(cancel_fetch));
-    // `Ok(Some(declared))` once the body is read to its end, with whether
-    // it declared its length; `Ok(None)` when stopped.
+    // This fetch's own stop: one begun since holds another.
+    let stop = Arc::clone(&cancel);
+    let task = task(crate::tasks::cancel_fn(move || {
+        stop.store(true, Ordering::Release);
+    }));
+    // `Ok(Some(keepable))` once the body is read to its end (or found too
+    // long), with whether a copy of it can be kept at all; `Ok(None)` when
+    // stopped.
     let read = (|| -> Result<Option<bool>, String> {
         let mut source = HttpMediaSource::open_seekable_caching(&url, cache.clone())?;
         let declared = source.declared_len();
+        // A copy larger than the whole cache would be evicted as soon as
+        // published, after filling the disk: not fetched, as one that
+        // cannot be kept.
+        if declared.is_some_and(|len| len > stream_cache::MAX_BYTES) {
+            return Ok(Some(false));
+        }
         let mut buf = vec![0u8; FETCH_CHUNK];
         let mut done = 0u64;
         loop {
-            if cancel.load(Ordering::Acquire) {
+            // Offline mode switched on stops it too, as any request.
+            if cancel.load(Ordering::Acquire) || crate::offline::is_offline() {
                 return Ok(None);
             }
             match source.read(&mut buf) {
@@ -612,16 +671,17 @@ pub fn fetch(
         // The writer publishes at the last byte it covers.
         Ok(Some(_)) if whole_copy(Some(&cache)).is_some() => true,
         // A body that declared no length leaves nothing to publish, and
-        // never will: not fetched again. One whose copy could not be
-        // written (a full disk) is tried again at the next ask.
-        Ok(Some(declared)) => {
+        // never will, nor does one longer than the cache: not fetched
+        // again. One whose copy could not be written (a full disk) is tried
+        // again at the next ask.
+        Ok(Some(keepable)) => {
             tracing::debug!(
-                declared,
+                keepable,
                 "server-first track: stream not kept; not offered for a transition"
             );
             // Only the route this fetch read: one minted since for the same
             // track holds another ticket, whose stream may well be kept.
-            if !declared {
+            if !keepable {
                 if let Some(route) = registry()
                     .routes
                     .get_mut(locator)

@@ -429,7 +429,24 @@ async fn persist_session(
     .await?;
 
     tx.commit().await?;
+    if !same_account {
+        account_left(state, profile_id).await;
+    }
     Ok(binding)
+}
+
+/// The account the profile was bound to is gone (forgotten, or another
+/// one signed in): its stream tickets go, so a locator already handed to the
+/// decoder opens the library file, and so do the bytes its server streamed,
+/// which nothing ties to the server that sent them.
+async fn account_left(state: &AppState, profile_id: i64) {
+    crate::remote::server_source::account_left(profile_id);
+    let dir = state.paths.profile_remote_stream_dir(profile_id);
+    match tokio::task::spawn_blocking(move || crate::audio::stream_cache::clear(&dir)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => tracing::warn!(%err, "stream cache of the account left not cleared"),
+        Err(err) => tracing::warn!(%err, "stream cache of the account left not cleared"),
+    }
 }
 
 /// Sign out without forgetting the server.
@@ -456,6 +473,7 @@ pub async fn forget_server(state: &AppState) -> AppResult<()> {
     binding::clear_account_state(&mut tx).await?;
     binding::clear(&mut tx).await?;
     tx.commit().await?;
+    account_left(state, profile_id).await;
     Ok(())
 }
 

@@ -33,6 +33,15 @@ async fn pool() -> SqlitePool {
         .execute(&pool)
         .await
         .unwrap();
+    // Bound to a WaveFlow server: without one, no ticket is asked for.
+    sqlx::query(
+        "INSERT INTO remote_binding
+            (id, server_url, flavour, account_id, device_id, cursor, created_at, updated_at)
+         VALUES (1, 'https://music.test', 'waveflow', 'account', 'device', 0, 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     pool
 }
 
@@ -807,6 +816,54 @@ async fn a_changed_transcode_mints_a_new_ticket() {
     play(&pool, 9125, &path, &mints, Some(URL)).await;
 
     assert_eq!(mints.get(), 2);
+}
+
+/// The server forgotten: a locator already handed to the decoder (an output
+/// rebuild's) opens the library file, and the track plays its file from then
+/// on, asking no ticket.
+#[tokio::test]
+async fn a_forgotten_server_is_asked_nothing_again() {
+    let pool = pool().await;
+    let (_dir, file, text) = linked_wav(&pool, "sf-forgotten").await;
+    let handed = play_path(&pool, 9126, 1, &text, |_| async { Some(minted(URL)) }).await;
+    assert!(network_locator::is_locator_path(&handed));
+
+    sqlx::query("DELETE FROM remote_binding")
+        .execute(&pool)
+        .await
+        .unwrap();
+    account_left(9126);
+
+    assert!(open(handed.to_str().unwrap()).is_err());
+    assert_eq!(decoder_opens(&handed).unwrap(), Some(file.clone()));
+    let mints = Cell::new(0);
+    let played = play_path(&pool, 9126, 1, &text, |_| async {
+        mints.set(mints.get() + 1);
+        Some(minted(URL))
+    })
+    .await;
+    assert_eq!(played, file);
+    assert_eq!(mints.get(), 0);
+}
+
+/// A ticket minted while the account left is the account left's: not kept,
+/// the file plays.
+#[tokio::test]
+async fn a_ticket_minted_as_the_account_left_is_not_kept() {
+    let pool = pool().await;
+    let (_dir, path) = present_file();
+    linked(&pool, &path, "sf-switched", "confirmed", "server_first").await;
+
+    let played = play_path(&pool, 9127, 1, &path, |_| async {
+        account_left(9127);
+        Some(minted(URL))
+    })
+    .await;
+
+    assert_eq!(played, PathBuf::from(&path));
+    assert!(!registry()
+        .routes
+        .contains_key(&locator(9127, "sf-switched").unwrap()));
 }
 
 /// A server on this machine that answers one GET with `body`.
