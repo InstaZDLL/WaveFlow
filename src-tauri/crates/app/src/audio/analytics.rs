@@ -309,6 +309,8 @@ async fn handle_message(
                     }
                 };
                 if let Some((index, track)) = next {
+                    let path =
+                        crate::commands::player::play_path(&state, &pool, profile_id, &track).await;
                     let replay_gain =
                         crate::commands::player::fetch_replay_gain(&pool, track.id).await;
                     if !engine.claim_dispatch(*intent) {
@@ -334,7 +336,7 @@ async fn handle_message(
                     emit_queue_changed(app);
                     let _ = cmd_tx.send(AudioCmd::LoadAndPlay {
                         intent: *intent,
-                        path: track.as_path(),
+                        path,
                         start_ms: 0,
                         track_id: track.id,
                         duration_ms: track.duration_ms.max(0) as u64,
@@ -410,11 +412,15 @@ async fn handle_message(
             {
                 emit_queue_changed(app);
             }
-            super::next_track::send_next(&pool, engine.shared(), repeat, |cmd| {
+            super::next_track::send_next(&pool, profile_id, engine.shared(), repeat, |cmd| {
                 let _ = cmd_tx.send(cmd);
             })
             .await
             .map_err(|e| format!("next track: {e}"))?;
+            // A next track that plays from the server and whose ticket is not
+            // in hand was not offered: this mints it, and offers it then.
+            #[cfg(feature = "sync_v2")]
+            super::next_track::prewarm_soon(app);
         }
         AnalyticsMsg::WakeNext => {
             // A library track's next one, as for the prefetch above: any

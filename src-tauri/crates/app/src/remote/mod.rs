@@ -135,6 +135,7 @@ pub mod probe;
 pub mod projection;
 pub mod read;
 pub mod reconciliation;
+pub mod server_source;
 pub mod socket;
 pub mod stream;
 pub mod sync;

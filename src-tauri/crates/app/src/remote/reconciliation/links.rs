@@ -335,6 +335,28 @@ pub async fn linked_remote_track(
     .await?)
 }
 
+/// The server track a local one plays from **instead of its file**: the
+/// user set the pair to `server_first`.
+///
+/// [`preferred_local_playback`] read from the other side. Only a `confirmed`
+/// link counts, as for [`linked_remote_track`]: a stale one no longer vouches
+/// that the two are the same recording, so the file plays.
+pub async fn server_first_remote_track(
+    pool: &SqlitePool,
+    local_track_id: i64,
+) -> AppResult<Option<String>> {
+    Ok(sqlx::query_scalar::<_, String>(
+        "SELECT remote_track_id FROM remote_track_link
+          WHERE local_track_id = ?
+            AND status = 'confirmed'
+            AND playback_preference = 'server_first'
+          LIMIT 1",
+    )
+    .bind(local_track_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
 /// The local file a server track was proved to be, whichever copy the user
 /// plays its sound from.
 ///

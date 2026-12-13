@@ -39,6 +39,7 @@ pub async fn player_jump_to_index(
     let Some((index, track)) = queue::peek_jump(&pool, position).await? else {
         return Err(AppError::Other("queue is empty".into()));
     };
+    let path = play_path(&state, &pool, profile_id, &track).await;
     let replay_gain = fetch_replay_gain(&pool, track.id).await;
     // Nothing has been written yet, so this is the last moment at which
     // giving up costs nothing (#632). Past it the gain is in hand and the
@@ -54,7 +55,7 @@ pub async fn player_jump_to_index(
     emit_queue_changed(&app);
     engine.send(AudioCmd::LoadAndPlay {
         intent,
-        path: track.as_path(),
+        path,
         start_ms: 0,
         track_id: track.id,
         duration_ms: track.duration_ms.max(0) as u64,
@@ -209,7 +210,9 @@ pub(crate) async fn play_tracks_with_intent(
     // it and re-claim immediately before they publish.
     drop(publish);
 
-    let pb = std::path::PathBuf::from(&track.file_path);
+    // The server copy of a track the user set to play from there, or the
+    // file. Resolved here, off the lock: it can wait on a stream ticket.
+    let pb = play_path(&state, &pool, profile_id, &track).await;
     // Whether the first track can be opened is the decoder's to find out,
     // here as on every other way a track is reached (#1065): a missing
     // file, or a share that is down, fails at its open, which says so
@@ -223,7 +226,7 @@ pub(crate) async fn play_tracks_with_intent(
     // The one thing worth trying first: a local file that is gone may be a
     // recording the bound server holds.
     #[cfg(feature = "sync_v2")]
-    if !waveflow_core::network_locator::is_locator(&track.file_path) && !pb.is_file() {
+    if !waveflow_core::network_locator::is_locator_path(&pb) && !pb.is_file() {
         // Played from there instead when this track was proved to be one
         // the server holds. Announced rather than silent — the row keeps
         // saying the file is missing, because it is.
@@ -477,6 +480,7 @@ pub async fn player_next(
         crate::autoplay::undo_if_added(topped_up, &pool).await;
         return Ok(());
     };
+    let path = play_path(&state, &pool, profile_id, &track).await;
     let replay_gain = fetch_replay_gain(&pool, track.id).await;
     // Nothing has been written yet, so this is the last moment at which
     // giving up costs nothing (#632). Past it the gain is in hand and the
@@ -496,7 +500,7 @@ pub async fn player_next(
     emit_queue_changed(&app);
     engine.send(AudioCmd::LoadAndPlay {
         intent,
-        path: track.as_path(),
+        path,
         start_ms: 0,
         track_id: track.id,
         duration_ms: track.duration_ms.max(0) as u64,
@@ -561,6 +565,7 @@ pub async fn player_previous(
     let Some((index, track)) = queue::peek_step(&pool, Direction::Previous, repeat).await? else {
         return Ok(());
     };
+    let path = play_path(&state, &pool, profile_id, &track).await;
     let replay_gain = fetch_replay_gain(&pool, track.id).await;
     // Nothing has been written yet, so this is the last moment at which
     // giving up costs nothing (#632). Past it the gain is in hand and the
@@ -576,7 +581,7 @@ pub async fn player_previous(
     emit_queue_changed(&app);
     engine.send(AudioCmd::LoadAndPlay {
         intent,
-        path: track.as_path(),
+        path,
         start_ms: 0,
         track_id: track.id,
         duration_ms: track.duration_ms.max(0) as u64,

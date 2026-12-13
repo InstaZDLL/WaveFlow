@@ -369,6 +369,7 @@ pub async fn resume_last(app: &AppHandle) -> AppResult<()> {
     let Some((track, position_ms)) = queue::resume_target(&pool, finished).await? else {
         return Err(AppError::Other("no resume point available".into()));
     };
+    let path = commands::player::play_path(&state, &pool, profile_id, &track).await;
     let replay_gain = commands::player::fetch_replay_gain(&pool, track.id).await;
     // A Next pressed while this resume was in the database has already
     // claimed the dispatch, which means the load below would be dropped
@@ -414,7 +415,7 @@ pub async fn resume_last(app: &AppHandle) -> AppResult<()> {
         .try_set_state(previous, PlayerState::Loading);
     let sent = engine.send(AudioCmd::LoadAndPlay {
         intent,
-        path: track.as_path(),
+        path,
         start_ms: position_ms,
         track_id: track.id,
         duration_ms: track.duration_ms.max(0) as u64,
@@ -446,12 +447,17 @@ async fn load_and_play(
     intent: LoadIntent,
 ) {
     let engine = app.state::<Arc<AudioEngine>>();
-    commands::player::emit_track_changed(app, &app.state::<AppState>().paths, &track, profile_id);
+    let state = app.state::<AppState>();
+    let path = match profile_id {
+        Some(profile_id) => commands::player::play_path(&state, pool, profile_id, &track).await,
+        None => track.as_path(),
+    };
+    commands::player::emit_track_changed(app, &state.paths, &track, profile_id);
     commands::player::emit_queue_changed(app);
     let replay_gain = commands::player::fetch_replay_gain(pool, track.id).await;
     let _ = engine.send(AudioCmd::LoadAndPlay {
         intent,
-        path: track.as_path(),
+        path,
         start_ms: 0,
         track_id: track.id,
         duration_ms: track.duration_ms.max(0) as u64,

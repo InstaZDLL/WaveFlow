@@ -167,6 +167,12 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
     if parsed.source == crate::wavesync::LOCATOR_SOURCE {
         return crate::wavesync::open_stream(parsed.path);
     }
+    // A library track the user set to play from the bound server: its
+    // stream, under the ticket minted when the load was resolved.
+    #[cfg(feature = "sync_v2")]
+    if parsed.source == crate::remote::server_source::LOCATOR_SOURCE {
+        return crate::remote::server_source::open(locator);
+    }
     // The source and the cache read together, so that a profile switch in
     // between cannot pair one profile's copy with the other's share, nor
     // offer the next profile's copy for a source this one had removed.

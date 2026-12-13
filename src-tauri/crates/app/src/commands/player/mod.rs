@@ -124,6 +124,43 @@ pub(crate) async fn fetch_replay_gain(pool: &sqlx::SqlitePool, track_id: i64) ->
     )
 }
 
+/// What a `LoadAndPlay` of a library track opens: the server copy of a track
+/// the user set to play `server_first`, when the server hands out a stream
+/// ticket for it ([`crate::remote::server_source::play_path`]); its file
+/// otherwise. The load keeps the library row's id whichever it is, so the
+/// history and the queue stay on that row.
+///
+/// May wait on the server for a ticket, a few seconds at most, and only for
+/// a `server_first` track whose ticket was not minted ahead (the next track's
+/// is: `next_track::prewarm_soon`).
+pub(crate) async fn play_path(
+    state: &crate::state::AppState,
+    pool: &sqlx::SqlitePool,
+    profile_id: i64,
+    track: &crate::queue::QueueTrack,
+) -> std::path::PathBuf {
+    #[cfg(feature = "sync_v2")]
+    {
+        crate::remote::server_source::play_path(
+            pool,
+            profile_id,
+            track.id,
+            &track.file_path,
+            |remote_id| async move {
+                crate::remote::stream::ticket_url(state, profile_id, &remote_id)
+                    .await
+                    .ok()
+            },
+        )
+        .await
+    }
+    #[cfg(not(feature = "sync_v2"))]
+    {
+        let _ = (state, pool, profile_id);
+        track.as_path()
+    }
+}
+
 #[cfg(test)]
 mod album_ordering_tests;
 
