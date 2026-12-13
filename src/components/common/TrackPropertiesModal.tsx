@@ -117,9 +117,12 @@ export function TrackPropertiesModal({
         }
         try {
           const fresh = await getTrack(track.id);
-          // The form opened while the row was being read: applying it now
-          // would replace the draft, so it waits for the form to close.
-          if (editingRef.current) {
+          // A bulk change read while the form opened: applying it now would
+          // replace the draft, so it waits for the form to close. A change
+          // to this track alone (its cover, written from this dialog) is
+          // applied as before, since it also renews the file stamp the
+          // next save is checked against.
+          if (id === null && editingRef.current) {
             refreshAfterEdit.current = true;
             return;
           }
