@@ -554,6 +554,18 @@ impl<'a> RemoteClient<'a> {
             device_id: device_id.clone(),
             binding_identity: identity,
         };
+        // A mutation is the queued entry its operation identifier names
+        // (only the drain stamps one, from the row), and it goes again only
+        // while that entry is still queued: forgetting the server while the
+        // refresh was out empties the queue, and a same-account sign-in
+        // after it is one this client has just adopted. The refused token
+        // then stands, and the drain stops on it.
+        if let Some(operation) = replay.headers().get(OPERATION_ID_HEADER) {
+            let operation = operation.to_str().unwrap_or_default().to_owned();
+            if !operation_still_queued(ctx.state, ctx.profile_id, &operation).await {
+                return Self::interpret(response).await;
+            }
+        }
         // The first request left before this could be tested again, and a
         // refresh that adopted a stored pair asked the network nothing.
         if offline::is_offline() {
@@ -629,6 +641,20 @@ struct Stamp {
     /// queue it reads after another account signed in is that account's.
     /// `None` for the test constructor, which reads no profile.
     binding_identity: Option<String>,
+}
+
+/// Whether the queued entry `operation` names is still in the profile's
+/// queue. A profile that cannot be read answers no, like the entry gone.
+async fn operation_still_queued(state: &AppState, profile_id: i64, operation: &str) -> bool {
+    let Ok(pool) = state.require_profile_pool_for(Some(profile_id)).await else {
+        return false;
+    };
+    let Ok(mut conn) = pool.acquire().await else {
+        return false;
+    };
+    super::mutation::is_operation_queued(&mut conn, operation)
+        .await
+        .unwrap_or(false)
 }
 
 /// The binding, its identity and the tokens as they stand after a refresh,

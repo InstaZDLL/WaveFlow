@@ -390,6 +390,20 @@ pub async fn is_queued(conn: &mut SqliteConnection, id: i64) -> AppResult<bool> 
     Ok(found.is_some())
 }
 
+/// Whether the entry stamped `operation_id` is still queued. The stamp is a
+/// fresh UUID per entry, so a purged entry's never comes back.
+pub async fn is_operation_queued(
+    conn: &mut SqliteConnection,
+    operation_id: &str,
+) -> AppResult<bool> {
+    let found: Option<i64> =
+        sqlx::query_scalar("SELECT 1 FROM remote_mutation WHERE operation_id = ?")
+            .bind(operation_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(found.is_some())
+}
+
 /// Record an attempt that failed but may still succeed later.
 pub async fn record_attempt(conn: &mut SqliteConnection, id: i64, error: &str) -> AppResult<()> {
     sqlx::query(
