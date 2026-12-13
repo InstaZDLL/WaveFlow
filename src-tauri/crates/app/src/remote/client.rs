@@ -243,6 +243,12 @@ pub struct RemoteClient<'a> {
     /// The account of the binding the rest of this client was built from, read
     /// with it, so what names a server and an account is one snapshot.
     account_id: Option<String>,
+    /// [`binding::binding_identity`] of the binding the client was built
+    /// from, read with it and its tokens. A pass sending what the profile
+    /// queued checks the binding still says this before each request: the
+    /// queue it reads after another account signed in is that account's.
+    /// `None` for the test constructor, which reads no profile.
+    binding_identity: Option<String>,
     /// Shared so a `401` refresh can publish the rotated token in place:
     /// a client is reused across a whole drain batch, and without this
     /// every entry after a mid-batch rotation would 401 once on the stale
@@ -275,20 +281,27 @@ impl<'a> RemoteClient<'a> {
     /// landing mid-way fails cleanly instead of reading one profile's
     /// tokens and writing another's data.
     pub async fn try_build_for(state: &'a AppState, profile_id: i64) -> AppResult<Option<Self>> {
-        let (binding, pair) = {
+        let (binding, identity, pair) = {
             let pool = state.require_profile_pool_for(Some(profile_id)).await?;
             let mut conn = pool.acquire().await?;
+            // One read transaction, never written in: a sign-in to another
+            // account commits the binding and the tokens together, and three
+            // reads outside one could take the binding from before it and
+            // the tokens from after.
+            let mut read = sqlx::Connection::begin(&mut *conn).await?;
 
-            let Some(binding) = binding::read(&mut conn).await? else {
+            let Some(binding) = binding::read(&mut read).await? else {
                 return Ok(None);
             };
             if !matches!(binding.identity, RemoteIdentity::Waveflow { .. }) {
                 return Ok(None);
             }
-            let Some(pair) = tokens::read(&mut conn).await? else {
+            let identity = binding::binding_identity(&mut read).await?;
+            let Some(pair) = tokens::read(&mut read).await? else {
                 return Ok(None);
             };
-            (binding, pair)
+            read.rollback().await?;
+            (binding, identity, pair)
             // The lease ends here, before any network call: holding it
             // across a 30-second request would stall a profile switch for
             // the whole duration.
@@ -303,6 +316,7 @@ impl<'a> RemoteClient<'a> {
         };
 
         let mut client = Self::from_parts(&binding, &pair)?;
+        client.binding_identity = identity;
         client.refresh_ctx = Some(RefreshCtx {
             state,
             profile_id,
@@ -320,6 +334,7 @@ impl<'a> RemoteClient<'a> {
                 RemoteIdentity::Waveflow { account_id, .. } => Some(account_id.clone()),
                 RemoteIdentity::Subsonic { .. } => None,
             },
+            binding_identity: None,
             access_token: Arc::new(RwLock::new(pair.access_token.clone())),
             http: reqwest::Client::builder()
                 .timeout(REQUEST_TIMEOUT)
@@ -405,6 +420,21 @@ impl<'a> RemoteClient<'a> {
     /// The account this client speaks for, when the binding names one.
     pub fn account_id(&self) -> Option<&str> {
         self.account_id.as_deref()
+    }
+
+    /// [`binding::binding_identity`] as it stood when the client was built.
+    pub fn binding_identity(&self) -> Option<&str> {
+        self.binding_identity.as_deref()
+    }
+
+    /// Whether the profile is still bound as it was when the client was
+    /// built. A caller that writes what the client sent or fetched reads it
+    /// in the transaction that writes, so under the write lock: once another
+    /// account has signed in, what it holds is the old account's and the
+    /// tables are the new one's. Never true for the test constructor.
+    pub async fn still_bound(&self, conn: &mut sqlx::SqliteConnection) -> AppResult<bool> {
+        Ok(self.binding_identity.is_some()
+            && binding::binding_identity(conn).await?.as_deref() == self.binding_identity())
     }
 
     /// The current access token, cloned out of the shared cell. Owned
@@ -550,6 +580,28 @@ fn says_nothing_of_the_account(err: &AppError) -> bool {
     }
 }
 
+/// Whether the binding stored now names the account `known` does: the same
+/// server and the same account, whatever device either holds (a refresh and a
+/// sign-in back into the same account both may change it).
+fn same_account(stored: Option<&RemoteBinding>, known: &RemoteBinding) -> bool {
+    stored.is_some_and(|stored| {
+        stored.server_url.trim_end_matches('/') == known.server_url.trim_end_matches('/')
+            && match (&stored.identity, &known.identity) {
+                (
+                    RemoteIdentity::Waveflow { account_id, .. },
+                    RemoteIdentity::Waveflow {
+                        account_id: known, ..
+                    },
+                ) => account_id == known,
+                _ => false,
+            }
+    })
+}
+
+fn account_changed() -> AppError {
+    AppError::Other("another server account signed in during a token refresh".into())
+}
+
 /// Exchange the stored refresh token for a fresh pair and persist it.
 ///
 /// Single-flighted process-wide, with a re-read after taking the gate so
@@ -572,6 +624,17 @@ pub async fn refresh(
     {
         let pool = state.require_profile_pool_for(Some(profile_id)).await?;
         let mut conn = pool.acquire().await?;
+        // The binding and the pair from one read: a sign-in to another
+        // account commits both together.
+        let mut read = sqlx::Connection::begin(&mut *conn).await?;
+
+        // Another account signed in while we waited: the pair stored now is
+        // its own, and a client built for the caller's account would send
+        // that account's queue with it (a `401` replays the request on
+        // whatever this returns).
+        if !same_account(binding::read(&mut read).await?.as_ref(), binding) {
+            return Err(account_changed());
+        }
 
         // Somebody may have acted while we waited for the gate. If the
         // stored pair changed, another task already refreshed — adopt its
@@ -580,7 +643,7 @@ pub async fn refresh(
         // refreshing now would silently resurrect the credentials the user
         // just dropped — so stop and let the caller treat this as
         // signed-out.
-        match tokens::read(&mut conn).await? {
+        match tokens::read(&mut read).await? {
             Some(current) if current.refresh_token != known.refresh_token => {
                 return Ok(current);
             }
@@ -656,6 +719,30 @@ pub async fn refresh(
     // would let every subsequent mutation stamp the wrong device and 401,
     // so the two writes share one transaction.
     let mut tx = pool.begin().await?;
+    // Read under the write lock: another account that signed in while the
+    // request was out keeps its own pair, and this one, the caller's
+    // account's, is lost like a pair whose profile closed.
+    if !same_account(binding::read(&mut tx).await?.as_ref(), binding) {
+        tx.rollback().await?;
+        return Err(account_changed());
+    }
+    // The same account signed in again meanwhile (another device, another
+    // pair), or signed out: what is stored now is newer than the pair this
+    // rotated, which is not written over it, nor written back after a
+    // sign-out.
+    match tokens::read(&mut tx).await? {
+        Some(current) if current.refresh_token != known.refresh_token => {
+            tx.rollback().await?;
+            return Ok(current);
+        }
+        Some(_) => {}
+        None => {
+            tx.rollback().await?;
+            return Err(AppError::Other(
+                "signed out while a token refresh was out".into(),
+            ));
+        }
+    }
     tokens::write(&mut tx, &pair).await?;
 
     // The server echoes the device back rather than minting a new one,

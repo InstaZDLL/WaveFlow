@@ -14,7 +14,7 @@
 //! every later change behind it, forever.
 
 use crate::{
-    error::AppResult,
+    error::{AppError, AppResult},
     offline,
     remote::{
         client::{FailureKind, RemoteClient, RemoteFailure},
@@ -211,6 +211,16 @@ async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<Drai
 }
 
 /// One pass of `profile_id`'s queue through `client`, built for it.
+///
+/// The queue belongs to the account that wrote it, and a sign-in to another
+/// account empties it (`binding::clear_account_state`) in the transaction
+/// that binds the new one. So the pass sends only while the binding is still
+/// the one `client` was built from ([`RemoteClient::binding_identity`]):
+/// read once `PASS` is held, again before each request, and again under the
+/// write lock before a reply is written. On another one it stops with
+/// nothing more sent, the entries it already read included — they are the
+/// old account's, and what is queued now is the new one's, which its own
+/// client sends.
 async fn pass(
     state: &AppState,
     profile_id: i64,
@@ -233,10 +243,15 @@ async fn pass(
     // read and sent only while its own profile is the active one.
     let active = state.require_profile_id().await.ok();
     if active != Some(profile_id) {
-        return Err(crate::error::AppError::ProfileChanged {
+        return Err(AppError::ProfileChanged {
             expected: profile_id,
             active,
         });
+    }
+
+    // The wait can outlast a sign-in to another account too.
+    if !client.still_bound(&mut *pool.acquire().await?).await? {
+        return Err(account_changed());
     }
 
     let queued = {
@@ -247,9 +262,22 @@ async fn pass(
     };
 
     for entry in queued {
+        // Read after the batch, so the first check also vouches for what
+        // the batch read; then before every later request, since a sign-in
+        // can land while one is out.
+        if !client.still_bound(&mut *pool.acquire().await?).await? {
+            return Err(account_changed());
+        }
         match send(client, &entry).await {
             Ok(echo) => {
                 let mut tx = pool.begin().await?;
+                // The reply is the old account's once another signed in
+                // while the request was out: its identifier or its track
+                // would land in the new account's projection.
+                if !client.still_bound(&mut tx).await? {
+                    tx.rollback().await?;
+                    return Err(account_changed());
+                }
                 // Whatever the reply taught us and the entry's removal
                 // commit together. Resolving without removing would
                 // re-send a creation the server has already accepted,
@@ -302,6 +330,10 @@ async fn pass(
     }
 
     Ok(report)
+}
+
+fn account_changed() -> AppError {
+    AppError::Other("another server account signed in: the push stopped".into())
 }
 
 /// A creation the server answered with an identifier inside the placeholder
