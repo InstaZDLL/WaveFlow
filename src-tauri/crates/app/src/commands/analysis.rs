@@ -508,11 +508,17 @@ async fn run_reserved(app: &AppHandle, pool: &SqlitePool) -> AppResult<LibraryAn
     // downgrade the data. Playback stays safe in that case anyway —
     // `fetch_replay_gain` distrusts any version it doesn't recognise.
     // NULL needs its own arm because `NULL < ?` is NULL, not true.
+    //
+    // A DSD file is left out: the analysis cannot read one, and a file
+    // it fails on writes no row, so every sweep would try it again.
     let pending: Vec<(i64, String)> = sqlx::query_as(concat!(
         "SELECT t.id, t.file_path
            FROM track t
            LEFT JOIN track_analysis ta ON ta.track_id = t.id
           WHERE t.is_available = 1
+            AND NOT ",
+        waveflow_core::dsd_track_sql!(),
+        "
             AND (ta.track_id IS NULL
                  OR ta.analysis_version IS NULL
                  OR ta.analysis_version < ?
