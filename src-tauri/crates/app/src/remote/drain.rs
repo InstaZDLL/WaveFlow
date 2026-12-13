@@ -70,6 +70,9 @@ pub struct DrainReport {
     pub failed: usize,
     /// `true` when the pass stopped early on something retryable.
     pub stopped_early: bool,
+    /// `true` when the queue read stopped at a row this build cannot read
+    /// (set aside as failed): entries may still wait behind it.
+    pub interrupted: bool,
 }
 
 /// What a creation's reply carries that we must keep.
@@ -118,9 +121,78 @@ pub fn spawn(handle: tauri::AppHandle) {
     });
 }
 
+/// [`spawn`], for a gesture that queued more than one pass holds.
+///
+/// A pass sends at most [`BATCH`] entries and nothing runs the next one
+/// but another gesture or a sync, so thousands queued at once (a favourite
+/// copied across every link) would otherwise wait in slices of a hundred.
+/// Passes follow one another while each one fills its batch, or stops at
+/// a row this build cannot read and sets it aside; the first that does
+/// neither — the queue is empty, the device went offline, the
+/// server answered with something to retry later — ends it, and the
+/// ordinary triggers take over.
+///
+/// A second pass makes it long work: from there it is a task in the status
+/// bar (`server_push`), counting what was sent, and a stop asked there is
+/// seen between two passes. What is left stays in `remote_mutation`, the
+/// queue on disk, and goes with the next gesture, sync or pass.
+///
+/// Every pass drains the queue of `profile_id`, the profile the copy wrote
+/// into: once another one is active, the push ends, and that queue waits
+/// on disk for its own profile's next gesture or sync.
+pub fn spawn_until_settled(handle: tauri::AppHandle, profile_id: i64) {
+    tauri::async_runtime::spawn(async move {
+        use tauri::Manager;
+        let state = handle.state::<AppState>();
+        let mut task: Option<crate::tasks::TaskHandle> = None;
+        let mut passes = 0_u32;
+        let mut pushed = 0_u64;
+        loop {
+            if task.as_ref().is_some_and(|task| task.is_cancelling()) {
+                return;
+            }
+            match drain_profile(state.inner(), Some(profile_id)).await {
+                // A full batch, or a read that stopped at an unreadable
+                // row it set aside: more may wait. Never after a stop on
+                // something retryable, which the next trigger retries.
+                Ok(report)
+                    if !report.stopped_early
+                        && (report.interrupted
+                            || (report.sent + report.failed) as i64 >= BATCH) =>
+                {
+                    passes += 1;
+                    pushed += (report.sent + report.failed) as u64;
+                    if passes == 1 {
+                        task = crate::tasks::start(
+                            &handle,
+                            crate::tasks::TaskKind::ServerPush,
+                            0,
+                            crate::tasks::Cancellation::Flag,
+                        );
+                    }
+                    if let Some(task) = &task {
+                        task.progress(pushed, 0);
+                    }
+                }
+                Ok(_) => return,
+                Err(error) => {
+                    tracing::debug!(%error, "could not push the queue after a bulk change");
+                    return;
+                }
+            }
+        }
+    });
+}
+
 /// Push what is queued. Does nothing, successfully, when there is
 /// nothing to push or nowhere to push it.
 pub async fn drain(state: &AppState) -> AppResult<DrainReport> {
+    drain_profile(state, None).await
+}
+
+/// [`drain`], for the queue of `profile` when one is given: another profile
+/// active by then answers `ProfileChanged` and sends nothing.
+async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<DrainReport> {
     let mut report = DrainReport::default();
     if offline::is_offline() {
         return Ok(report);
@@ -128,7 +200,10 @@ pub async fn drain(state: &AppState) -> AppResult<DrainReport> {
     // Capture the profile once and pin BOTH the client and the pool to it,
     // so the whole pass reads tokens and writes the queue for the same
     // profile even if a switch lands mid-drain.
-    let profile_id = state.require_profile_id().await?;
+    let profile_id = match profile {
+        Some(profile_id) => profile_id,
+        None => state.require_profile_id().await?,
+    };
     let Some(client) = RemoteClient::try_build_for(state, profile_id).await? else {
         return Ok(report);
     };
@@ -144,9 +219,21 @@ pub async fn drain(state: &AppState) -> AppResult<DrainReport> {
     // queue is read and drained by one pass at a time.
     let _pass = PASS.lock().await;
 
+    // The wait for the pass above can outlast a profile switch: a queue is
+    // read and sent only while its own profile is the active one.
+    let active = state.require_profile_id().await.ok();
+    if active != Some(profile_id) {
+        return Err(crate::error::AppError::ProfileChanged {
+            expected: profile_id,
+            active,
+        });
+    }
+
     let queued = {
         let mut conn = pool.acquire().await?;
-        mutation::pending(&mut conn, BATCH).await?
+        let batch = mutation::pending_batch(&mut conn, BATCH).await?;
+        report.interrupted = batch.interrupted;
+        batch.entries
     };
 
     for entry in queued {

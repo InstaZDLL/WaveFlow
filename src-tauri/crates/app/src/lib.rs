@@ -643,7 +643,13 @@ pub fn run() {
             #[cfg(feature = "sync_v2")]
             commands::remote_auth::remote_cancel_reconcile_scan,
             #[cfg(feature = "sync_v2")]
-            commands::remote_auth::remote_list_reconciliation_links,
+            commands::remote_auth::remote_reconciliation_summary,
+            #[cfg(feature = "sync_v2")]
+            commands::remote_auth::remote_reconciliation_link_page,
+            #[cfg(feature = "sync_v2")]
+            commands::remote_auth::remote_preview_reconciliation_bulk,
+            #[cfg(feature = "sync_v2")]
+            commands::remote_auth::remote_apply_reconciliation_bulk,
             #[cfg(feature = "sync_v2")]
             commands::remote_auth::remote_confirm_reconciliation,
             #[cfg(feature = "sync_v2")]

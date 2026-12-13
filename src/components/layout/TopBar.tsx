@@ -149,23 +149,32 @@ export function TopBar({
     searchResultsRef.current = searchResults;
   }, [searchResults]);
   const rowReadsRef = useRef(new Map<number, number>());
-  useTrackUpdated(
-    useCallback((trackId: number) => {
-      if (!searchResultsRef.current.some((t) => t.id === trackId)) return;
-      const read = (rowReadsRef.current.get(trackId) ?? 0) + 1;
-      rowReadsRef.current.set(trackId, read);
-      getTrack(trackId)
-        .then((fresh) => {
-          if (rowReadsRef.current.get(trackId) !== read) return;
-          if (fresh == null) return;
-          setSearchResults((prev) =>
-            prev.map((t) => (t.id === trackId ? fresh : t)),
-          );
-        })
-        .catch((err) =>
-          console.error("[TopBar] search result refresh failed", err),
+  const refreshResultRow = useCallback((trackId: number) => {
+    const read = (rowReadsRef.current.get(trackId) ?? 0) + 1;
+    rowReadsRef.current.set(trackId, read);
+    getTrack(trackId)
+      .then((fresh) => {
+        if (rowReadsRef.current.get(trackId) !== read) return;
+        if (fresh == null) return;
+        setSearchResults((prev) =>
+          prev.map((t) => (t.id === trackId ? fresh : t)),
         );
-    }, []),
+      })
+      .catch((err) =>
+        console.error("[TopBar] search result refresh failed", err),
+      );
+  }, []);
+  useTrackUpdated(
+    useCallback(
+      (trackId: number | null) => {
+        // `null`: a bulk write changed many tracks at once. The search
+        // itself is run again further down, not row by row.
+        if (trackId === null) return;
+        if (!searchResultsRef.current.some((t) => t.id === trackId)) return;
+        refreshResultRow(trackId);
+      },
+      [refreshResultRow],
+    ),
   );
 
   // Advanced filters state. Empty/null fields mean "no constraint".
@@ -202,7 +211,14 @@ export function TopBar({
     filters.liked_only === true;
 
   const runSearch = useCallback(
-    (query: string, currentFilters: SearchFilters) => {
+    (
+      query: string,
+      currentFilters: SearchFilters,
+      // A search run again behind the user's back (after a bulk write):
+      // nothing to clear when the field is empty, and the results are
+      // replaced without opening the dropdown.
+      quiet = false,
+    ) => {
       const trimmed = query.trim();
       // Invalidate any in-flight older request up-front — covers both
       // the empty-query clear below and the fan-out further down.
@@ -222,6 +238,7 @@ export function TopBar({
         currentFilters.liked_only === true;
 
       if (trimmed.length === 0 && !anyFilter) {
+        if (quiet) return;
         setSearchResults([]);
         setAlbumResults([]);
         setArtistResults([]);
@@ -261,11 +278,35 @@ export function TopBar({
           setSearchResults(tracks);
           setAlbumResults(albums);
           setArtistResults(artists);
-          setIsSearchOpen(true);
+          if (!quiet) setIsSearchOpen(true);
         })
         .catch((err) => console.error("[TopBar] search failed", err));
     },
     [],
+  );
+
+  // A bulk write changed many tracks at once (a rating copied across every
+  // server link): the current search is run again, which also drops one
+  // still on its way, whose rows were read before the write. So are the
+  // row reads still on their way: each track's number moves on (never
+  // back to one a pending read holds), so none lands over the fresh rows.
+  const searchQueryRef = useRef(searchQuery);
+  const filtersRef = useRef(filters);
+  useEffect(() => {
+    searchQueryRef.current = searchQuery;
+    filtersRef.current = filters;
+  }, [searchQuery, filters]);
+  useTrackUpdated(
+    useCallback(
+      (trackId: number | null) => {
+        if (trackId !== null) return;
+        for (const [id, read] of rowReadsRef.current) {
+          rowReadsRef.current.set(id, read + 1);
+        }
+        runSearch(searchQueryRef.current, filtersRef.current, true);
+      },
+      [runSearch],
+    ),
   );
 
   const handleSearchInput = useCallback(

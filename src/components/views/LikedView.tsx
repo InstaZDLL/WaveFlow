@@ -58,11 +58,12 @@ export function LikedView({
   // table without the user re-navigating to it — and on
   // `track:liked-changed`, so a heart flipped anywhere else (a library
   // row, the player bar, the mini-player in its own webview) adds or
-  // removes the row here instead of leaving a stale list (#523).
+  // removes the row here instead of leaving a stale list (#523) — and on
+  // `track:liked-bulk-changed`, a copy that moved many hearts at once.
   const [editRefetch, setEditRefetch] = useState(0);
   const bumpRefetch = useCallback(() => setEditRefetch((k) => k + 1), []);
   useTrackUpdated(bumpRefetch);
-  const likedListenerReady = useLikedChanged(bumpRefetch);
+  const likedListenerReady = useLikedChanged(bumpRefetch, bumpRefetch);
 
   // Reload once the liked listener is live — a heart flipped in that
   // window would be missed by the event *and* by a list read that

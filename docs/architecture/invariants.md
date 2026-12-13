@@ -49,7 +49,7 @@ Per-profile settings live in `profile_setting` (typed key-value); app-wide setti
 - the optimistic update and the serialized write chain,
 - read/write cross-invalidation,
 - rollback to the last backend-confirmed value,
-- the `ready` gate,
+- the `ready` gate, and `loaded` beside it for a consumer that spreads the value (`ready` flips on a failed read too, which leaves the default in place; `loaded` only on a read that succeeded),
 - the profile-switch reset,
 - **cross-window propagation** — the write is re-broadcast to every other webview as `profile-setting:changed` and turned back into the window event by [`profileSettingBridge`](../../src/lib/profileSettingBridge.ts), and a hook that mounted before that listener went live re-reads once. `listen()` is asynchronous, so a window is deaf between its first mount and the promise resolving, which is exactly when a window opens (issue #741).
 
@@ -71,7 +71,7 @@ The hook also passes the captured profile id to [`set_profile_setting` / `get_pr
 
 The backend emits Tauri events; the frontend listens via `listen()` from `@tauri-apps/api/event`:
 
-`player:state` · `player:position` · `player:track-changed` · `player:queue-changed` · `player:options-changed` · `player:volume-changed` · `player:error` · `player:ab-loop` · `player:spectrum` · `track:updated` · `track:liked-changed` · `artist:updated` · `profile-setting:changed` · `library:rescanned` · `scan:progress` · `lyrics:updated` · …
+`player:state` · `player:position` · `player:track-changed` · `player:queue-changed` · `player:options-changed` · `player:volume-changed` · `player:error` · `player:ab-loop` · `player:spectrum` · `track:updated` · `track:liked-changed` · `track:liked-bulk-changed` · `track:bulk-updated` · `artist:updated` · `profile-setting:changed` · `library:rescanned` · `scan:progress` · `lyrics:updated` · …
 
 **The playback position is not context state.** `player:position` ticks four times a second; held in `PlayerContext`, each tick re-rendered every `usePlayer()` consumer (38 of them, the library view included) to redraw the handful that show it. It lives in a small external store instead, [`usePlayerPosition`](../../src/hooks/usePlayerPosition.ts): a component that renders the position calls `usePlayerPosition()`, and code that only needs it in a handler calls `getPlayerPosition()` and does not re-render at all. `PlayerProvider` is the store's only writer. Putting `positionMs` back in the context value brings back the 4 Hz re-render of the whole tree.
 

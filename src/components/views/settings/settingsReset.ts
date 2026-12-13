@@ -208,6 +208,10 @@ import {
   type RemoteTranscodeFormat,
 } from "../../../hooks/useRemoteTranscode";
 import {
+  parsePlaybackPreference,
+  REMOTE_PLAYBACK_PREFERENCE_EVENT,
+} from "../../../hooks/useRemotePlaybackPreference";
+import {
   clearGlobalShortcuts,
   globalShortcutsStatus,
 } from "../../../lib/tauri/globalShortcuts";
@@ -249,6 +253,8 @@ interface SharedReads {
   radio(): Promise<RadioCatalogueStatus>;
   displayBackend(): Promise<DisplayBackendStatus>;
   remoteSignedIn(): Promise<boolean>;
+  /** Signed in and bootstrapped: what the cards over the links ask. */
+  remoteBootstrapped(): Promise<boolean>;
 }
 
 function sharedReads(): SharedReads {
@@ -276,6 +282,14 @@ function sharedReads(): SharedReads {
       } catch {
         // No remote backend in this build, or none bound: the card that
         // shows the setting hides itself the same way.
+        return false;
+      }
+    }),
+    remoteBootstrapped: once("remoteBootstrapped", async () => {
+      try {
+        const status = await remoteGetStatus();
+        return status.signed_in && status.bootstrapped;
+      } catch {
         return false;
       }
     }),
@@ -1137,6 +1151,30 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
         ctx.profileId,
       );
       window.dispatchEvent(new CustomEvent(REMOTE_TRANSCODE_EVENT));
+    },
+  },
+  "remote.playback_preference": {
+    inspect: async (ctx, reads) =>
+      labelIf(
+        // Shown by the matching card, which only a bootstrapped binding
+        // displays: a sign-in whose first walk failed hides it.
+        (await reads.remoteBootstrapped()) &&
+          parsePlaybackPreference(
+            await getProfileSetting(
+              "remote.playback_preference",
+              ctx.profileId,
+            ),
+          ) !== SETTINGS["remote.playback_preference"].defaultValue,
+        "remote.playback_preference",
+      ),
+    reset: async (ctx) => {
+      await setProfileSetting(
+        "remote.playback_preference",
+        SETTINGS["remote.playback_preference"].defaultValue,
+        "string",
+        ctx.profileId,
+      );
+      window.dispatchEvent(new CustomEvent(REMOTE_PLAYBACK_PREFERENCE_EVENT));
     },
   },
   "dlna.enabled": dlnaField("dlna.enabled", "enabled"),

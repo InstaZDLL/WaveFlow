@@ -8,9 +8,9 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 
 use crate::error::{AppError, AppResult};
 
+use super::bulk::{default_preference, popm_to_stars, stars_to_popm};
 use super::{
     now_ms, playlist_link_freshness, valid_full_hash, PlaylistLinkProof, PreferredLocalPlayback,
-    ReconciliationLink,
 };
 
 /// Confirm one exact pair from an ambiguous group. The local file is re-read
@@ -80,6 +80,9 @@ pub(in crate::remote) async fn link_exact(
     let normalized_hash = full_hash.to_ascii_lowercase();
     let now = now_ms();
     let mut tx = pool.begin().await?;
+    // A new link plays from the side the profile chose for new links; an
+    // existing one keeps its own (the `ON CONFLICT` below leaves it alone).
+    let preference = default_preference(&mut tx).await?;
     let conflict: Option<(i64, String)> = sqlx::query_as(
         "SELECT local_track_id, remote_track_id FROM remote_track_link
           WHERE (local_track_id = ? AND remote_track_id != ?)
@@ -101,7 +104,7 @@ pub(in crate::remote) async fn link_exact(
         "INSERT INTO remote_track_link
             (local_track_id, remote_track_id, method, verified_full_hash,
              status, playback_preference, confirmed_at, verified_at)
-         VALUES (?, ?, 'exact_full_hash', ?, 'confirmed', 'local_first', ?, ?)
+         VALUES (?, ?, 'exact_full_hash', ?, 'confirmed', ?, ?, ?)
          ON CONFLICT(local_track_id) DO UPDATE SET
              remote_track_id = excluded.remote_track_id,
              method = excluded.method,
@@ -112,6 +115,7 @@ pub(in crate::remote) async fn link_exact(
     .bind(local_track_id)
     .bind(remote_track_id)
     .bind(&normalized_hash)
+    .bind(preference)
     .bind(now)
     .bind(now)
     .execute(&mut *tx)
@@ -172,54 +176,6 @@ pub async fn reject_exact(
     .execute(pool)
     .await?;
     Ok(())
-}
-
-pub async fn links(pool: &SqlitePool) -> AppResult<Vec<ReconciliationLink>> {
-    let rows = sqlx::query(
-        "SELECT l.local_track_id, l.remote_track_id, t.title AS local_title,
-                rt.title AS remote_title, l.method, l.verified_full_hash,
-                l.status, l.playback_preference, l.confirmed_at, l.verified_at,
-                EXISTS(SELECT 1 FROM liked_track f WHERE f.track_id = t.id) AS local_favorite,
-                EXISTS(SELECT 1 FROM remote_favorite f
-                        WHERE f.entity_type = 'track' AND f.entity_id = l.remote_track_id) AS remote_favorite,
-                t.rating AS local_rating,
-                (SELECT rating FROM remote_rating r
-                  WHERE r.entity_type = 'track' AND r.entity_id = l.remote_track_id) AS remote_rating,
-                (SELECT count(*) FROM play_event p WHERE p.track_id = t.id) AS local_plays,
-                (SELECT count(*) FROM remote_history h
-                  WHERE h.track_remote_id = l.remote_track_id) AS remote_plays
-           FROM remote_track_link l
-           JOIN track t ON t.id = l.local_track_id
-           LEFT JOIN remote_track rt ON rt.remote_id = l.remote_track_id
-          ORDER BY lower(t.title), l.local_track_id",
-    )
-    .fetch_all(pool)
-    .await?;
-    rows.into_iter()
-        .map(|row| {
-            let local_plays = row.try_get("local_plays")?;
-            let remote_plays = row.try_get("remote_plays")?;
-            Ok(ReconciliationLink {
-                local_track_id: row.try_get("local_track_id")?,
-                remote_track_id: row.try_get("remote_track_id")?,
-                local_title: row.try_get("local_title")?,
-                remote_title: row.try_get("remote_title")?,
-                method: row.try_get("method")?,
-                verified_full_hash: row.try_get("verified_full_hash")?,
-                status: row.try_get("status")?,
-                playback_preference: row.try_get("playback_preference")?,
-                confirmed_at: row.try_get("confirmed_at")?,
-                verified_at: row.try_get("verified_at")?,
-                local_favorite: row.try_get::<i64, _>("local_favorite")? != 0,
-                remote_favorite: row.try_get::<i64, _>("remote_favorite")? != 0,
-                local_rating: row.try_get("local_rating")?,
-                remote_rating: row.try_get("remote_rating")?,
-                local_plays,
-                remote_plays,
-                combined_plays: local_plays + remote_plays,
-            })
-        })
-        .collect()
 }
 
 async fn confirmed_link_on(
@@ -306,18 +262,22 @@ pub async fn copy_rating(pool: &SqlitePool, local_track_id: i64, direction: &str
     let (remote_id, _, _, local, remote) = confirmed_link_on(&mut tx, local_track_id).await?;
     match direction {
         "local_to_server" => {
-            let stars = local
-                .map(|value| ((value.clamp(0, 255) * 5 + 127) / 255).clamp(1, 5) as u8)
-                .unwrap_or(0);
-            crate::remote::write::set_rating_in_tx(&mut tx, "track", &remote_id, stars).await?;
+            // The conversion the bulk copy uses, so a rating copied one
+            // link at a time reads the same as one copied with all of them.
+            crate::remote::write::set_rating_in_tx(
+                &mut tx,
+                "track",
+                &remote_id,
+                popm_to_stars(local),
+            )
+            .await?;
         }
         "server_to_local" => {
             // Reconciliation copies user data, never audio tags. A later local
             // edit may deliberately write the rating through the normal track
             // command, but this directional copy stays database-only.
-            let popm = remote.map(|value| (value.clamp(1, 5) * 255 + 2) / 5);
             sqlx::query("UPDATE track SET rating = ? WHERE id = ?")
-                .bind(popm)
+                .bind(stars_to_popm(remote))
                 .bind(local_track_id)
                 .execute(&mut *tx)
                 .await?;

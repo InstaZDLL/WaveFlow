@@ -794,6 +794,38 @@ pub(crate) fn emit_liked_changed(app: &tauri::AppHandle, track_id: i64, liked: b
     );
 }
 
+/// How many hearts a bulk write moved, for `track:liked-bulk-changed`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LikedBulkChangedPayload {
+    liked: u64,
+    unliked: u64,
+}
+
+/// Broadcast that a bulk write moved many hearts at once, as one
+/// `track:liked-bulk-changed`. A favourite copied across every
+/// local/server link can move tens of thousands: one event each would
+/// flood every window, so the listeners read the liked set again instead.
+/// After the commit, like [`emit_liked_changed`].
+#[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+pub(crate) fn emit_liked_bulk_changed(app: &tauri::AppHandle, liked: u64, unliked: u64) {
+    use tauri::Emitter;
+    let _ = app.emit(
+        "track:liked-bulk-changed",
+        LikedBulkChangedPayload { liked, unliked },
+    );
+}
+
+/// Broadcast that a bulk write changed many tracks' rows at once (a rating
+/// copied across every local/server link), as one `track:bulk-updated`
+/// carrying how many. The views that follow `track:updated` read their
+/// lists again on it instead of on one event per track. After the commit.
+#[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+pub(crate) fn emit_tracks_bulk_updated(app: &tauri::AppHandle, count: u64) {
+    use tauri::Emitter;
+    let _ = app.emit("track:bulk-updated", count);
+}
+
 /// Toggle the liked state of a track. If already liked → unlike (DELETE),
 /// if not → like (INSERT). Returns `true` if the track is now liked.
 #[tauri::command]

@@ -3,6 +3,7 @@ import type { CoverAction } from "../hooks/usePlayerBarLayout";
 import type { DesktopLyricsStyle } from "../hooks/useDesktopLyricsStyle";
 import type { LyricsHighlightId } from "../hooks/useLyricsHighlightColor";
 import type { RemoteTranscodeFormat } from "../hooks/useRemoteTranscode";
+import type { PlaybackPreference } from "./tauri/remoteServer";
 import type { StatsKpiId } from "../hooks/useHiddenKpis";
 import type { WrappedBannerMode } from "../hooks/useWrappedBannerVisibility";
 import { DEFAULT_ACCENT_CHOICE, type AccentChoice } from "./accent";
@@ -780,6 +781,15 @@ export const SETTINGS = {
     "string",
     "off",
     "settings.remoteTranscode.title",
+  ),
+  /** Where a local/server link created from now on plays from; read by
+   *  the backend when it writes the link. */
+  "remote.playback_preference": setting<PlaybackPreference>(
+    "integrations",
+    "profile",
+    "string",
+    "local_first",
+    "remote.reconciliation.defaultPreferenceLabel",
   ),
   "dlna.enabled": setting(
     "integrations",

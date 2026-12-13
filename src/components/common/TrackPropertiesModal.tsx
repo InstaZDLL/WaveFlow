@@ -99,12 +99,33 @@ export function TrackPropertiesModal({
   // as the open state since the modal returns `null` when there's no
   // track (see early-return at the bottom of the function).
   const dialogRef = useModalA11y<HTMLDivElement>(track != null, onClose);
+  // Whether the form is open, read by the listener below (`editing` is
+  // declared further down), and a bulk change seen while it was.
+  const editingRef = useRef(false);
+  const refreshAfterEdit = useRef(false);
   useTrackUpdated(
     useCallback(
-      async (id: number) => {
-        if (track == null || id !== track.id) return;
+      // `null`: many tracks changed at once, this one maybe among them.
+      async (id: number | null) => {
+        if (track == null || (id !== null && id !== track.id)) return;
+        // A new row rehydrates the form and closes it. A bulk change (a
+        // rating copied from the server) is not worth a draft: the rating
+        // is not on the form, so the row is read once the form closes.
+        if (id === null && editingRef.current) {
+          refreshAfterEdit.current = true;
+          return;
+        }
         try {
-          const fresh = await getTrack(id);
+          const fresh = await getTrack(track.id);
+          // A bulk change read while the form opened: applying it now would
+          // replace the draft, so it waits for the form to close. A change
+          // to this track alone (its cover, written from this dialog) is
+          // applied as before, since it also renews the file stamp the
+          // next save is checked against.
+          if (id === null && editingRef.current) {
+            refreshAfterEdit.current = true;
+            return;
+          }
           if (fresh) setTrack(fresh);
         } catch (err) {
           console.error("[TrackProperties] get_track failed", err);
@@ -151,6 +172,21 @@ export function TrackPropertiesModal({
   // The form being edited lives only in this page: close-to-tray keeps the
   // window hidden rather than letting its webview go while it is open.
   const holdsWork = editing || saving;
+  useEffect(() => {
+    editingRef.current = editing;
+    if (editing || !refreshAfterEdit.current || track == null) return;
+    const trackId = track.id;
+    getTrack(trackId)
+      .then((fresh) => {
+        // Reopened meanwhile: the request stands for the next close.
+        if (editingRef.current) return;
+        refreshAfterEdit.current = false;
+        if (fresh) setTrack(fresh);
+      })
+      .catch((err) =>
+        console.error("[TrackProperties] get_track failed", err),
+      );
+  }, [editing, track]);
   useLayoutEffect(() => {
     if (!holdsWork) return;
     holdMainPageWork("track-properties", true);

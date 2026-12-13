@@ -304,9 +304,24 @@ pub async fn enqueue(conn: &mut SqliteConnection, mutation: &Mutation) -> AppRes
     Ok(operation_id)
 }
 
+/// One read of the queue for a drain pass.
+pub struct PendingBatch {
+    pub entries: Vec<QueuedMutation>,
+    /// The read stopped at a row this build cannot read, which it marked
+    /// failed: entries may wait behind it, and the next read gets past it.
+    pub interrupted: bool,
+}
+
 /// Pending entries, oldest first. Permanently-failed rows are left out —
 /// they are for the diagnostics surface, not for the drain.
+#[cfg(test)]
 pub async fn pending(conn: &mut SqliteConnection, limit: i64) -> AppResult<Vec<QueuedMutation>> {
+    Ok(pending_batch(conn, limit).await?.entries)
+}
+
+/// [`pending`], saying whether the read stopped short at an unreadable
+/// row, so a drain that empties the queue knows to read once more.
+pub async fn pending_batch(conn: &mut SqliteConnection, limit: i64) -> AppResult<PendingBatch> {
     let rows = sqlx::query(
         "SELECT id, operation_id, payload, attempt_count
            FROM remote_mutation
@@ -319,6 +334,7 @@ pub async fn pending(conn: &mut SqliteConnection, limit: i64) -> AppResult<Vec<Q
     .await?;
 
     let mut queued = Vec::with_capacity(rows.len());
+    let mut interrupted = false;
     for row in rows {
         let id: i64 = row.try_get("id")?;
         let payload: String = row.try_get("payload")?;
@@ -344,11 +360,15 @@ pub async fn pending(conn: &mut SqliteConnection, limit: i64) -> AppResult<Vec<Q
                     "a queued mutation cannot be read by this build; marking it failed and stopping the pass"
                 );
                 mark_failed(conn, id, &format!("unreadable payload: {error}")).await?;
+                interrupted = true;
                 break;
             }
         }
     }
-    Ok(queued)
+    Ok(PendingBatch {
+        entries: queued,
+        interrupted,
+    })
 }
 
 /// Drop an entry the server has accepted.

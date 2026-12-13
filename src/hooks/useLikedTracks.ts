@@ -7,9 +7,17 @@ export interface LikedChangedPayload {
   liked: boolean;
 }
 
+/** Event a bulk write raises once for all the hearts it moved — a
+ * favourite copied across every local/server link can move thousands, and
+ * one event each would flood every window. It carries counts, not ids: a
+ * listener reads the liked set again. */
+export const LIKED_BULK_CHANGED_EVENT = "track:liked-bulk-changed";
+
 /**
  * Subscribe to `track:liked-changed` for the lifetime of the host
  * component — the heart moved somewhere, possibly in the other window.
+ * `onBulk`, when given, is called on `track:liked-bulk-changed`, after
+ * which the caller's copy of the liked set is stale as a whole.
  *
  * Same contract as [`useTrackUpdated`](./useTrackUpdated.ts): memoize
  * the callback, or the subscription is torn down and rebuilt on every
@@ -28,23 +36,38 @@ export interface LikedChangedPayload {
  */
 export function useLikedChanged(
   callback: (payload: LikedChangedPayload) => void,
+  onBulk?: () => void,
 ): boolean {
   const [ready, setReady] = useState(false);
   useEffect(() => {
-    let unlisten: UnlistenFn | null = null;
+    const unlisten: UnlistenFn[] = [];
     let cancelled = false;
     (async () => {
       try {
-        const off = await listen<LikedChangedPayload>(
-          "track:liked-changed",
-          (e) => callback(e.payload),
-        );
-        // Cleanup may have run before `listen()` resolved.
-        if (cancelled) {
-          off();
-          return;
+        const subscriptions = [
+          listen<LikedChangedPayload>("track:liked-changed", (e) =>
+            callback(e.payload),
+          ),
+        ];
+        if (onBulk) {
+          subscriptions.push(listen(LIKED_BULK_CHANGED_EVENT, () => onBulk()));
         }
-        unlisten = off;
+        // Each subscription is kept, or dropped if cleanup already ran,
+        // as soon as it resolves: one failing must not leave the other
+        // listening with nothing to detach it.
+        const results = await Promise.allSettled(
+          subscriptions.map((subscription) =>
+            subscription.then((off) => {
+              if (cancelled) off();
+              else unlisten.push(off);
+            }),
+          ),
+        );
+        for (const result of results) {
+          if (result.status === "rejected")
+            console.error("[useLikedChanged] listen failed", result.reason);
+        }
+        if (cancelled) return;
       } catch (err) {
         console.error("[useLikedChanged] listen failed", err);
       }
@@ -55,9 +78,9 @@ export function useLikedChanged(
       // Dropped on unmount; on a callback change it re-arms the barrier
       // so the caller re-snapshots around the gap in coverage.
       setReady(false);
-      unlisten?.();
+      unlisten.forEach((off) => off());
     };
-  }, [callback]);
+  }, [callback, onBulk]);
   return ready;
 }
 
@@ -102,16 +125,19 @@ export function useLikedTracks(currentTrackId: number | null | undefined) {
     });
   }, []);
 
+  // Bumped when a bulk write moved hearts: the set is read again.
+  const [bulkRevision, setBulkRevision] = useState(0);
   const listenerReady = useLikedChanged(
     useCallback(
       (payload: LikedChangedPayload) => apply(payload.trackId, payload.liked),
       [apply],
     ),
+    useCallback(() => setBulkRevision((revision) => revision + 1), []),
   );
 
-  // Full list once the listener is live, and again when the track
-  // changes — the user may have liked this one from a library view,
-  // which has its own heart.
+  // Full list once the listener is live, again when the track changes —
+  // the user may have liked this one from a library view, which has its
+  // own heart — and after a bulk write.
   useEffect(() => {
     if (!listenerReady) return;
     let cancelled = false;
@@ -138,7 +164,7 @@ export function useLikedTracks(currentTrackId: number | null | undefined) {
       cancelled = true;
       settle();
     };
-  }, [currentTrackId, listenerReady]);
+  }, [currentTrackId, listenerReady, bulkRevision]);
 
   /**
    * Flip the heart. The optimistic update is applied from the command's
