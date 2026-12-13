@@ -125,11 +125,14 @@ pub fn is_key_refusal_error(err: &LookupError) -> bool {
 /// The keys a read method was refused for, by digest (the key itself is
 /// never kept here), with the code and when. An entry goes once its hold
 /// is over; a user has one key at a time, so the map stays tiny.
-static REFUSED_KEYS: LazyLock<Mutex<HashMap<[u8; 16], (i64, Instant)>>> =
+static REFUSED_KEYS: LazyLock<Mutex<HashMap<[u8; 32], (i64, Instant)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn key_digest(api_key: &str) -> [u8; 16] {
-    Md5::digest(api_key.as_bytes()).into()
+/// BLAKE3, not the MD5 the request signature needs: this digest only
+/// tells keys apart in memory, and a key has no business going through a
+/// broken hash it does not have to.
+fn key_digest(api_key: &str) -> [u8; 32] {
+    *blake3::hash(api_key.as_bytes()).as_bytes()
 }
 
 /// The refusal still held for `api_key`, if any.
