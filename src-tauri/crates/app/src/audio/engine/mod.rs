@@ -397,6 +397,15 @@ impl AudioEngine {
         self.shared.try_claim_load(intent.get())
     }
 
+    /// A claimed load published its first side effect before its send,
+    /// which it makes later with the publish lock given back (the start of a
+    /// queue, which replaced the queue): see
+    /// [`SharedPlayback::published_load_intent`](super::state::SharedPlayback::published_load_intent).
+    /// A send marks the rest.
+    pub fn mark_published(&self, intent: LoadIntent) {
+        self.shared.mark_load_published(intent.get());
+    }
+
     /// Stop the decoder and wait, at most `budget`, for the play it was in
     /// the middle of to reach the database.
     ///
@@ -485,6 +494,7 @@ impl AudioEngine {
                 .newest_load_intent
                 .load(std::sync::atomic::Ordering::Acquire),
         );
+        let published = cmd.load_intent();
         self.cmd_tx.send(cmd).map_err(|e| {
             // Nothing was queued, so the intent this recorded is one the
             // decoder will never see either.
@@ -492,6 +502,11 @@ impl AudioEngine {
                 .store(previous, std::sync::atomic::Ordering::Release);
             AppError::Audio(format!("audio command channel closed: {e}"))
         })?;
+        // A load on its way replaces what plays: an end of the track before
+        // it no longer moves the queue (`analytics::overtaken_since_end`).
+        if let Some(intent) = published {
+            self.shared.mark_load_published(intent.get());
+        }
         if releases {
             super::live::release_starved_reader();
             crate::netlib::media::release_starved_readers();

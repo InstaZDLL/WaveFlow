@@ -158,6 +158,10 @@ pub(crate) async fn play_tracks_with_intent(
         user_queue,
     )
     .await?;
+    // The queue is replaced: what played before is no longer what the queue
+    // follows, and its end must not move the queue on while the first track
+    // is still on its way (its ticket, its gain).
+    engine.mark_published(intent);
     // Mirrored after the write that persists it, the way the shuffle
     // mode is: the database is what a restart reads back, and the
     // engine's copy is what the decoder reads now. Unconditional —

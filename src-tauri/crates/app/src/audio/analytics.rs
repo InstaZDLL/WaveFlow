@@ -53,11 +53,10 @@ pub enum AnalyticsMsg {
         intent: LoadIntent,
         /// The intent of the load the track that ended played under
         /// ([`SharedPlayback::last_load_intent`](super::state::SharedPlayback::last_load_intent),
-        /// which a gapless or crossfade hand-off keeps): a load claimed
-        /// since, before or after the end, by a step whose intent came
-        /// before this end's (a Next or the start of a queue waiting for
-        /// its stream ticket), replaces what ended, and the queue is not
-        /// moved a second time.
+        /// which a gapless or crossfade hand-off keeps): a load published
+        /// since, by a step whose intent came before this end's (a Next or
+        /// the start of a queue waiting for its stream ticket), replaces
+        /// what ended, and the queue is not moved a second time.
         loaded: u64,
     },
     /// A track was interrupted by the user (Next, jump, new load)
@@ -313,10 +312,13 @@ async fn handle_message(
                 )
                 .await;
                 let _publish = engine.lock_publish().await;
-                // A load claimed since the one that ended: a step (Next, a
+                // A load published since the one that ended: a step (Next, a
                 // jump, a replay, the start of a queue) that waited for its
                 // ticket while the track ended replaced it, and its intent,
-                // claimed before this end's, does not stop this one. The
+                // claimed before this end's, does not stop this one. A step
+                // holds the publish lock from its claim to its send, so one
+                // under way has published by now, or given up; the start of
+                // a queue publishes when it replaces the queue. The
                 // listen is credited above; the queue is not moved a second
                 // time. Judged on the load, not on the queue: the same track
                 // twice in a row, or replayed, is a new load, and a row
@@ -687,10 +689,12 @@ pub(crate) async fn insert_play_event(
     }
 }
 
-/// Whether a load was claimed after `loaded`, the load of the track that
-/// ended: its end then no longer decides what plays next.
+/// Whether a load was published after `loaded`, the load of the track that
+/// ended: its end then no longer decides what plays next. Published, not
+/// only claimed: a step that claimed and gave up (its cursor write failed)
+/// replaced nothing, and the track that ended still advances.
 fn overtaken_since_end(shared: &crate::audio::state::SharedPlayback, loaded: u64) -> bool {
-    shared.newest_load_intent.load(Ordering::Acquire) != loaded
+    shared.published_load_intent.load(Ordering::Acquire) > loaded
 }
 
 #[cfg(test)]

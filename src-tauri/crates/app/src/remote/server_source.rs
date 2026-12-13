@@ -7,7 +7,7 @@
 //! Every one of those loads now asks here what to open.
 //!
 //! The answer for a server track is a locator, `wfnet://waveflow-server/
-//! <profile>/<remote id>`, not a URL: the load stays an ordinary
+//! <profile>/<account count>/<remote id>`, not a URL: the load stays an ordinary
 //! `LoadAndPlay` / `SetNextTrack` of the **library row** — its id, its queue
 //! source, its gain, its length — so the history, the queue, the gapless or
 //! crossfade transition and an output rebuild's re-dispatch all go on as for
@@ -63,7 +63,7 @@ const TICKET_REUSE: Duration = Duration::from_secs(30 * 60);
 const UNREACHABLE_FOR: Duration = Duration::from_secs(60);
 
 /// How long a mint is waited for before the file plays instead.
-const MINT_TIMEOUT: Duration = Duration::from_secs(4);
+pub(crate) const MINT_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// How many tickets are kept: the track playing, the next one, and the few a
 /// user skips through. Only this cap evicts one, never its age: the track
@@ -172,6 +172,42 @@ fn account_epoch(profile_id: i64) -> u64 {
     registry().epoch(profile_id)
 }
 
+/// The account a stream is opened under, read in one go under the
+/// registry's lock, before the open: an account that leaves while the
+/// request is on its way is then seen at the stream's first read.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Account {
+    /// [`Registry::accounts_left`] of the profile.
+    epoch: u64,
+    /// [`ACCOUNT_CHANGES`] at the same moment, compared first on each read.
+    changes: u64,
+}
+
+impl Registry {
+    fn account(&self, profile_id: i64) -> Account {
+        Account {
+            epoch: self.epoch(profile_id),
+            changes: ACCOUNT_CHANGES.load(Ordering::Acquire),
+        }
+    }
+}
+
+/// The ticket `url` was refused, or its stream failed: not used again, so
+/// the next load asks for a new one instead of taking this one for the rest
+/// of its half hour (a ticket the server expired sooner answers `404` until
+/// then). A route minted since for the same track holds another ticket and
+/// stays.
+fn drop_ticket(locator: &str, url: &str) {
+    let mut registry = registry();
+    if registry
+        .routes
+        .get(locator)
+        .is_some_and(|route| route.url == url)
+    {
+        registry.routes.remove(locator);
+    }
+}
+
 /// Note that `handed`, given to the decoder, stands for the library file
 /// `file`.
 fn stand_in(registry: &mut Registry, handed: PathBuf, file: &Path) {
@@ -238,10 +274,16 @@ fn whole_copy(cache: Option<&CacheTarget>) -> Option<PathBuf> {
     stream_cache::lookup(&cache.dir, &cache.name)
 }
 
-/// The locator `remote_id` of `profile_id`'s server plays under. `None` for an
+/// The locator `remote_id` of `profile_id`'s server plays under, for the
+/// account of `epoch` ([`Registry::accounts_left`]). `None` for an
 /// identifier a locator cannot hold (a `..` segment, a backslash).
-pub fn locator(profile_id: i64, remote_id: &str) -> Option<String> {
-    network_locator::build(LOCATOR_SOURCE, &format!("{profile_id}/{remote_id}"))
+///
+/// The account is part of the name: a locator handed to the decoder under
+/// an account that left since finds no route again, whatever the next
+/// account mints for the same identifier, and opens the file it stood for
+/// ([`open_failed`]).
+pub fn locator(profile_id: i64, epoch: u64, remote_id: &str) -> Option<String> {
+    network_locator::build(LOCATOR_SOURCE, &format!("{profile_id}/{epoch}/{remote_id}"))
 }
 
 /// What a load of a library track opens, as far as it is known without the
@@ -282,6 +324,7 @@ pub struct Minted {
 async fn server_track(
     pool: &SqlitePool,
     profile_id: i64,
+    epoch: u64,
     track_id: i64,
     file_path: &str,
 ) -> Option<(String, String, Option<i64>)> {
@@ -295,7 +338,7 @@ async fn server_track(
             return None;
         }
     };
-    let locator = locator(profile_id, &link.remote_track_id)?;
+    let locator = locator(profile_id, epoch, &link.remote_track_id)?;
     Some((link.remote_track_id, locator, link.bytes_proved_at))
 }
 
@@ -344,7 +387,7 @@ async fn resolve_for(
     // under the one before) is seen at the mint, which keeps nothing then.
     let epoch = account_epoch(profile_id);
     let Some((remote_id, locator, proved_at)) =
-        server_track(pool, profile_id, track_id, file_path).await
+        server_track(pool, profile_id, epoch, track_id, file_path).await
     else {
         return Resolution::Ready(PathBuf::from(file_path));
     };
@@ -790,6 +833,7 @@ pub fn fetch(
         Err(err) => {
             tracing::warn!(%err, "server-first track: copy not fetched; playing the file");
             mark_unreachable(profile_id, epoch);
+            drop_ticket(locator, &url);
             false
         }
     }
@@ -808,7 +852,7 @@ pub fn fetch(
 /// ticket is gone fails here, and the decoder opens the file it stands for
 /// ([`open_failed`]).
 pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
-    let (url, file, cache, profile_id, epoch, unreachable) = {
+    let (url, file, cache, profile_id, account, unreachable) = {
         let mut registry = registry();
         // Whatever this open fails at, no copy of an earlier open is taken
         // for the one that failed ([`open_failed`]).
@@ -822,10 +866,12 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
             route.file.clone(),
             route.cache.as_ref().map(CacheTarget::renewed),
             route.profile_id,
-            registry.epoch(route.profile_id),
+            registry.account(route.profile_id),
             registry.is_unreachable(route.profile_id, Instant::now()),
         )
     };
+    let epoch = account.epoch;
+    let named = locator.to_string();
     // A load of the profile left, published after the switch: not its
     // server's, under the new profile; the decoder opens the file instead.
     let active = ACTIVE_PROFILE.load(Ordering::Acquire);
@@ -865,6 +911,11 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
             }
         };
         match opened {
+            // The account left while the request was on its way: its
+            // stream is not handed to the decoder at all.
+            Ok(_) if account_epoch(profile_id) != epoch => File::open(&file.path)
+                .map(|file| Box::new(file) as Box<dyn MediaSource>)
+                .map_err(|io| format!("open: {io}")),
             Ok(stream) => {
                 // Only the original bytes are the file's: a transcode's
                 // failure is never carried on in the file, whatever its
@@ -876,14 +927,16 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
                     original.then_some(file),
                     declared,
                     profile_id,
-                    epoch,
+                    account,
                 )) as Box<dyn MediaSource>)
             }
             Err(err) => {
                 // Offline mode asked nothing of the server, and says nothing
-                // of it: the stream comes back with the network.
+                // of it: the stream comes back with the network. A ticket
+                // the server refused is not asked for again.
                 if !offline {
                     mark_unreachable(profile_id, epoch);
+                    drop_ticket(&named, &url);
                 }
                 tracing::warn!(%err, "server-first track: stream did not open; playing the file");
                 File::open(&file.path)
@@ -922,11 +975,10 @@ pub(crate) struct Fallback<S> {
     declared: Option<u64>,
     seekable: bool,
     profile_id: i64,
-    /// The count of `profile_id`'s accounts left when the stream was opened:
-    /// one that leaves since has the stream stop reading the server.
-    epoch: u64,
-    /// [`ACCOUNT_CHANGES`] then, read first on each read.
-    changes: u64,
+    /// The account the stream was asked under, read before its open: one
+    /// that leaves since, the open included, has the stream stop reading
+    /// the server.
+    account: Account,
 }
 
 impl<S: MediaSource> Fallback<S> {
@@ -935,11 +987,10 @@ impl<S: MediaSource> Fallback<S> {
         file_path: Option<LibraryFile>,
         declared: Option<u64>,
         profile_id: i64,
-        epoch: u64,
+        account: Account,
     ) -> Self {
         Self {
-            changes: ACCOUNT_CHANGES.load(Ordering::Acquire),
-            epoch,
+            account,
             len: stream.byte_len(),
             declared,
             seekable: stream.is_seekable(),
@@ -963,7 +1014,7 @@ impl<S: MediaSource> Fallback<S> {
     fn take_over(&mut self, at: u64, err: io::Error) -> io::Result<&mut File> {
         // A read or a seek offline mode refused asked nothing of the server.
         if !crate::offline::is_offline() {
-            mark_unreachable(self.profile_id, self.epoch);
+            mark_unreachable(self.profile_id, self.account.epoch);
         }
         let Some(LibraryFile {
             path,
@@ -1008,8 +1059,8 @@ impl<S: MediaSource> Fallback<S> {
     /// and the stream carries on in the file as after a failure.
     fn account_left(&self) -> bool {
         self.stream.is_some()
-            && ACCOUNT_CHANGES.load(Ordering::Acquire) != self.changes
-            && account_epoch(self.profile_id) != self.epoch
+            && ACCOUNT_CHANGES.load(Ordering::Acquire) != self.account.changes
+            && account_epoch(self.profile_id) != self.account.epoch
     }
 }
 

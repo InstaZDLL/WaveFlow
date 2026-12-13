@@ -673,8 +673,11 @@ pub(super) fn play_track(
                             }
                             // The outgoing track of a fade, from a server
                             // stream that broke: it ends here, and the fade
-                            // goes on into the incoming one.
-                            Err(_) if stands_in => primary_at_eof = true,
+                            // goes on into the incoming one. Not a read let
+                            // go of for a newer command, which is given up.
+                            Err(error) if stands_in && !super::was_released(&error) => {
+                                primary_at_eof = true;
+                            }
                             Err(error) => return Err(error),
                         }
                     }
@@ -930,17 +933,29 @@ pub(super) fn play_track(
                             Instant::now(),
                         ) {
                             Ok(retry) => read_retry = Some(retry),
+                            // Let go of for a newer command (a Stop, the
+                            // next load): given up as it is, no file opened
+                            // in its place while that command waits.
+                            Err(error) if super::was_released(&error) => return Err(error),
                             Err(error) => {
                                 // A server stream that broke where its reader
                                 // could not carry on in the library file at
                                 // the same byte: the file, opened afresh at
                                 // the end of what the ring holds. What this
                                 // read decoded goes; the ring plays on.
+                                //
+                                // The clock counts from the place a seek
+                                // asked for, `primary_slip_ms` past the one
+                                // the stream landed on: the file is sought
+                                // to the media time, the clock less that
+                                // slip, or it would skip as much audio.
                                 let at = shared.decoded_position_ms(queued_samples(producer));
                                 let dsd_taps = shared.dsd_taps.load(Ordering::Acquire) as usize;
-                                let Some((file, landed)) =
-                                    super::library_file_in_place(&stream, dsd_taps, at)
-                                else {
+                                let Some((file, landed)) = super::library_file_in_place(
+                                    &stream,
+                                    dsd_taps,
+                                    at.saturating_sub(primary_slip_ms),
+                                ) else {
                                     return Err(error);
                                 };
                                 stream = file;

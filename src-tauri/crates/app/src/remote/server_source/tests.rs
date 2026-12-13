@@ -126,6 +126,11 @@ fn local(path: impl Into<PathBuf>) -> LibraryFile {
     }
 }
 
+/// The account `profile_id` is under now.
+fn account_of(profile_id: i64) -> Account {
+    registry().account(profile_id)
+}
+
 /// A ticket for `url`, its bytes kept nowhere.
 fn minted(url: &str) -> Minted {
     Minted {
@@ -167,7 +172,7 @@ async fn server_first_plays_the_server_even_with_the_file_there() {
 
     let played = play(&pool, 9101, &path, &mints, Some(URL)).await;
 
-    let expected = locator(9101, "sf-present").unwrap();
+    let expected = locator(9101, 0, "sf-present").unwrap();
     assert_eq!(played, PathBuf::from(&expected));
     assert_eq!(mints.get(), 1);
     assert_eq!(
@@ -307,7 +312,7 @@ async fn the_next_track_waits_for_its_whole_copy() {
     let Resolution::Pending(pending) = resolve_next(&pool, 9108, 1, &path).await else {
         panic!("a ticket is still to mint");
     };
-    let expected = PathBuf::from(locator(9108, "sf-next").unwrap());
+    let expected = PathBuf::from(locator(9108, 0, "sf-next").unwrap());
     let target = CacheTarget::new(cache_dir.path().to_path_buf(), "sf-next.flac".into());
     let cache = target.clone();
     assert_eq!(
@@ -362,7 +367,7 @@ async fn a_failed_mint_keeps_the_ticket_another_ask_got_meanwhile() {
     let pool = pool().await;
     let (_dir, path) = present_file();
     linked(&pool, &path, "sf-race", "confirmed", "server_first").await;
-    let expected = locator(9117, "sf-race").unwrap();
+    let expected = locator(9117, 0, "sf-race").unwrap();
     let Resolution::Pending(pending) = resolve(&pool, 9117, 1, &path).await else {
         panic!("a ticket is still to mint");
     };
@@ -406,11 +411,11 @@ async fn a_dsd_file_plays_from_its_file() {
 #[test]
 fn a_locator_holds_no_identifier_that_climbs_out() {
     assert_eq!(
-        locator(3, "abc-123").as_deref(),
-        Some("wfnet://waveflow-server/3/abc-123")
+        locator(3, 0, "abc-123").as_deref(),
+        Some("wfnet://waveflow-server/3/0/abc-123")
     );
-    assert_eq!(locator(3, ".."), None);
-    assert_eq!(locator(3, "a\\b"), None);
+    assert_eq!(locator(3, 0, ".."), None);
+    assert_eq!(locator(3, 0, "a\\b"), None);
 }
 
 #[test]
@@ -427,7 +432,7 @@ fn the_opener_refuses_a_locator_it_minted_nothing_for() {
 #[test]
 fn a_stream_that_does_not_open_plays_the_file() {
     let (_dir, path) = present_file();
-    let locator = locator(9111, "sf-gone").unwrap();
+    let locator = locator(9111, 0, "sf-gone").unwrap();
     keep(
         &mut registry(),
         locator.clone(),
@@ -445,6 +450,8 @@ fn a_stream_that_does_not_open_plays_the_file() {
     opened.read_to_end(&mut read).unwrap();
     assert_eq!(read, b"audio");
     assert!(registry().is_unreachable(9111, Instant::now()));
+    // The ticket that did not open is not kept for its half hour.
+    assert!(!registry().routes.contains_key(&locator));
 }
 
 /// A whole copy opens without asking the server: what the decoder opens for
@@ -454,7 +461,7 @@ fn a_whole_copy_opens_without_the_network() {
     let (_dir, path) = present_file();
     let cache_dir = tempfile::tempdir().unwrap();
     std::fs::write(cache_dir.path().join("copy.flac"), b"copied").unwrap();
-    let locator = locator(9112, "sf-copied").unwrap();
+    let locator = locator(9112, 0, "sf-copied").unwrap();
     keep(
         &mut registry(),
         locator.clone(),
@@ -561,7 +568,7 @@ fn a_stream_that_fails_while_playing_carries_on_in_the_file_where_it_was() {
         fails_at: 30_001,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(local(path)), declared, 9113, 0);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9113, account_of(9113));
 
     let read = read_all(&mut source).unwrap();
 
@@ -584,7 +591,7 @@ fn a_seek_after_the_stream_failed_lands_in_the_file() {
         fails_at: 10_000,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(local(path)), declared, 9114, 0);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9114, account_of(9114));
     let mut head = vec![0u8; 10_000];
     source.read_exact(&mut head).unwrap();
     assert!(!source.in_file());
@@ -611,7 +618,7 @@ fn a_transcoded_stream_is_not_handed_to_the_file() {
         fails_at: 20_000,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(local(path)), declared, 9116, 0);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9116, account_of(9116));
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -657,7 +664,7 @@ fn a_stream_without_ranges_carries_on_in_the_file_by_its_declared_length() {
         fails_at: 30_001,
     });
     let declared = Some(bytes.len() as u64);
-    let mut source = Fallback::new(stream, Some(local(path)), declared, 9129, 0);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9129, account_of(9129));
     assert!(!source.is_seekable());
 
     let read = read_all(&mut source).unwrap();
@@ -678,7 +685,7 @@ fn a_transcode_as_long_as_the_file_is_not_handed_to_it() {
         fails_at: 20_000,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, None, declared, 9118, 0);
+    let mut source = Fallback::new(stream, None, declared, 9118, account_of(9118));
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -702,7 +709,13 @@ fn a_file_written_since_its_proof_is_not_handed_the_stream() {
         proved_at: Some(0),
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(proved_before_the_write), declared, 9120, 0);
+    let mut source = Fallback::new(
+        stream,
+        Some(proved_before_the_write),
+        declared,
+        9120,
+        account_of(9120),
+    );
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -724,7 +737,7 @@ fn a_link_that_proves_no_bytes_is_not_handed_the_stream() {
         proved_at: None,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(unproved), declared, 9121, 0);
+    let mut source = Fallback::new(stream, Some(unproved), declared, 9121, account_of(9121));
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -964,7 +977,7 @@ async fn a_ticket_minted_as_the_account_left_is_not_kept() {
     assert_eq!(played, PathBuf::from(&path));
     assert!(!registry()
         .routes
-        .contains_key(&locator(9127, "sf-switched").unwrap()));
+        .contains_key(&locator(9127, 0, "sf-switched").unwrap()));
 }
 
 /// A queue with nothing next stops the copy on its way, unless a newer ask
@@ -1023,7 +1036,7 @@ fn a_fetch_keeps_the_whole_stream() {
     let bytes = track_bytes();
     let (_dir, path) = file_holding(b"audio");
     let cache_dir = tempfile::tempdir().unwrap();
-    let locator = locator(9115, "sf-fetch").unwrap();
+    let locator = locator(9115, 0, "sf-fetch").unwrap();
     keep(
         &mut registry(),
         locator.clone(),
@@ -1067,7 +1080,7 @@ fn a_fetch_after_the_cache_was_cleared_keeps_its_copy() {
     let bytes = track_bytes();
     let (_dir, path) = file_holding(b"audio");
     let cache_dir = tempfile::tempdir().unwrap();
-    let locator = locator(9130, "sf-refill").unwrap();
+    let locator = locator(9130, 0, "sf-refill").unwrap();
     keep(
         &mut registry(),
         locator.clone(),
@@ -1108,13 +1121,7 @@ fn a_stream_whose_account_left_carries_on_in_the_file() {
         fails_at: u64::MAX,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(
-        stream,
-        Some(local(path)),
-        declared,
-        9131,
-        account_epoch(9131),
-    );
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9131, account_of(9131));
     let mut head = vec![0u8; 10_000];
     source.read_exact(&mut head).unwrap();
     assert!(!source.in_file());
@@ -1157,7 +1164,7 @@ fn an_offline_refusal_does_not_take_the_server_for_out_of_reach() {
         fails_at: 10_000,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(local(path)), declared, 9133, 0);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9133, account_of(9133));
 
     assert!(read_all(&mut source).unwrap() == bytes);
     assert!(!registry().is_unreachable(9133, Instant::now()));
@@ -1171,7 +1178,7 @@ fn only_the_copy_that_was_opened_is_removed() {
     let cache_dir = tempfile::tempdir().unwrap();
     std::fs::write(cache_dir.path().join("opened.flac"), b"broken").unwrap();
     std::fs::write(cache_dir.path().join("other.flac"), b"other").unwrap();
-    let locator = locator(9134, "sf-two-copies").unwrap();
+    let locator = locator(9134, 0, "sf-two-copies").unwrap();
     let kept = |registry: &mut Registry, name: &str| {
         keep(
             registry,
@@ -1209,7 +1216,7 @@ fn a_fetch_of_another_copy_of_the_track_stops_the_running_one() {
     let bytes = track_bytes();
     let (_dir, path) = file_holding(b"audio");
     let cache_dir = tempfile::tempdir().unwrap();
-    let locator = locator(9135, "sf-other-copy").unwrap();
+    let locator = locator(9135, 0, "sf-other-copy").unwrap();
     keep(
         &mut registry(),
         locator.clone(),
@@ -1241,7 +1248,7 @@ fn a_fetch_of_another_copy_of_the_track_stops_the_running_one() {
 /// open that profile's server under the new one.
 #[test]
 fn a_locator_of_another_profile_does_not_open() {
-    let locator = locator(9136, "sf-other-profile").unwrap();
+    let locator = locator(9136, 0, "sf-other-profile").unwrap();
     keep(
         &mut registry(),
         locator.clone(),
@@ -1262,7 +1269,7 @@ fn a_locator_of_another_profile_does_not_open() {
 #[test]
 fn a_server_out_of_reach_is_not_asked_again_at_a_reopen() {
     let (_dir, path) = present_file();
-    let locator = locator(9138, "sf-reopen").unwrap();
+    let locator = locator(9138, 0, "sf-reopen").unwrap();
     keep(
         &mut registry(),
         locator.clone(),
@@ -1285,7 +1292,7 @@ fn a_failed_open_does_not_remove_an_earlier_copy() {
     let (_dir, path) = present_file();
     let cache_dir = tempfile::tempdir().unwrap();
     std::fs::write(cache_dir.path().join("good.flac"), b"good").unwrap();
-    let locator = locator(9139, "sf-earlier").unwrap();
+    let locator = locator(9139, 0, "sf-earlier").unwrap();
     keep(
         &mut registry(),
         locator.clone(),
@@ -1313,4 +1320,87 @@ fn a_failed_open_does_not_remove_an_earlier_copy() {
     }
     assert_eq!(open_failed(Path::new(&locator)), Some(PathBuf::from(&path)));
     assert!(cache_dir.path().join("good.flac").exists());
+}
+
+/// The account leaves while the stream's request is on its way: the stream
+/// built from the answer, under the account read before the open, reads
+/// nothing from the server and carries on in the file from its first byte.
+#[test]
+fn an_account_that_left_during_the_open_is_seen_at_the_first_read() {
+    let _online = crate::offline::scoped_to_this_thread(false);
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let before = account_of(9140);
+    account_left(9140);
+    let stream = Breaks {
+        data: vec![0; bytes.len()],
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: u64::MAX,
+    };
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9140, before);
+
+    assert!(read_all(&mut source).unwrap() == bytes);
+    assert!(source.in_file());
+}
+
+/// A ticket that failed is dropped; one minted since for the same track is
+/// another ticket and stays.
+#[test]
+fn only_the_ticket_that_failed_is_dropped() {
+    let locator = locator(9141, 0, "sf-expired").unwrap();
+    let kept = |url: &str| {
+        keep(
+            &mut registry(),
+            locator.clone(),
+            minted(url),
+            9141,
+            local("/nowhere/song.flac"),
+            TranscodePreference::OFF,
+        );
+    };
+    kept("http://127.0.0.1:9/api/v2/stream/newer");
+    drop_ticket(&locator, "http://127.0.0.1:9/api/v2/stream/expired");
+    assert!(registry().routes.contains_key(&locator));
+
+    drop_ticket(&locator, "http://127.0.0.1:9/api/v2/stream/newer");
+    assert!(!registry().routes.contains_key(&locator));
+}
+
+/// A locator handed under an account that left names that account: the next
+/// account's ticket for the same identifier is another locator's, and the
+/// old one, opened again by an output rebuild, opens the file it stood for.
+#[test]
+fn a_locator_of_an_account_that_left_opens_its_own_file() {
+    let (_dir, path) = present_file();
+    let before = account_epoch(9142);
+    let old = locator(9142, before, "sf-same-id").unwrap();
+    keep(
+        &mut registry(),
+        old.clone(),
+        minted("http://127.0.0.1:9/api/v2/stream/old"),
+        9142,
+        local(&path),
+        TranscodePreference::OFF,
+    );
+    stand_in(&mut registry(), PathBuf::from(&old), Path::new(&path));
+
+    account_left(9142);
+    let new = locator(9142, account_epoch(9142), "sf-same-id").unwrap();
+    assert_ne!(old, new);
+    keep(
+        &mut registry(),
+        new,
+        minted("http://127.0.0.1:9/api/v2/stream/new"),
+        9142,
+        local("/another/song.flac"),
+        TranscodePreference::OFF,
+    );
+
+    {
+        let _serial = no_profile_told();
+        assert!(open(&old).is_err());
+    }
+    assert_eq!(open_failed(Path::new(&old)), Some(PathBuf::from(&path)));
 }

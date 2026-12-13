@@ -263,6 +263,11 @@ pub(crate) async fn mint_ahead<F>(
     let _ = (state, pool, profile_id, peek);
 }
 
+/// What the mint keeps of its limit after the check of the transcoder's
+/// room, to file the ticket it got.
+#[cfg(feature = "sync_v2")]
+const TRANSCODE_CHECK_MARGIN: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Mint `pending`'s ticket on `profile_id`'s server.
 #[cfg(feature = "sync_v2")]
 pub(crate) async fn mint(
@@ -273,11 +278,22 @@ pub(crate) async fn mint(
     // The transcode the load was resolved under, kept with the route: read
     // again here, it could have changed in between.
     let wanted = pending.preference();
+    // The check of the transcoder's room stops short of the mint's own
+    // limit, so a ticket in hand is kept, for the original bytes, when only
+    // that check is slow.
+    let check_by = std::time::Instant::now()
+        + crate::remote::server_source::MINT_TIMEOUT.saturating_sub(TRANSCODE_CHECK_MARGIN);
     pending
         .mint(|remote_id| async move {
-            let url = crate::remote::stream::ticket_url_as(state, profile_id, &remote_id, wanted)
-                .await
-                .ok()?;
+            let url = crate::remote::stream::ticket_url_as(
+                state,
+                profile_id,
+                &remote_id,
+                wanted,
+                Some(check_by),
+            )
+            .await
+            .ok()?;
             let cache =
                 crate::remote::playback::stream_cache_target(state, profile_id, &remote_id, &url)
                     .await;

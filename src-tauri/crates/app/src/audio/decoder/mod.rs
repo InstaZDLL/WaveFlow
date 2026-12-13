@@ -187,9 +187,9 @@ fn handle_playback_outcome(
                     source_id: finished.source_id,
                     intent,
                     // The load this track played under; none on record (a
-                    // load without an intent), the newest claimed.
+                    // load without an intent), the newest published.
                     loaded: shared.last_load_intent().map_or_else(
-                        || shared.newest_load_intent.load(Ordering::Acquire),
+                        || shared.published_load_intent.load(Ordering::Acquire),
                         LoadIntent::get,
                     ),
                 });

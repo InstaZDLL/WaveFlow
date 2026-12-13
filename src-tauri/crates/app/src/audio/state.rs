@@ -204,6 +204,13 @@ pub struct SharedPlayback {
     /// acquire, and the producer side goes through a compare-and-set, so
     /// a claim can only ever move it forward.
     pub newest_load_intent: AtomicU64,
+    /// The newest load **published**: sent to the decoder, or, for the
+    /// start of a queue, its queue replaced (which it does before the slow
+    /// reads of its first track, and the send). A claim that gave up before
+    /// publishing anything (a cursor write that failed) raises
+    /// [`Self::newest_load_intent`] and not this, so it does not hold the
+    /// auto-advance of the track still playing. Only moves forward.
+    pub published_load_intent: AtomicU64,
     /// The load the decoder has most recently **accepted**, payload
     /// included, so an output rebuild can put back exactly what its
     /// `Unload` took away (#634). `None` until the first load of the
@@ -577,6 +584,7 @@ impl SharedPlayback {
             seek_generation: AtomicU64::new(0),
             load_intents: AtomicU64::new(0),
             newest_load_intent: AtomicU64::new(0),
+            published_load_intent: AtomicU64::new(0),
             last_load: Mutex::new(None),
             base_offset_ms: AtomicU64::new(0),
             clock_lead_in: AtomicU64::new(0),
@@ -1049,6 +1057,12 @@ impl SharedPlayback {
             self.current_position_ms()
         };
         Some((track_id, position_ms))
+    }
+
+    /// A load of `intent` was published: see [`Self::published_load_intent`].
+    pub fn mark_load_published(&self, intent: u64) {
+        self.published_load_intent
+            .fetch_max(intent, Ordering::AcqRel);
     }
 
     /// Claim the dispatch for `intent`, publishing the claim in the same

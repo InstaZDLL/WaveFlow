@@ -1,11 +1,12 @@
 use super::*;
 use crate::audio::state::SharedPlayback;
 
-/// A load of a new intent, claimed by its producer and accepted by the
+/// A load of a new intent, claimed by its producer, sent and accepted by the
 /// decoder.
 fn load(shared: &SharedPlayback) -> u64 {
     let intent = LoadIntent::claim(shared).get();
     assert!(shared.try_claim_load(intent));
+    shared.mark_load_published(intent);
     intent
 }
 
@@ -20,7 +21,8 @@ fn an_end_overtaken_by_a_step_waiting_for_its_ticket_moves_nothing() {
     let end = LoadIntent::claim(&shared).get();
     assert!(end > next);
 
-    assert!(shared.try_claim_load(next), "Next publishes its track");
+    assert!(shared.try_claim_load(next), "Next claims its track");
+    shared.mark_load_published(next);
 
     assert!(overtaken_since_end(&shared, loaded));
     assert!(
@@ -29,14 +31,16 @@ fn an_end_overtaken_by_a_step_waiting_for_its_ticket_moves_nothing() {
     );
 }
 
-/// A step that claimed before the track ended and publishes after (the start
-/// of a queue minting its first ticket, Next writing the cursor): the end
-/// does not move the queue past what the step put there.
+/// The start of a queue claimed before the track ended and replaced the
+/// queue, and sends its first track after the end (its ticket on the way):
+/// the end does not move the queue past the track the user picked.
 #[test]
-fn an_end_after_a_step_claimed_and_before_it_published_moves_nothing() {
+fn an_end_after_a_queue_was_replaced_and_before_its_send_moves_nothing() {
     let shared = SharedPlayback::new();
     let loaded = load(&shared);
-    assert!(shared.try_claim_load(LoadIntent::claim(&shared).get()));
+    let started = LoadIntent::claim(&shared).get();
+    assert!(shared.try_claim_load(started));
+    shared.mark_load_published(started);
     let end = LoadIntent::claim(&shared).get();
 
     assert!(overtaken_since_end(&shared, loaded));
@@ -44,6 +48,21 @@ fn an_end_after_a_step_claimed_and_before_it_published_moves_nothing() {
         shared.try_claim_load(end),
         "the intent alone would have let it through"
     );
+}
+
+/// A step that claimed and gave up (its cursor write failed, the database
+/// busy) replaced nothing: the end of the track still playing advances, once
+/// the database answers again.
+#[test]
+fn an_end_after_a_step_that_gave_up_still_advances() {
+    let shared = SharedPlayback::new();
+    let loaded = load(&shared);
+    let gave_up = LoadIntent::claim(&shared).get();
+    assert!(shared.try_claim_load(gave_up));
+    let end = LoadIntent::claim(&shared).get();
+
+    assert!(!overtaken_since_end(&shared, loaded));
+    assert!(shared.try_claim_load(end));
 }
 
 /// `[A, A, B]`, or A replayed: what Next publishes is the same track, but a

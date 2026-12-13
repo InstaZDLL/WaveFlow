@@ -232,6 +232,8 @@ pub(super) fn accept_load(cmd: &AudioCmd, shared: &SharedPlayback) -> bool {
     shared
         .newest_load_intent
         .store(intent.get(), Ordering::Release);
+    // Whatever way it came, a load accepted was published.
+    shared.mark_load_published(intent.get());
     // Accepted, so this is now what the decoder plays — and what an output
     // rebuild has to put back after its `Stop` (#634). Recorded here, at
     // the single point every load passes through, rather than at send
