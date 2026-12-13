@@ -193,7 +193,7 @@ pub async fn drain(state: &AppState) -> AppResult<DrainReport> {
 /// [`drain`], for the queue of `profile` when one is given: another profile
 /// active by then answers `ProfileChanged` and sends nothing.
 async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<DrainReport> {
-    let mut report = DrainReport::default();
+    let report = DrainReport::default();
     if offline::is_offline() {
         return Ok(report);
     }
@@ -207,6 +207,16 @@ async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<Drai
     let Some(client) = RemoteClient::try_build_for(state, profile_id).await? else {
         return Ok(report);
     };
+    pass(state, profile_id, &client).await
+}
+
+/// One pass of `profile_id`'s queue through `client`, built for it.
+async fn pass(
+    state: &AppState,
+    profile_id: i64,
+    client: &RemoteClient<'_>,
+) -> AppResult<DrainReport> {
+    let mut report = DrainReport::default();
     // Resolve the leased pool once and keep the handle bound for the whole
     // pass — re-resolving per entry both churns the lease and risks a
     // profile swap landing mid-drain, applying one profile's queue against
@@ -237,7 +247,7 @@ async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<Drai
     };
 
     for entry in queued {
-        match send(&client, &entry).await {
+        match send(client, &entry).await {
             Ok(echo) => {
                 let mut tx = pool.begin().await?;
                 // Whatever the reply taught us and the entry's removal
@@ -618,3 +628,6 @@ async fn send(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

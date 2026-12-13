@@ -1,0 +1,313 @@
+use super::*;
+use crate::remote::{
+    auth,
+    binding::{self, RemoteBinding, RemoteIdentity},
+    client::{AuthTokensResponse, AuthUserResponse},
+    tokens::{self, TokenPair},
+};
+use std::sync::{Arc, Mutex};
+
+// A pass against a real profile database (the migrations, foreign keys on) and
+// a server that writes down every request with the token it carried. Account A
+// signs in first and queues; account B signs in on the same profile through the
+// sign-in's own `persist_session`, which purges A's queue, then queues its own.
+
+const PROFILE: i64 = 7;
+const TOKEN_A: &str = "wfa_account_a";
+const TOKEN_B: &str = "wfa_account_b";
+
+/// What the server does with the first mutation it receives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum First {
+    /// Accepts it, like every other.
+    Accept,
+    /// Lets B sign in while it is in flight, queue a change, then accepts it.
+    SwitchThenAccept,
+    /// Lets B sign in while it is in flight, queue a change, then refuses its
+    /// token (`401`), so the client tries to refresh.
+    SwitchThenRefuse,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Request {
+    path: String,
+    bearer: String,
+}
+
+struct Server {
+    first: First,
+    seen: Mutex<Vec<Request>>,
+    /// The profile and the server's address, set once the router has one.
+    bench: Mutex<Option<(&'static AppState, String)>>,
+}
+
+async fn answer(
+    axum::extract::State(server): axum::extract::State<Arc<Server>>,
+    request: axum::extract::Request,
+) -> axum::response::Response {
+    use axum::{http::StatusCode, response::IntoResponse};
+    let path = request.uri().path().to_owned();
+    let bearer = request
+        .headers()
+        .get(reqwest::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .trim_start_matches("Bearer ")
+        .to_owned();
+    if path == "/api/v2/auth/refresh" {
+        // A refresh never gets a new pair here: what a client ends up sending
+        // after a `401` is whatever it adopted from the profile.
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let first = {
+        let mut seen = server.seen.lock().unwrap();
+        seen.push(Request {
+            path: path.clone(),
+            bearer,
+        });
+        seen.len() == 1
+    };
+    if first && server.first != First::Accept {
+        let (state, url) = server.bench.lock().unwrap().clone().unwrap();
+        sign_in_as_b(state, &url).await;
+        if server.first == First::SwitchThenRefuse {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// Account B signs in on the profile, through the sign-in's own write, and
+/// hearts a track of its own.
+async fn sign_in_as_b(state: &AppState, server_url: &str) {
+    auth::persist_session(
+        state,
+        server_url,
+        AuthTokensResponse {
+            access_token: TOKEN_B.into(),
+            refresh_token: "wfr_account_b".into(),
+            expires_in: 3600,
+            device_id: "device-b".into(),
+            user: AuthUserResponse {
+                id: "account-b".into(),
+                username: "bob".into(),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    let pool = state.require_profile_pool_for(Some(PROFILE)).await.unwrap();
+    queue_favorite(&pool, "b-track").await;
+}
+
+async fn queue_favorite(pool: &sqlx::SqlitePool, track: &str) {
+    let mut conn = pool.acquire().await.unwrap();
+    mutation::enqueue(
+        &mut conn,
+        &Mutation::SetFavorite {
+            entity_type: "track".into(),
+            entity_id: track.into(),
+            starred: true,
+        },
+    )
+    .await
+    .unwrap();
+}
+
+struct Bench {
+    /// Never dropped: its plugin runtime holds a blocking HTTP client, which
+    /// cannot be dropped from inside an async test, and the server signs B in
+    /// through it.
+    state: &'static AppState,
+    pool: sqlx::SqlitePool,
+    server: Arc<Server>,
+    _dir: tempfile::TempDir,
+}
+
+impl Bench {
+    /// A profile signed in to account A on a local server, with A's hearts
+    /// for `tracks` queued.
+    async fn new(first: First, tracks: &[&str]) -> Self {
+        use sqlx::sqlite::SqliteConnectOptions;
+        use std::str::FromStr;
+
+        let dir = tempfile::tempdir().unwrap();
+        let options = SqliteConnectOptions::from_str(&format!(
+            "sqlite://{}",
+            dir.path().join("profile.db").display()
+        ))
+        .unwrap()
+        .create_if_missing(true)
+        .foreign_keys(true);
+        let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+        sqlx::migrate!("../../migrations/profile")
+            .run(&pool)
+            .await
+            .unwrap();
+
+        let server = Arc::new(Server {
+            first,
+            seen: Mutex::new(Vec::new()),
+            bench: Mutex::new(None),
+        });
+        let app_db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let state = AppState::for_test(dir.path().to_path_buf(), app_db).await;
+        *state.profile.write().await =
+            Some(crate::state::ActiveProfile::for_test(PROFILE, pool.clone()));
+        let state: &'static AppState = Box::leak(Box::new(state));
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_url = format!("http://{}", listener.local_addr().unwrap());
+        *server.bench.lock().unwrap() = Some((state, server_url.clone()));
+        let router = axum::Router::new()
+            .fallback(answer)
+            .with_state(Arc::clone(&server));
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        {
+            let mut conn = pool.acquire().await.unwrap();
+            binding::write(
+                &mut conn,
+                &RemoteBinding {
+                    server_url,
+                    identity: RemoteIdentity::Waveflow {
+                        account_id: "account-a".into(),
+                        device_id: "device-a".into(),
+                        cursor: 0,
+                    },
+                    active_library_id: None,
+                    bootstrapped_at: None,
+                },
+            )
+            .await
+            .unwrap();
+            tokens::write(
+                &mut conn,
+                &TokenPair {
+                    access_token: TOKEN_A.into(),
+                    refresh_token: "wfr_account_a".into(),
+                    expires_at: None,
+                    username: Some("alice".into()),
+                },
+            )
+            .await
+            .unwrap();
+        }
+        for track in tracks {
+            queue_favorite(&pool, track).await;
+        }
+
+        Self {
+            state,
+            pool,
+            server,
+            _dir: dir,
+        }
+    }
+
+    /// The client a pass builds: A's, while A is signed in.
+    async fn client(&self) -> RemoteClient<'_> {
+        RemoteClient::try_build_for(self.state, PROFILE)
+            .await
+            .unwrap()
+            .expect("account A is signed in")
+    }
+
+    async fn sign_in_as_b(&self) {
+        let url = self.server.bench.lock().unwrap().clone().unwrap().1;
+        sign_in_as_b(self.state, &url).await;
+    }
+
+    fn seen(&self) -> Vec<Request> {
+        self.server.seen.lock().unwrap().clone()
+    }
+
+    /// The hearts still queued, oldest first.
+    async fn queued(&self) -> Vec<String> {
+        let mut conn = self.pool.acquire().await.unwrap();
+        mutation::pending(&mut conn, 100)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|entry| match entry.mutation {
+                Mutation::SetFavorite { entity_id, .. } => entity_id,
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect()
+    }
+}
+
+fn favorite(track: &str, bearer: &str) -> Request {
+    Request {
+        path: format!("/api/v2/favorites/track/{track}"),
+        bearer: bearer.into(),
+    }
+}
+
+#[tokio::test]
+async fn a_pass_sends_its_accounts_queue_with_its_accounts_token() {
+    let bench = Bench::new(First::Accept, &["a-one", "a-two"]).await;
+    let client = bench.client().await;
+
+    let report = pass(bench.state, PROFILE, &client).await.unwrap();
+
+    assert_eq!(report.sent, 2);
+    assert_eq!(
+        bench.seen(),
+        vec![favorite("a-one", TOKEN_A), favorite("a-two", TOKEN_A)]
+    );
+    assert!(bench.queued().await.is_empty());
+}
+
+/// The client is built, then the pass waits for `PASS` while B signs in and
+/// queues: what the pass then reads is B's queue.
+#[tokio::test]
+async fn a_pass_built_for_one_account_sends_nothing_of_the_next() {
+    let bench = Bench::new(First::Accept, &["a-one"]).await;
+    let client = bench.client().await;
+    bench.sign_in_as_b().await;
+
+    let result = pass(bench.state, PROFILE, &client).await;
+
+    assert!(
+        bench.seen().is_empty(),
+        "sent after the account changed: {:?} ({result:?})",
+        bench.seen()
+    );
+    assert_eq!(bench.queued().await, vec!["b-track".to_owned()]);
+}
+
+/// B signs in while the pass's first send is in flight: the entries the pass
+/// already read are A's, and the queue they came from is gone.
+#[tokio::test]
+async fn a_pass_stops_between_two_sends_when_the_account_changes() {
+    let bench = Bench::new(First::SwitchThenAccept, &["a-one", "a-two", "a-three"]).await;
+    let client = bench.client().await;
+
+    let result = pass(bench.state, PROFILE, &client).await;
+
+    assert_eq!(
+        bench.seen(),
+        vec![favorite("a-one", TOKEN_A)],
+        "sent after the account changed ({result:?})"
+    );
+    assert_eq!(bench.queued().await, vec!["b-track".to_owned()]);
+}
+
+/// B signs in while the first send is in flight, and the server refuses A's
+/// token: the refresh finds B's pair stored, and must not hand it to A's pass.
+#[tokio::test]
+async fn a_refused_token_is_not_replaced_by_the_next_accounts() {
+    let bench = Bench::new(First::SwitchThenRefuse, &["a-one", "a-two"]).await;
+    let client = bench.client().await;
+
+    let result = pass(bench.state, PROFILE, &client).await;
+
+    let seen = bench.seen();
+    assert!(
+        seen.iter().all(|request| request.bearer != TOKEN_B),
+        "A's pass sent with B's token: {seen:?} ({result:?})"
+    );
+    assert_eq!(seen, vec![favorite("a-one", TOKEN_A)]);
+    assert_eq!(bench.queued().await, vec!["b-track".to_owned()]);
+}
