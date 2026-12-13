@@ -304,6 +304,15 @@ async fn handle_message(
                 )
                 .await;
                 let _publish = engine.lock_publish().await;
+                // The track that ended no longer holds the cursor: a step
+                // (Next, a jump) that waited for its ticket while it ended
+                // moved the queue already, and its intent, claimed before
+                // this end's, does not stop this one. The listen is credited
+                // above; the queue is not moved a second time.
+                if !ended_still_current(&pool, *track_id).await {
+                    tracing::debug!("auto-advance of a track no longer current; skipping it");
+                    return Ok(());
+                }
                 let repeat = queue::read_repeat_mode(&pool).await;
                 // A track that ends the queue: autoplay grows it here, as
                 // the Next button would, so playback goes on into it. Taken
@@ -665,5 +674,19 @@ pub(crate) async fn insert_play_event(
     }
 }
 
+/// Whether the track `track_id` that just ended still holds the queue's
+/// cursor, so that its end may move it. A cursor never set (nothing queued
+/// yet) does not say otherwise.
+async fn ended_still_current(pool: &sqlx::SqlitePool, track_id: i64) -> bool {
+    !queue::current_track(pool)
+        .await
+        .ok()
+        .flatten()
+        .is_some_and(|current| current.id != track_id)
+}
+
 #[cfg(test)]
 mod dynamic_crossfade_tests;
+
+#[cfg(test)]
+mod ended_cursor_tests;
