@@ -471,8 +471,11 @@ pub(super) fn play_track(
                     else {
                         // The loop cannot go back to A: it is dropped rather
                         // than tried again at every packet past B, and the
-                        // track plays on.
-                        shared.clear_ab_loop();
+                        // track plays on. Told to the views, as the command
+                        // that disarms it does: they would go on showing a
+                        // loop, and the next press would clear it instead of
+                        // setting a new A.
+                        crate::commands::player::clear_ab_loop(app, shared);
                         continue;
                     };
                     primary_slip_ms = a_ms.saturating_sub(landed);
