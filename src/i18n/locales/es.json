@@ -4017,7 +4017,7 @@
       "conversionSuccessLocal_one": "{{count}} pista copiada a la biblioteca local.",
       "conversionSuccessLocal_other": "{{count}} pistas copiadas a la biblioteca local.",
       "conversionSuccessLocal_many": "{{count}} pistas copiadas a la biblioteca local.",
-      "bulkTitle": "Para todos los vínculos confirmados",
+      "bulkTitle": "Acciones sobre todos los vínculos",
       "bulkHint": "Usa los vínculos tal como los dejó el último «Buscar coincidencias»: no se vuelve a leer ningún archivo y las copias omiten los vínculos obsoletos. Cada acción muestra lo que cambiará antes de aplicarse.",
       "favoritesLabel": "Favoritos",
       "ratingsLabel": "Valoraciones",

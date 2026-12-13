@@ -3919,7 +3919,7 @@
       "conversionSuccessServer_other": "{{count}} parça sunucuya kopyalandı.",
       "conversionSuccessLocal_one": "{{count}} parça yerel kütüphaneye kopyalandı.",
       "conversionSuccessLocal_other": "{{count}} parça yerel kütüphaneye kopyalandı.",
-      "bulkTitle": "Onaylanan tüm bağlantılar için",
+      "bulkTitle": "Tüm bağlantılar için işlemler",
       "bulkHint": "Bağlantıları son “Eşleşmeleri bul” işleminin bıraktığı hâliyle kullanır: hiçbir dosya yeniden okunmaz ve kopyalamalar eskimiş bağlantıları atlar. Her işlem uygulanmadan önce neyi değiştireceğini gösterir.",
       "favoritesLabel": "Favoriler",
       "ratingsLabel": "Puanlar",

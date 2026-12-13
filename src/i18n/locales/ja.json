@@ -3916,7 +3916,7 @@
       "conversionSuccessServer_other": "{{count}}曲をサーバーにコピーしました。",
       "conversionSuccessLocal_one": "{{count}}曲をローカルライブラリにコピーしました。",
       "conversionSuccessLocal_other": "{{count}}曲をローカルライブラリにコピーしました。",
-      "bulkTitle": "確認済みのすべてのリンクに",
+      "bulkTitle": "すべてのリンクへの操作",
       "bulkHint": "最後の「一致を検索」の結果のままリンクを使います。ファイルは読み直さず、コピーでは古いリンクを飛ばします。各操作は適用前に変更内容を表示します。",
       "favoritesLabel": "「いいね」",
       "ratingsLabel": "評価",

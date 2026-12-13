@@ -4018,7 +4018,7 @@
       "conversionSuccessLocal_one": "{{count}} faixa copiada para a biblioteca local.",
       "conversionSuccessLocal_other": "{{count}} faixas copiadas para a biblioteca local.",
       "conversionSuccessLocal_many": "{{count}} faixas copiadas para a biblioteca local.",
-      "bulkTitle": "Para todas as ligações confirmadas",
+      "bulkTitle": "Ações em todas as ligações",
       "bulkHint": "Usa as ligações tal como o último «Encontrar correspondências» as deixou: nenhum ficheiro é lido de novo e as cópias ignoram as ligações obsoletas. Cada ação mostra o que vai mudar antes de ser aplicada.",
       "favoritesLabel": "Favoritos",
       "ratingsLabel": "Classificações",

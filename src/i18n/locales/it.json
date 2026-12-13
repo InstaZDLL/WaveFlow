@@ -4020,7 +4020,7 @@
       "conversionSuccessLocal_one": "{{count}} brano copiato nella libreria locale.",
       "conversionSuccessLocal_other": "{{count}} brani copiati nella libreria locale.",
       "conversionSuccessLocal_many": "{{count}} brani copiati nella libreria locale.",
-      "bulkTitle": "Per tutti i collegamenti confermati",
+      "bulkTitle": "Azioni su tutti i collegamenti",
       "bulkHint": "Usa i collegamenti come li ha lasciati l'ultimo «Trova corrispondenze»: nessun file viene riletto e le copie saltano i collegamenti obsoleti. Ogni azione mostra cosa cambierà prima di essere applicata.",
       "favoritesLabel": "Preferiti",
       "ratingsLabel": "Valutazioni",

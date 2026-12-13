@@ -3919,7 +3919,7 @@
       "conversionSuccessServer_other": "{{count}} Titel auf den Server kopiert.",
       "conversionSuccessLocal_one": "{{count}} Titel in die lokale Bibliothek kopiert.",
       "conversionSuccessLocal_other": "{{count}} Titel in die lokale Bibliothek kopiert.",
-      "bulkTitle": "Für alle bestätigten Verknüpfungen",
+      "bulkTitle": "Aktionen für alle Verknüpfungen",
       "bulkHint": "Nutzt die Verknüpfungen so, wie das letzte „Übereinstimmungen finden“ sie hinterlassen hat: Keine Datei wird erneut gelesen, und die Übertragungen überspringen veraltete Verknüpfungen. Jede Aktion zeigt vor dem Anwenden, was sie ändert.",
       "favoritesLabel": "Favoriten",
       "ratingsLabel": "Bewertungen",

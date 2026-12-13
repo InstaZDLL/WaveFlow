@@ -4017,7 +4017,7 @@
       "conversionSuccessLocal_one": "{{count}} titre copié vers la bibliothèque locale.",
       "conversionSuccessLocal_other": "{{count}} titres copiés vers la bibliothèque locale.",
       "conversionSuccessLocal_many": "{{count}} titres copiés vers la bibliothèque locale.",
-      "bulkTitle": "Pour tous les liens confirmés",
+      "bulkTitle": "Actions sur tous les liens",
       "bulkHint": "Utilise les liens tels que le dernier « Trouver les correspondances » les a laissés : aucun fichier n'est relu et les copies ignorent les liens obsolètes. Chaque action montre ce qu'elle va changer avant de s'appliquer.",
       "favoritesLabel": "Coups de cœur",
       "ratingsLabel": "Notes",

@@ -3916,7 +3916,7 @@
       "conversionSuccessServer_other": "{{count}} lagu disalin ke server.",
       "conversionSuccessLocal_one": "{{count}} lagu disalin ke pustaka lokal.",
       "conversionSuccessLocal_other": "{{count}} lagu disalin ke pustaka lokal.",
-      "bulkTitle": "Untuk semua tautan terkonfirmasi",
+      "bulkTitle": "Tindakan untuk semua tautan",
       "bulkHint": "Memakai tautan seperti yang ditinggalkan “Cari kecocokan” terakhir: tidak ada berkas yang dibaca ulang, dan penyalinan melewati tautan usang. Setiap tindakan menampilkan apa yang akan berubah sebelum diterapkan.",
       "favoritesLabel": "Favorit",
       "ratingsLabel": "Penilaian",

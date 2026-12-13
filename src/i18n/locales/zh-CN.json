@@ -3916,7 +3916,7 @@
       "conversionSuccessServer_other": "已将 {{count}} 首曲目复制到服务器。",
       "conversionSuccessLocal_one": "已将 {{count}} 首曲目复制到本地音乐库。",
       "conversionSuccessLocal_other": "已将 {{count}} 首曲目复制到本地音乐库。",
-      "bulkTitle": "应用到所有已确认的关联",
+      "bulkTitle": "对所有关联的操作",
       "bulkHint": "沿用上次“查找匹配项”留下的关联：不会重新读取任何文件，复制时会跳过已失效的关联。每个操作在应用前都会显示将要修改的内容。",
       "favoritesLabel": "收藏",
       "ratingsLabel": "评分",

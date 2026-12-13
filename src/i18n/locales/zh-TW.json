@@ -3916,7 +3916,7 @@
       "conversionSuccessServer_other": "已複製 {{count}} 首曲目至伺服器。",
       "conversionSuccessLocal_one": "已複製 {{count}} 首曲目至本機音樂庫。",
       "conversionSuccessLocal_other": "已複製 {{count}} 首曲目至本機音樂庫。",
-      "bulkTitle": "套用到所有已確認的連結",
+      "bulkTitle": "對所有連結的操作",
       "bulkHint": "沿用上次「尋找相符項目」留下的連結：不會重新讀取任何檔案，複製時會略過已過期的連結。每個動作套用前都會顯示將修改的內容。",
       "favoritesLabel": "收藏",
       "ratingsLabel": "評分",

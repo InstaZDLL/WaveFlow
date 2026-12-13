@@ -3919,7 +3919,7 @@
       "conversionSuccessServer_other": "{{count}} tracks copied to the server.",
       "conversionSuccessLocal_one": "{{count}} track copied to the local library.",
       "conversionSuccessLocal_other": "{{count}} tracks copied to the local library.",
-      "bulkTitle": "For every confirmed link",
+      "bulkTitle": "Actions on every link",
       "bulkHint": "Uses the links as the last “Find matches” left them: no file is read again, and the copies skip stale links. Each action shows what it will change before it applies.",
       "favoritesLabel": "Favourites",
       "ratingsLabel": "Ratings",

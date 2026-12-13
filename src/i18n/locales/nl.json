@@ -3919,7 +3919,7 @@
       "conversionSuccessServer_other": "{{count}} nummers naar de server gekopieerd.",
       "conversionSuccessLocal_one": "{{count}} nummer naar de lokale bibliotheek gekopieerd.",
       "conversionSuccessLocal_other": "{{count}} nummers naar de lokale bibliotheek gekopieerd.",
-      "bulkTitle": "Voor alle bevestigde koppelingen",
+      "bulkTitle": "Acties voor alle koppelingen",
       "bulkHint": "Gebruikt de koppelingen zoals de laatste ‘Overeenkomsten zoeken’ ze achterliet: er wordt geen bestand opnieuw gelezen en de kopieën slaan verouderde koppelingen over. Elke actie toont eerst wat ze verandert.",
       "favoritesLabel": "Favorieten",
       "ratingsLabel": "Beoordelingen",

@@ -3916,7 +3916,7 @@
       "conversionSuccessServer_other": "{{count}}곡을 서버에 복사했습니다.",
       "conversionSuccessLocal_one": "{{count}}곡을 로컬 라이브러리에 복사했습니다.",
       "conversionSuccessLocal_other": "{{count}}곡을 로컬 라이브러리에 복사했습니다.",
-      "bulkTitle": "확인된 모든 연결에",
+      "bulkTitle": "모든 연결에 대한 작업",
       "bulkHint": "마지막 ‘일치 항목 찾기’가 남긴 연결을 그대로 사용합니다. 파일을 다시 읽지 않으며, 복사할 때는 유효하지 않은 연결을 건너뜁니다. 각 작업은 적용 전에 바뀔 내용을 보여 줍니다.",
       "favoritesLabel": "즐겨찾기",
       "ratingsLabel": "평점",
