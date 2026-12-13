@@ -26,6 +26,9 @@ enum First {
     /// Lets B sign in while it is in flight, queue a change, then refuses its
     /// token (`401`), so the client tries to refresh.
     SwitchThenRefuse,
+    /// A's token has lapsed: the refresh a client starts with lets B sign
+    /// in while it is out, then answers A a rotated pair.
+    SwitchDuringRefresh,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,9 +58,21 @@ async fn answer(
         .trim_start_matches("Bearer ")
         .to_owned();
     if path == "/api/v2/auth/refresh" {
-        // A refresh never gets a new pair here: what a client ends up sending
-        // after a `401` is whatever it adopted from the profile.
-        return StatusCode::UNAUTHORIZED.into_response();
+        if server.first != First::SwitchDuringRefresh {
+            // No new pair: what a client ends up sending after a `401` is
+            // whatever it adopted from the profile.
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let (state, url) = server.bench.lock().unwrap().clone().unwrap();
+        sign_in_as_b(state, &url).await;
+        return axum::Json(serde_json::json!({
+            "access_token": "wfa_account_a_rotated",
+            "refresh_token": "wfr_account_a_rotated",
+            "expires_in": 3600,
+            "device_id": "device-a",
+            "user": { "id": "account-a", "username": "alice" },
+        }))
+        .into_response();
     }
     let first = {
         let mut seen = server.seen.lock().unwrap();
@@ -186,7 +201,8 @@ impl Bench {
                 &TokenPair {
                     access_token: TOKEN_A.into(),
                     refresh_token: "wfr_account_a".into(),
-                    expires_at: None,
+                    // Long gone, so the client refreshes before anything.
+                    expires_at: (first == First::SwitchDuringRefresh).then_some(1),
                     username: Some("alice".into()),
                 },
             )
@@ -309,5 +325,22 @@ async fn a_refused_token_is_not_replaced_by_the_next_accounts() {
         "A's pass sent with B's token: {seen:?} ({result:?})"
     );
     assert_eq!(seen, vec![favorite("a-one", TOKEN_A)]);
+    assert_eq!(bench.queued().await, vec!["b-track".to_owned()]);
+}
+
+/// A's lapsed token is refreshed while B signs in: the pair the server rotates
+/// for A must not be written over B's, which B's client would then send.
+#[tokio::test]
+async fn a_refresh_answered_after_another_sign_in_keeps_the_new_accounts_pair() {
+    let bench = Bench::new(First::SwitchDuringRefresh, &["a-one"]).await;
+
+    let built = RemoteClient::try_build_for(bench.state, PROFILE).await;
+
+    assert!(built.is_err(), "a client was built for A after B signed in");
+    let mut conn = bench.pool.acquire().await.unwrap();
+    let stored = tokens::read(&mut conn).await.unwrap().unwrap();
+    assert_eq!(stored.access_token, TOKEN_B);
+    drop(conn);
+    assert!(bench.seen().is_empty());
     assert_eq!(bench.queued().await, vec!["b-track".to_owned()]);
 }
