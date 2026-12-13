@@ -533,22 +533,21 @@ impl<'a> RemoteClient<'a> {
         // through to surfacing the original 401 as `Unauthorized`, and the
         // queue retries later. A refresh that got no verdict is not one of
         // them: the account may be fine, so it is transient.
+        //
+        // The refusal is read now, body included: whatever stops the replay
+        // below hands it back as it came.
+        let refused = match Self::interpret(response).await {
+            Err(refused) => refused,
+            Ok(response) => return Ok(response),
+        };
         let (Some(ctx), Some(mut replay)) = (self.refresh_ctx.as_ref(), replay) else {
-            return Self::interpret(response).await;
+            return Err(refused);
         };
         let fresh = match refresh(ctx.state, ctx.profile_id, &ctx.binding, &ctx.pair).await {
-            Ok(_) => match read_after_refresh(ctx.state, ctx.profile_id, &ctx.binding).await {
-                AfterRefresh::Bound(binding, identity, pair) => (binding, identity, pair),
-                // Signed out since, or another account signed in: the
-                // refused token stands.
-                AfterRefresh::SignedOut | AfterRefresh::AccountChanged => {
-                    return Self::interpret(response).await
-                }
-                // The refresh stored a pair this read could not see: the
-                // account is fine, nothing was replayed, and a later pass
-                // reads it.
-                AfterRefresh::Unreadable(_) => return Err(RemoteFailure::unverified()),
-            },
+            Ok(_) => after_refresh(
+                read_after_refresh(ctx.state, ctx.profile_id, &ctx.binding).await,
+                &refused,
+            )?,
             Err(err) if offline::is_offline() || says_nothing_of_the_account(&err) => {
                 return Err(RemoteFailure {
                     kind: FailureKind::Transient,
@@ -557,7 +556,7 @@ impl<'a> RemoteClient<'a> {
                     message: "the token could not be refreshed".into(),
                 });
             }
-            Err(_) => return Self::interpret(response).await,
+            Err(_) => return Err(refused),
         };
         let (binding, identity, fresh) = fresh;
         // Publish the rotated token so later requests on this same client
@@ -583,7 +582,7 @@ impl<'a> RemoteClient<'a> {
             let operation = operation.to_str().unwrap_or_default().to_owned();
             match operation_still_queued(ctx.state, ctx.profile_id, &operation).await {
                 Ok(true) => {}
-                Ok(false) => return Self::interpret(response).await,
+                Ok(false) => return Err(refused),
                 Err(_) => return Err(RemoteFailure::unverified()),
             }
         }
@@ -595,7 +594,7 @@ impl<'a> RemoteClient<'a> {
         let Ok(bearer) =
             reqwest::header::HeaderValue::from_str(&format!("Bearer {}", fresh.access_token))
         else {
-            return Self::interpret(response).await;
+            return Err(refused);
         };
         replay
             .headers_mut()
@@ -650,6 +649,23 @@ fn says_nothing_of_the_account(err: &AppError) -> bool {
         AppError::RemoteRefreshUnanswered(_) => true,
         AppError::RemoteRefreshRejected(status) => *status != 401,
         _ => false,
+    }
+}
+
+/// What the `401` that started a refresh becomes once the profile has been
+/// read back after it: the binding and pair to replay under while it is still
+/// the same account's; `refused`, the `401` as it came, once signed out or
+/// another account signed in; transient, with nothing replayed, when the
+/// profile could not be read, since the refresh went through and says the
+/// account is fine.
+fn after_refresh(
+    read: AfterRefresh,
+    refused: &RemoteFailure,
+) -> Result<(RemoteBinding, Option<String>, TokenPair), RemoteFailure> {
+    match read {
+        AfterRefresh::Bound(binding, identity, pair) => Ok((binding, identity, pair)),
+        AfterRefresh::SignedOut | AfterRefresh::AccountChanged => Err(refused.clone()),
+        AfterRefresh::Unreadable(_) => Err(RemoteFailure::unverified()),
     }
 }
 

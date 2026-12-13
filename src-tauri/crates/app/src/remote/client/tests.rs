@@ -524,3 +524,31 @@ async fn the_read_after_a_refresh_tells_another_account_from_an_unreadable_profi
         AfterRefresh::AccountChanged
     ));
 }
+
+/// The decision `send` takes on that read: the `401` it started from stands
+/// once signed out or under another account, and only an unreadable profile
+/// is transient.
+#[test]
+fn a_refresh_read_back_under_another_account_keeps_the_original_401() {
+    let refused = RemoteFailure {
+        kind: FailureKind::Unauthorized,
+        status: Some(401),
+        code: Some("token_expired".into()),
+        message: "the access token has expired".into(),
+    };
+
+    for read in [AfterRefresh::AccountChanged, AfterRefresh::SignedOut] {
+        let failure = after_refresh(read, &refused).unwrap_err();
+        assert_eq!(failure.kind, FailureKind::Unauthorized);
+        assert_eq!(failure.status, Some(401));
+        assert_eq!(failure.code.as_deref(), Some("token_expired"));
+    }
+
+    let failure = after_refresh(
+        AfterRefresh::Unreadable(AppError::NoActiveProfile),
+        &refused,
+    )
+    .unwrap_err();
+    assert_eq!(failure.kind, FailureKind::Transient);
+    assert_eq!(failure.status, None);
+}
