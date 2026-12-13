@@ -1,6 +1,7 @@
 use super::*;
 
 mod dsd_surround;
+mod dsd_tail;
 
 fn stereo() -> ChannelLayout {
     ChannelLayout::from_count(2)

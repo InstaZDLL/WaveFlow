@@ -207,30 +207,60 @@ impl DsdToPcm {
     ///   `block_size` blocks per channel — all of channel 0, then
     ///   all of channel 1, repeating. Each byte is LSB-first.
     pub fn decode_block(&mut self, input: &[u8], out: &mut Vec<f32>) {
+        self.decode_samples(input, u64::MAX, out);
+    }
+
+    /// [`Self::decode_block`], taking at most `samples` DSD samples of
+    /// each channel out of `input` and ignoring the rest of its bits.
+    ///
+    /// A DSF fills the last block of every channel out with zero bytes
+    /// (and the last byte with zero bits), and a zero bit is a −1
+    /// sample, not silence: decoded, the padding is up to a block of
+    /// full-scale negative DC at the end of the track. The caller passes
+    /// what is left of the samples the header counts, so the padding is
+    /// never pushed through the filter.
+    pub fn decode_samples(&mut self, input: &[u8], samples: u64, out: &mut Vec<f32>) {
         match self.layout_block_interleave {
-            Some(block_size) => self.decode_block_interleaved(input, block_size as usize, out),
-            None => self.decode_byte_interleaved(input, out),
+            Some(block_size) => {
+                self.decode_block_interleaved(input, block_size as usize, samples, out)
+            }
+            None => self.decode_byte_interleaved(input, samples, out),
         }
     }
 
-    fn decode_byte_interleaved(&mut self, input: &[u8], out: &mut Vec<f32>) {
+    /// Push the first `count` bits of `byte` (in time order) into `ch`.
+    fn push_byte(&mut self, ch: usize, byte: u8, count: u32, out: &mut Vec<f32>) {
+        for bit_idx in 0..count {
+            let bit = read_bit(byte, bit_idx, self.layout_lsb_first);
+            self.push_bit(ch, bit, out);
+        }
+    }
+
+    fn decode_byte_interleaved(&mut self, input: &[u8], samples: u64, out: &mut Vec<f32>) {
         // Per-channel staging — bits decoded out of order land here,
         // and we emit a fully-interleaved PCM frame as soon as every
         // channel has produced one.
         let mut staged: Vec<Vec<f32>> = vec![Vec::new(); self.channels];
+        let mut taken = vec![0u64; self.channels];
         for (i, &byte) in input.iter().enumerate() {
             let ch = i % self.channels;
-            for bit_idx in 0..8 {
-                let bit = read_bit(byte, bit_idx, self.layout_lsb_first);
-                self.push_bit(ch, bit, &mut staged[ch]);
-            }
+            let count = samples.saturating_sub(taken[ch]).min(8) as u32;
+            taken[ch] += u64::from(count);
+            self.push_byte(ch, byte, count, &mut staged[ch]);
         }
         interleave_into(&staged, self.channels, out);
     }
 
-    fn decode_block_interleaved(&mut self, input: &[u8], block_size: usize, out: &mut Vec<f32>) {
+    fn decode_block_interleaved(
+        &mut self,
+        input: &[u8],
+        block_size: usize,
+        samples: u64,
+        out: &mut Vec<f32>,
+    ) {
         let stride = block_size * self.channels;
         let mut staged: Vec<Vec<f32>> = vec![Vec::new(); self.channels];
+        let mut taken = vec![0u64; self.channels];
         for chunk in input.chunks(stride) {
             // `ch` indexes both `chunk` (with stride) AND `staged`, so
             // the explicit range loop is the clearest form here.
@@ -242,10 +272,12 @@ impl DsdToPcm {
                 }
                 let end = (start + block_size).min(chunk.len());
                 for &byte in &chunk[start..end] {
-                    for bit_idx in 0..8 {
-                        let bit = read_bit(byte, bit_idx, self.layout_lsb_first);
-                        self.push_bit(ch, bit, &mut staged[ch]);
+                    let count = samples.saturating_sub(taken[ch]).min(8) as u32;
+                    if count == 0 {
+                        break;
                     }
+                    taken[ch] += u64::from(count);
+                    self.push_byte(ch, byte, count, &mut staged[ch]);
                 }
             }
         }

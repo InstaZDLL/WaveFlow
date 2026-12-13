@@ -9,14 +9,14 @@ use crate::audio_format::dsd::parser::{DsdChannels, DsdContainer, DsdLayout, Dsd
 use crate::playback::channels::tests::mix;
 use crate::playback::channels::Speaker::*;
 
-const DSD64: u32 = 2_822_400;
+pub(super) const DSD64: u32 = 2_822_400;
 /// What the converter decimates DSD64 to, which is also the rate the output
 /// is asked for here, so no resampler runs.
-const PCM_RATE: u32 = DSD64 / 64;
+pub(super) const PCM_RATE: u32 = DSD64 / 64;
 /// DSF's block per channel.
-const BLOCK: usize = 4096;
+pub(super) const BLOCK: usize = 4096;
 /// The converter's default filter length.
-const TAPS: usize = 256;
+pub(super) const TAPS: usize = 256;
 /// One tone per channel, in stream order: 200 Hz apart, each a whole number
 /// of cycles in [`WINDOW`].
 const TONES: [f64; 6] = [300.0, 500.0, 700.0, 900.0, 1_100.0, 1_300.0];
@@ -32,7 +32,7 @@ const ISOLATION_DB: f64 = 30.0;
 /// second-order sigma-delta modulator: two integrators fed back from the
 /// 1-bit output, whose noise transfer is (1 - z⁻¹)² and signal transfer
 /// unity.
-fn sigma_delta(freq: f64) -> Vec<bool> {
+pub(super) fn sigma_delta(freq: f64) -> Vec<bool> {
     let samples = (SECONDS * f64::from(DSD64)) as usize;
     let step = 2.0 * std::f64::consts::PI * freq / f64::from(DSD64);
     let (mut first, mut second, mut out) = (0.0_f64, 0.0_f64, 1.0_f64);
@@ -48,13 +48,13 @@ fn sigma_delta(freq: f64) -> Vec<bool> {
 }
 
 /// One bitstream per channel, each on its tone of [`TONES`].
-fn tones(channels: usize) -> Vec<Vec<bool>> {
+pub(super) fn tones(channels: usize) -> Vec<Vec<bool>> {
     TONES[..channels].iter().map(|f| sigma_delta(*f)).collect()
 }
 
 /// Eight DSD samples to a byte: the earliest in the lowest bit for a DSF,
 /// in the highest for a DFF.
-fn pack(bits: &[bool], lsb_first: bool) -> Vec<u8> {
+pub(super) fn pack(bits: &[bool], lsb_first: bool) -> Vec<u8> {
     bits.chunks(8)
         .map(|chunk| {
             chunk.iter().enumerate().fold(0_u8, |byte, (i, bit)| {
@@ -68,7 +68,7 @@ fn pack(bits: &[bool], lsb_first: bool) -> Vec<u8> {
 /// A DSF as Sony lays it out: the `DSD `, `fmt ` and `data` chunks, then a
 /// block of 4096 bytes per channel in turn, the last block of each channel
 /// filled out with zeros.
-fn dsf(channel_type: u32, channels: &[Vec<bool>]) -> Vec<u8> {
+pub(super) fn dsf(channel_type: u32, channels: &[Vec<bool>]) -> Vec<u8> {
     let samples = channels[0].len();
     let blocks = samples.div_ceil(8).div_ceil(BLOCK);
     let packed: Vec<Vec<u8>> = channels
@@ -109,7 +109,7 @@ fn dsf(channel_type: u32, channels: &[Vec<bool>]) -> Vec<u8> {
 /// A DFF (DSDIFF 1.5): `FVER`, then `PROP` with the rate, the channels `ids`
 /// names in stream order and the compression, then the bitstream a byte per
 /// channel in turn, most significant bit first.
-fn dff(ids: &[[u8; 4]], channels: &[Vec<bool>]) -> Vec<u8> {
+pub(super) fn dff(ids: &[[u8; 4]], channels: &[Vec<bool>]) -> Vec<u8> {
     let packed: Vec<Vec<u8>> = channels.iter().map(|bits| pack(bits, false)).collect();
     let dsd: Vec<u8> = (0..packed[0].len())
         .flat_map(|i| packed.iter().map(move |channel| channel[i]))
