@@ -437,6 +437,8 @@ fn a_stream_that_does_not_open_plays_the_file() {
         TranscodePreference::OFF,
     );
 
+    // Asked on this thread, whatever another test sets the switch to.
+    let _online = crate::offline::scoped_to_this_thread(false);
     let _serial = no_profile_told();
     let mut opened = open(&locator).expect("the file opens instead");
     let mut read = Vec::new();
@@ -752,6 +754,9 @@ fn write_wav(path: &std::path::Path) {
 /// What the decoder opens for `path`, a load or a next track: the stream,
 /// or the library file a server-first path stands for when it does not open.
 fn decoder_opens(path: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    // The opener the app installs at start, so that a locator reaches
+    // [`open`] as it does in playback.
+    waveflow_core::playback::stream::set_network_opener(Box::new(crate::netlib::media::open));
     crate::audio::decoder::open_or_its_file(path, |path| {
         waveflow_core::playback::stream::ActiveStream::open(
             path,
@@ -1250,4 +1255,62 @@ fn a_locator_of_another_profile_does_not_open() {
 
     assert!(open(&locator).is_err());
     ACTIVE_PROFILE.store(NOT_TOLD, Ordering::Release);
+}
+
+/// A locator re-opened within the minute its server is out of reach (an
+/// output rebuild after the stream broke) opens its file without asking.
+#[test]
+fn a_server_out_of_reach_is_not_asked_again_at_a_reopen() {
+    let (_dir, path) = present_file();
+    let locator = locator(9138, "sf-reopen").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        minted(&serve_once(b"server".to_vec())),
+        9138,
+        local(&path),
+        TranscodePreference::OFF,
+    );
+    mark_unreachable(9138, account_epoch(9138));
+
+    let _serial = no_profile_told();
+    let mut opened = open(&locator).unwrap();
+    assert!(read_all(&mut opened).unwrap() == b"audio");
+}
+
+/// An open that fails before any copy is reached does not take the copy an
+/// earlier open read for the one that failed.
+#[test]
+fn a_failed_open_does_not_remove_an_earlier_copy() {
+    let (_dir, path) = present_file();
+    let cache_dir = tempfile::tempdir().unwrap();
+    std::fs::write(cache_dir.path().join("good.flac"), b"good").unwrap();
+    let locator = locator(9139, "sf-earlier").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        Minted {
+            url: "http://127.0.0.1:9/api/v2/stream/ticket".into(),
+            cache: Some(CacheTarget::new(
+                cache_dir.path().to_path_buf(),
+                "good.flac".into(),
+            )),
+        },
+        9139,
+        local(&path),
+        TranscodePreference::OFF,
+    );
+    stand_in(&mut registry(), PathBuf::from(&locator), Path::new(&path));
+    {
+        let _serial = no_profile_told();
+        open(&locator).unwrap();
+    }
+    registry().routes.remove(&locator);
+
+    {
+        let _serial = no_profile_told();
+        assert!(open(&locator).is_err());
+    }
+    assert_eq!(open_failed(Path::new(&locator)), Some(PathBuf::from(&path)));
+    assert!(cache_dir.path().join("good.flac").exists());
 }

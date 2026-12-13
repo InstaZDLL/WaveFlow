@@ -157,12 +157,10 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
 
 /// `profile_id`'s server failed something asked of it under the account of
 /// `epoch`: its tracks play their files for the next minute. Not when the
-/// account has left since (its successor's server did not fail), nor when
-/// offline mode refused the request (the server was not asked).
+/// account has left since (its successor's server did not fail). A request
+/// offline mode refused asked nothing of the server: the callers, which know
+/// on which thread the switch was read, do not mark it.
 fn mark_unreachable(profile_id: i64, epoch: u64) {
-    if crate::offline::is_offline() {
-        return;
-    }
     let mut registry = registry();
     if registry.epoch(profile_id) == epoch {
         registry.unreachable.insert(profile_id, Instant::now());
@@ -787,6 +785,8 @@ pub fn fetch(
         // A fetch stopped for another fails its read as often as it sees
         // the stop: only one still wanted says the server failed.
         Err(_) if cancel.load(Ordering::Acquire) => false,
+        // Refused by offline mode: the server was not asked.
+        Err(_) if crate::offline::is_offline() => false,
         Err(err) => {
             tracing::warn!(%err, "server-first track: copy not fetched; playing the file");
             mark_unreachable(profile_id, epoch);
@@ -808,8 +808,11 @@ pub fn fetch(
 /// ticket is gone fails here, and the decoder opens the file it stands for
 /// ([`open_failed`]).
 pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
-    let (url, file, cache, profile_id, epoch) = {
-        let registry = registry();
+    let (url, file, cache, profile_id, epoch, unreachable) = {
+        let mut registry = registry();
+        // Whatever this open fails at, no copy of an earlier open is taken
+        // for the one that failed ([`open_failed`]).
+        registry.opened_copies.remove(locator);
         let route = registry
             .routes
             .get(locator)
@@ -820,6 +823,7 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
             route.cache.as_ref().map(CacheTarget::renewed),
             route.profile_id,
             registry.epoch(route.profile_id),
+            registry.is_unreachable(route.profile_id, Instant::now()),
         )
     };
     // A load of the profile left, published after the switch: not its
@@ -838,12 +842,19 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
             return Ok(Box::new(opened));
         }
     }
-    registry().opened_copies.remove(locator);
+    // A server that failed within the minute is not asked again (an output
+    // rebuild re-opening a stream that broke): its file plays.
+    if unreachable {
+        return File::open(&file.path)
+            .map(|file| Box::new(file) as Box<dyn MediaSource>)
+            .map_err(|io| format!("open: {io}"));
+    }
     // Asked here, on the decoder's thread, which is the one the switch is
     // read on.
     let offline = crate::offline::is_offline();
     // Opened, then read, on a thread of its own the player's commands can
-    // let go of: an HTTP read that hangs does not hold a Stop or a seek.
+    // let go of: an HTTP request that hangs does not hold a Stop or the
+    // next load.
     let stream = releasable::Releasable::open(move || {
         let opened = if offline {
             Err("offline mode is enabled".to_string())
@@ -950,7 +961,10 @@ impl<S: MediaSource> Fallback<S> {
     /// holds the same bytes; `err` otherwise. The server is taken as
     /// unreachable either way.
     fn take_over(&mut self, at: u64, err: io::Error) -> io::Result<&mut File> {
-        mark_unreachable(self.profile_id, self.epoch);
+        // A read or a seek offline mode refused asked nothing of the server.
+        if !crate::offline::is_offline() {
+            mark_unreachable(self.profile_id, self.epoch);
+        }
         let Some(LibraryFile {
             path,
             proved_at: Some(proved_at),

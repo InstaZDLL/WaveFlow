@@ -186,7 +186,12 @@ fn handle_playback_outcome(
                     source_type: finished.source_type,
                     source_id: finished.source_id,
                     intent,
-                    published: shared.newest_load_intent.load(Ordering::Acquire),
+                    // The load this track played under; none on record (a
+                    // load without an intent), the newest claimed.
+                    loaded: shared.last_load_intent().map_or_else(
+                        || shared.newest_load_intent.load(Ordering::Acquire),
+                        LoadIntent::get,
+                    ),
                 });
             } else {
                 // A finite non-library stream reached EOF. Radio is

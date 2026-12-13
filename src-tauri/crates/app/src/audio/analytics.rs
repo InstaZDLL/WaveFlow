@@ -51,12 +51,14 @@ pub enum AnalyticsMsg {
         /// sending anything. An intent claimed there would rank the
         /// auto-advance above a Next the user pressed in between.
         intent: LoadIntent,
-        /// The newest load published when the track ended
-        /// ([`SharedPlayback::newest_load_intent`](super::state::SharedPlayback::newest_load_intent)):
-        /// one published since, by a step whose intent came before this
-        /// end's (a Next waiting for its stream ticket), replaced what
-        /// ended, and the queue is not moved a second time.
-        published: u64,
+        /// The intent of the load the track that ended played under
+        /// ([`SharedPlayback::last_load_intent`](super::state::SharedPlayback::last_load_intent),
+        /// which a gapless or crossfade hand-off keeps): a load claimed
+        /// since, before or after the end, by a step whose intent came
+        /// before this end's (a Next or the start of a queue waiting for
+        /// its stream ticket), replaces what ended, and the queue is not
+        /// moved a second time.
+        loaded: u64,
     },
     /// A track was interrupted by the user (Next, jump, new load)
     /// BUT had been listened to long enough to count as a "real"
@@ -250,7 +252,7 @@ async fn handle_message(
             source_type,
             source_id,
             intent,
-            published,
+            loaded,
         } => {
             insert_play_event(
                 &pool,
@@ -311,15 +313,16 @@ async fn handle_message(
                 )
                 .await;
                 let _publish = engine.lock_publish().await;
-                // A load published since the track ended: a step (Next, a
-                // jump, a replay) that waited for its ticket while it ended
-                // replaced it, and its intent, claimed before this end's,
-                // does not stop this one. The listen is credited above; the
-                // queue is not moved a second time. Judged on the load, not
-                // on the queue: the same track twice in a row, or replayed,
-                // is a new load, and a row removed under the cursor (MPD's
-                // `delete`) loads nothing, so its end still advances.
-                if overtaken_since_end(engine.shared(), *published) {
+                // A load claimed since the one that ended: a step (Next, a
+                // jump, a replay, the start of a queue) that waited for its
+                // ticket while the track ended replaced it, and its intent,
+                // claimed before this end's, does not stop this one. The
+                // listen is credited above; the queue is not moved a second
+                // time. Judged on the load, not on the queue: the same track
+                // twice in a row, or replayed, is a new load, and a row
+                // removed under the cursor (MPD's `delete`) loads nothing,
+                // so its end still advances.
+                if overtaken_since_end(engine.shared(), *loaded) {
                     tracing::debug!("auto-advance overtaken by a newer load; skipping it");
                     return Ok(());
                 }
@@ -684,10 +687,10 @@ pub(crate) async fn insert_play_event(
     }
 }
 
-/// Whether a load was published after a track ended with `published` the
-/// newest: its end then no longer decides what plays next.
-fn overtaken_since_end(shared: &crate::audio::state::SharedPlayback, published: u64) -> bool {
-    shared.newest_load_intent.load(Ordering::Acquire) != published
+/// Whether a load was claimed after `loaded`, the load of the track that
+/// ended: its end then no longer decides what plays next.
+fn overtaken_since_end(shared: &crate::audio::state::SharedPlayback, loaded: u64) -> bool {
+    shared.newest_load_intent.load(Ordering::Acquire) != loaded
 }
 
 #[cfg(test)]

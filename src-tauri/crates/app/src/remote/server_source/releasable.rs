@@ -3,8 +3,8 @@
 //!
 //! A blocking HTTP read cannot be interrupted: a server that stops sending
 //! the body holds it up to the client's 30 s limit, and the decoder thread
-//! with it, so a Stop, a seek or the next load waited as long. A share's
-//! reader is let go of by those commands
+//! with it, so a Stop or the next load waited as long. A share's reader is
+//! let go of by those commands
 //! ([`crate::netlib::media::release_starved_readers`]); this one is too. The
 //! stream lives on a worker thread that does each read or seek; the decoder
 //! waits for the answer and, released, fails at once with the share's
