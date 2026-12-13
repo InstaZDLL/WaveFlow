@@ -123,9 +123,22 @@ impl DsdToDop {
     /// (`channels` samples), so a downstream interleaved writer never
     /// sees a torn frame.
     pub fn encode_block(&mut self, input: &[u8], out: &mut Vec<u32>) {
+        self.encode_samples(input, u64::MAX, out);
+    }
+
+    /// [`Self::encode_block`], taking at most `samples` DSD samples of
+    /// each channel out of `input`.
+    ///
+    /// The bits past them are a DSF's padding: zero bytes, which a DAC
+    /// plays as full-scale negative DC. DoP ships whole bytes, so only
+    /// the whole bytes the samples fill are taken; a last byte they share
+    /// with the padding is dropped (under 8 samples, a few microseconds),
+    /// and so is a byte left without its pair when the stream ends.
+    pub fn encode_samples(&mut self, input: &[u8], samples: u64, out: &mut Vec<u32>) {
         // De-interleave the container into one byte stream per channel,
         // prepending any leftover byte from the previous call.
-        let per_channel = self.split_channels(input);
+        let max_bytes = usize::try_from(samples / 8).unwrap_or(usize::MAX);
+        let per_channel = self.split_channels(input, max_bytes);
 
         // Pair bytes 2-at-a-time per channel into 16-bit payloads. Every
         // channel yields the same count for valid stereo/mono DSD, so we
@@ -159,8 +172,10 @@ impl DsdToDop {
     }
 
     /// De-interleave `input` into one `Vec<u8>` per channel, each led by
-    /// this channel's leftover byte from the previous call (consumed).
-    fn split_channels(&mut self, input: &[u8]) -> Vec<Vec<u8>> {
+    /// this channel's leftover byte from the previous call (consumed) and
+    /// followed by at most `max_bytes` bytes of `input`.
+    fn split_channels(&mut self, input: &[u8], max_bytes: usize) -> Vec<Vec<u8>> {
+        let mut taken = vec![0usize; self.channels];
         let mut per_channel: Vec<Vec<u8>> = (0..self.channels)
             .map(|ch| {
                 let mut v = Vec::new();
@@ -182,15 +197,20 @@ impl DsdToDop {
                         if start >= chunk.len() {
                             break;
                         }
-                        let end = (start + block_size).min(chunk.len());
+                        let end = (start + block_size.min(max_bytes - taken[ch])).min(chunk.len());
                         dst.extend_from_slice(&chunk[start..end]);
+                        taken[ch] += end - start;
                     }
                 }
             }
             // DFF: bytes alternate channel by channel.
             None => {
                 for (i, &byte) in input.iter().enumerate() {
-                    per_channel[i % self.channels].push(byte);
+                    let ch = i % self.channels;
+                    if taken[ch] < max_bytes {
+                        per_channel[ch].push(byte);
+                        taken[ch] += 1;
+                    }
                 }
             }
         }

@@ -250,6 +250,16 @@ const PROFILE: i64 = 7;
 /// Long gone, so `try_build_for` refreshes before anything else.
 const LAPSED: Option<i64> = Some(1);
 
+thread_local! {
+    /// What happens on the profile while the server answers a refresh: run
+    /// by the server once the request has reached it, before its answer
+    /// leaves. A test's server runs on the test's own thread, so each test
+    /// sets its own.
+    static WHILE_THE_REFRESH_IS_OUT: std::cell::Cell<
+        Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>,
+    > = const { std::cell::Cell::new(None) };
+}
+
 /// Answers the refresh with a fresh pair. The other route is the toggle in
 /// Settings flipped while a request is in flight: offline from here on, and a
 /// `401` for the request that was already out.
@@ -260,6 +270,12 @@ async fn answer(
     use axum::response::IntoResponse;
     let path = request.uri().path().to_owned();
     seen.lock().unwrap().push(path.clone());
+    if path == "/api/v2/auth/refresh" {
+        let meanwhile = WHILE_THE_REFRESH_IS_OUT.take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile.await;
+        }
+    }
     match path.as_str() {
         "/api/v2/auth/refresh" => axum::Json(serde_json::json!({
             "access_token": "wfa_rotated",
@@ -488,131 +504,98 @@ fn only_a_relative_path_is_accepted() {
     assert!(!is_relative(""));
 }
 
-/// A profile database under the real migrations, bound to a server and
-/// signed in with `known`.
-async fn bound_and_signed_in(known: &TokenPair) -> (sqlx::SqlitePool, RemoteBinding) {
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect(":memory:")
-        .await
-        .unwrap();
-    sqlx::migrate!("../../migrations/profile")
-        .run(&pool)
-        .await
-        .unwrap();
-    let binding = RemoteBinding {
-        server_url: "https://music.example".into(),
-        identity: RemoteIdentity::Waveflow {
-            account_id: "acc".into(),
-            device_id: "dev".into(),
-            cursor: 0,
-        },
-        active_library_id: None,
-        bootstrapped_at: None,
+/// What `send` makes of the read after a refresh: another account by then, or
+/// a sign-out, leaves the original `401` standing (`AccountChanged`,
+/// `SignedOut`); only a profile that cannot be read is transient
+/// (`Unreadable`).
+#[tokio::test]
+async fn the_read_after_a_refresh_tells_another_account_from_an_unreadable_profile() {
+    use crate::remote::drain::tests::{Bench, First, PROFILE};
+
+    let bench = Bench::new(First::Accept, &[]).await;
+    let known = {
+        let mut conn = bench.pool.acquire().await.unwrap();
+        binding::read(&mut conn).await.unwrap().unwrap()
     };
+
+    assert!(matches!(
+        read_after_refresh(bench.state, PROFILE, &known).await,
+        AfterRefresh::Bound(..)
+    ));
+    assert!(matches!(
+        read_after_refresh(bench.state, PROFILE + 1, &known).await,
+        AfterRefresh::Unreadable(_)
+    ));
     {
-        let mut conn = pool.acquire().await.unwrap();
-        binding::write(&mut conn, &binding).await.unwrap();
-        tokens::write(&mut conn, known).await.unwrap();
+        let mut conn = bench.pool.acquire().await.unwrap();
+        tokens::clear(&mut conn).await.unwrap();
     }
-    (pool, binding)
+    assert!(matches!(
+        read_after_refresh(bench.state, PROFILE, &known).await,
+        AfterRefresh::SignedOut
+    ));
+    bench.sign_in_as_b().await;
+    assert!(matches!(
+        read_after_refresh(bench.state, PROFILE, &known).await,
+        AfterRefresh::AccountChanged
+    ));
 }
 
-fn pair_named(name: &str) -> TokenPair {
-    TokenPair {
-        access_token: format!("wfa_{name}"),
-        refresh_token: format!("wfr_{name}"),
-        expires_at: Some(1_000_000),
-        username: Some("alice".into()),
+/// The decision `send` takes on that read: the `401` it started from stands
+/// once signed out or under another account, and only an unreadable profile
+/// is transient.
+#[test]
+fn a_refresh_read_back_under_another_account_keeps_the_original_401() {
+    let refused = RemoteFailure {
+        kind: FailureKind::Unauthorized,
+        status: Some(401),
+        code: Some("token_expired".into()),
+        message: "the access token has expired".into(),
+    };
+
+    for read in [AfterRefresh::AccountChanged, AfterRefresh::SignedOut] {
+        let failure = after_refresh(read, &refused).unwrap_err();
+        assert_eq!(failure.kind, FailureKind::Unauthorized);
+        assert_eq!(failure.status, Some(401));
+        assert_eq!(failure.code.as_deref(), Some("token_expired"));
     }
+
+    let failure = after_refresh(
+        AfterRefresh::Unreadable(AppError::NoActiveProfile),
+        &refused,
+    )
+    .unwrap_err();
+    assert_eq!(failure.kind, FailureKind::Transient);
+    assert_eq!(failure.status, None);
 }
 
-/// The session that asked is still the profile's: the pair is stored, and
-/// the device the server names is adopted with it.
+/// The user signs out while the server answers the refresh, which a caller
+/// that stopped waiting no longer holds back (a mint's task outlives its
+/// limit): the pair the answer brings is not stored, and the profile stays
+/// signed out. On the real migrations, the sign-out between the request and
+/// the write.
 #[tokio::test]
-async fn a_rotated_pair_is_stored_for_the_session_that_asked() {
-    let known = pair_named("known");
-    let (pool, binding) = bound_and_signed_in(&known).await;
-    let rotated = pair_named("rotated");
-    let mut conn = pool.acquire().await.unwrap();
-
-    assert!(
-        store_rotated(&mut conn, &binding, &known, &rotated, "dev-2".into())
+async fn a_sign_out_while_the_refresh_is_out_leaves_no_credentials() {
+    let bench = Bench::new(LAPSED).await;
+    let _online = offline::scoped_to_this_thread(false);
+    let pool: sqlx::SqlitePool = {
+        let leased = bench
+            .state
+            .require_profile_pool_for(Some(PROFILE))
             .await
-            .unwrap()
-    );
+            .unwrap();
+        (*leased).clone()
+    };
+    let signs_out = pool.clone();
+    WHILE_THE_REFRESH_IS_OUT.set(Some(Box::pin(async move {
+        let mut conn = signs_out.acquire().await.unwrap();
+        tokens::clear(&mut conn).await.unwrap();
+    })));
 
-    assert_eq!(tokens::read(&mut conn).await.unwrap(), Some(rotated));
-    let stored = binding::read(&mut conn).await.unwrap().unwrap();
-    assert_eq!(stored.identity.device_id(), Some("dev-2"));
-}
+    let refreshed = refresh(&bench.state, PROFILE, &bench.binding, &signed_in(LAPSED)).await;
 
-/// The user signed out while the server was answering the refresh (which a
-/// mint's task can outlive): the pair it brought back is not stored, and
-/// the profile stays signed out.
-#[tokio::test]
-async fn a_refresh_answered_after_a_sign_out_leaves_no_credentials() {
-    let known = pair_named("known");
-    let (pool, binding) = bound_and_signed_in(&known).await;
+    assert!(refreshed.is_err(), "the pair is nobody's");
+    assert_eq!(bench.seen(), ["/api/v2/auth/refresh"]);
     let mut conn = pool.acquire().await.unwrap();
-    tokens::clear(&mut conn).await.unwrap();
-
-    assert!(!store_rotated(
-        &mut conn,
-        &binding,
-        &known,
-        &pair_named("rotated"),
-        "dev".into()
-    )
-    .await
-    .unwrap());
-
     assert_eq!(tokens::read(&mut conn).await.unwrap(), None);
-}
-
-/// The server was forgotten meanwhile: nothing is stored either, binding or
-/// credentials.
-#[tokio::test]
-async fn a_refresh_answered_after_the_server_was_forgotten_stores_nothing() {
-    let known = pair_named("known");
-    let (pool, binding) = bound_and_signed_in(&known).await;
-    let mut conn = pool.acquire().await.unwrap();
-    tokens::clear(&mut conn).await.unwrap();
-    binding::clear(&mut conn).await.unwrap();
-
-    assert!(!store_rotated(
-        &mut conn,
-        &binding,
-        &known,
-        &pair_named("rotated"),
-        "dev-2".into()
-    )
-    .await
-    .unwrap());
-
-    assert_eq!(tokens::read(&mut conn).await.unwrap(), None);
-    assert_eq!(binding::read(&mut conn).await.unwrap(), None);
-}
-
-/// Another session took the profile meanwhile (a sign-in again, another
-/// account): its pair is the one kept.
-#[tokio::test]
-async fn a_refresh_answered_after_another_sign_in_keeps_that_session() {
-    let known = pair_named("known");
-    let (pool, binding) = bound_and_signed_in(&known).await;
-    let newer = pair_named("newer");
-    let mut conn = pool.acquire().await.unwrap();
-    tokens::write(&mut conn, &newer).await.unwrap();
-
-    assert!(!store_rotated(
-        &mut conn,
-        &binding,
-        &known,
-        &pair_named("rotated"),
-        "dev".into()
-    )
-    .await
-    .unwrap());
-
-    assert_eq!(tokens::read(&mut conn).await.unwrap(), Some(newer));
 }

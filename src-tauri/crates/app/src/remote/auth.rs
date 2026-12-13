@@ -371,7 +371,7 @@ async fn exchange_code(
 /// Signing back into the **same** account keeps both, which is what
 /// makes a re-authentication after an expired session cheap: the cursor
 /// resumes and offline writes survive.
-async fn persist_session(
+pub(super) async fn persist_session(
     state: &AppState,
     server_url: &str,
     tokens: AuthTokensResponse,

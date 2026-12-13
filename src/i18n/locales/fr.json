@@ -5216,7 +5216,9 @@
     "wavesync_hand_over_ended": "La proposition d'animer la session n'est plus valable.",
     "reconciliation_bulk_running": "Une copie sur les liens est déjà en cours.",
     "reconciliation_profile_changed": "Un autre profil est devenu actif : rien n'a été copié.",
-    "reconciliation_binding_changed": "Un autre compte serveur s'est connecté : la copie s'est arrêtée, ce qui était déjà copié reste."
+    "reconciliation_binding_changed": "Un autre compte serveur s'est connecté : la copie s'est arrêtée, ce qui était déjà copié reste.",
+    "reconciliation_link_profile_changed": "Un autre profil est devenu actif : rien n'a été modifié.",
+    "remote_account_changed": "Un autre compte serveur s'est connecté entre-temps : l'opération s'est arrêtée."
   },
   "wavesync": {
     "menu": {

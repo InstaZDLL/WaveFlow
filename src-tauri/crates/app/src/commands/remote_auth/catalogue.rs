@@ -88,25 +88,57 @@ pub async fn remote_reconciliation_link_page(
     crate::remote::reconciliation::link_page(&pool, scope, &query, offset, limit).await
 }
 
-/// The pool of the profile a bulk action was previewed on: required, so no
-/// caller can leave the copy to whichever profile is active when it
-/// starts. Another profile active is said to the user in their language,
-/// not as the bare `ProfileChanged` other commands let the UI swallow on
-/// a switch.
-async fn bulk_pool(
+/// The pool of the profile the card showed when the user acted: required,
+/// so no caller can leave a write of the reconciliation to whichever profile
+/// is active when it starts — a link names a local track by its id, which
+/// means another track, or none, in another profile. Another profile active
+/// is said to the user in their language, not as the bare `ProfileChanged`
+/// other commands let the UI swallow on a switch.
+async fn pinned_pool(
     state: &AppState,
     expected_profile_id: i64,
+    kind: crate::error::ShownKind,
+    message: &'static str,
 ) -> AppResult<crate::state::ProfilePool> {
     state
         .require_profile_pool_for(Some(expected_profile_id))
         .await
         .map_err(|error| match error {
-            crate::error::AppError::ProfileChanged { .. } => crate::error::AppError::shown(
-                crate::error::ShownKind::ReconciliationProfileChanged,
-                "another profile became active: nothing was copied",
-            ),
+            crate::error::AppError::ProfileChanged { .. } => {
+                crate::error::AppError::shown(kind, message)
+            }
             other => other,
         })
+}
+
+/// [`pinned_pool`], for a copy: a bulk action, a link's heart or rating, a
+/// playlist conversion (`ReconciliationProfileChanged`).
+async fn copy_pool(
+    state: &AppState,
+    expected_profile_id: i64,
+) -> AppResult<crate::state::ProfilePool> {
+    pinned_pool(
+        state,
+        expected_profile_id,
+        crate::error::ShownKind::ReconciliationProfileChanged,
+        "another profile became active: nothing was copied",
+    )
+    .await
+}
+
+/// [`pinned_pool`], for a decision on a link: confirming, refusing, its
+/// playback preference, removing it (`ReconciliationLinkProfileChanged`).
+async fn link_pool(
+    state: &AppState,
+    expected_profile_id: i64,
+) -> AppResult<crate::state::ProfilePool> {
+    pinned_pool(
+        state,
+        expected_profile_id,
+        crate::error::ShownKind::ReconciliationLinkProfileChanged,
+        "another profile became active: nothing was changed",
+    )
+    .await
 }
 
 /// What a bulk action would change, counted from the same definition the
@@ -120,7 +152,7 @@ pub async fn remote_preview_reconciliation_bulk(
     action: crate::remote::reconciliation::BulkAction,
     expected_profile_id: i64,
 ) -> AppResult<crate::remote::reconciliation::BulkPreview> {
-    let pool = bulk_pool(&state, expected_profile_id).await?;
+    let pool = copy_pool(&state, expected_profile_id).await?;
     crate::remote::reconciliation::preview_bulk(&pool, action).await
 }
 
@@ -147,7 +179,7 @@ pub async fn remote_apply_reconciliation_bulk(
     binding: String,
 ) -> AppResult<crate::remote::reconciliation::BulkOutcome> {
     let _slot = crate::remote::reconciliation::claim_slot()?;
-    let pool = bulk_pool(&state, expected_profile_id).await?;
+    let pool = copy_pool(&state, expected_profile_id).await?;
     let task = crate::tasks::start(
         &app,
         crate::tasks::TaskKind::ReconcileBulk,
@@ -192,13 +224,18 @@ pub async fn remote_apply_reconciliation_bulk(
     result.map_err(|failure| failure.error)
 }
 
+/// Confirm a candidate pair of the scan. `expected_profile_id` is the profile
+/// the scan ran on: another one active answers
+/// `ReconciliationLinkProfileChanged` and links nothing. The same pin holds
+/// for every write below, each with the profile whose rows the card showed.
 #[tauri::command]
 pub async fn remote_confirm_reconciliation(
     state: tauri::State<'_, AppState>,
     local_track_id: i64,
     remote_track_id: String,
+    expected_profile_id: i64,
 ) -> AppResult<()> {
-    let pool = state.require_profile_pool().await?;
+    let pool = link_pool(&state, expected_profile_id).await?;
     crate::remote::reconciliation::confirm_exact(&pool, local_track_id, &remote_track_id).await
 }
 
@@ -207,8 +244,9 @@ pub async fn remote_reject_reconciliation(
     state: tauri::State<'_, AppState>,
     local_track_id: i64,
     remote_track_id: String,
+    expected_profile_id: i64,
 ) -> AppResult<()> {
-    let pool = state.require_profile_pool().await?;
+    let pool = link_pool(&state, expected_profile_id).await?;
     crate::remote::reconciliation::reject_exact(&pool, local_track_id, &remote_track_id).await
 }
 
@@ -217,8 +255,9 @@ pub async fn remote_set_reconciliation_preference(
     state: tauri::State<'_, AppState>,
     local_track_id: i64,
     preference: String,
+    expected_profile_id: i64,
 ) -> AppResult<()> {
-    let pool = state.require_profile_pool().await?;
+    let pool = link_pool(&state, expected_profile_id).await?;
     crate::remote::reconciliation::set_playback_preference(&pool, local_track_id, &preference).await
 }
 
@@ -226,8 +265,9 @@ pub async fn remote_set_reconciliation_preference(
 pub async fn remote_remove_reconciliation_link(
     state: tauri::State<'_, AppState>,
     local_track_id: i64,
+    expected_profile_id: i64,
 ) -> AppResult<()> {
-    let pool = state.require_profile_pool().await?;
+    let pool = link_pool(&state, expected_profile_id).await?;
     crate::remote::reconciliation::remove_link(&pool, local_track_id).await
 }
 
@@ -237,8 +277,9 @@ pub async fn remote_copy_reconciliation_favorite(
     state: tauri::State<'_, AppState>,
     local_track_id: i64,
     direction: String,
+    expected_profile_id: i64,
 ) -> AppResult<()> {
-    let pool = state.require_profile_pool().await?;
+    let pool = copy_pool(&state, expected_profile_id).await?;
     let local_changed =
         crate::remote::reconciliation::copy_favorite(&pool, local_track_id, &direction).await?;
     // The server's heart copied here is a like like any other: the
@@ -258,8 +299,9 @@ pub async fn remote_copy_reconciliation_rating(
     state: tauri::State<'_, AppState>,
     local_track_id: i64,
     direction: String,
+    expected_profile_id: i64,
 ) -> AppResult<()> {
-    let pool = state.require_profile_pool().await?;
+    let pool = copy_pool(&state, expected_profile_id).await?;
     crate::remote::reconciliation::copy_rating(&pool, local_track_id, &direction).await?;
     if direction == "local_to_server" {
         crate::remote::drain::spawn(app);
@@ -282,15 +324,18 @@ pub async fn remote_preview_playlist_conversion(
 
 /// Convert a playlist only when every source row still has a confirmed link.
 /// The backend rebuilds the preview inside the write transaction so a stale
-/// browser confirmation cannot silently omit tracks.
+/// browser confirmation cannot silently omit tracks. `expected_profile_id` is
+/// the profile the preview was read on: another one active answers
+/// `ReconciliationProfileChanged` and converts nothing.
 #[tauri::command]
 pub async fn remote_convert_playlist(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     direction: String,
     source_id: String,
+    expected_profile_id: i64,
 ) -> AppResult<crate::remote::reconciliation::PlaylistConversionResult> {
-    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    let pool = copy_pool(&state, expected_profile_id).await?;
     let result =
         crate::remote::reconciliation::convert_playlist(&pool, &direction, &source_id).await?;
     if direction == "local_to_server" {
@@ -299,7 +344,7 @@ pub async fn remote_convert_playlist(
         crate::commands::playlist_cover::maybe_regen_auto_cover(
             &pool,
             &state.paths,
-            profile_id,
+            expected_profile_id,
             playlist_id,
         )
         .await;

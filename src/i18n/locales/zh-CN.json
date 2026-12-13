@@ -5057,7 +5057,9 @@
     "wavesync_hand_over_ended": "主持会话的邀请已失效。",
     "reconciliation_bulk_running": "关联之间的复制已在进行中。",
     "reconciliation_profile_changed": "另一个配置文件已激活：未复制任何内容。",
-    "reconciliation_binding_changed": "已登录另一个服务器账户：复制已停止，已复制的内容保持不变。"
+    "reconciliation_binding_changed": "已登录另一个服务器账户：复制已停止，已复制的内容保持不变。",
+    "reconciliation_link_profile_changed": "另一个配置文件已激活：未更改任何内容。",
+    "remote_account_changed": "其间已登录另一个服务器账户：操作已停止。"
   },
   "wavesync": {
     "menu": {

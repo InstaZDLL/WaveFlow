@@ -5063,7 +5063,9 @@
     "wavesync_hand_over_ended": "Das Angebot, die Sitzung zu leiten, gilt nicht mehr.",
     "reconciliation_bulk_running": "Eine Übertragung über die Verknüpfungen läuft bereits.",
     "reconciliation_profile_changed": "Ein anderes Profil wurde aktiv: Es wurde nichts kopiert.",
-    "reconciliation_binding_changed": "Ein anderes Serverkonto hat sich angemeldet: Die Übertragung wurde angehalten, bereits Übertragenes bleibt erhalten."
+    "reconciliation_binding_changed": "Ein anderes Serverkonto hat sich angemeldet: Die Übertragung wurde angehalten, bereits Übertragenes bleibt erhalten.",
+    "reconciliation_link_profile_changed": "Ein anderes Profil wurde aktiv: Es wurde nichts geändert.",
+    "remote_account_changed": "Inzwischen hat sich ein anderes Serverkonto angemeldet: Der Vorgang wurde angehalten."
   },
   "wavesync": {
     "menu": {

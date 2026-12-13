@@ -1,5 +1,8 @@
 use super::*;
 
+mod dsd_surround;
+mod dsd_tail;
+
 fn stereo() -> ChannelLayout {
     ChannelLayout::from_count(2)
 }
@@ -478,6 +481,40 @@ fn a_dsf_three_one_is_not_read_as_a_quad() {
     assert_eq!(
         dsd::dsd_channel_layout(&base(DsdSpeakers::DsfType(7), DsdChannels::Multi(6))),
         ChannelLayout::from_count(6)
+    );
+}
+
+/// Sony's channel types other than the 3.1 of type 5: each names the speakers
+/// its count stands for.
+#[test]
+fn a_dsf_channel_type_names_its_speakers() {
+    use crate::audio_format::dsd::parser::{DsdChannels, DsdContainer, DsdLayout, DsdSpeakers};
+    use crate::playback::channels::Speaker::*;
+    let speakers = |channel_type, channels| {
+        dsd::dsd_channel_layout(&DsdLayout {
+            container: DsdContainer::Dsf,
+            channels,
+            speakers: DsdSpeakers::DsfType(channel_type),
+            sample_rate_hz: 2_822_400,
+            samples_per_channel: 0,
+            data_offset: 0,
+            data_len_bytes: 0,
+            block_interleave: Some(4096),
+            lsb_first: true,
+        })
+    };
+    assert_eq!(speakers(1, DsdChannels::Mono).speakers(), [FrontCenter]);
+    assert_eq!(
+        speakers(2, DsdChannels::Stereo).speakers(),
+        [FrontLeft, FrontRight]
+    );
+    assert_eq!(
+        speakers(3, DsdChannels::Multi(3)).speakers(),
+        [FrontLeft, FrontRight, FrontCenter]
+    );
+    assert_eq!(
+        speakers(6, DsdChannels::Multi(5)).speakers(),
+        [FrontLeft, FrontRight, FrontCenter, BackLeft, BackRight]
     );
 }
 
