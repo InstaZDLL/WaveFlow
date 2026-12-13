@@ -5369,7 +5369,8 @@
     "reconciliation_bulk_running": "Копирование по связям уже выполняется.",
     "reconciliation_profile_changed": "Активным стал другой профиль: ничего не скопировано.",
     "reconciliation_binding_changed": "Выполнен вход в другую учётную запись сервера: копирование остановлено, уже скопированное сохранено.",
-    "reconciliation_link_profile_changed": "Активным стал другой профиль: ничего не изменено."
+    "reconciliation_link_profile_changed": "Активным стал другой профиль: ничего не изменено.",
+    "remote_account_changed": "Тем временем выполнен вход в другую учётную запись сервера: операция остановлена."
   },
   "wavesync": {
     "menu": {

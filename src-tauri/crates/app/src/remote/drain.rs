@@ -333,7 +333,10 @@ async fn pass(
 }
 
 fn account_changed() -> AppError {
-    AppError::Other("another server account signed in: the push stopped".into())
+    AppError::shown(
+        crate::error::ShownKind::RemoteAccountChanged,
+        "another server account signed in: the push stopped",
+    )
 }
 
 /// A creation the server answered with an identifier inside the placeholder

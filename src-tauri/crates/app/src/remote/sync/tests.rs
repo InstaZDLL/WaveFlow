@@ -41,3 +41,21 @@ async fn a_journal_page_fetched_before_another_sign_in_is_not_written() {
     assert!(result.is_err(), "{result:?}");
     assert_untouched(&bound(&bench).await);
 }
+
+/// A `401` on the page whose refresh corrects the device: the page is still
+/// the account's, and the cursor moves.
+#[tokio::test]
+async fn a_page_after_a_refresh_that_corrected_the_device_is_kept() {
+    let bench = Bench::new(First::NewDeviceOnRetry, &[]).await;
+    let client = bench.client().await;
+
+    let report = catch_up(bench.state, PROFILE, &client, 0).await.unwrap();
+
+    assert_eq!(report.cursor, 9);
+    let binding = bound(&bench).await;
+    assert!(matches!(
+        &binding.identity,
+        RemoteIdentity::Waveflow { account_id, device_id, cursor: 9 }
+            if account_id == "account-a" && device_id == "device-a2"
+    ));
+}

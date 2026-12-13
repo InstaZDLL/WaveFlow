@@ -371,7 +371,7 @@ async fn apply(
     // the state the server settled on rather than a notification that it
     // changed. Skipping them also stops an upload from arriving as a track
     // this device just discovered.
-    if event.origin_device_id.is_some() && event.origin_device_id.as_deref() == client.device_id() {
+    if event.origin_device_id.is_some() && event.origin_device_id == client.device_id() {
         report.skipped_own += 1;
         return Ok(());
     }

@@ -5063,7 +5063,8 @@
     "reconciliation_bulk_running": "A copy across the links is already running.",
     "reconciliation_profile_changed": "Another profile became active: nothing was copied.",
     "reconciliation_binding_changed": "Another server account signed in: the copy stopped, and what was already copied stays.",
-    "reconciliation_link_profile_changed": "Another profile became active: nothing was changed."
+    "reconciliation_link_profile_changed": "Another profile became active: nothing was changed.",
+    "remote_account_changed": "Another server account signed in meanwhile: the operation stopped."
   },
   "wavesync": {
     "menu": {

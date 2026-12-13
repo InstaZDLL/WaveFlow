@@ -5216,7 +5216,8 @@
     "reconciliation_bulk_running": "Ya hay una copia en curso sobre los vínculos.",
     "reconciliation_profile_changed": "Otro perfil pasó a estar activo: no se ha copiado nada.",
     "reconciliation_binding_changed": "Se ha conectado otra cuenta del servidor: la copia se ha detenido y lo ya copiado se mantiene.",
-    "reconciliation_link_profile_changed": "Otro perfil pasó a estar activo: no se ha cambiado nada."
+    "reconciliation_link_profile_changed": "Otro perfil pasó a estar activo: no se ha cambiado nada.",
+    "remote_account_changed": "Mientras tanto se ha conectado otra cuenta del servidor: la operación se ha detenido."
   },
   "wavesync": {
     "menu": {

@@ -258,6 +258,12 @@ error_kinds! {
     /// changed. `sync_v2` only, like the one above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     ReconciliationLinkProfileChanged,
+    /// Another server account signed in on the profile while a push, a
+    /// sync or a token refresh was under way for the previous one: it
+    /// stopped, with nothing more sent or written for that account.
+    /// `sync_v2` only, like the one above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    RemoteAccountChanged,
     /// The ListenBrainz token field was left empty.
     ListenbrainzTokenEmpty,
     /// ListenBrainz did not accept the token.

@@ -5057,7 +5057,8 @@
     "reconciliation_bulk_running": "Penyalinan pada tautan sedang berjalan.",
     "reconciliation_profile_changed": "Profil lain menjadi aktif: tidak ada yang disalin.",
     "reconciliation_binding_changed": "Akun server lain telah masuk: penyalinan berhenti, yang sudah disalin tetap ada.",
-    "reconciliation_link_profile_changed": "Profil lain menjadi aktif: tidak ada yang diubah."
+    "reconciliation_link_profile_changed": "Profil lain menjadi aktif: tidak ada yang diubah.",
+    "remote_account_changed": "Sementara itu akun server lain telah masuk: operasi berhenti."
   },
   "wavesync": {
     "menu": {

@@ -307,7 +307,10 @@ pub async fn catch_up(
 }
 
 fn account_changed() -> AppError {
-    AppError::Other("another server account signed in: the sync stopped".into())
+    AppError::shown(
+        crate::error::ShownKind::RemoteAccountChanged,
+        "another server account signed in: the sync stopped",
+    )
 }
 
 /// Tell the server how far this device has got.

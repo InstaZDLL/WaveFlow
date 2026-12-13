@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 pub(crate) const PROFILE: i64 = 7;
 const TOKEN_A: &str = "wfa_account_a";
 const TOKEN_B: &str = "wfa_account_b";
+const TOKEN_A_AGAIN: &str = "wfa_account_a_again";
 
 /// What the server does with the first mutation it receives.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,15 @@ pub(crate) enum First {
     /// A's token has lapsed, and the refresh answers A a rotated pair under
     /// another device of the same account, which it writes into the binding.
     NewDeviceOnRefresh,
+    /// A's token is refused (`401`) wherever it goes; the refresh answers a
+    /// rotated pair under another device of the same account, and the
+    /// replay, with that pair, is accepted (a mutation, or a journal page
+    /// ending at 9).
+    NewDeviceOnRetry,
+    /// A's token has lapsed, and A signs in again (another device, another
+    /// pair) while the refresh is out, which then answers the first device a
+    /// rotated pair.
+    SignInBackDuringRefresh,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +56,8 @@ struct Request {
 struct Server {
     first: First,
     seen: Mutex<Vec<Request>>,
+    /// The device header of each request in `seen`, in the same order.
+    devices: Mutex<Vec<String>>,
     /// The profile and the server's address, set once the router has one.
     bench: Mutex<Option<(&'static AppState, String)>>,
 }
@@ -63,7 +75,24 @@ async fn answer(
         .unwrap_or_default()
         .trim_start_matches("Bearer ")
         .to_owned();
-    if path == "/api/v2/auth/refresh" && server.first == First::NewDeviceOnRefresh {
+    if path == "/api/v2/auth/refresh" && server.first == First::SignInBackDuringRefresh {
+        let (state, url) = server.bench.lock().unwrap().clone().unwrap();
+        sign_in(state, &url, "account-a", "device-a2", TOKEN_A_AGAIN).await;
+        return axum::Json(serde_json::json!({
+            "access_token": "wfa_account_a_rotated",
+            "refresh_token": "wfr_account_a_rotated",
+            "expires_in": 3600,
+            "device_id": "device-a",
+            "user": { "id": "account-a", "username": "alice" },
+        }))
+        .into_response();
+    }
+    if path == "/api/v2/auth/refresh"
+        && matches!(
+            server.first,
+            First::NewDeviceOnRefresh | First::NewDeviceOnRetry
+        )
+    {
         return axum::Json(serde_json::json!({
             "access_token": "wfa_account_a_rotated",
             "refresh_token": "wfr_account_a_rotated",
@@ -106,14 +135,33 @@ async fn answer(
             return axum::Json(body).into_response();
         }
     }
+    let device = request
+        .headers()
+        .get("x-waveflow-device-id")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let refused = server.first == First::NewDeviceOnRetry && bearer == TOKEN_A;
     let first = {
         let mut seen = server.seen.lock().unwrap();
         seen.push(Request {
             path: path.clone(),
             bearer,
         });
+        server.devices.lock().unwrap().push(device);
         seen.len() == 1
     };
+    if refused {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if server.first == First::NewDeviceOnRetry && path == "/api/v2/sync/changes" {
+        return axum::Json(serde_json::json!({
+            "changes": [],
+            "has_more": false,
+            "next_cursor": 9,
+        }))
+        .into_response();
+    }
     if first
         && matches!(
             server.first,
@@ -132,24 +180,30 @@ async fn answer(
 /// Account B signs in on the profile, through the sign-in's own write, and
 /// hearts a track of its own.
 async fn sign_in_as_b(state: &AppState, server_url: &str) {
+    sign_in(state, server_url, "account-b", "device-b", TOKEN_B).await;
+    let pool = state.require_profile_pool_for(Some(PROFILE)).await.unwrap();
+    queue_favorite(&pool, "b-track").await;
+}
+
+/// A sign-in through the sign-in's own write: another account's purges the
+/// queue, the same account's keeps it.
+async fn sign_in(state: &AppState, server_url: &str, account: &str, device: &str, token: &str) {
     auth::persist_session(
         state,
         server_url,
         AuthTokensResponse {
-            access_token: TOKEN_B.into(),
-            refresh_token: "wfr_account_b".into(),
+            access_token: token.into(),
+            refresh_token: format!("wfr_{token}"),
             expires_in: 3600,
-            device_id: "device-b".into(),
+            device_id: device.into(),
             user: AuthUserResponse {
-                id: "account-b".into(),
-                username: "bob".into(),
+                id: account.into(),
+                username: account.into(),
             },
         },
     )
     .await
     .unwrap();
-    let pool = state.require_profile_pool_for(Some(PROFILE)).await.unwrap();
-    queue_favorite(&pool, "b-track").await;
 }
 
 async fn queue_favorite(pool: &sqlx::SqlitePool, track: &str) {
@@ -200,6 +254,7 @@ impl Bench {
         let server = Arc::new(Server {
             first,
             seen: Mutex::new(Vec::new()),
+            devices: Mutex::new(Vec::new()),
             bench: Mutex::new(None),
         });
         let app_db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
@@ -241,7 +296,9 @@ impl Bench {
                     // Long gone, so the client refreshes before anything.
                     expires_at: matches!(
                         first,
-                        First::SwitchDuringRefresh | First::NewDeviceOnRefresh
+                        First::SwitchDuringRefresh
+                            | First::NewDeviceOnRefresh
+                            | First::SignInBackDuringRefresh
                     )
                     .then_some(1),
                     username: Some("alice".into()),
@@ -277,6 +334,10 @@ impl Bench {
 
     fn seen(&self) -> Vec<Request> {
         self.server.seen.lock().unwrap().clone()
+    }
+
+    pub(crate) fn devices(&self) -> Vec<String> {
+        self.server.devices.lock().unwrap().clone()
     }
 
     /// The hearts still queued, oldest first.
@@ -395,11 +456,48 @@ async fn a_device_corrected_by_a_refresh_is_not_another_account() {
 
     let report = pass(bench.state, PROFILE, &client).await.unwrap();
 
-    assert_eq!(client.device_id(), Some("device-a2"));
+    assert_eq!(client.device_id().as_deref(), Some("device-a2"));
     assert_eq!(report.sent, 1);
     assert_eq!(
         bench.seen(),
         vec![favorite("a-one", "wfa_account_a_rotated")]
     );
     assert!(bench.queued().await.is_empty());
+}
+
+/// A `401` whose refresh corrects the device: the replay is the same
+/// account's and the server accepted it, so its entry leaves the queue —
+/// left there, it would be sent again, twice for a creation.
+#[tokio::test]
+async fn a_reply_after_a_refresh_that_corrected_the_device_is_kept() {
+    let bench = Bench::new(First::NewDeviceOnRetry, &["a-one", "a-two"]).await;
+    let client = bench.client().await;
+
+    let report = pass(bench.state, PROFILE, &client).await.unwrap();
+
+    assert_eq!(report.sent, 2);
+    assert_eq!(
+        bench.seen(),
+        vec![
+            favorite("a-one", TOKEN_A),
+            favorite("a-one", "wfa_account_a_rotated"),
+            favorite("a-two", "wfa_account_a_rotated"),
+        ]
+    );
+    assert_eq!(bench.devices(), vec!["device-a", "device-a2", "device-a2"]);
+    assert!(bench.queued().await.is_empty());
+}
+
+/// A signs in again while its lapsed token is refreshed: the client pairs
+/// the token and the device of one sign-in, the one stored last.
+#[tokio::test]
+async fn a_sign_in_back_during_a_refresh_builds_a_client_of_one_sign_in() {
+    let bench = Bench::new(First::SignInBackDuringRefresh, &["a-one"]).await;
+    let client = bench.client().await;
+
+    let report = pass(bench.state, PROFILE, &client).await.unwrap();
+
+    assert_eq!(report.sent, 1);
+    assert_eq!(bench.seen(), vec![favorite("a-one", TOKEN_A_AGAIN)]);
+    assert_eq!(bench.devices(), vec!["device-a2"]);
 }
