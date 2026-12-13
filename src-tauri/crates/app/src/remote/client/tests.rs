@@ -487,3 +487,68 @@ fn only_a_relative_path_is_accepted() {
     assert!(!is_relative("api/v2/canvas-stream/abc"));
     assert!(!is_relative(""));
 }
+
+/// What `send` makes of the read after a refresh: another account by then, or
+/// a sign-out, leaves the original `401` standing (`AccountChanged`,
+/// `SignedOut`); only a profile that cannot be read is transient
+/// (`Unreadable`).
+#[tokio::test]
+async fn the_read_after_a_refresh_tells_another_account_from_an_unreadable_profile() {
+    use crate::remote::drain::tests::{Bench, First, PROFILE};
+
+    let bench = Bench::new(First::Accept, &[]).await;
+    let known = {
+        let mut conn = bench.pool.acquire().await.unwrap();
+        binding::read(&mut conn).await.unwrap().unwrap()
+    };
+
+    assert!(matches!(
+        read_after_refresh(bench.state, PROFILE, &known).await,
+        AfterRefresh::Bound(..)
+    ));
+    assert!(matches!(
+        read_after_refresh(bench.state, PROFILE + 1, &known).await,
+        AfterRefresh::Unreadable(_)
+    ));
+    {
+        let mut conn = bench.pool.acquire().await.unwrap();
+        tokens::clear(&mut conn).await.unwrap();
+    }
+    assert!(matches!(
+        read_after_refresh(bench.state, PROFILE, &known).await,
+        AfterRefresh::SignedOut
+    ));
+    bench.sign_in_as_b().await;
+    assert!(matches!(
+        read_after_refresh(bench.state, PROFILE, &known).await,
+        AfterRefresh::AccountChanged
+    ));
+}
+
+/// The decision `send` takes on that read: the `401` it started from stands
+/// once signed out or under another account, and only an unreadable profile
+/// is transient.
+#[test]
+fn a_refresh_read_back_under_another_account_keeps_the_original_401() {
+    let refused = RemoteFailure {
+        kind: FailureKind::Unauthorized,
+        status: Some(401),
+        code: Some("token_expired".into()),
+        message: "the access token has expired".into(),
+    };
+
+    for read in [AfterRefresh::AccountChanged, AfterRefresh::SignedOut] {
+        let failure = after_refresh(read, &refused).unwrap_err();
+        assert_eq!(failure.kind, FailureKind::Unauthorized);
+        assert_eq!(failure.status, Some(401));
+        assert_eq!(failure.code.as_deref(), Some("token_expired"));
+    }
+
+    let failure = after_refresh(
+        AfterRefresh::Unreadable(AppError::NoActiveProfile),
+        &refused,
+    )
+    .unwrap_err();
+    assert_eq!(failure.kind, FailureKind::Transient);
+    assert_eq!(failure.status, None);
+}

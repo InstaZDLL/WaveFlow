@@ -370,7 +370,7 @@ impl Bench {
             .expect("account A is signed in")
     }
 
-    async fn sign_in_as_b(&self) {
+    pub(crate) async fn sign_in_as_b(&self) {
         let url = self.server.bench.lock().unwrap().clone().unwrap().1;
         sign_in_as_b(self.state, &url).await;
     }
