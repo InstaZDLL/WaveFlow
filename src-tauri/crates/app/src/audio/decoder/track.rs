@@ -93,7 +93,20 @@ pub(super) fn play_track(
     // time and takes this off the clock.
     let mut primary_slip_ms: u64 = 0;
     if initial_start_ms > 0 {
-        primary_slip_ms = initial_start_ms.saturating_sub(stream.seek_ms(initial_start_ms));
+        // As any seek of the track playing ([`seek_or_its_file`]): a load
+        // that resumes at a place (an output rebuild, the resume point at
+        // launch) on a server stream that refuses the seek goes to its
+        // library file, by time. Nothing has been read yet, so no series of
+        // read retries is under way to forget.
+        match seek_or_its_file(&mut stream, shared, &mut None, initial_start_ms) {
+            Some(landed) => primary_slip_ms = initial_start_ms.saturating_sub(landed),
+            // Neither went there: the stream is where it was opened, at its
+            // start, and the clock says so rather than the place asked for.
+            None => {
+                reset_clock(shared, 0);
+                let _ = app.emit(EVENT_POSITION, PositionPayload { ms: 0 });
+            }
+        }
     }
 
     tracing::info!(
