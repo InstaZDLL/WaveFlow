@@ -1099,6 +1099,67 @@ pub(crate) fn open_or_its_file<T>(
     opened
 }
 
+/// The library file in place of a server-first stream that broke where its
+/// reader could not carry on at the same byte (a transcode, a file not
+/// proved to hold the server's bytes): opened afresh, with a decoder of its
+/// own, and sought to `at_ms`, the time decoding had reached. With the
+/// place the seek landed. `None` for any other stream, and for a file that
+/// does not open: the track then fails with its read's error.
+#[cfg(feature = "sync_v2")]
+pub(crate) fn library_file_in_place(
+    stream: &ActiveStream,
+    dsd_taps: usize,
+    at_ms: u64,
+) -> Option<(ActiveStream, u64)> {
+    let file = crate::remote::server_source::library_file_of(stream.source_path.as_deref()?)?;
+    let mut opened = ActiveStream::open(
+        &file,
+        stream.track_id,
+        stream.duration_ms,
+        stream.source_type.clone(),
+        stream.source_id,
+        stream.replay_gain,
+        dsd_taps,
+        false,
+    )
+    .map_err(|err| tracing::warn!(%err, "server-first track: its file did not open either"))
+    .ok()?;
+    let landed = opened.seek_ms(at_ms);
+    tracing::warn!(
+        at_ms,
+        "server-first track: stream broke; carrying on in the file at the time reached"
+    );
+    Some((opened, landed))
+}
+
+/// Without the server source, no stream stands for a library file.
+#[cfg(not(feature = "sync_v2"))]
+pub(crate) fn library_file_in_place(
+    _stream: &ActiveStream,
+    _dsd_taps: usize,
+    _at_ms: u64,
+) -> Option<(ActiveStream, u64)> {
+    None
+}
+
+/// Whether `stream` is a server-first stream, which stands for a library
+/// file ([`library_file_in_place`]).
+fn stands_for_a_file(stream: &ActiveStream) -> bool {
+    #[cfg(feature = "sync_v2")]
+    {
+        stream
+            .source_path
+            .as_deref()
+            .and_then(crate::remote::server_source::library_file_of)
+            .is_some()
+    }
+    #[cfg(not(feature = "sync_v2"))]
+    {
+        let _ = stream;
+        false
+    }
+}
+
 #[cfg(test)]
 mod crossfade_mix_tests;
 

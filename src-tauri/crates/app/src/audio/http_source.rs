@@ -369,7 +369,7 @@ impl HttpMediaSource {
             // a file we cannot call complete must never be offered as one.
             cache: cache_target.and_then(|target| {
                 declared_len.and_then(|len| {
-                    crate::audio::stream_cache::CacheWriter::create(&target.dir, &target.name, len)
+                    crate::audio::stream_cache::CacheWriter::for_target(&target, len)
                 })
             }),
             at_eof: false,

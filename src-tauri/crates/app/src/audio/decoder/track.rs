@@ -659,14 +659,24 @@ pub(super) fn play_track(
                 match decoded {
                     Ok(at_eof) => primary_at_eof = at_eof,
                     Err(err) => {
-                        read_retry = Some(ReadRetry::start(
+                        let stands_in = super::stands_for_a_file(&stream);
+                        match ReadRetry::start(
                             &stream,
                             err,
                             false,
                             &mut spent_retry[0],
                             Instant::now(),
-                        )?);
-                        continue 'pkt;
+                        ) {
+                            Ok(retry) => {
+                                read_retry = Some(retry);
+                                continue 'pkt;
+                            }
+                            // The outgoing track of a fade, from a server
+                            // stream that broke: it ends here, and the fade
+                            // goes on into the incoming one.
+                            Err(_) if stands_in => primary_at_eof = true,
+                            Err(error) => return Err(error),
+                        }
                     }
                 }
             }
@@ -912,13 +922,34 @@ pub(super) fn play_track(
                 match decoded {
                     Ok(at_eof) => primary_at_eof = at_eof,
                     Err(err) => {
-                        read_retry = Some(ReadRetry::start(
+                        match ReadRetry::start(
                             &stream,
                             err,
                             false,
                             &mut spent_retry[0],
                             Instant::now(),
-                        )?);
+                        ) {
+                            Ok(retry) => read_retry = Some(retry),
+                            Err(error) => {
+                                // A server stream that broke where its reader
+                                // could not carry on in the library file at
+                                // the same byte: the file, opened afresh at
+                                // the end of what the ring holds. What this
+                                // read decoded goes; the ring plays on.
+                                let at = shared.decoded_position_ms(queued_samples(producer));
+                                let dsd_taps = shared.dsd_taps.load(Ordering::Acquire) as usize;
+                                let Some((file, landed)) =
+                                    super::library_file_in_place(&stream, dsd_taps, at)
+                                else {
+                                    return Err(error);
+                                };
+                                stream = file;
+                                stream.set_time_shift(shared.time_shift());
+                                primary_resampled.clear();
+                                primary_slip_ms = at.saturating_sub(landed);
+                                spent_retry[0] = None;
+                            }
+                        }
                         continue 'pkt;
                     }
                 }

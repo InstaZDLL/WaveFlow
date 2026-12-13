@@ -48,9 +48,11 @@
 //! as a remote enum.
 
 use std::{
+    collections::HashMap,
     fs,
     io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock, PoisonError},
 };
 
 /// How much disk the cache may hold before the least-recently-used entries
@@ -70,6 +72,36 @@ pub struct CacheTarget {
     /// [`Paths::profile_remote_stream_dir`](crate::paths::Paths::profile_remote_stream_dir).
     pub dir: PathBuf,
     pub name: String,
+    /// How many times `dir` had been cleared when the target was named
+    /// ([`clear`]): its writer publishes nothing once the directory has been
+    /// cleared since.
+    cleared: u64,
+}
+
+impl CacheTarget {
+    /// The destination `name` in `dir`, named now: a clear of `dir` from here
+    /// on is one its bytes come from before.
+    pub fn new(dir: PathBuf, name: String) -> Self {
+        let cleared = clears_of(&dir);
+        Self { dir, name, cleared }
+    }
+}
+
+/// How many times each directory was cleared ([`clear`]), held while a
+/// writer compares and publishes: a stream named before a clear, still on its
+/// way when the cache was emptied (an account that left, the user's own
+/// clear), does not put back what the clear removed, whenever its last byte
+/// comes.
+fn clears() -> std::sync::MutexGuard<'static, HashMap<PathBuf, u64>> {
+    static CLEARS: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+    CLEARS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn clears_of(dir: &Path) -> u64 {
+    clears().get(dir).copied().unwrap_or(0)
 }
 
 /// The name a given request's bytes are stored under.
@@ -181,6 +213,9 @@ pub fn info(dir: &Path) -> (u64, usize) {
 /// "clear" that silently left files behind would be a lie told to someone
 /// trying to reclaim disk.
 pub fn clear(dir: &Path) -> std::io::Result<usize> {
+    // Counted before the sweep: a writer that published before it is swept
+    // with the rest, one that comes after publishes nothing.
+    *clears().entry(dir.to_path_buf()).or_insert(0) += 1;
     let Ok(entries) = fs::read_dir(dir) else {
         return Ok(0);
     };
@@ -271,6 +306,9 @@ pub struct CacheWriter {
     /// Stamped on the file before it is published: what a share's copy is
     /// later compared against, to tell whether the file there changed.
     modified: Option<std::time::SystemTime>,
+    /// The directory's clears when its destination was named
+    /// ([`CacheTarget`]): a clear since and nothing is published.
+    cleared: u64,
 }
 
 impl CacheWriter {
@@ -280,6 +318,14 @@ impl CacheWriter {
     /// which the caller treats as "stream without caching".
     pub fn create(dir: &Path, name: &str, len: u64) -> Option<Self> {
         Self::create_limited(dir, name, len, MAX_BYTES, None)
+    }
+
+    /// [`Self::create`] for `target`, which publishes nothing once its
+    /// directory has been cleared since the target was named.
+    pub fn for_target(target: &CacheTarget, len: u64) -> Option<Self> {
+        let mut writer = Self::create(&target.dir, &target.name, len)?;
+        writer.cleared = target.cleared;
+        Some(writer)
     }
 
     /// [`Self::create`] with a budget of its own, and the modification time
@@ -319,6 +365,7 @@ impl CacheWriter {
             .0
         ));
         let file = fs::File::create(&part).ok()?;
+        let cleared = clears_of(dir);
         Some(Self {
             file: Some(file),
             part,
@@ -329,6 +376,7 @@ impl CacheWriter {
             published: false,
             max_bytes,
             modified,
+            cleared,
         })
     }
 
@@ -399,7 +447,14 @@ impl CacheWriter {
             return;
         }
         drop(file);
-        if fs::rename(&self.part, &self.final_path).is_ok() {
+        let renamed = {
+            // The clears held across the rename: a clear counted before it
+            // refuses it, one counted after sweeps the name it published.
+            let clears = clears();
+            clears.get(&self.dir).copied().unwrap_or(0) == self.cleared
+                && fs::rename(&self.part, &self.final_path).is_ok()
+        };
+        if renamed {
             self.published = true;
             evict(&self.dir, self.max_bytes);
         } else {

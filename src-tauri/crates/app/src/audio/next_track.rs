@@ -297,6 +297,9 @@ async fn prewarm_next(app: &AppHandle) {
     let generation = crate::remote::server_source::begin_fetch();
     let repeat = queue::read_repeat_mode(&pool).await;
     let Ok(Some(track)) = queue::peek_next(&pool, repeat).await else {
+        // Nothing next: a copy on its way is no longer wanted.
+        #[cfg(feature = "sync_v2")]
+        crate::remote::server_source::no_fetch_wanted(generation);
         return;
     };
     #[cfg(feature = "sync_v2")]
@@ -325,12 +328,19 @@ async fn prewarm_next(app: &AppHandle) {
                     "server-first next track: no whole copy"
                 );
             }
+        } else {
+            // Its file is offered instead: no copy is wanted.
+            crate::remote::server_source::no_fetch_wanted(generation);
         }
         // Offer it now, if the decoder has already asked: its copy once
         // whole, its file once the server failed.
         revise(app).await;
         return;
     }
+    // A local track next, or a server one whose copy is already whole: a
+    // copy still on its way is another track's.
+    #[cfg(feature = "sync_v2")]
+    crate::remote::server_source::no_fetch_wanted(generation);
     #[cfg(not(feature = "sync_v2"))]
     let _ = profile_id;
     drop(pool);

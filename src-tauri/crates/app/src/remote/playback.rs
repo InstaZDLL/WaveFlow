@@ -513,6 +513,31 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
     // server with no room to transcode streams the original, which must not
     // be found later under the transcode's name.
     let cache = stream_cache_target(&state, profile_id, &entry.id, &url).await;
+    // A copy of the bytes this ticket asks for, which the lookup above, under
+    // the preference's name, did not find: a saturated transcoder hands out
+    // the original, filed as `raw`. Opened as the cached entry above is, the
+    // ticket in hand as its repair path. A ticket that asks for a transcode
+    // is never answered with the original's copy: its name differs.
+    if let Some(path) = cache
+        .as_ref()
+        .and_then(|cache| crate::audio::stream_cache::lookup(&cache.dir, &cache.name))
+    {
+        engine.send(AudioCmd::LoadRemoteFileAndPlay {
+            origin: crate::audio::engine::DetachedOrigin::Remote,
+            intent,
+            path,
+            start_ms: 0,
+            track_id,
+            duration_ms: entry.duration_ms.unwrap_or(0).max(0) as u64,
+            title: entry.title.clone(),
+            artist: entry.artist.clone(),
+            artwork_url: None,
+            fallback_url: Some(url),
+            discard_on_failure: true,
+            replay_gain: TrackGain::default(),
+        })?;
+        return Ok(());
+    }
     engine.send(AudioCmd::LoadUrlAndPlay {
         intent,
         // Fill the cache from the blocks this playback was going to read
@@ -625,10 +650,10 @@ pub(crate) async fn stream_cache_target(
             (format_key, extension, preference.bitrate)
         }
     };
-    Some(crate::audio::stream_cache::CacheTarget {
-        dir: state.paths.profile_remote_stream_dir(profile_id),
-        name: crate::audio::stream_cache::file_name(track_id, format_key, bitrate, &extension),
-    })
+    Some(crate::audio::stream_cache::CacheTarget::new(
+        state.paths.profile_remote_stream_dir(profile_id),
+        crate::audio::stream_cache::file_name(track_id, format_key, bitrate, &extension),
+    ))
 }
 
 #[cfg(test)]

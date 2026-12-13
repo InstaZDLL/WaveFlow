@@ -195,6 +195,18 @@ pub fn open_failed(path: &Path) -> Option<PathBuf> {
     Some(file)
 }
 
+/// The library file a locator handed to the decoder stands for, read
+/// without changing anything: for a stream that broke mid-track where it
+/// could not be carried on at the same byte ([`Fallback`]), which the
+/// decoder opens anew at the time it reached. `None` for a copy (a file,
+/// which the decoder opens again on its own) and any other path.
+pub fn library_file_of(path: &Path) -> Option<PathBuf> {
+    if !network_locator::is_locator_path(path) {
+        return None;
+    }
+    registry().stand_ins.get(path).map(|(file, _)| file.clone())
+}
+
 /// The whole copy kept for a cache target, read outside the registry's lock.
 fn whole_copy(cache: Option<&CacheTarget>) -> Option<PathBuf> {
     let cache = cache?;
@@ -314,7 +326,7 @@ async fn resolve_for(
     };
     let preference = crate::remote::stream::preference(pool).await;
     let now = Instant::now();
-    let (fresh, cache, epoch) = {
+    let (fresh, cache, epoch, seen) = {
         let registry = registry();
         if registry.is_unreachable(profile_id, now) {
             return Resolution::Ready(file.path);
@@ -331,8 +343,9 @@ async fn resolve_for(
                 now.duration_since(route.minted) < TICKET_REUSE,
                 route.cache.clone(),
                 epoch,
+                Some(route.url.clone()),
             ),
-            _ => (false, None, epoch),
+            _ => (false, None, epoch, None),
         }
     };
     let copy = whole_copy(cache.as_ref());
@@ -347,7 +360,14 @@ async fn resolve_for(
         }
     } else if copy.is_some() || fresh {
         let mut registry = registry();
-        if let Some(route) = registry.routes.get_mut(&locator) {
+        // The route judged above, not one minted in its place since (under
+        // another transcode, by another ask): that one is judged again by
+        // the mint.
+        if let Some(route) = registry
+            .routes
+            .get_mut(&locator)
+            .filter(|route| seen.as_ref() == Some(&route.url))
+        {
             route.file = file.clone();
             stand_in(&mut registry, PathBuf::from(&locator), &file.path);
             return Resolution::Ready(PathBuf::from(locator));
@@ -365,6 +385,12 @@ async fn resolve_for(
 }
 
 impl Pending {
+    /// The transcode the load was resolved under: the ticket is to ask for
+    /// it, since the route is kept under it.
+    pub fn preference(&self) -> TranscodePreference {
+        self.preference
+    }
+
     /// The locator once a ticket is in hand: the one already minted when it
     /// is still fresh, else asked of `mint`, [`MINT_TIMEOUT`] at most. The
     /// file when the mint does not answer, or when offline mode was switched
@@ -556,6 +582,22 @@ pub fn account_left(profile_id: i64) {
     }
 }
 
+/// The ask of `generation`, still the latest, has no server track to fetch:
+/// the queue emptied, a local track or a whole copy is next, the ticket was
+/// refused. The download running is no longer wanted and stops. An ask
+/// overtaken meanwhile stops nothing: a newer one decides.
+pub fn no_fetch_wanted(generation: u64) {
+    let current = current_fetch()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if FETCH_GENERATION.load(Ordering::Acquire) != generation {
+        return;
+    }
+    if let Some((_, cancel)) = current.as_ref() {
+        cancel.store(true, Ordering::Release);
+    }
+}
+
 /// Whether a fetch of `profile_id`'s track, asked as `generation`, may start.
 fn may_start(profile_id: i64, generation: u64) -> bool {
     let active = ACTIVE_PROFILE.load(Ordering::Acquire);
@@ -629,13 +671,17 @@ pub fn fetch(
     // stopped.
     let read = (|| -> Result<Option<bool>, String> {
         let mut source = HttpMediaSource::open_seekable_caching(&url, cache.clone())?;
-        let declared = source.declared_len();
-        // A copy larger than the whole cache would be evicted as soon as
-        // published, after filling the disk: not fetched, as one that
-        // cannot be kept.
-        if declared.is_some_and(|len| len > stream_cache::MAX_BYTES) {
+        // A body that declares no length is never published, however much of
+        // it is read; a copy larger than the whole cache would be evicted as
+        // soon as published, after filling the disk: neither is fetched, as
+        // one that cannot be kept. A declared length is enough without
+        // ranges: the body is read from its start.
+        let Some(declared) = source
+            .declared_len()
+            .filter(|len| *len <= stream_cache::MAX_BYTES)
+        else {
             return Ok(Some(false));
-        }
+        };
         let mut buf = vec![0u8; FETCH_CHUNK];
         let mut done = 0u64;
         loop {
@@ -644,11 +690,11 @@ pub fn fetch(
                 return Ok(None);
             }
             match source.read(&mut buf) {
-                Ok(0) => return Ok(Some(declared.is_some())),
+                Ok(0) => return Ok(Some(true)),
                 Ok(n) => {
                     done += n as u64;
                     if let Some(task) = task.as_ref() {
-                        task.progress(done, declared.unwrap_or(0));
+                        task.progress(done, declared);
                     }
                 }
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
@@ -735,7 +781,8 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
             return Ok(Box::new(copy));
         }
     }
-    let opened = if crate::offline::is_offline() {
+    let offline = crate::offline::is_offline();
+    let opened = if offline {
         Err("offline mode is enabled".to_string())
     } else {
         match cache {
@@ -748,14 +795,20 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
             // Only the original bytes are the file's: a transcode's failure
             // is never carried on in the file, whatever its length.
             let original = matches!(crate::remote::playback::asked_transcode(&url), Some(None));
+            let declared = stream.declared_len();
             Ok(Box::new(Fallback::new(
                 stream,
                 original.then_some(file),
+                declared,
                 profile_id,
             )))
         }
         Err(err) => {
-            mark_unreachable(profile_id);
+            // Offline mode asked nothing of the server: it says nothing of
+            // it, and the stream comes back with the network.
+            if !offline {
+                mark_unreachable(profile_id);
+            }
             tracing::warn!(%err, "server-first track: stream did not open; playing the file");
             File::open(&file.path)
                 .map(|file| Box::new(file) as Box<dyn MediaSource>)
@@ -784,15 +837,25 @@ pub(crate) struct Fallback<S> {
     file_path: Option<LibraryFile>,
     file: Option<File>,
     pos: u64,
+    /// The stream's length for a seek: `None` when it takes no ranges.
     len: Option<u64>,
+    /// The length its response declared, ranges or not: what the file's
+    /// length is checked against.
+    declared: Option<u64>,
     seekable: bool,
     profile_id: i64,
 }
 
 impl<S: MediaSource> Fallback<S> {
-    pub(crate) fn new(stream: S, file_path: Option<LibraryFile>, profile_id: i64) -> Self {
+    pub(crate) fn new(
+        stream: S,
+        file_path: Option<LibraryFile>,
+        declared: Option<u64>,
+        profile_id: i64,
+    ) -> Self {
         Self {
             len: stream.byte_len(),
+            declared,
             seekable: stream.is_seekable(),
             stream: Some(stream),
             file_path,
@@ -827,7 +890,7 @@ impl<S: MediaSource> Fallback<S> {
         // the check and the open is not the one checked.
         let same = file.metadata().is_ok_and(|meta| {
             meta.is_file()
-                && Some(meta.len()) == self.len
+                && Some(meta.len()) == self.declared
                 && modified_ms(&meta).is_some_and(|modified| modified <= *proved_at)
         });
         if !same {

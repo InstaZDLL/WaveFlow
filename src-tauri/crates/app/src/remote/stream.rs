@@ -217,7 +217,19 @@ pub async fn ticket_url(state: &AppState, profile_id: i64, track_id: &str) -> Ap
         let pool = state.require_profile_pool_for(Some(profile_id)).await?;
         preference(&pool).await
     };
+    ticket_url_as(state, profile_id, track_id, wanted).await
+}
 
+/// [`ticket_url`] under a preference the caller already read, so that the
+/// ticket asks for the transcode the caller files it under: one read twice
+/// could change in between. The server's room for a transcode is still
+/// checked here, and a saturated one still answers with the original.
+pub async fn ticket_url_as(
+    state: &AppState,
+    profile_id: i64,
+    track_id: &str,
+    wanted: TranscodePreference,
+) -> AppResult<String> {
     let base = raw_ticket_url(state, profile_id, track_id).await?;
     if !wanted.is_on() {
         return Ok(base);

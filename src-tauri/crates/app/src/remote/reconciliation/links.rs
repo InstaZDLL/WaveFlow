@@ -340,9 +340,11 @@ pub async fn linked_remote_track(
 ///
 /// [`preferred_local_playback`] read from the other side. Only a `confirmed`
 /// link counts, as for [`linked_remote_track`]: a stale one no longer vouches
-/// that the two are the same recording, so the file plays. And only while the
-/// profile is bound to a WaveFlow server: a link outlives a forgotten server,
-/// whose tickets must no longer be asked for.
+/// that the two are the same recording, so the file plays. An account that
+/// leaves (the server forgotten, another account signed in) leaves every link
+/// stale until a reconciliation proves it again under the next binding
+/// ([`crate::remote::binding::clear_account_state`]). And only while the
+/// profile is bound to a WaveFlow server, whose tickets are the ones asked for.
 pub async fn server_first_remote_track(
     pool: &SqlitePool,
     local_track_id: i64,

@@ -270,9 +270,12 @@ pub(crate) async fn mint(
     profile_id: i64,
     pending: crate::remote::server_source::Pending,
 ) -> std::path::PathBuf {
+    // The transcode the load was resolved under, kept with the route: read
+    // again here, it could have changed in between.
+    let wanted = pending.preference();
     pending
         .mint(|remote_id| async move {
-            let url = crate::remote::stream::ticket_url(state, profile_id, &remote_id)
+            let url = crate::remote::stream::ticket_url_as(state, profile_id, &remote_id, wanted)
                 .await
                 .ok()?;
             let cache =

@@ -175,3 +175,25 @@ fn dropping_an_incomplete_writer_leaves_nothing_behind() {
     let (bytes, count) = info(dir.path());
     assert_eq!((bytes, count), (0, 0), "no .part file may survive");
 }
+
+/// A stream named before the cache was cleared (an account that left while it
+/// was on its way) publishes nothing after the clear, whenever its last byte
+/// comes; one named after it does.
+#[test]
+fn a_stream_named_before_a_clear_does_not_put_it_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let name = file_name("t9", "raw", 0, "flac");
+    let before = CacheTarget::new(dir.path().to_path_buf(), name.clone());
+
+    clear(dir.path()).expect("clear");
+    let mut writer = CacheWriter::for_target(&before, 4).expect("writer");
+    writer.write_at(0, &[0u8; 4]);
+    assert!(lookup(dir.path(), &name).is_none());
+    drop(writer);
+    assert_eq!(info(dir.path()), (0, 0), "no working file left behind");
+
+    let after = CacheTarget::new(dir.path().to_path_buf(), name.clone());
+    let mut writer = CacheWriter::for_target(&after, 4).expect("writer");
+    writer.write_at(0, &[0u8; 4]);
+    assert!(lookup(dir.path(), &name).is_some());
+}

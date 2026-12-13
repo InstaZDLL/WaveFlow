@@ -267,6 +267,49 @@ async fn clearing_account_state_empties_the_projection_and_the_queue() {
     }
 }
 
+/// A link proved against the account left is stale under the next one, until
+/// a reconciliation proves it again; where it plays from is kept.
+#[tokio::test]
+async fn clearing_account_state_leaves_no_link_confirmed() {
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO library (id, name, created_at, updated_at) VALUES (1, 'l', 0, 0);
+         INSERT INTO artist (id, name, canonical_name) VALUES (1, 'a', 'a');
+         INSERT INTO track (id, library_id, file_path, file_hash, file_size,
+                            file_modified, title, primary_artist, duration_ms, added_at)
+            VALUES (1, 1, '/l/1.flac', 'h1', 1, 0, 't', 1, 1000, 0);
+         INSERT INTO remote_track_link
+            (local_track_id, remote_track_id, method, verified_full_hash, status,
+             playback_preference, confirmed_at, verified_at)
+            VALUES (1, 'r1', 'exact_full_hash',
+                    '0000000000000000000000000000000000000000000000000000000000000000',
+                    'confirmed', 'server_first', 0, 0);",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    write(&mut conn, &waveflow_binding(0)).await.unwrap();
+
+    clear_account_state(&mut conn).await.unwrap();
+
+    let (status, preference): (String, String) = sqlx::query_as(
+        "SELECT status, playback_preference FROM remote_track_link WHERE local_track_id = 1",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(status, "stale");
+    assert_eq!(preference, "server_first");
+    drop(conn);
+    assert_eq!(
+        crate::remote::reconciliation::server_first_remote_track(&pool, 1)
+            .await
+            .unwrap(),
+        None
+    );
+}
+
 #[tokio::test]
 async fn clearing_account_state_does_not_depend_on_foreign_keys_being_on() {
     // `foreign_keys` is a per-connection pragma, so a cascade would

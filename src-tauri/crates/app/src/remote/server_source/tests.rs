@@ -300,10 +300,7 @@ async fn the_next_track_waits_for_its_whole_copy() {
         panic!("a ticket is still to mint");
     };
     let expected = PathBuf::from(locator(9108, "sf-next").unwrap());
-    let target = CacheTarget {
-        dir: cache_dir.path().to_path_buf(),
-        name: "sf-next.flac".into(),
-    };
+    let target = CacheTarget::new(cache_dir.path().to_path_buf(), "sf-next.flac".into());
     let cache = target.clone();
     assert_eq!(
         pending
@@ -452,10 +449,10 @@ fn a_whole_copy_opens_without_the_network() {
         locator.clone(),
         Minted {
             url: "http://127.0.0.1:9/api/v2/stream/ticket".into(),
-            cache: Some(CacheTarget {
-                dir: cache_dir.path().to_path_buf(),
-                name: "copy.flac".into(),
-            }),
+            cache: Some(CacheTarget::new(
+                cache_dir.path().to_path_buf(),
+                "copy.flac".into(),
+            )),
         },
         9112,
         local(&path),
@@ -551,7 +548,8 @@ fn a_stream_that_fails_while_playing_carries_on_in_the_file_where_it_was() {
         pos: 0,
         fails_at: 30_001,
     };
-    let mut source = Fallback::new(stream, Some(local(path)), 9113);
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9113);
 
     let read = read_all(&mut source).unwrap();
 
@@ -573,7 +571,8 @@ fn a_seek_after_the_stream_failed_lands_in_the_file() {
         pos: 0,
         fails_at: 10_000,
     };
-    let mut source = Fallback::new(stream, Some(local(path)), 9114);
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9114);
     let mut head = vec![0u8; 10_000];
     source.read_exact(&mut head).unwrap();
     assert!(!source.in_file());
@@ -599,11 +598,60 @@ fn a_transcoded_stream_is_not_handed_to_the_file() {
         pos: 0,
         fails_at: 20_000,
     };
-    let mut source = Fallback::new(stream, Some(local(path)), 9116);
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9116);
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
     assert!(registry().is_unreachable(9116, Instant::now()));
+}
+
+/// A stream that declared its length but takes no ranges: it cannot seek,
+/// yet its length is known, and a failure carries on in the file.
+struct NoRanges(Breaks);
+
+impl Read for NoRanges {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Seek for NoRanges {
+    fn seek(&mut self, _to: SeekFrom) -> io::Result<u64> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+impl MediaSource for NoRanges {
+    fn is_seekable(&self) -> bool {
+        false
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// A response with a length and no ranges: the file is checked against the
+/// length it declared, and takes over; the stream still says it cannot seek.
+#[test]
+fn a_stream_without_ranges_carries_on_in_the_file_by_its_declared_length() {
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let stream = NoRanges(Breaks {
+        data: bytes.clone(),
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: 30_001,
+    });
+    let declared = Some(bytes.len() as u64);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9129);
+    assert!(!source.is_seekable());
+
+    let read = read_all(&mut source).unwrap();
+
+    assert!(source.in_file());
+    assert!(read == bytes);
 }
 
 /// A transcode as long as the file by chance is still not the file's bytes:
@@ -617,7 +665,8 @@ fn a_transcode_as_long_as_the_file_is_not_handed_to_it() {
         pos: 0,
         fails_at: 20_000,
     };
-    let mut source = Fallback::new(stream, None, 9118);
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(stream, None, declared, 9118);
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -640,7 +689,8 @@ fn a_file_written_since_its_proof_is_not_handed_the_stream() {
         path,
         proved_at: Some(0),
     };
-    let mut source = Fallback::new(stream, Some(proved_before_the_write), 9120);
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(stream, Some(proved_before_the_write), declared, 9120);
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -661,7 +711,8 @@ fn a_link_that_proves_no_bytes_is_not_handed_the_stream() {
         path,
         proved_at: None,
     };
-    let mut source = Fallback::new(stream, Some(unproved), 9121);
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(stream, Some(unproved), declared, 9121);
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -735,6 +786,46 @@ async fn a_rebuild_after_the_ticket_went_plays_the_file() {
     assert_eq!(decoder_opens(&handed).unwrap(), Some(file));
 }
 
+/// A stream that broke mid-track where it could not be carried on at the same
+/// byte (a transcode): the decoder opens the library file anew and carries on
+/// at the time it reached, and stops reading the server.
+#[tokio::test]
+async fn a_broken_transcode_carries_on_in_the_file_at_the_time_reached() {
+    let pool = pool().await;
+    let (_dir, file, text) = linked_wav(&pool, "sf-broken").await;
+    let handed = play_path(&pool, 9128, 1, &text, |_| async {
+        Some(minted(
+            "http://127.0.0.1:9/api/v2/stream/ticket?transcode=opus",
+        ))
+    })
+    .await;
+    assert!(network_locator::is_locator_path(&handed));
+    // The stream as the decoder held it: what it reads is the server's.
+    let mut playing = waveflow_core::playback::stream::ActiveStream::open(
+        &file,
+        1,
+        100,
+        "library".into(),
+        None,
+        crate::audio::replay_gain::TrackGain::default(),
+        0,
+        false,
+    )
+    .unwrap();
+    playing.source_path = Some(handed.clone());
+
+    let (carried, landed) =
+        crate::audio::decoder::library_file_in_place(&playing, 0, 50).expect("the file plays on");
+
+    assert_eq!(carried.source_path, Some(file));
+    assert_eq!(carried.track_id, 1);
+    assert!(landed <= 50);
+    // A copy, or any path that stands for nothing, is left to the decoder's
+    // own retries.
+    playing.source_path = Some(PathBuf::from(&text));
+    assert!(crate::audio::decoder::library_file_in_place(&playing, 0, 50).is_none());
+}
+
 /// A transition took the next track's copy; the cache is cleared, then the
 /// output rebuilds and opens that copy's path again: the library file plays.
 #[tokio::test]
@@ -742,10 +833,7 @@ async fn a_rebuild_after_the_cache_was_cleared_plays_the_file() {
     let pool = pool().await;
     let (_dir, file, text) = linked_wav(&pool, "sf-cleared").await;
     let cache_dir = tempfile::tempdir().unwrap();
-    let target = CacheTarget {
-        dir: cache_dir.path().to_path_buf(),
-        name: "sf-cleared.wav".into(),
-    };
+    let target = CacheTarget::new(cache_dir.path().to_path_buf(), "sf-cleared.wav".into());
     let Resolution::Pending(pending) = resolve_next(&pool, 9123, 1, &text).await else {
         panic!("a ticket is still to mint");
     };
@@ -778,10 +866,7 @@ async fn a_copy_that_does_not_decode_is_dropped_for_the_file() {
     let cache_dir = tempfile::tempdir().unwrap();
     let copy = cache_dir.path().join("sf-corrupt.wav");
     std::fs::write(&copy, b"not audio at all").unwrap();
-    let cache = CacheTarget {
-        dir: cache_dir.path().to_path_buf(),
-        name: "sf-corrupt.wav".into(),
-    };
+    let cache = CacheTarget::new(cache_dir.path().to_path_buf(), "sf-corrupt.wav".into());
     let handed = play_path(&pool, 9124, 1, &text, |_| async move {
         Some(Minted {
             url: "http://127.0.0.1:9/api/v2/stream/ticket".into(),
@@ -866,6 +951,25 @@ async fn a_ticket_minted_as_the_account_left_is_not_kept() {
         .contains_key(&locator(9127, "sf-switched").unwrap()));
 }
 
+/// A queue with nothing next stops the copy on its way, unless a newer ask
+/// overtook the one that found nothing: the newer one decides.
+#[test]
+fn a_copy_no_longer_wanted_stops() {
+    let _serial = fetch_state_guard();
+    let running = Arc::new(AtomicBool::new(false));
+    *current_fetch().lock().unwrap() = Some(("running".into(), Arc::clone(&running)));
+
+    let overtaken = begin_fetch();
+    let _latest = begin_fetch();
+    no_fetch_wanted(overtaken);
+    assert!(!running.load(Ordering::Acquire));
+
+    let latest = begin_fetch();
+    no_fetch_wanted(latest);
+    assert!(running.load(Ordering::Acquire));
+    *current_fetch().lock().unwrap() = None;
+}
+
 /// A server on this machine that answers one GET with `body`.
 fn serve_once(body: Vec<u8>) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -908,10 +1012,10 @@ fn a_fetch_keeps_the_whole_stream() {
         locator.clone(),
         Minted {
             url: serve_once(bytes.clone()),
-            cache: Some(CacheTarget {
-                dir: cache_dir.path().to_path_buf(),
-                name: "fetched.flac".into(),
-            }),
+            cache: Some(CacheTarget::new(
+                cache_dir.path().to_path_buf(),
+                "fetched.flac".into(),
+            )),
         },
         9115,
         local(path),
