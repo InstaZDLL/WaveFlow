@@ -301,6 +301,7 @@ async fn prewarm_next(app: &AppHandle) {
         // The lease goes back before the round trips: a profile switch
         // waits on it.
         drop(pool);
+        let generation = crate::remote::server_source::begin_fetch();
         let path = crate::commands::player::mint(&state, profile_id, pending).await;
         if let Some(locator) = path
             .to_str()
@@ -308,7 +309,7 @@ async fn prewarm_next(app: &AppHandle) {
         {
             let locator = locator.to_string();
             let fetched = tauri::async_runtime::spawn_blocking(move || {
-                crate::remote::server_source::fetch(&locator)
+                crate::remote::server_source::fetch(&locator, generation)
             })
             .await;
             if !matches!(fetched, Ok(true)) && !crate::offline::is_offline() {

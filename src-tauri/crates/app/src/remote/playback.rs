@@ -617,10 +617,9 @@ pub(crate) async fn stream_cache_target(
                 .require_profile_pool_for(Some(profile_id))
                 .await
                 .ok()?;
-            let preference = crate::remote::stream::TranscodePreference {
-                format: crate::remote::stream::TranscodeFormat::Off,
-                ..crate::remote::stream::preference(&pool).await
-            };
+            // The original, under the key a play with the transcode off
+            // fills, whatever the preference asked for.
+            let preference = crate::remote::stream::TranscodePreference::OFF;
             let (format_key, extension) = cached_format(&pool, track_id, preference).await;
             (format_key, extension, preference.bitrate)
         }

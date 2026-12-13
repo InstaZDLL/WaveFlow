@@ -308,9 +308,17 @@ async fn the_next_track_waits_for_its_whole_copy() {
     assert_eq!(again, expected);
     assert_eq!(mints.get(), 0);
 
-    std::fs::write(target.dir.join(&target.name), b"audio").unwrap();
+    // Offered as the copy itself: the decoder opens a file, never the
+    // network, even if the copy were gone by then.
+    let copy = target.dir.join(&target.name);
+    std::fs::write(&copy, b"audio").unwrap();
     assert!(matches!(
         resolve_next(&pool, 9108, 1, &path).await,
+        Resolution::Ready(p) if p == copy
+    ));
+    // A load still goes by the locator, which a rebuild reopens.
+    assert!(matches!(
+        resolve(&pool, 9108, 1, &path).await,
         Resolution::Ready(p) if p == expected
     ));
 }
@@ -566,7 +574,8 @@ fn serve_once(body: Vec<u8>) -> String {
 }
 
 /// The fetch keeps the whole stream in the cache, where the opener then
-/// finds it for the transition.
+/// finds it; an ask overtaken by a newer one, still minting meanwhile,
+/// starts nothing. One test: the asks are counted process-wide.
 #[test]
 fn a_fetch_keeps_the_whole_stream() {
     let _online = crate::offline::scoped_to_this_thread(false);
@@ -588,7 +597,12 @@ fn a_fetch_keeps_the_whole_stream() {
         path,
     );
 
-    assert!(fetch(&locator));
+    let overtaken = begin_fetch();
+    let latest = begin_fetch();
+    assert!(!fetch(&locator, overtaken));
+    assert!(!cache_dir.path().join("fetched.flac").exists());
+
+    assert!(fetch(&locator, latest));
     assert!(std::fs::read(cache_dir.path().join("fetched.flac")).unwrap() == bytes);
     let mut opened = open(&locator).unwrap();
     assert!(read_all(&mut opened).unwrap() == bytes);

@@ -37,7 +37,7 @@ use std::fs::File;
 use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -196,9 +196,9 @@ pub async fn resolve(
 }
 
 /// [`resolve`] for a track offered to follow the one playing, which the
-/// decoder opens with about a second of audio queued: its locator only once
-/// its whole copy is on disk, so the transition opens a file; a [`Pending`]
-/// to [`fetch`] until then.
+/// decoder opens with about a second of audio queued: the path of its whole
+/// copy once it is on disk, so the transition opens a file and never the
+/// network; a [`Pending`] to [`fetch`] until then.
 pub async fn resolve_next(
     pool: &SqlitePool,
     profile_id: i64,
@@ -234,8 +234,16 @@ async fn resolve_for(
             None => (false, None),
         }
     };
-    let copied = whole_copy(cache.as_ref()).is_some();
-    if copied || (fresh && !transition) {
+    let copy = whole_copy(cache.as_ref());
+    if transition {
+        // The copy itself, not the locator: the decoder opens a file, and a
+        // copy removed before it does (the cache cleared, evicted) fails that
+        // open, the transition left to the auto-advance, rather than reaching
+        // the server with a second of audio queued.
+        if let Some(copy) = copy {
+            return Resolution::Ready(copy);
+        }
+    } else if copy.is_some() || fresh {
         if let Some(route) = registry().routes.get_mut(&locator) {
             route.file = file;
             return Resolution::Ready(PathBuf::from(locator));
@@ -334,12 +342,25 @@ fn current_fetch() -> &'static Mutex<Option<(String, Arc<AtomicBool>)>> {
     CURRENT.get_or_init(|| Mutex::new(None))
 }
 
-/// Stop the fetch running, if one does: a profile switch makes it another
-/// profile's ticket and another profile's cache.
+/// Which ask for a fetch is the latest ([`begin_fetch`]): an older one,
+/// still minting its ticket when a newer one began or the profile changed,
+/// starts nothing, so it can neither stop the newer download nor fetch the
+/// profile left's track.
+static FETCH_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Begin an ask for a fetch, before the mint that precedes it: what
+/// [`fetch`] is then handed.
+pub fn begin_fetch() -> u64 {
+    FETCH_GENERATION.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+/// Stop the fetch running, if one does, and any ask still minting: a profile
+/// switch makes it another profile's ticket and another profile's cache.
 pub fn stop_fetch() {
     let mut current = current_fetch()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    FETCH_GENERATION.fetch_add(1, Ordering::AcqRel);
     if let Some((_, cancel)) = current.take() {
         cancel.store(true, Ordering::Release);
     }
@@ -348,13 +369,14 @@ pub fn stop_fetch() {
 /// Fetch the whole stream a minted locator names into the profile's stream
 /// cache, for the transition to it to open a file. Blocking: run it off the
 /// async workers. One at a time: a fetch for another track stops this one,
-/// and a second ask for the same track leaves the first to finish.
+/// and a second ask for the same track leaves the first to finish. An ask
+/// that is no longer the latest ([`begin_fetch`]) starts nothing.
 ///
 /// `true` once the copy is whole, or already was. A stream that cannot be
 /// kept (no declared length, no cache) leaves the route without a cache, so
 /// the track is not fetched again for nothing; a stream that fails marks
 /// the server unreachable, which has the file offered instead.
-pub fn fetch(locator: &str) -> bool {
+pub fn fetch(locator: &str, generation: u64) -> bool {
     let Some((url, cache, profile_id)) = registry()
         .routes
         .get(locator)
@@ -376,6 +398,9 @@ pub fn fetch(locator: &str) -> bool {
         let mut current = current_fetch()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        if FETCH_GENERATION.load(Ordering::Acquire) != generation {
+            return false;
+        }
         if let Some((running, previous)) = current.as_ref() {
             if running == locator && !previous.load(Ordering::Acquire) {
                 return false;
