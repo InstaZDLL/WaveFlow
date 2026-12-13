@@ -321,10 +321,12 @@ impl<'a> RemoteClient<'a> {
         let (binding, identity, pair) =
             if pair.needs_refresh(chrono::Utc::now().timestamp_millis(), REFRESH_MARGIN_MS) {
                 refresh(state, profile_id, &binding, &pair).await?;
-                match read_after_refresh(state, profile_id, &binding).await? {
-                    Some(fresh) => fresh,
+                match read_after_refresh(state, profile_id, &binding).await {
+                    AfterRefresh::Bound(binding, identity, pair) => (binding, identity, pair),
                     // Signed out since: like a profile that was signed out.
-                    None => return Ok(None),
+                    AfterRefresh::SignedOut => return Ok(None),
+                    AfterRefresh::AccountChanged => return Err(account_changed()),
+                    AfterRefresh::Unreadable(error) => return Err(error),
                 }
             } else {
                 (binding, identity, pair)
@@ -536,14 +538,16 @@ impl<'a> RemoteClient<'a> {
         };
         let fresh = match refresh(ctx.state, ctx.profile_id, &ctx.binding, &ctx.pair).await {
             Ok(_) => match read_after_refresh(ctx.state, ctx.profile_id, &ctx.binding).await {
-                Ok(Some(fresh)) => fresh,
+                AfterRefresh::Bound(binding, identity, pair) => (binding, identity, pair),
                 // Signed out since, or another account signed in: the
                 // refused token stands.
-                Ok(None) => return Self::interpret(response).await,
+                AfterRefresh::SignedOut | AfterRefresh::AccountChanged => {
+                    return Self::interpret(response).await
+                }
                 // The refresh stored a pair this read could not see: the
                 // account is fine, nothing was replayed, and a later pass
                 // reads it.
-                Err(_) => return Err(RemoteFailure::unverified()),
+                AfterRefresh::Unreadable(_) => return Err(RemoteFailure::unverified()),
             },
             Err(err) if offline::is_offline() || says_nothing_of_the_account(&err) => {
                 return Err(RemoteFailure {
@@ -672,30 +676,45 @@ async fn operation_still_queued(
     super::mutation::is_operation_queued(&mut conn, operation).await
 }
 
+/// What the profile says after a refresh, read by [`read_after_refresh`].
+enum AfterRefresh {
+    /// Still the account the refresh was for: its binding, the binding's
+    /// identity and the tokens, from one read.
+    Bound(RemoteBinding, Option<String>, TokenPair),
+    /// The same account's binding, and no tokens: signed out since.
+    SignedOut,
+    /// The binding names another server or account, or none.
+    AccountChanged,
+    /// The profile could not be read; says nothing of the account.
+    Unreadable(AppError),
+}
+
 /// The binding, its identity and the tokens as they stand after a refresh,
 /// from one read: the pair the refresh returned may already be behind a
 /// sign-in back into the same account (another device, another pair), and a
 /// client must not pair one connection's token with the other's device.
-/// Refused when the binding names another server or account than `known`;
-/// `None` once signed out.
 async fn read_after_refresh(
     state: &AppState,
     profile_id: i64,
     known: &RemoteBinding,
-) -> AppResult<Option<(RemoteBinding, Option<String>, TokenPair)>> {
-    let pool = state.require_profile_pool_for(Some(profile_id)).await?;
-    let mut conn = pool.acquire().await?;
-    let mut read = sqlx::Connection::begin(&mut *conn).await?;
-    let stored = binding::read(&mut read).await?;
-    if !same_account(stored.as_ref(), known) {
-        return Err(account_changed());
-    }
-    let identity = binding::binding_identity(&mut read).await?;
-    let pair = tokens::read(&mut read).await?;
-    read.rollback().await?;
-    Ok(stored
-        .zip(pair)
-        .map(|(binding, pair)| (binding, identity, pair)))
+) -> AfterRefresh {
+    let read = async {
+        let pool = state.require_profile_pool_for(Some(profile_id)).await?;
+        let mut conn = pool.acquire().await?;
+        let mut read = sqlx::Connection::begin(&mut *conn).await?;
+        let stored = binding::read(&mut read).await?;
+        if !same_account(stored.as_ref(), known) {
+            return Ok(AfterRefresh::AccountChanged);
+        }
+        let identity = binding::binding_identity(&mut read).await?;
+        let pair = tokens::read(&mut read).await?;
+        read.rollback().await?;
+        Ok::<_, AppError>(match stored.zip(pair) {
+            Some((binding, pair)) => AfterRefresh::Bound(binding, identity, pair),
+            None => AfterRefresh::SignedOut,
+        })
+    };
+    read.await.unwrap_or_else(AfterRefresh::Unreadable)
 }
 
 /// Whether the binding stored now names the account `known` does: the same
