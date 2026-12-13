@@ -71,13 +71,24 @@ pub async fn player_clear_ab_loop(
     app: AppHandle,
     engine: tauri::State<'_, Arc<AudioEngine>>,
 ) -> AppResult<AbLoopSnapshot> {
-    engine.shared().clear_ab_loop();
+    Ok(clear_ab_loop(&app, engine.shared()))
+}
+
+/// Drop both A-B loop endpoints and tell every open view, which holds its
+/// own copy of them: the button, and the marks on the progress bar. For the
+/// command above and for the decoder, which drops a loop it cannot wrap (the
+/// seek back to A refused by the stream and by its file).
+pub(crate) fn clear_ab_loop(
+    app: &AppHandle,
+    shared: &crate::audio::state::SharedPlayback,
+) -> AbLoopSnapshot {
+    shared.clear_ab_loop();
     let snap = AbLoopSnapshot {
         a_ms: None,
         b_ms: None,
     };
     let _ = app.emit("player:ab-loop", snap.clone());
-    Ok(snap)
+    snap
 }
 
 #[tauri::command]

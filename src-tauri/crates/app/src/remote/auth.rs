@@ -381,10 +381,17 @@ pub(super) async fn persist_session(
     let mut tx = pool.begin().await?;
 
     let previous = binding::read(&mut tx).await?;
-    let same_account = matches!(
-        previous.as_ref().map(|b| &b.identity),
-        Some(RemoteIdentity::Waveflow { account_id, .. }) if account_id == &tokens.user.id
-    );
+    // An account is its id on its server: the same id on another server is
+    // another account. Compared as the binding stores the address, without
+    // its trailing slash.
+    let same_server = previous
+        .as_ref()
+        .is_some_and(|b| b.server_url.trim_end_matches('/') == server_url.trim_end_matches('/'));
+    let same_account = same_server
+        && matches!(
+            previous.as_ref().map(|b| &b.identity),
+            Some(RemoteIdentity::Waveflow { account_id, .. }) if account_id == &tokens.user.id
+        );
 
     if !same_account {
         binding::clear_account_state(&mut tx).await?;
@@ -429,7 +436,24 @@ pub(super) async fn persist_session(
     .await?;
 
     tx.commit().await?;
+    if !same_account {
+        account_left(state, profile_id).await;
+    }
     Ok(binding)
+}
+
+/// The account the profile was bound to is gone (forgotten, or another
+/// one signed in): its stream tickets go, so a locator already handed to the
+/// decoder opens the library file, and so do the bytes its server streamed,
+/// which nothing ties to the server that sent them.
+async fn account_left(state: &AppState, profile_id: i64) {
+    crate::remote::server_source::account_left(profile_id);
+    let dir = state.paths.profile_remote_stream_dir(profile_id);
+    match tokio::task::spawn_blocking(move || crate::audio::stream_cache::clear(&dir)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => tracing::warn!(%err, "stream cache of the account left not cleared"),
+        Err(err) => tracing::warn!(%err, "stream cache of the account left not cleared"),
+    }
 }
 
 /// Sign out without forgetting the server.
@@ -442,7 +466,12 @@ pub async fn sign_out(state: &AppState) -> AppResult<()> {
     let profile_id = state.require_profile_id().await?;
     let pool = state.require_profile_pool_for(Some(profile_id)).await?;
     let mut conn = pool.acquire().await?;
-    tokens::clear(&mut conn).await
+    tokens::clear(&mut conn).await?;
+    // No ticket serves once signed out, nor does a fetch carry on. The
+    // copies stay: the binding does, and they are the same account's when
+    // it signs back in.
+    crate::remote::server_source::account_left(profile_id);
+    Ok(())
 }
 
 /// Forget the server entirely: credentials, binding, projection and any
@@ -456,6 +485,7 @@ pub async fn forget_server(state: &AppState) -> AppResult<()> {
     binding::clear_account_state(&mut tx).await?;
     binding::clear(&mut tx).await?;
     tx.commit().await?;
+    account_left(state, profile_id).await;
     Ok(())
 }
 

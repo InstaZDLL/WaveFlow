@@ -665,6 +665,9 @@ impl AudioEngine {
         );
         // Its own intent, never a fresh one — see [`LastLoad`].
         let intent = load.intent;
+        // Counted as any load sent: the rebuild's `Unload` no longer stands
+        // for a stop of this one.
+        super::replaced().load_sent(intent.get());
         let _ = self.cmd_tx.send(load.into_command(intent, start_ms));
     }
 

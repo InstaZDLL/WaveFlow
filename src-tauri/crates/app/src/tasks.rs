@@ -115,6 +115,10 @@ pub enum TaskKind {
     /// A track put on its music video, to follow its lyrics on the clip
     /// ([`crate::commands::clip_align::align_track_clip`]): a full decode of both.
     ClipAlignment,
+    /// The next track's whole copy fetched from the server, for a transition
+    /// to it to open a file ([`crate::remote::server_source::fetch`]).
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ServerCopy,
 }
 
 impl TaskKind {
@@ -139,6 +143,7 @@ impl TaskKind {
             Self::PodcastRefresh => "podcast_refresh",
             Self::PodcastDownload => "podcast_download",
             Self::ClipAlignment => "clip_alignment",
+            Self::ServerCopy => "server_copy",
         }
     }
 }

@@ -60,7 +60,7 @@ async fn playing(pool: &SqlitePool, ids: &[i64], at: usize) -> SharedPlayback {
 /// `ClearNextTrack`.
 async fn revision(pool: &SqlitePool, shared: &SharedPlayback) -> Vec<(i64, Option<i64>)> {
     let sent = Mutex::new(Vec::new());
-    revise_with(pool, shared, |cmd| {
+    revise_with(pool, 1, shared, |cmd| {
         let entry = match cmd {
             AudioCmd::SetNextTrack {
                 after, track_id, ..

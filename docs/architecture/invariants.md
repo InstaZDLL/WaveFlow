@@ -297,6 +297,16 @@ and the runtime is multi-threaded: without it, an older producer can be
 overtaken mid-write and still land its cursor last. Never hold it across
 the preparation that precedes the claim (#632).
 
+**A claim is not a load.** A producer that claims can still give up
+before it sends anything (its cursor write refused by a busy database).
+What asks "was the track that ended replaced?" — the auto-advance, which
+must not move the queue a second time after a step that waited for a
+stream ticket — therefore reads a second mark,
+`SharedPlayback::published_load_intent`, raised by `AudioEngine::send`
+for every load, and by the start of a queue when it replaces the queue
+(`mark_published`), never by a claim. It orders nothing and replaces
+neither the token nor the claim.
+
 **An output rebuild re-dispatches the decoder's own load, under that
 load's own intent.** It is the one place a load is sent without a fresh
 token, and deliberately so: the rebuild is putting back what its `Unload`

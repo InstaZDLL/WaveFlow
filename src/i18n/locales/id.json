@@ -4092,7 +4092,8 @@
       "podcast_download": "Unduhan podcast",
       "clip_alignment": "Menyelaraskan lirik dengan video musik",
       "reconcile_bulk": "Menyalin melalui tautan server",
-      "server_push": "Mengirim perubahan ke server"
+      "server_push": "Mengirim perubahan ke server",
+      "server_copy": "Menyalin lagu berikutnya dari server"
     }
   },
   "smartRuleSummary": {

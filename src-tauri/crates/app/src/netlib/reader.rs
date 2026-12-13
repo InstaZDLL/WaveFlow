@@ -24,7 +24,7 @@ const MAX_SEGMENTS: usize = 16;
 /// A read that held up this long counts as stalled, and may be let go by a
 /// command that replaces what plays. A shorter one is a healthy seek, which a
 /// stale load must not be able to kill.
-const STALLED_AFTER: Duration = Duration::from_secs(1);
+pub(crate) const STALLED_AFTER: Duration = Duration::from_secs(1);
 
 /// Lets a command let go of a [`RangeReader`] from another thread.
 #[derive(Default)]
@@ -37,7 +37,7 @@ pub struct ReadGuard {
 }
 
 impl ReadGuard {
-    fn is_released(&self) -> bool {
+    pub(crate) fn is_released(&self) -> bool {
         self.released.load(Ordering::Acquire)
     }
 
@@ -50,7 +50,7 @@ impl ReadGuard {
             .is_some_and(|since| since.elapsed() >= STALLED_AFTER)
     }
 
-    fn is_requested(&self) -> bool {
+    pub(crate) fn is_requested(&self) -> bool {
         self.requested.load(Ordering::Acquire)
     }
 
@@ -67,7 +67,7 @@ impl ReadGuard {
         self.released.store(true, Ordering::Release);
     }
 
-    fn reading(&self) -> Reading<'_> {
+    pub(crate) fn reading(&self) -> Reading<'_> {
         if let Ok(mut since) = self.reading_since.lock() {
             *since = Some(Instant::now());
         }
@@ -76,7 +76,7 @@ impl ReadGuard {
 }
 
 /// Marks a read as over however it ends.
-struct Reading<'a>(&'a ReadGuard);
+pub(crate) struct Reading<'a>(&'a ReadGuard);
 
 impl Drop for Reading<'_> {
     fn drop(&mut self) {

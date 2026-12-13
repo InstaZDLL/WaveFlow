@@ -4092,7 +4092,8 @@
       "podcast_download": "播客下载",
       "clip_alignment": "将歌词与音乐视频对齐",
       "reconcile_bulk": "通过服务器关联复制",
-      "server_push": "向服务器发送更改"
+      "server_push": "向服务器发送更改",
+      "server_copy": "正在从服务器复制下一首曲目"
     }
   },
   "smartRuleSummary": {

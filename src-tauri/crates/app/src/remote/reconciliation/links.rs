@@ -335,6 +335,49 @@ pub async fn linked_remote_track(
     .await?)
 }
 
+/// The server track a local one plays from **instead of its file**: the
+/// user set the pair to `server_first`.
+///
+/// [`preferred_local_playback`] read from the other side. Only a `confirmed`
+/// link counts, as for [`linked_remote_track`]: a stale one no longer vouches
+/// that the two are the same recording, so the file plays. An account that
+/// leaves (the server forgotten, another account signed in) leaves every link
+/// stale until a reconciliation proves it again under the next binding
+/// ([`crate::remote::binding::clear_account_state`]). And only while the
+/// profile is bound to a WaveFlow server, whose tickets are the ones asked for.
+pub async fn server_first_remote_track(
+    pool: &SqlitePool,
+    local_track_id: i64,
+) -> AppResult<Option<ServerFirstLink>> {
+    let row = sqlx::query_as::<_, (String, String, i64)>(
+        "SELECT remote_track_id, method, verified_at FROM remote_track_link
+          WHERE local_track_id = ?
+            AND status = 'confirmed'
+            AND playback_preference = 'server_first'
+            AND EXISTS (SELECT 1 FROM remote_binding WHERE flavour = 'waveflow')
+          LIMIT 1",
+    )
+    .bind(local_track_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(
+        row.map(|(remote_track_id, method, verified_at)| ServerFirstLink {
+            remote_track_id,
+            bytes_proved_at: (method == "exact_full_hash").then_some(verified_at),
+        }),
+    )
+}
+
+/// A `server_first` link, as [`server_first_remote_track`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerFirstLink {
+    pub remote_track_id: String,
+    /// When the link last proved the local file holds the server track's
+    /// bytes (`verified_at`, in milliseconds): only a link made on the whole
+    /// file's hash does. `None` for one by MusicBrainz identifier.
+    pub bytes_proved_at: Option<i64>,
+}
+
 /// The local file a server track was proved to be, whichever copy the user
 /// plays its sound from.
 ///

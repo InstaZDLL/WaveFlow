@@ -51,6 +51,13 @@ pub enum AnalyticsMsg {
         /// sending anything. An intent claimed there would rank the
         /// auto-advance above a Next the user pressed in between.
         intent: LoadIntent,
+        /// The intent of the load the track that ended played under
+        /// ([`SharedPlayback::last_load_intent`](super::state::SharedPlayback::last_load_intent),
+        /// which a gapless or crossfade hand-off keeps): a load published
+        /// since, by a step whose intent came before this end's (a Next or
+        /// the start of a queue waiting for its stream ticket), replaces
+        /// what ended, and the queue is not moved a second time.
+        loaded: u64,
     },
     /// A track was interrupted by the user (Next, jump, new load)
     /// BUT had been listened to long enough to count as a "real"
@@ -244,6 +251,7 @@ async fn handle_message(
             source_type,
             source_id,
             intent,
+            loaded,
         } => {
             insert_play_event(
                 &pool,
@@ -294,7 +302,32 @@ async fn handle_message(
                 // to the queue it was read from. A track that ends while
                 // the user is picking something else must not leave the
                 // queue pointing at its successor.
+                // A next track that plays from the server and whose ticket
+                // was not minted ahead: minted now, before the lock.
+                crate::commands::player::mint_ahead(
+                    &state,
+                    &pool,
+                    profile_id,
+                    queue::peek_step(&pool, Direction::Next, queue::read_repeat_mode(&pool).await),
+                )
+                .await;
                 let _publish = engine.lock_publish().await;
+                // A load published since the one that ended: a step (Next, a
+                // jump, a replay, the start of a queue) that waited for its
+                // ticket while the track ended replaced it, and its intent,
+                // claimed before this end's, does not stop this one. A step
+                // holds the publish lock from its claim to its send, so one
+                // under way has published by now, or given up; the start of
+                // a queue publishes when it replaces the queue. The
+                // listen is credited above; the queue is not moved a second
+                // time. Judged on the load, not on the queue: the same track
+                // twice in a row, or replayed, is a new load, and a row
+                // removed under the cursor (MPD's `delete`) loads nothing,
+                // so its end still advances.
+                if overtaken_since_end(engine.shared(), *loaded) {
+                    tracing::debug!("auto-advance overtaken by a newer load; skipping it");
+                    return Ok(());
+                }
                 let repeat = queue::read_repeat_mode(&pool).await;
                 // A track that ends the queue: autoplay grows it here, as
                 // the Next button would, so playback goes on into it. Taken
@@ -309,6 +342,7 @@ async fn handle_message(
                     }
                 };
                 if let Some((index, track)) = next {
+                    let path = crate::commands::player::path_now(&pool, profile_id, &track).await;
                     let replay_gain =
                         crate::commands::player::fetch_replay_gain(&pool, track.id).await;
                     if !engine.claim_dispatch(*intent) {
@@ -332,9 +366,10 @@ async fn handle_message(
                     }
                     emit_track_changed(app, &state.paths, &track, Some(profile_id));
                     emit_queue_changed(app);
+                    crate::audio::engine::replaced().load_sent(intent.get());
                     let _ = cmd_tx.send(AudioCmd::LoadAndPlay {
                         intent: *intent,
-                        path: track.as_path(),
+                        path,
                         start_ms: 0,
                         track_id: track.id,
                         duration_ms: track.duration_ms.max(0) as u64,
@@ -410,11 +445,15 @@ async fn handle_message(
             {
                 emit_queue_changed(app);
             }
-            super::next_track::send_next(&pool, engine.shared(), repeat, |cmd| {
+            super::next_track::send_next(&pool, profile_id, engine.shared(), repeat, |cmd| {
                 let _ = cmd_tx.send(cmd);
             })
             .await
             .map_err(|e| format!("next track: {e}"))?;
+            // A next track that plays from the server and whose copy is not
+            // whole yet was not offered: this fetches it, and offers it then.
+            #[cfg(feature = "sync_v2")]
+            super::next_track::prewarm_soon(app);
         }
         AnalyticsMsg::WakeNext => {
             // A library track's next one, as for the prefetch above: any
@@ -425,6 +464,12 @@ async fn handle_message(
             }
             let repeat = queue::read_repeat_mode(&pool).await;
             if let Ok(Some(next)) = queue::peek_next(&pool, repeat).await {
+                // A next track that plays from the server: its copy fetched
+                // now if it is not whole yet, its server asked again, so a
+                // server gone since the track started is known (and its file
+                // offered) before the decoder asks for the next track.
+                #[cfg(feature = "sync_v2")]
+                super::next_track::prewarm_soon(app);
                 super::next_track::wake(next.file_path);
             }
         }
@@ -645,5 +690,16 @@ pub(crate) async fn insert_play_event(
     }
 }
 
+/// Whether a load was published after `loaded`, the load of the track that
+/// ended: its end then no longer decides what plays next. Published, not
+/// only claimed: a step that claimed and gave up (its cursor write failed)
+/// replaced nothing, and the track that ended still advances.
+fn overtaken_since_end(shared: &crate::audio::state::SharedPlayback, loaded: u64) -> bool {
+    shared.published_load_intent.load(Ordering::Acquire) > loaded
+}
+
 #[cfg(test)]
 mod dynamic_crossfade_tests;
+
+#[cfg(test)]
+mod ended_cursor_tests;

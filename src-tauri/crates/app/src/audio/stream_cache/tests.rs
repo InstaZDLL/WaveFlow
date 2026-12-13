@@ -175,3 +175,40 @@ fn dropping_an_incomplete_writer_leaves_nothing_behind() {
     let (bytes, count) = info(dir.path());
     assert_eq!((bytes, count), (0, 0), "no .part file may survive");
 }
+
+/// A stream named before the cache was cleared (an account that left while it
+/// was on its way) publishes nothing after the clear, whenever its last byte
+/// comes; one named after it does.
+#[test]
+fn a_stream_named_before_a_clear_does_not_put_it_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let name = file_name("t9", "raw", 0, "flac");
+    let before = CacheTarget::new(dir.path().to_path_buf(), name.clone());
+
+    clear(dir.path()).expect("clear");
+    let mut writer = CacheWriter::for_target(&before, 4).expect("writer");
+    writer.write_at(0, &[0u8; 4]);
+    assert!(lookup(dir.path(), &name).is_none());
+    drop(writer);
+    // Read from the directory itself: `info` leaves working files out.
+    assert_eq!(
+        std::fs::read_dir(dir.path()).expect("read_dir").count(),
+        0,
+        "no working file left behind"
+    );
+
+    let after = CacheTarget::new(dir.path().to_path_buf(), name.clone());
+    let mut writer = CacheWriter::for_target(&after, 4).expect("writer");
+    writer.write_at(0, &[0u8; 4]);
+    assert!(lookup(dir.path(), &name).is_some());
+}
+
+/// A body longer than the cache's budget is not written: its publish would
+/// evict it at once.
+#[test]
+fn a_body_longer_than_the_budget_is_not_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(CacheWriter::create_limited(dir.path(), "big.flac", 2048, 1024, None).is_none());
+    assert!(CacheWriter::create_limited(dir.path(), "fits.flac", 1024, 1024, None).is_some());
+    assert!(!dir.path().join("big.flac").exists());
+}

@@ -47,9 +47,16 @@ pub const AUTOMIX_PREFETCH_LEAD_MS: u64 = 2_000;
 /// a step is between moving the cursor and loading its track, and the
 /// load it sends replaces the track this answer would be for.
 ///
+/// A next track the user set to play from the server is offered once its
+/// whole copy is on disk, fetched ahead ([`prewarm_soon`]); until then,
+/// nothing is (`ClearNextTrack`), as for a share track not yet in the cache,
+/// and the fetch that makes it whole sends the answer again. Nothing here
+/// asks the network. `profile_id` is the profile `pool` belongs to.
+///
 /// The caller holds the engine's publish lock.
 pub async fn send_next(
     pool: &SqlitePool,
+    profile_id: i64,
     shared: &SharedPlayback,
     repeat: RepeatMode,
     send: impl Fn(AudioCmd),
@@ -91,6 +98,16 @@ pub async fn send_next(
         send(AudioCmd::ClearNextTrack { after: current_id });
         return Ok(());
     }
+    // A track that plays from the server likewise, once its whole copy is on
+    // disk: the fetch that makes it so revises this answer.
+    let Some(path) = crate::commands::player::plan_next_path(pool, profile_id, &track)
+        .await
+        .ready()
+    else {
+        crate::wavesync::note_next_offered(current_id, None);
+        send(AudioCmd::ClearNextTrack { after: current_id });
+        return Ok(());
+    };
     let replay_gain = crate::commands::player::fetch_replay_gain(pool, track.id).await;
 
     // Smart-crossfade hint: whether the next track shares an album with
@@ -148,7 +165,7 @@ pub async fn send_next(
     crate::wavesync::note_next_offered(current_id, Some((track.id, position)));
     send(AudioCmd::SetNextTrack {
         after: current_id,
-        path: track.as_path(),
+        path,
         track_id: track.id,
         duration_ms: track.duration_ms.max(0) as u64,
         // Handed over as `manual`, whatever its queue row says — the
@@ -169,6 +186,7 @@ pub async fn send_next(
 /// caller holds the engine's publish lock.
 pub async fn revise_with(
     pool: &SqlitePool,
+    profile_id: i64,
     shared: &SharedPlayback,
     send: impl Fn(AudioCmd),
 ) -> AppResult<()> {
@@ -176,7 +194,7 @@ pub async fn revise_with(
         return Ok(());
     }
     let repeat = queue::read_repeat_mode(pool).await;
-    send_next(pool, shared, repeat, send).await
+    send_next(pool, profile_id, shared, repeat, send).await
 }
 
 /// [`revise_with`] for the active profile, under the publish lock, after
@@ -200,7 +218,7 @@ pub async fn revise(app: &AppHandle) {
     if shared.current_track_id.load(Ordering::Acquire) <= 0 {
         return;
     }
-    let Ok(pool) = app.state::<AppState>().require_profile_pool().await else {
+    let Ok((pool, profile_id)) = app.state::<AppState>().require_profile_snapshot().await else {
         return;
     };
     let _publish = engine.lock_publish().await;
@@ -211,7 +229,7 @@ pub async fn revise(app: &AppHandle) {
     {
         crate::commands::player::emit_queue_changed(app);
     }
-    let result = revise_with(&pool, engine.shared(), |cmd| {
+    let result = revise_with(&pool, profile_id, engine.shared(), |cmd| {
         if let Err(err) = engine.send(cmd) {
             tracing::warn!(%err, "next track: send failed");
         }
@@ -252,9 +270,11 @@ pub fn revise_soon(app: &AppHandle) {
 
 /// A track started or the queue changed: when the next track is on a share,
 /// start fetching it now, so it is in the cache by the time the decoder asks
-/// (`netlib::media`). No cost at all for a library with no share.
+/// (`netlib::media`); when it plays from the server, mint its stream ticket
+/// and fetch its whole copy now ([`crate::remote::server_source::fetch`]).
+/// Without a share, and in a build without the server source, no cost at all.
 pub fn prewarm_soon(app: &AppHandle) {
-    if !crate::netlib::has_sources() {
+    if !crate::netlib::has_sources() && !cfg!(feature = "sync_v2") {
         return;
     }
     let app = app.clone();
@@ -262,18 +282,69 @@ pub fn prewarm_soon(app: &AppHandle) {
 }
 
 async fn prewarm_next(app: &AppHandle) {
-    if !crate::netlib::has_sources() {
+    let shares = crate::netlib::has_sources();
+    if !shares && !cfg!(feature = "sync_v2") {
         return;
     }
-    let Ok(pool) = app.state::<AppState>().require_profile_pool().await else {
+    let state = app.state::<AppState>();
+    let Ok((pool, profile_id)) = state.require_profile_snapshot().await else {
         return;
     };
+    // Taken before the queue is read, under the profile's lease: a newer ask
+    // (the queue changed meanwhile) or a profile switch overtakes it, and
+    // what it then fetches is refused ([`crate::remote::server_source::fetch`]).
+    #[cfg(feature = "sync_v2")]
+    let generation = crate::remote::server_source::begin_fetch();
     let repeat = queue::read_repeat_mode(&pool).await;
     let Ok(Some(track)) = queue::peek_next(&pool, repeat).await else {
+        // Nothing next: a copy on its way is no longer wanted.
+        #[cfg(feature = "sync_v2")]
+        crate::remote::server_source::no_fetch_wanted(generation);
         return;
     };
+    #[cfg(feature = "sync_v2")]
+    if let crate::commands::player::PlannedPath::Pending(pending) =
+        crate::commands::player::plan_next_path(&pool, profile_id, &track).await
+    {
+        // The lease goes back before the round trips: a profile switch
+        // waits on it.
+        drop(pool);
+        let path = crate::commands::player::mint(&state, profile_id, pending).await;
+        if let Some(locator) = path
+            .to_str()
+            .filter(|path| waveflow_core::network_locator::is_locator(path))
+        {
+            let locator = locator.to_string();
+            let task_app = app.clone();
+            let fetched = tauri::async_runtime::spawn_blocking(move || {
+                crate::remote::server_source::fetch(&locator, generation, |cancel| {
+                    crate::tasks::start(&task_app, crate::tasks::TaskKind::ServerCopy, 0, cancel)
+                })
+            })
+            .await;
+            if !matches!(fetched, Ok(true)) && !crate::offline::is_offline() {
+                tracing::debug!(
+                    track_id = track.id,
+                    "server-first next track: no whole copy"
+                );
+            }
+        } else {
+            // Its file is offered instead: no copy is wanted.
+            crate::remote::server_source::no_fetch_wanted(generation);
+        }
+        // Offer it now, if the decoder has already asked: its copy once
+        // whole, its file once the server failed.
+        revise(app).await;
+        return;
+    }
+    // A local track next, or a server one whose copy is already whole: a
+    // copy still on its way is another track's.
+    #[cfg(feature = "sync_v2")]
+    crate::remote::server_source::no_fetch_wanted(generation);
+    #[cfg(not(feature = "sync_v2"))]
+    let _ = profile_id;
     drop(pool);
-    if !crate::netlib::ready_for_transition(&track.file_path) {
+    if shares && !crate::netlib::ready_for_transition(&track.file_path) {
         let app = app.clone();
         crate::netlib::media::prewarm(track.file_path, move || {
             // Offer it now, if the decoder has already asked.

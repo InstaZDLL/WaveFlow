@@ -4095,7 +4095,8 @@
       "podcast_download": "Podcast-Download",
       "clip_alignment": "Songtext an ein Musikvideo anpassen",
       "reconcile_bulk": "Übertragung über Server-Verknüpfungen",
-      "server_push": "Änderungen an den Server senden"
+      "server_push": "Änderungen an den Server senden",
+      "server_copy": "Nächsten Titel vom Server kopieren"
     }
   },
   "smartRuleSummary": {

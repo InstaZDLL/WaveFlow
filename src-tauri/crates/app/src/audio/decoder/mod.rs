@@ -186,6 +186,12 @@ fn handle_playback_outcome(
                     source_type: finished.source_type,
                     source_id: finished.source_id,
                     intent,
+                    // The load this track played under; none on record (a
+                    // load without an intent), the newest published.
+                    loaded: shared.last_load_intent().map_or_else(
+                        || shared.published_load_intent.load(Ordering::Acquire),
+                        LoadIntent::get,
+                    ),
                 });
             } else {
                 // A finite non-library stream reached EOF. Radio is
@@ -451,16 +457,20 @@ fn decoder_loop(
                 };
 
                 let releases = crate::netlib::media::release_count();
-                let stream = match ActiveStream::open(
-                    &path,
-                    track_id,
-                    duration_ms,
-                    source_type.clone(),
-                    source_id,
-                    replay_gain,
-                    shared.dsd_taps.load(Ordering::Acquire) as usize,
-                    dop_engaged,
-                ) {
+                let dsd_taps = shared.dsd_taps.load(Ordering::Acquire) as usize;
+                let open = |path: &std::path::Path| {
+                    ActiveStream::open(
+                        path,
+                        track_id,
+                        duration_ms,
+                        source_type.clone(),
+                        source_id,
+                        replay_gain,
+                        dsd_taps,
+                        dop_engaged,
+                    )
+                };
+                let stream = match open_or_its_file(&path, open) {
                     Ok(s) => s,
                     Err(err) => {
                         tracing::warn!(?err, path = %path.display(), "open failed");
@@ -1070,6 +1080,168 @@ pub struct FinishedTrack {
     pub duration_ms: u64,
     pub source_type: String,
     pub source_id: Option<i64>,
+}
+
+/// Open `path` with `open`. A server-first load or offer that does not open
+/// — its copy removed or undecodable since it was handed, its ticket gone by
+/// an output rebuild — opens the library file it stands for instead, once:
+/// a file too, never the network
+/// ([`crate::remote::server_source::open_failed`]).
+pub(crate) fn open_or_its_file<T>(
+    path: &std::path::Path,
+    open: impl Fn(&std::path::Path) -> Result<T, String>,
+) -> Result<T, String> {
+    let opened = open(path);
+    #[cfg(feature = "sync_v2")]
+    let opened = opened.or_else(|err| {
+        // Let go of for a newer command: given up, not opened elsewhere.
+        if was_released(&err) {
+            return Err(err);
+        }
+        match crate::remote::server_source::open_failed(path) {
+            Some(file) => {
+                tracing::warn!(?err, "server-first track did not open; opening its file");
+                open(&file)
+            }
+            None => Err(err),
+        }
+    });
+    opened
+}
+
+/// The library file a server-first stream stands for (its locator, or the
+/// copy of it a transition was handed), opened afresh with a decoder of its
+/// own, as the same track. `None` for any other stream, and for a file
+/// that does not open.
+#[cfg(feature = "sync_v2")]
+fn library_file_for(stream: &ActiveStream, dsd_taps: usize) -> Option<ActiveStream> {
+    let file = crate::remote::server_source::library_file_of(stream.source_path.as_deref()?)?;
+    ActiveStream::open(
+        &file,
+        stream.track_id,
+        stream.duration_ms,
+        stream.source_type.clone(),
+        stream.source_id,
+        stream.replay_gain,
+        dsd_taps,
+        false,
+    )
+    .map_err(|err| tracing::warn!(%err, "server-first track: its file did not open either"))
+    .ok()
+}
+
+/// The library file in place of a server-first stream that broke where its
+/// reader could not carry on at the same byte (a transcode, a file not
+/// proved to hold the server's bytes, a copy that stopped decoding), or
+/// whose seek the server refused: opened afresh, with a decoder of its own,
+/// and sought to `at_ms`. With the place the seek landed. `None` for any
+/// other stream, for a file that does not open, and for one that cannot be
+/// sought there (shorter than the place, say): nothing then plays from a
+/// place the clock does not show, and the track fails with its read's
+/// error.
+#[cfg(feature = "sync_v2")]
+pub(crate) fn library_file_in_place(
+    stream: &ActiveStream,
+    dsd_taps: usize,
+    at_ms: u64,
+) -> Option<(ActiveStream, u64)> {
+    let mut opened = library_file_for(stream, dsd_taps)?;
+    let Some(landed) = opened.try_seek_ms(at_ms) else {
+        tracing::warn!(
+            at_ms,
+            "server-first track: its file could not be sought to the time reached"
+        );
+        return None;
+    };
+    tracing::warn!(
+        at_ms,
+        "server-first track: stream broke; carrying on in the file at the time reached"
+    );
+    Some((opened, landed))
+}
+
+/// The next track held ready was handed as a copy of a server's track, under
+/// an account that has left since: its bytes are that account's, so the
+/// library file takes its place, opened here without the network, or no
+/// next track at all when it does not open (the auto-advance then loads it).
+/// Asked when a next track is stored and when an account leaves; a fade
+/// already under way keeps the stream it started with.
+#[cfg(feature = "sync_v2")]
+pub(super) fn next_of_an_account_that_left(
+    pending_next: &mut Option<ActiveStream>,
+    shared: &SharedPlayback,
+) {
+    let Some(next) = pending_next.as_ref() else {
+        return;
+    };
+    let left = next
+        .source_path
+        .as_deref()
+        .is_some_and(crate::remote::server_source::handed_under_an_account_that_left);
+    if !left {
+        return;
+    }
+    tracing::info!(
+        track_id = next.track_id,
+        "next track: its server copy is an account's that left; its file instead"
+    );
+    let dsd_taps = shared.dsd_taps.load(Ordering::Acquire) as usize;
+    *pending_next = library_file_for(next, dsd_taps).map(|mut file| {
+        file.set_time_shift(shared.time_shift());
+        file
+    });
+    if pending_next.is_none() {
+        control::clear_next_hints(shared);
+    }
+}
+
+/// How many server accounts left: [`next_of_an_account_that_left`] is asked
+/// again when it changes.
+#[cfg(feature = "sync_v2")]
+pub(super) fn account_changes() -> u64 {
+    crate::remote::server_source::account_changes()
+}
+
+/// Without the server source, no next track is a server's copy.
+#[cfg(not(feature = "sync_v2"))]
+pub(super) fn next_of_an_account_that_left(
+    _pending_next: &mut Option<ActiveStream>,
+    _shared: &SharedPlayback,
+) {
+}
+
+/// Without the server source, no account leaves.
+#[cfg(not(feature = "sync_v2"))]
+pub(super) fn account_changes() -> u64 {
+    0
+}
+
+/// Without the server source, no stream stands for a library file.
+#[cfg(not(feature = "sync_v2"))]
+pub(crate) fn library_file_in_place(
+    _stream: &ActiveStream,
+    _dsd_taps: usize,
+    _at_ms: u64,
+) -> Option<(ActiveStream, u64)> {
+    None
+}
+
+/// Whether `stream` is a server-first stream or the copy of one, which
+/// stands for a library file ([`library_file_in_place`]).
+fn stands_for_a_file(stream: &ActiveStream) -> bool {
+    #[cfg(feature = "sync_v2")]
+    {
+        stream
+            .source_path
+            .as_deref()
+            .and_then(crate::remote::server_source::library_file_of)
+            .is_some()
+    }
+    #[cfg(not(feature = "sync_v2"))]
+    {
+        let _ = stream;
+        false
+    }
 }
 
 #[cfg(test)]

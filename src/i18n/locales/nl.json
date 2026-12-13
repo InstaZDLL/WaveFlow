@@ -4095,7 +4095,8 @@
       "podcast_download": "Podcastdownload",
       "clip_alignment": "Songtekst afstemmen op een videoclip",
       "reconcile_bulk": "Kopiëren via serverkoppelingen",
-      "server_push": "Wijzigingen naar de server sturen"
+      "server_push": "Wijzigingen naar de server sturen",
+      "server_copy": "Volgend nummer kopiëren van de server"
     }
   },
   "smartRuleSummary": {

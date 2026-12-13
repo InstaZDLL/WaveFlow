@@ -217,15 +217,39 @@ pub async fn ticket_url(state: &AppState, profile_id: i64, track_id: &str) -> Ap
         let pool = state.require_profile_pool_for(Some(profile_id)).await?;
         preference(&pool).await
     };
+    ticket_url_as(state, profile_id, track_id, wanted, None).await
+}
 
+/// [`ticket_url`] under a preference the caller already read, so that the
+/// ticket asks for the transcode the caller files it under: one read twice
+/// could change in between. The server's room for a transcode is still
+/// checked here, and a saturated one still answers with the original.
+///
+/// `by`, when given, is when the caller stops waiting: the check of the
+/// transcoder's room gets what is left of it once the ticket is in hand,
+/// and one that does not answer in time leaves the ticket for the original
+/// bytes, as a check that fails does, rather than losing a ticket that
+/// works with the wait.
+pub async fn ticket_url_as(
+    state: &AppState,
+    profile_id: i64,
+    track_id: &str,
+    wanted: TranscodePreference,
+    by: Option<std::time::Instant>,
+) -> AppResult<String> {
     let base = raw_ticket_url(state, profile_id, track_id).await?;
     if !wanted.is_on() {
         return Ok(base);
     }
-    Ok(format!(
-        "{base}{}",
-        transcode_query(state, profile_id, wanted).await
-    ))
+    let query = transcode_query(state, profile_id, wanted);
+    let query = match by {
+        Some(by) => {
+            let left = by.saturating_duration_since(std::time::Instant::now());
+            tokio::time::timeout(left, query).await.unwrap_or_default()
+        }
+        None => query.await,
+    };
+    Ok(format!("{base}{query}"))
 }
 
 /// A stream URL for the track's **original** bytes, ignoring the transcode

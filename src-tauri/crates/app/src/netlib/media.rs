@@ -167,6 +167,12 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
     if parsed.source == crate::wavesync::LOCATOR_SOURCE {
         return crate::wavesync::open_stream(parsed.path);
     }
+    // A library track the user set to play from the bound server: its
+    // stream, under the ticket minted when the load was resolved.
+    #[cfg(feature = "sync_v2")]
+    if parsed.source == crate::remote::server_source::LOCATOR_SOURCE {
+        return crate::remote::server_source::open(locator);
+    }
     // The source and the cache read together, so that a profile switch in
     // between cannot pair one profile's copy with the other's share, nor
     // offer the next profile's copy for a source this one had removed.
@@ -239,6 +245,14 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
         .map_err(|e| format!("network read-ahead: {e}"))?;
     register(guard, Some(read_ahead.release_handle()));
     Ok(Box::new(read_ahead))
+}
+
+/// Let the player's commands release a blocking reader of another kind (a
+/// server-first stream): a read stalled under it fails at once, as a share's
+/// does, instead of holding a Stop, a seek or the next load.
+#[cfg(feature = "sync_v2")]
+pub(crate) fn register_reader(guard: Weak<ReadGuard>) {
+    register(guard, None);
 }
 
 fn register(direct: Weak<ReadGuard>, read_ahead: Option<ReadAheadRelease>) {

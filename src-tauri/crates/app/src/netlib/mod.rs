@@ -327,6 +327,13 @@ fn app_handle() -> &'static OnceLock<AppHandle> {
     &APP
 }
 
+/// The app's handle, once [`start`] has run: for work that must outlive the
+/// call that began it (a task of its own), which a borrowed state cannot.
+#[cfg(feature = "sync_v2")]
+pub(crate) fn app() -> Option<AppHandle> {
+    app_handle().get().cloned()
+}
+
 fn notify_changed() {
     if let Some(app) = app_handle().get() {
         let _ = app.emit(CHANGED_EVENT, ());
@@ -515,6 +522,9 @@ pub async fn reload_cache_limit(pool: &SqlitePool) {
 /// as down, never as the last profile's.
 pub fn profile_changed(profile_id: Option<i64>) {
     media::stop_prewarm();
+    // The server-first copy being fetched is the profile left's too.
+    #[cfg(feature = "sync_v2")]
+    crate::remote::server_source::profile_changed(profile_id);
     {
         let mut registry = registry().write().unwrap_or_else(PoisonError::into_inner);
         registry.profile = profile_id;

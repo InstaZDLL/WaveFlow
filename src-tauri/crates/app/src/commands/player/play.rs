@@ -33,12 +33,16 @@ pub async fn player_jump_to_index(
     // tail (#632): the index below is read from the queue as it stands
     // now, and committing it after another producer replaced that queue
     // would put the cursor on a track this load never resolved.
+    // A track the user set to play from the server: its ticket minted now,
+    // before the lock, so the peek below resolves it without the network.
+    mint_ahead(&state, &pool, profile_id, queue::peek_jump(&pool, position)).await;
     let _publish = engine.lock_publish().await;
     // Peeked, not applied: the cursor moves below, once this load is
     // known to be the one that will play (#632).
     let Some((index, track)) = queue::peek_jump(&pool, position).await? else {
         return Err(AppError::Other("queue is empty".into()));
     };
+    let path = path_now(&pool, profile_id, &track).await;
     let replay_gain = fetch_replay_gain(&pool, track.id).await;
     // Nothing has been written yet, so this is the last moment at which
     // giving up costs nothing (#632). Past it the gain is in hand and the
@@ -54,7 +58,7 @@ pub async fn player_jump_to_index(
     emit_queue_changed(&app);
     engine.send(AudioCmd::LoadAndPlay {
         intent,
-        path: track.as_path(),
+        path,
         start_ms: 0,
         track_id: track.id,
         duration_ms: track.duration_ms.max(0) as u64,
@@ -154,6 +158,10 @@ pub(crate) async fn play_tracks_with_intent(
         user_queue,
     )
     .await?;
+    // The queue is replaced: what played before is no longer what the queue
+    // follows, and its end must not move the queue on while the first track
+    // is still on its way (its ticket, its gain).
+    engine.mark_published(intent);
     // Mirrored after the write that persists it, the way the shuffle
     // mode is: the database is what a restart reads back, and the
     // engine's copy is what the decoder reads now. Unconditional —
@@ -209,7 +217,9 @@ pub(crate) async fn play_tracks_with_intent(
     // it and re-claim immediately before they publish.
     drop(publish);
 
-    let pb = std::path::PathBuf::from(&track.file_path);
+    // The server copy of a track the user set to play from there, or the
+    // file. Resolved here, off the lock: it can wait on a stream ticket.
+    let pb = play_path(&state, &pool, profile_id, &track).await;
     // Whether the first track can be opened is the decoder's to find out,
     // here as on every other way a track is reached (#1065): a missing
     // file, or a share that is down, fails at its open, which says so
@@ -223,7 +233,7 @@ pub(crate) async fn play_tracks_with_intent(
     // The one thing worth trying first: a local file that is gone may be a
     // recording the bound server holds.
     #[cfg(feature = "sync_v2")]
-    if !waveflow_core::network_locator::is_locator(&track.file_path) && !pb.is_file() {
+    if !waveflow_core::network_locator::is_locator_path(&pb) && !pb.is_file() {
         // Played from there instead when this track was proved to be one
         // the server holds. Announced rather than silent — the row keeps
         // saying the file is missing, because it is.
@@ -443,6 +453,14 @@ pub async fn player_next(
     // tail (#632): the index below is read from the queue as it stands
     // now, and committing it after another producer replaced that queue
     // would put the cursor on a track this load never resolved.
+    // As for a jump: a server ticket minted before the lock.
+    mint_ahead(
+        &state,
+        &pool,
+        profile_id,
+        queue::peek_step(&pool, Direction::Next, repeat),
+    )
+    .await;
     let _publish = engine.lock_publish().await;
     // At the end of the queue with autoplay on, the queue grows first and
     // this step lands on what was added — the same call every other
@@ -477,6 +495,7 @@ pub async fn player_next(
         crate::autoplay::undo_if_added(topped_up, &pool).await;
         return Ok(());
     };
+    let path = path_now(&pool, profile_id, &track).await;
     let replay_gain = fetch_replay_gain(&pool, track.id).await;
     // Nothing has been written yet, so this is the last moment at which
     // giving up costs nothing (#632). Past it the gain is in hand and the
@@ -496,7 +515,7 @@ pub async fn player_next(
     emit_queue_changed(&app);
     engine.send(AudioCmd::LoadAndPlay {
         intent,
-        path: track.as_path(),
+        path,
         start_ms: 0,
         track_id: track.id,
         duration_ms: track.duration_ms.max(0) as u64,
@@ -557,10 +576,19 @@ pub async fn player_previous(
     // tail (#632): the index below is read from the queue as it stands
     // now, and committing it after another producer replaced that queue
     // would put the cursor on a track this load never resolved.
+    // As for a jump: a server ticket minted before the lock.
+    mint_ahead(
+        &state,
+        &pool,
+        profile_id,
+        queue::peek_step(&pool, Direction::Previous, repeat),
+    )
+    .await;
     let _publish = engine.lock_publish().await;
     let Some((index, track)) = queue::peek_step(&pool, Direction::Previous, repeat).await? else {
         return Ok(());
     };
+    let path = path_now(&pool, profile_id, &track).await;
     let replay_gain = fetch_replay_gain(&pool, track.id).await;
     // Nothing has been written yet, so this is the last moment at which
     // giving up costs nothing (#632). Past it the gain is in hand and the
@@ -576,7 +604,7 @@ pub async fn player_previous(
     emit_queue_changed(&app);
     engine.send(AudioCmd::LoadAndPlay {
         intent,
-        path: track.as_path(),
+        path,
         start_ms: 0,
         track_id: track.id,
         duration_ms: track.duration_ms.max(0) as u64,

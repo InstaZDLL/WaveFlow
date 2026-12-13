@@ -425,8 +425,8 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
     }
 
     // Name the cache entry before deciding anything: the key is what the
-    // request would ask for, and the same triple answers both "is it already
-    // here" and "where do the bytes go if it is not".
+    // request would ask for, which is what a copy already here was filed
+    // under. Where a new stream's bytes go is read off its ticket below.
     // The same profile that the pool above belongs to. Re-resolving it here
     // would read whichever profile is active *after* the awaits that came in
     // between, and a switch landing there would file this track's bytes under
@@ -508,15 +508,47 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
         return Ok(());
     }
 
+    // Read before the ticket is asked for: an account that leaves while it
+    // is on its way clears the cache, and what this ticket streams is then
+    // not published into the next account's.
+    let asked = crate::audio::stream_cache::ClearsSeen::of(&cache_dir);
     let url = crate::remote::stream::ticket_url(&state, profile_id, &entry.id).await?;
+    // Filed under the bytes the ticket asks for, not the preference: a
+    // server with no room to transcode streams the original, which must not
+    // be found later under the transcode's name.
+    let cache = stream_cache_target(&state, profile_id, &entry.id, &url)
+        .await
+        .map(|cache| cache.asked_at(asked));
+    // A copy of the bytes this ticket asks for, which the lookup above, under
+    // the preference's name, did not find: a saturated transcoder hands out
+    // the original, filed as `raw`. Opened as the cached entry above is, the
+    // ticket in hand as its repair path. A ticket that asks for a transcode
+    // is never answered with the original's copy: its name differs.
+    if let Some(path) = cache
+        .as_ref()
+        .and_then(|cache| crate::audio::stream_cache::lookup(&cache.dir, &cache.name))
+    {
+        engine.send(AudioCmd::LoadRemoteFileAndPlay {
+            origin: crate::audio::engine::DetachedOrigin::Remote,
+            intent,
+            path,
+            start_ms: 0,
+            track_id,
+            duration_ms: entry.duration_ms.unwrap_or(0).max(0) as u64,
+            title: entry.title.clone(),
+            artist: entry.artist.clone(),
+            artwork_url: None,
+            fallback_url: Some(url),
+            discard_on_failure: true,
+            replay_gain: TrackGain::default(),
+        })?;
+        return Ok(());
+    }
     engine.send(AudioCmd::LoadUrlAndPlay {
         intent,
         // Fill the cache from the blocks this playback was going to read
         // anyway. Nothing extra is fetched and nothing is delayed.
-        cache: Some(crate::audio::stream_cache::CacheTarget {
-            dir: cache_dir,
-            name: cache_name,
-        }),
+        cache,
         // A remote-queue track is finite. The running session says so too,
         // but saying it here keeps the answer with the caller that knows.
         duration_ms: entry.duration_ms.map(|ms| ms.max(0) as u64),
@@ -546,7 +578,7 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
 ///
 /// The key half stays `"raw"` in that case: what identifies the request is
 /// that no transcode was asked for, not which container happened to answer.
-async fn cached_format(
+pub(crate) async fn cached_format(
     pool: &sqlx::SqlitePool,
     track_id: &str,
     preference: crate::remote::stream::TranscodePreference,
@@ -569,6 +601,65 @@ async fn cached_format(
             ("raw", suffix)
         }
     }
+}
+
+/// What a stream URL asks the server to transcode to, read off its query:
+/// `Some(None)` for the original bytes, `Some(Some((format, bitrate)))` for a
+/// transcode, `None` for one this does not know.
+pub(crate) fn asked_transcode(url: &str) -> Option<Option<(&'static str, u32)>> {
+    let query = url.split_once('?').map(|(_, query)| query);
+    let asked = |key: &str| {
+        query?
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
+    };
+    let Some(format) = asked("format") else {
+        return Some(None);
+    };
+    let format = match format {
+        "mp3" => "mp3",
+        "opus" => "opus",
+        _ => return None,
+    };
+    let bitrate = asked("bitrate")?.parse().ok()?;
+    Some(Some((format, bitrate)))
+}
+
+/// Where the stream cache keeps the bytes `url`, a ticket minted for
+/// `track_id`, streams: under the key a remote-queue play of the same request
+/// fills, so the two paths share one copy.
+///
+/// The format is read off the URL, not off the preference: [`ticket_url`]
+/// streams the original when the server has no room to transcode, and the
+/// preference may change while the ticket is on its way, so only what the
+/// URL asks for says which bytes land in the file. A transcode this does not
+/// know is not kept.
+///
+/// [`ticket_url`]: crate::remote::stream::ticket_url
+pub(crate) async fn stream_cache_target(
+    state: &AppState,
+    profile_id: i64,
+    track_id: &str,
+    url: &str,
+) -> Option<crate::audio::stream_cache::CacheTarget> {
+    let (format_key, extension, bitrate) = match asked_transcode(url)? {
+        Some((format_key, bitrate)) => (format_key, format_key.to_string(), bitrate),
+        None => {
+            let pool = state
+                .require_profile_pool_for(Some(profile_id))
+                .await
+                .ok()?;
+            // The original, under the key a play with the transcode off
+            // fills, whatever the preference asked for.
+            let preference = crate::remote::stream::TranscodePreference::OFF;
+            let (format_key, extension) = cached_format(&pool, track_id, preference).await;
+            (format_key, extension, preference.bitrate)
+        }
+    };
+    Some(crate::audio::stream_cache::CacheTarget::new(
+        state.paths.profile_remote_stream_dir(profile_id),
+        crate::audio::stream_cache::file_name(track_id, format_key, bitrate, &extension),
+    ))
 }
 
 #[cfg(test)]

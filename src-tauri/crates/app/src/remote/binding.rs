@@ -309,6 +309,14 @@ pub async fn clear_account_state(conn: &mut SqliteConnection) -> AppResult<()> {
     ] {
         sqlx::query(statement).execute(&mut *conn).await?;
     }
+    // A link was proved against the account left's tracks, and its
+    // identifier may name another track on another server or account: it
+    // is stale until a reconciliation proves it again under the new binding,
+    // and nothing plays from the server or stands in for a server track on
+    // its word meanwhile. Where the user chose it to play from is kept.
+    sqlx::query("UPDATE remote_track_link SET status = 'stale' WHERE status = 'confirmed'")
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 

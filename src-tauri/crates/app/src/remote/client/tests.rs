@@ -250,6 +250,16 @@ const PROFILE: i64 = 7;
 /// Long gone, so `try_build_for` refreshes before anything else.
 const LAPSED: Option<i64> = Some(1);
 
+thread_local! {
+    /// What happens on the profile while the server answers a refresh: run
+    /// by the server once the request has reached it, before its answer
+    /// leaves. A test's server runs on the test's own thread, so each test
+    /// sets its own.
+    static WHILE_THE_REFRESH_IS_OUT: std::cell::Cell<
+        Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>,
+    > = const { std::cell::Cell::new(None) };
+}
+
 /// Answers the refresh with a fresh pair. The other route is the toggle in
 /// Settings flipped while a request is in flight: offline from here on, and a
 /// `401` for the request that was already out.
@@ -260,6 +270,12 @@ async fn answer(
     use axum::response::IntoResponse;
     let path = request.uri().path().to_owned();
     seen.lock().unwrap().push(path.clone());
+    if path == "/api/v2/auth/refresh" {
+        let meanwhile = WHILE_THE_REFRESH_IS_OUT.take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile.await;
+        }
+    }
     match path.as_str() {
         "/api/v2/auth/refresh" => axum::Json(serde_json::json!({
             "access_token": "wfa_rotated",
@@ -551,4 +567,35 @@ fn a_refresh_read_back_under_another_account_keeps_the_original_401() {
     .unwrap_err();
     assert_eq!(failure.kind, FailureKind::Transient);
     assert_eq!(failure.status, None);
+}
+
+/// The user signs out while the server answers the refresh, which a caller
+/// that stopped waiting no longer holds back (a mint's task outlives its
+/// limit): the pair the answer brings is not stored, and the profile stays
+/// signed out. On the real migrations, the sign-out between the request and
+/// the write.
+#[tokio::test]
+async fn a_sign_out_while_the_refresh_is_out_leaves_no_credentials() {
+    let bench = Bench::new(LAPSED).await;
+    let _online = offline::scoped_to_this_thread(false);
+    let pool: sqlx::SqlitePool = {
+        let leased = bench
+            .state
+            .require_profile_pool_for(Some(PROFILE))
+            .await
+            .unwrap();
+        (*leased).clone()
+    };
+    let signs_out = pool.clone();
+    WHILE_THE_REFRESH_IS_OUT.set(Some(Box::pin(async move {
+        let mut conn = signs_out.acquire().await.unwrap();
+        tokens::clear(&mut conn).await.unwrap();
+    })));
+
+    let refreshed = refresh(&bench.state, PROFILE, &bench.binding, &signed_in(LAPSED)).await;
+
+    assert!(refreshed.is_err(), "the pair is nobody's");
+    assert_eq!(bench.seen(), ["/api/v2/auth/refresh"]);
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(tokens::read(&mut conn).await.unwrap(), None);
 }

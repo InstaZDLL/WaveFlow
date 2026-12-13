@@ -232,6 +232,11 @@ pub(super) fn accept_load(cmd: &AudioCmd, shared: &SharedPlayback) -> bool {
     shared
         .newest_load_intent
         .store(intent.get(), Ordering::Release);
+    // Whatever way it came, a load accepted was published.
+    shared.mark_load_published(intent.get());
+    // And is the one a reader asks about, when it wonders whether a command
+    // sent since replaced what it reads for.
+    crate::audio::engine::replaced().accepted(intent.get());
     // Accepted, so this is now what the decoder plays — and what an output
     // rebuild has to put back after its `Stop` (#634). Recorded here, at
     // the single point every load passes through, rather than at send
@@ -475,16 +480,22 @@ pub(super) enum NextVerdict {
 /// late answer never sets up a transition out of a track it was not
 /// worked out for. And once a fade has started, the track fading in is
 /// the next one: a later offer changes nothing.
+///
+/// The stream prepared is kept only for the same track **from the same
+/// path** (`same_path`): the same track offered from elsewhere (its library
+/// file, where its server copy was offered before offline mode, or before
+/// the copy went) is another stream, and replaces it.
 pub(super) fn judge_next(
     after: i64,
     offered: i64,
     playing: i64,
     mixing: bool,
     prepared: Option<i64>,
+    same_path: bool,
 ) -> NextVerdict {
     if after != playing || mixing {
         NextVerdict::Drop
-    } else if prepared == Some(offered) {
+    } else if prepared == Some(offered) && same_path {
         NextVerdict::Keep
     } else {
         NextVerdict::Replace
@@ -524,7 +535,11 @@ fn take_next(
             crossfade_ms,
             automix_fade,
         } => {
-            let verdict = judge_next(after, track_id, playing, mixing, prepared);
+            let same_path = pending_next
+                .as_ref()
+                .and_then(|prepared| prepared.source_path.as_deref())
+                == Some(path.as_path());
+            let verdict = judge_next(after, track_id, playing, mixing, prepared, same_path);
             match verdict {
                 NextVerdict::Drop => {
                     tracing::debug!(after, track_id, playing, mixing, "next track dropped");
@@ -549,6 +564,9 @@ fn take_next(
                         shared.time_shift(),
                         shared.dsd_taps.load(Ordering::Acquire) as usize,
                     );
+                    // An offer worked out before its account left, stored
+                    // after: its file instead.
+                    super::next_of_an_account_that_left(pending_next, shared);
                 }
             }
             // Hints describe the stream prepared: none when the
@@ -571,7 +589,7 @@ fn take_next(
 
 /// No next track prepared: no hints either, so the dynamic length or the
 /// album flag of one dropped never times or shapes the next transition.
-fn clear_next_hints(shared: &SharedPlayback) {
+pub(super) fn clear_next_hints(shared: &SharedPlayback) {
     shared
         .pending_next_same_album
         .store(false, Ordering::Release);
@@ -594,20 +612,23 @@ fn store_next(
     shift: TimeShift,
     dsd_taps: usize,
 ) {
-    match ActiveStream::open(
-        &path,
-        track_id,
-        duration_ms,
-        source_type,
-        source_id,
-        replay_gain,
-        dsd_taps,
-        // Prefetch is a crossfade / gapless concern; DoP never fades, so
-        // a prefetched stream is always opened on the PCM path. A DSD
-        // track that should play as DoP reaches that mode through the
-        // cold LoadAndPlay in `decoder_loop`, not here.
-        false,
-    ) {
+    let open = |path: &std::path::Path| {
+        ActiveStream::open(
+            path,
+            track_id,
+            duration_ms,
+            source_type.clone(),
+            source_id,
+            replay_gain,
+            dsd_taps,
+            // Prefetch is a crossfade / gapless concern; DoP never fades, so
+            // a prefetched stream is always opened on the PCM path. A DSD
+            // track that should play as DoP reaches that mode through the
+            // cold LoadAndPlay in `decoder_loop`, not here.
+            false,
+        )
+    };
+    match super::open_or_its_file(&path, open) {
         Ok(mut s) => {
             // Prefetched stream needs the active speed too so its
             // first packet decode builds the resampler at the right
