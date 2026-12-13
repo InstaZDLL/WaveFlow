@@ -131,8 +131,8 @@ pub(crate) async fn fetch_replay_gain(pool: &sqlx::SqlitePool, track_id: i64) ->
 /// queue stay on that row.
 ///
 /// May wait on the server for a ticket, a few seconds at most: for a caller
-/// that holds no lock. One that resolves under the publish lock goes through
-/// [`plan_path`] and [`path_after_claim`].
+/// that holds no lock. One that resolves under the publish lock mints ahead
+/// ([`mint_ahead`]) and resolves with [`path_now`].
 pub(crate) async fn play_path(
     state: &crate::state::AppState,
     pool: &sqlx::SqlitePool,
@@ -190,38 +190,52 @@ pub(crate) async fn plan_path(
     }
 }
 
-/// The path a step that has claimed its dispatch under `publish` loads.
-///
-/// A ticket still to mint is minted with the lock given back, as
-/// `play_tracks_with_intent` gives it back for its slow reads (#632): a
-/// mint is a round trip to the server, which no other surface should wait
-/// on. The lock is then taken again and the dispatch claimed again; `None`
-/// when a newer load has claimed it meanwhile, and the step publishes
-/// nothing more.
-pub(crate) async fn path_after_claim<'a>(
-    state: &crate::state::AppState,
-    engine: &'a crate::audio::AudioEngine,
-    publish: tokio::sync::MutexGuard<'a, ()>,
-    intent: crate::audio::engine::LoadIntent,
+/// What a step resolving its track under the publish lock loads, without
+/// the network: the server copy under a ticket in hand ([`mint_ahead`]
+/// minted it before the lock), else the file. A ticket still to mint here
+/// means the queue moved between the two peeks: the file plays this once
+/// rather than the lock waiting on the server.
+pub(crate) async fn path_now(
+    pool: &sqlx::SqlitePool,
     profile_id: i64,
-    planned: PlannedPath,
-) -> Option<(std::path::PathBuf, tokio::sync::MutexGuard<'a, ()>)> {
-    #[cfg(not(feature = "sync_v2"))]
-    let _ = (state, engine, intent, profile_id);
-    match planned {
-        PlannedPath::Ready(path) => Some((path, publish)),
-        #[cfg(feature = "sync_v2")]
-        PlannedPath::Pending(pending) => {
-            drop(publish);
-            let path = mint(state, profile_id, pending).await;
-            let publish = engine.lock_publish().await;
-            if !engine.claim_dispatch(intent) {
-                tracing::debug!("step superseded while its stream ticket was minted");
-                return None;
-            }
-            Some((path, publish))
+    track: &crate::queue::QueueTrack,
+) -> std::path::PathBuf {
+    plan_path(pool, profile_id, track)
+        .await
+        .ready()
+        .unwrap_or_else(|| {
+            tracing::debug!(
+                track_id = track.id,
+                "server-first track: no ticket in hand under the lock; playing the file"
+            );
+            track.as_path()
+        })
+}
+
+/// Mint, holding no lock, the stream ticket of the track a step is about to
+/// land on, so the step resolves it under the publish lock without the
+/// network ([`path_now`]). Part of the preparation that precedes the claim
+/// (#632): a mint is a round trip to the server, which no other surface
+/// should wait on. `peek` is the step's own peek, which it reads again under
+/// the lock.
+pub(crate) async fn mint_ahead<F>(
+    state: &crate::state::AppState,
+    pool: &sqlx::SqlitePool,
+    profile_id: i64,
+    peek: F,
+) where
+    F: std::future::Future<
+        Output = crate::error::AppResult<Option<(i64, crate::queue::QueueTrack)>>,
+    >,
+{
+    #[cfg(feature = "sync_v2")]
+    if let Ok(Some((_, track))) = peek.await {
+        if let PlannedPath::Pending(pending) = plan_path(pool, profile_id, &track).await {
+            mint(state, profile_id, pending).await;
         }
     }
+    #[cfg(not(feature = "sync_v2"))]
+    let _ = (state, pool, profile_id, peek);
 }
 
 /// Mint `pending`'s ticket on `profile_id`'s server.

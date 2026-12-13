@@ -440,26 +440,19 @@ pub async fn resume_last(app: &AppHandle) -> AppResult<()> {
 /// track, which is precisely the class of bug that duplicating this
 /// sequence kept producing.
 ///
-/// `publish` is the lock the caller claimed the dispatch and moved the
-/// cursor under; it is held until the load is sent, given back only while
-/// the track's stream ticket is minted (`path_after_claim`).
+/// The caller holds the publish lock it claimed the dispatch and moved the
+/// cursor under, and minted the track's server ticket before taking it
+/// ([`commands::player::mint_ahead`]).
 async fn load_and_play(
     app: &AppHandle,
     pool: &sqlx::SqlitePool,
     track: QueueTrack,
     profile_id: i64,
     intent: LoadIntent,
-    publish: tokio::sync::MutexGuard<'_, ()>,
 ) {
     let engine = app.state::<Arc<AudioEngine>>();
     let state = app.state::<AppState>();
-    let planned = commands::player::plan_path(pool, profile_id, &track).await;
-    let Some((path, _publish)) =
-        commands::player::path_after_claim(&state, &engine, publish, intent, profile_id, planned)
-            .await
-    else {
-        return;
-    };
+    let path = commands::player::path_now(pool, profile_id, &track).await;
     commands::player::emit_track_changed(app, &state.paths, &track, Some(profile_id));
     commands::player::emit_queue_changed(app);
     let replay_gain = commands::player::fetch_replay_gain(pool, track.id).await;
@@ -517,8 +510,15 @@ pub async fn step(app: &AppHandle, direction: Direction, label: &str) -> Moved {
     // (#632): a step whose load the decoder would drop must not leave the
     // cursor on a track nothing is playing. Held from before the peek to
     // past `load_and_play`, so the index cannot be committed onto a queue
-    // somebody else replaced in between.
-    let publish = engine.lock_publish().await;
+    // somebody else replaced in between. A server ticket is minted before.
+    commands::player::mint_ahead(
+        &state,
+        &pool,
+        profile_id,
+        queue::peek_step(&pool, direction, repeat),
+    )
+    .await;
+    let _publish = engine.lock_publish().await;
     // Autoplay, as `player_next` does it: only a step forward grows the
     // queue, and a step that gives up — lost claim or failed read or
     // write — takes the batch back out.
@@ -549,7 +549,7 @@ pub async fn step(app: &AppHandle, direction: Direction, label: &str) -> Moved {
         crate::autoplay::undo_if_added(topped_up, &pool).await;
         return Moved::Nothing;
     }
-    load_and_play(app, &pool, track, profile_id, intent, publish).await;
+    load_and_play(app, &pool, track, profile_id, intent).await;
     Moved::Track
 }
 
@@ -845,7 +845,16 @@ pub async fn play_row_with(
         return Moved::Nothing;
     }
     let engine = app.state::<Arc<AudioEngine>>();
-    let publish = engine.lock_publish().await;
+    // A server ticket minted before the lock, as for a step.
+    let state = app.state::<AppState>();
+    commands::player::mint_ahead(&state, pool, profile_id, async {
+        match queue::row_index(pool, row).await? {
+            Some((index, _)) => queue::peek_jump(pool, index).await,
+            None => Ok(None),
+        }
+    })
+    .await;
+    let _publish = engine.lock_publish().await;
     let (index, track_id) = match queue::row_index(pool, row).await {
         Ok(Some(found)) => found,
         Ok(None) => return Moved::Nothing,
@@ -870,7 +879,7 @@ pub async fn play_row_with(
         tracing::warn!(%err, surface = label, "player action: cursor write failed");
         return Moved::Nothing;
     }
-    load_and_play(app, pool, track, profile_id, intent, publish).await;
+    load_and_play(app, pool, track, profile_id, intent).await;
     Moved::Track
 }
 
@@ -899,7 +908,9 @@ pub async fn play_at_index_with(
     let intent = app.state::<Arc<AudioEngine>>().next_load_intent();
     // Same as `step`: lock, peek, claim, then move the cursor (#632).
     let engine = app.state::<Arc<AudioEngine>>();
-    let publish = engine.lock_publish().await;
+    let state = app.state::<AppState>();
+    commands::player::mint_ahead(&state, pool, profile_id, queue::peek_jump(pool, position)).await;
+    let _publish = engine.lock_publish().await;
     let (index, track) = match queue::peek_jump(pool, position).await {
         Ok(Some(pair)) => pair,
         Ok(None) => return Moved::Nothing,
@@ -916,6 +927,6 @@ pub async fn play_at_index_with(
         tracing::warn!(%err, surface = label, "player action: cursor write failed");
         return Moved::Nothing;
     }
-    load_and_play(app, pool, track, profile_id, intent, publish).await;
+    load_and_play(app, pool, track, profile_id, intent).await;
     Moved::Track
 }

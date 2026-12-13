@@ -33,13 +33,16 @@ pub async fn player_jump_to_index(
     // tail (#632): the index below is read from the queue as it stands
     // now, and committing it after another producer replaced that queue
     // would put the cursor on a track this load never resolved.
-    let publish = engine.lock_publish().await;
+    // A track the user set to play from the server: its ticket minted now,
+    // before the lock, so the peek below resolves it without the network.
+    mint_ahead(&state, &pool, profile_id, queue::peek_jump(&pool, position)).await;
+    let _publish = engine.lock_publish().await;
     // Peeked, not applied: the cursor moves below, once this load is
     // known to be the one that will play (#632).
     let Some((index, track)) = queue::peek_jump(&pool, position).await? else {
         return Err(AppError::Other("queue is empty".into()));
     };
-    let planned = plan_path(&pool, profile_id, &track).await;
+    let path = path_now(&pool, profile_id, &track).await;
     let replay_gain = fetch_replay_gain(&pool, track.id).await;
     // Nothing has been written yet, so this is the last moment at which
     // giving up costs nothing (#632). Past it the gain is in hand and the
@@ -51,11 +54,6 @@ pub async fn player_jump_to_index(
         return Ok(());
     }
     queue::commit_index(&pool, index).await?;
-    let Some((path, _publish)) =
-        path_after_claim(&state, &engine, publish, intent, profile_id, planned).await
-    else {
-        return Ok(());
-    };
     emit_track_changed(&app, &state.paths, &track, Some(profile_id));
     emit_queue_changed(&app);
     engine.send(AudioCmd::LoadAndPlay {
@@ -451,7 +449,15 @@ pub async fn player_next(
     // tail (#632): the index below is read from the queue as it stands
     // now, and committing it after another producer replaced that queue
     // would put the cursor on a track this load never resolved.
-    let publish = engine.lock_publish().await;
+    // As for a jump: a server ticket minted before the lock.
+    mint_ahead(
+        &state,
+        &pool,
+        profile_id,
+        queue::peek_step(&pool, Direction::Next, repeat),
+    )
+    .await;
+    let _publish = engine.lock_publish().await;
     // At the end of the queue with autoplay on, the queue grows first and
     // this step lands on what was added — the same call every other
     // producer makes, so every surface lands on the same track. Taken
@@ -485,7 +491,7 @@ pub async fn player_next(
         crate::autoplay::undo_if_added(topped_up, &pool).await;
         return Ok(());
     };
-    let planned = plan_path(&pool, profile_id, &track).await;
+    let path = path_now(&pool, profile_id, &track).await;
     let replay_gain = fetch_replay_gain(&pool, track.id).await;
     // Nothing has been written yet, so this is the last moment at which
     // giving up costs nothing (#632). Past it the gain is in hand and the
@@ -501,11 +507,6 @@ pub async fn player_next(
         crate::autoplay::undo_if_added(topped_up, &pool).await;
         return Err(err);
     }
-    let Some((path, _publish)) =
-        path_after_claim(&state, &engine, publish, intent, profile_id, planned).await
-    else {
-        return Ok(());
-    };
     emit_track_changed(&app, &state.paths, &track, Some(profile_id));
     emit_queue_changed(&app);
     engine.send(AudioCmd::LoadAndPlay {
@@ -571,11 +572,19 @@ pub async fn player_previous(
     // tail (#632): the index below is read from the queue as it stands
     // now, and committing it after another producer replaced that queue
     // would put the cursor on a track this load never resolved.
-    let publish = engine.lock_publish().await;
+    // As for a jump: a server ticket minted before the lock.
+    mint_ahead(
+        &state,
+        &pool,
+        profile_id,
+        queue::peek_step(&pool, Direction::Previous, repeat),
+    )
+    .await;
+    let _publish = engine.lock_publish().await;
     let Some((index, track)) = queue::peek_step(&pool, Direction::Previous, repeat).await? else {
         return Ok(());
     };
-    let planned = plan_path(&pool, profile_id, &track).await;
+    let path = path_now(&pool, profile_id, &track).await;
     let replay_gain = fetch_replay_gain(&pool, track.id).await;
     // Nothing has been written yet, so this is the last moment at which
     // giving up costs nothing (#632). Past it the gain is in hand and the
@@ -587,11 +596,6 @@ pub async fn player_previous(
         return Ok(());
     }
     queue::commit_index(&pool, index).await?;
-    let Some((path, _publish)) =
-        path_after_claim(&state, &engine, publish, intent, profile_id, planned).await
-    else {
-        return Ok(());
-    };
     emit_track_changed(&app, &state.paths, &track, Some(profile_id));
     emit_queue_changed(&app);
     engine.send(AudioCmd::LoadAndPlay {
