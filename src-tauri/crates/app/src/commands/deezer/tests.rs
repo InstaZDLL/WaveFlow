@@ -111,6 +111,7 @@ mod artist_row {
                 full,
                 source: "lastfm",
                 language: None,
+                stand_in_language: None,
             },
             background_url: None,
             background_hash: None,
@@ -175,6 +176,37 @@ mod artist_row {
         let (bio, _, expires_at) = stored(&pool).await;
         assert_eq!(bio, None);
         assert_eq!(expires_at, 2_000 + CACHE_TTL_MS);
+    }
+
+    /// While Last.fm refuses the key, a TheAudioDB biography the row
+    /// holds in the active language is shown through a visit that got
+    /// none, as the next visit would serve it from the cache; in another
+    /// language, or with the key no longer refused, it is not.
+    #[tokio::test]
+    async fn a_kept_stand_in_biography_is_shown_while_the_key_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool_with_app_schema(dir.path()).await;
+        let mut stand_in = row(1_000, true, Some("Born in Reykjavík."));
+        stand_in.bio.source = "theaudiodb";
+        stand_in.bio.language = Some("en");
+        upsert_artist_row(&pool, &stand_in).await.unwrap();
+
+        let mut refused = row(2_000, false, None);
+        refused.bio.stand_in_language = Some("en");
+        let (_, shown) = upsert_artist_row(&pool, &refused).await.unwrap();
+        assert_eq!(shown.as_deref(), Some("Born in Reykjavík."));
+
+        refused.bio.stand_in_language = Some("fr");
+        let (_, shown) = upsert_artist_row(&pool, &refused).await.unwrap();
+        assert_eq!(shown, None);
+
+        let (_, shown) = upsert_artist_row(&pool, &row(3_000, false, None))
+            .await
+            .unwrap();
+        assert_eq!(shown, None, "not a stand-in once the key is not refused");
+        let (bio, source, _) = stored(&pool).await;
+        assert_eq!(bio.as_deref(), Some("Born in Reykjavík."));
+        assert_eq!(source.as_deref(), Some("theaudiodb"));
     }
 
     /// A first visit that failed to ask records no source, and is

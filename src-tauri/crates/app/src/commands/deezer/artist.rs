@@ -497,6 +497,9 @@ async fn enrich_artist_named(
     //    is taken: when TheAudioDB has none, the refusal stays a failure
     //    to ask, and the row keeps whatever Last.fm gave it before.
     let mut bio_from = active_source;
+    // Set on a key refusal: a TheAudioDB biography the row already holds
+    // in the active language is then shown even when this visit got none.
+    let mut stand_in = false;
     let (bio_short, bio_full, bio_reached) = match active_source {
         BioSource::Lastfm => match read_lastfm_api_key(&state).await? {
             Some(api_key) => {
@@ -508,6 +511,7 @@ async fn enrich_artist_named(
                     // holds the key for an hour: not a line per artist.
                     Err(err) if lastfm::is_key_refusal_error(&err) => {
                         tracing::debug!(?err, "Last.fm artist_get_info: the key is refused");
+                        stand_in = true;
                         match audiodb.as_ref().filter(|info| info.bio_full.is_some()) {
                             Some(info) => {
                                 bio_from = BioSource::TheAudioDb;
@@ -593,6 +597,7 @@ async fn enrich_artist_named(
                 full: bio_full.as_deref(),
                 source: bio_from.as_str(),
                 language: stored_lang,
+                stand_in_language: stand_in.then_some(active_lang.as_str()),
             },
             background_url: background_url.as_deref(),
             background_hash: background_hash.as_deref(),
@@ -677,6 +682,10 @@ pub(super) struct BioAnswer<'a> {
     pub(super) full: Option<&'a str>,
     pub(super) source: &'a str,
     pub(super) language: Option<&'a str>,
+    /// While Last.fm refuses the key: the language in which a TheAudioDB
+    /// biography kept through a failure may be shown in place of the one
+    /// asked for, as the cache check (`bio_reuse`) would serve it.
+    pub(super) stand_in_language: Option<&'a str>,
 }
 
 /// One write of an artist's `app.metadata_artist` row.
@@ -792,9 +801,15 @@ pub(super) async fn upsert_artist_row(
     // and language were selected then. Shown now, it would answer a
     // question the user no longer asks — the cache-hit check refuses it for
     // the same reason — so it stays in the row and is not returned.
+    // The exception is the stand-in: while Last.fm refuses the key, a
+    // TheAudioDB biography in the active language answers for it, here as
+    // on the next visit.
     let asked_for = stored_source.as_deref() == Some(row.bio.source)
         && stored_language.as_deref() == row.bio.language;
-    if row.bio.reached || asked_for {
+    let stand_in = row.bio.stand_in_language.is_some()
+        && stored_source.as_deref() == Some(BioSource::TheAudioDb.as_str())
+        && stored_language.as_deref() == row.bio.stand_in_language;
+    if row.bio.reached || asked_for || stand_in {
         Ok((short, full))
     } else {
         Ok((None, None))
