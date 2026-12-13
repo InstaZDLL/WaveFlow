@@ -51,8 +51,13 @@ impl Releasable {
     /// guard registered with the player's commands from the open on: an
     /// open that hangs (up to 10 s to connect, 30 s for the answer) is let go
     /// of too.
+    ///
+    /// `open` is handed the stream's guard: once it is released, what the
+    /// worker still meets (the read it was in, failing when the request
+    /// gives up) is the end of a stream nobody waits for, and says nothing
+    /// of the server.
     pub(crate) fn open(
-        open: impl FnOnce() -> Result<Box<dyn MediaSource>, String> + Send + 'static,
+        open: impl FnOnce(Arc<ReadGuard>) -> Result<Box<dyn MediaSource>, String> + Send + 'static,
     ) -> Result<Self, String> {
         let (ops, ops_rx) = mpsc::channel::<Op>();
         let (answers_tx, answers) = mpsc::channel();
@@ -60,17 +65,20 @@ impl Releasable {
         crate::netlib::media::register_reader(Arc::downgrade(&guard));
         std::thread::Builder::new()
             .name("server-stream".into())
-            .spawn(move || {
-                let source = match open() {
-                    Ok(source) => source,
-                    Err(err) => {
-                        let _ = answers_tx.send((Answer::Opened(Err(err)), false));
-                        return;
+            .spawn({
+                let guard = Arc::clone(&guard);
+                move || {
+                    let source = match open(guard) {
+                        Ok(source) => source,
+                        Err(err) => {
+                            let _ = answers_tx.send((Answer::Opened(Err(err)), false));
+                            return;
+                        }
+                    };
+                    let opened = Answer::Opened(Ok(source.byte_len()));
+                    if answers_tx.send((opened, source.is_seekable())).is_ok() {
+                        serve(source, ops_rx, answers_tx);
                     }
-                };
-                let opened = Answer::Opened(Ok(source.byte_len()));
-                if answers_tx.send((opened, source.is_seekable())).is_ok() {
-                    serve(source, ops_rx, answers_tx);
                 }
             })
             .map_err(|err| format!("server stream thread: {err}"))?;
@@ -270,7 +278,7 @@ mod tests {
         let (go, wait) = mpsc::channel();
         let (hangs, began) = Hangs::new(wait);
         let mut stream =
-            Releasable::open(move || Ok(Box::new(hangs) as Box<dyn MediaSource>)).unwrap();
+            Releasable::open(move |_| Ok(Box::new(hangs) as Box<dyn MediaSource>)).unwrap();
         assert_eq!(stream.byte_len(), Some(10));
         assert_eq!(stream.seek(SeekFrom::Start(4)).unwrap(), 4);
         let guard = Arc::clone(&stream.guard);
@@ -328,7 +336,7 @@ mod tests {
         go.send(()).unwrap();
         let (hangs, _began) = Hangs::new(wait);
         let mut stream =
-            Releasable::open(move || Ok(Box::new(hangs) as Box<dyn MediaSource>)).unwrap();
+            Releasable::open(move |_| Ok(Box::new(hangs) as Box<dyn MediaSource>)).unwrap();
         let mut buf = [0u8; 4];
         assert_eq!(stream.read(&mut buf).unwrap(), 1);
         assert_eq!(buf[0], 7);
@@ -337,7 +345,7 @@ mod tests {
     /// An open that fails says why, as the stream's own open would.
     #[test]
     fn an_open_that_fails_says_why() {
-        let opened = Releasable::open(|| Err("refused".to_string()));
+        let opened = Releasable::open(|_| Err("refused".to_string()));
         assert_eq!(opened.err().as_deref(), Some("refused"));
     }
 }

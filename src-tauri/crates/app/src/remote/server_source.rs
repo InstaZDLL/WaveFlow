@@ -47,6 +47,7 @@ use waveflow_core::network_locator;
 
 use crate::audio::http_source::HttpMediaSource;
 use crate::audio::stream_cache::{self, CacheTarget};
+use crate::netlib::reader::ReadGuard;
 use crate::remote::stream::TranscodePreference;
 use crate::tasks::TaskHandle;
 
@@ -986,7 +987,7 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
     // Opened, then read, on a thread of its own the player's commands can
     // let go of: an HTTP request that hangs does not hold a Stop or the
     // next load.
-    let stream = releasable::Releasable::open(move || {
+    let stream = releasable::Releasable::open(move |let_go| {
         let opened = if offline {
             Err("offline mode is enabled".to_string())
         } else {
@@ -1015,14 +1016,17 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
                         profile_id,
                         account,
                     )
-                    .under_ticket(named, url),
+                    .under_ticket(named, url)
+                    .let_go_by(let_go),
                 ) as Box<dyn MediaSource>)
             }
             Err(err) => {
                 // Offline mode asked nothing of the server, and says nothing
                 // of it: the stream comes back with the network. A ticket
-                // the server refused is not asked for again.
-                if !offline {
+                // the server refused is not asked for again. An open let
+                // go of for a newer command says nothing either: the
+                // request it gave up on did not fail, it was left.
+                if !offline && !let_go.is_released() {
                     mark_unreachable(profile_id, epoch);
                     drop_ticket(&named, &url);
                 }
@@ -1074,6 +1078,11 @@ pub(crate) struct Fallback<S> {
     /// disk: only then does offline mode stop it, and a failure say
     /// anything of the server.
     server: bool,
+    /// The guard of the reader the decoder waits on
+    /// ([`releasable::Releasable`]): once released, the decoder has left
+    /// the stream for a newer command, and what a read still under way
+    /// fails with is no failure of the server's.
+    let_go: Option<Arc<ReadGuard>>,
 }
 
 /// Why a stream hands over to its file.
@@ -1098,6 +1107,7 @@ impl<S: MediaSource> Fallback<S> {
             account,
             ticket: None,
             server: true,
+            let_go: None,
             len: stream.byte_len(),
             declared,
             seekable: stream.is_seekable(),
@@ -1112,6 +1122,12 @@ impl<S: MediaSource> Fallback<S> {
     /// A server stream read under the ticket `url`, kept for `locator`.
     fn under_ticket(mut self, locator: String, url: String) -> Self {
         self.ticket = Some((locator, url));
+        self
+    }
+
+    /// Read through a reader the player's commands let go of by `guard`.
+    fn let_go_by(mut self, guard: Arc<ReadGuard>) -> Self {
+        self.let_go = Some(guard);
         self
     }
 
@@ -1131,11 +1147,19 @@ impl<S: MediaSource> Fallback<S> {
     /// when it holds the same bytes; an error otherwise. A read of the
     /// server that failed takes the server as unreachable either way, and
     /// drops its ticket; not an account that left, nor offline mode, whether
-    /// it refused the request that failed or stopped the stream.
+    /// it refused the request that failed or stopped the stream, nor a read
+    /// the decoder had let go of before it failed.
     fn take_over(&mut self, at: u64, why: Handover) -> io::Result<&mut File> {
         let err = match why {
             Handover::Failed(err) => {
-                if self.server && !crate::offline::is_offline() {
+                // Not a read the decoder let go of (a Stop, the next load):
+                // the request then gave up on its own, behind a stream
+                // nobody reads any more.
+                let let_go = self
+                    .let_go
+                    .as_ref()
+                    .is_some_and(|guard| guard.is_released());
+                if self.server && !let_go && !crate::offline::is_offline() {
                     mark_unreachable(self.profile_id, self.account.epoch);
                     if let Some((locator, url)) = &self.ticket {
                         drop_ticket(locator, url);

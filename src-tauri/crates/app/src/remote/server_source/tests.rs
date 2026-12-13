@@ -1552,3 +1552,44 @@ fn offline_mode_switched_on_mid_track_carries_on_in_the_file() {
     assert!(!registry().is_unreachable(9146, Instant::now()));
     assert!(registry().routes.contains_key(&locator));
 }
+
+/// A Stop lets go of a server read that hangs; the request gives up later,
+/// on the stream's own thread, and its read fails there. That was the
+/// user's doing, not the server's: its ticket stays, and the server is not
+/// taken as out of reach.
+#[test]
+fn a_read_that_fails_after_it_was_let_go_of_says_nothing_of_the_server() {
+    let _online = crate::offline::scoped_to_this_thread(false);
+    const URL: &str = "http://127.0.0.1:9/api/v2/stream/let-go";
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let locator = locator(9147, 0, "sf-let-go").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        minted(URL),
+        9147,
+        local(&path),
+        TranscodePreference::OFF,
+    );
+    let stream = Breaks {
+        data: bytes.clone(),
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: 10_000,
+    };
+    let declared = Some(stream.len);
+    let guard = Arc::new(ReadGuard::default());
+    let mut source = Fallback::new(stream, Some(local(&path)), declared, 9147, account_of(9147))
+        .under_ticket(locator.clone(), URL.into())
+        .let_go_by(Arc::clone(&guard));
+    let mut head = vec![0u8; 10_000];
+    source.read_exact(&mut head).unwrap();
+
+    guard.release();
+    let mut next = [0u8; 16];
+    let _ = source.read(&mut next);
+
+    assert!(!registry().is_unreachable(9147, Instant::now()));
+    assert!(registry().routes.contains_key(&locator));
+}

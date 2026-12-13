@@ -246,7 +246,21 @@ pub(super) fn play_track(
                         retry.heard_until_ms = None;
                         stream.seek_when_reopened_ms(ms)
                     }
-                    None => seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms),
+                    None => match seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms) {
+                        Some(landed) => landed,
+                        None => {
+                            // Neither the stream nor its file went there: the
+                            // track plays on where it is, and the clock with it.
+                            let _ = app.emit(
+                                EVENT_POSITION,
+                                PositionPayload {
+                                    ms: shared.current_position_ms(),
+                                },
+                            );
+                            last_position_emit = Instant::now();
+                            continue;
+                        }
+                    },
                 };
                 primary_slip_ms = ms.saturating_sub(landed);
                 reset_clock(shared, ms);
@@ -409,7 +423,10 @@ pub(super) fn play_track(
                 let ms = shared.written_position_ms();
                 primary_at_eof = false;
                 tail_drain = None;
-                let landed = seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms);
+                // `ms` is where the track already is: a seek that goes
+                // nowhere leaves the clock no further from what plays.
+                let landed =
+                    seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms).unwrap_or(ms);
                 primary_slip_ms = ms.saturating_sub(landed);
                 shared.rebase_clock(ms);
                 shared.seek_generation.fetch_add(1, Ordering::Release);
@@ -449,7 +466,15 @@ pub(super) fn play_track(
                     primary_resampled.clear();
                     primary_at_eof = false;
                     tail_drain = None;
-                    let landed = seek_or_its_file(&mut stream, shared, &mut spent_retry[0], a_ms);
+                    let Some(landed) =
+                        seek_or_its_file(&mut stream, shared, &mut spent_retry[0], a_ms)
+                    else {
+                        // The loop cannot go back to A: it is dropped rather
+                        // than tried again at every packet past B, and the
+                        // track plays on.
+                        shared.clear_ab_loop();
+                        continue;
+                    };
                     primary_slip_ms = a_ms.saturating_sub(landed);
                     reset_clock(shared, a_ms);
                     spectrum_analyzer.discard_pending();
@@ -826,7 +851,20 @@ pub(super) fn play_track(
                         secondary_at_eof = false;
                         primary_resampled.clear();
                         secondary_resampled.clear();
-                        let landed = seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms);
+                        let Some(landed) =
+                            seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms)
+                        else {
+                            // Neither the stream nor its file went there: the
+                            // track plays on where it is, and the clock with it.
+                            let _ = app.emit(
+                                EVENT_POSITION,
+                                PositionPayload {
+                                    ms: shared.current_position_ms(),
+                                },
+                            );
+                            last_position_emit = Instant::now();
+                            continue;
+                        };
                         primary_slip_ms = ms.saturating_sub(landed);
                         wake_sent = false;
                         reset_clock(shared, ms);
@@ -1136,7 +1174,20 @@ pub(super) fn play_track(
                 PushOutcome::Seek(ms) => {
                     primary_resampled.clear();
                     primary_at_eof = false;
-                    let landed = seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms);
+                    let Some(landed) =
+                        seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms)
+                    else {
+                        // Neither the stream nor its file went there: the
+                        // track plays on where it is, and the clock with it.
+                        let _ = app.emit(
+                            EVENT_POSITION,
+                            PositionPayload {
+                                ms: shared.current_position_ms(),
+                            },
+                        );
+                        last_position_emit = Instant::now();
+                        continue;
+                    };
                     primary_slip_ms = ms.saturating_sub(landed);
                     wake_sent = false;
                     reset_clock(shared, ms);
@@ -1203,38 +1254,40 @@ pub(super) fn play_track(
 /// loop, and a pair of arguments would let one track's record context
 /// be applied to the other one's gain.
 #[inline]
-/// Seek `stream` to `ms`, and where decoding resumes.
+/// Seek `stream` to `ms`, and where decoding resumes; `None` when the track
+/// stays where it is.
 ///
 /// A seek the stream refuses (a server that takes no range for a transcode,
 /// whose file cannot take over at the same byte) leaves it reading where it
 /// was: moving the clock to `ms` over it would show a place nothing plays
 /// at. So the library file of a server-first stream takes its place, opened
 /// afresh and sought there by time, with `spent`, its series of read
-/// retries, forgotten. Any other stream, and one whose file does not open
-/// or cannot be sought there either, keeps the best effort a seek always
-/// had: `ms`, the place asked for, since nothing better is known. One
-/// treatment for every seek of the track playing — the command, the A-B
-/// wrap, a speed change, and the ones met while pushing to a full ring or
-/// under a fade.
+/// retries, forgotten; and when that file does not open or cannot be sought
+/// there either, `None`: the caller leaves the clock alone and publishes no
+/// position, since the stream plays on from where it was. Any other stream
+/// keeps the best effort a seek always had: `ms`, the place asked for,
+/// since nothing better is known (a file that is away is opened again
+/// there). One treatment for every seek of the track playing — the command,
+/// the A-B wrap, a speed change, and the ones met while pushing to a full
+/// ring or under a fade.
 fn seek_or_its_file(
     stream: &mut ActiveStream,
     shared: &SharedPlayback,
     spent: &mut Option<ReadRetry>,
     ms: u64,
-) -> u64 {
+) -> Option<u64> {
     if let Some(landed) = stream.try_seek_ms(ms) {
-        return landed;
+        return Some(landed);
+    }
+    if !super::stands_for_a_file(stream) {
+        return Some(ms);
     }
     let dsd_taps = shared.dsd_taps.load(Ordering::Acquire) as usize;
-    match super::library_file_in_place(stream, dsd_taps, ms) {
-        Some((mut file, landed)) => {
-            file.set_time_shift(shared.time_shift());
-            *stream = file;
-            *spent = None;
-            landed
-        }
-        None => ms,
-    }
+    let (mut file, landed) = super::library_file_in_place(stream, dsd_taps, ms)?;
+    file.set_time_shift(shared.time_shift());
+    *stream = file;
+    *spent = None;
+    Some(landed)
 }
 
 fn apply_replay_gain(buf: &mut [f32], shared: &SharedPlayback, stream: &ActiveStream) {
