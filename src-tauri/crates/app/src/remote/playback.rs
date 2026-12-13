@@ -425,8 +425,8 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
     }
 
     // Name the cache entry before deciding anything: the key is what the
-    // request would ask for, and the same triple answers both "is it already
-    // here" and "where do the bytes go if it is not".
+    // request would ask for, which is what a copy already here was filed
+    // under. Where a new stream's bytes go is read off its ticket below.
     // The same profile that the pool above belongs to. Re-resolving it here
     // would read whichever profile is active *after* the awaits that came in
     // between, and a switch landing there would file this track's bytes under
@@ -509,14 +509,15 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
     }
 
     let url = crate::remote::stream::ticket_url(&state, profile_id, &entry.id).await?;
+    // Filed under the bytes the ticket asks for, not the preference: a
+    // server with no room to transcode streams the original, which must not
+    // be found later under the transcode's name.
+    let cache = stream_cache_target(&state, profile_id, &entry.id, &url).await;
     engine.send(AudioCmd::LoadUrlAndPlay {
         intent,
         // Fill the cache from the blocks this playback was going to read
         // anyway. Nothing extra is fetched and nothing is delayed.
-        cache: Some(crate::audio::stream_cache::CacheTarget {
-            dir: cache_dir,
-            name: cache_name,
-        }),
+        cache,
         // A remote-queue track is finite. The running session says so too,
         // but saying it here keeps the answer with the caller that knows.
         duration_ms: entry.duration_ms.map(|ms| ms.max(0) as u64),

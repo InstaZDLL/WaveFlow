@@ -594,20 +594,23 @@ fn store_next(
     shift: TimeShift,
     dsd_taps: usize,
 ) {
-    match ActiveStream::open(
-        &path,
-        track_id,
-        duration_ms,
-        source_type,
-        source_id,
-        replay_gain,
-        dsd_taps,
-        // Prefetch is a crossfade / gapless concern; DoP never fades, so
-        // a prefetched stream is always opened on the PCM path. A DSD
-        // track that should play as DoP reaches that mode through the
-        // cold LoadAndPlay in `decoder_loop`, not here.
-        false,
-    ) {
+    let open = |path: &std::path::Path| {
+        ActiveStream::open(
+            path,
+            track_id,
+            duration_ms,
+            source_type.clone(),
+            source_id,
+            replay_gain,
+            dsd_taps,
+            // Prefetch is a crossfade / gapless concern; DoP never fades, so
+            // a prefetched stream is always opened on the PCM path. A DSD
+            // track that should play as DoP reaches that mode through the
+            // cold LoadAndPlay in `decoder_loop`, not here.
+            false,
+        )
+    };
+    match super::open_or_its_file(&path, open) {
         Ok(mut s) => {
             // Prefetched stream needs the active speed too so its
             // first packet decode builds the resampler at the right

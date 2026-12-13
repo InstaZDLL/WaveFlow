@@ -4210,7 +4210,8 @@
       "podcast_download": "Descarga de pódcast",
       "clip_alignment": "Sincronización de la letra con un videoclip",
       "reconcile_bulk": "Copia en los vínculos del servidor",
-      "server_push": "Envío de cambios al servidor"
+      "server_push": "Envío de cambios al servidor",
+      "server_copy": "Copia de la siguiente canción desde el servidor"
     }
   },
   "smartRuleSummary": {

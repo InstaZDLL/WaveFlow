@@ -92,6 +92,23 @@ where
     }
 }
 
+/// Serializes the tests that read the fetch's process-wide state (its
+/// generation, the active profile) with every switch of profile another test
+/// makes ([`super::profile_changed`] takes it too).
+pub(super) fn fetch_state_guard() -> std::sync::MutexGuard<'static, ()> {
+    static GATE: Mutex<()> = Mutex::new(());
+    GATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The library file at `path`, its bytes proved the server's after any
+/// write a test makes.
+fn local(path: impl Into<PathBuf>) -> LibraryFile {
+    LibraryFile {
+        path: path.into(),
+        proved_at: Some(i64::MAX),
+    }
+}
+
 /// A ticket for `url`, its bytes kept nowhere.
 fn minted(url: &str) -> Minted {
     Minted {
@@ -343,7 +360,8 @@ async fn a_failed_mint_keeps_the_ticket_another_ask_got_meanwhile() {
                 expected.clone(),
                 minted(URL),
                 9117,
-                PathBuf::from(&path),
+                local(&path),
+                TranscodePreference::OFF,
             );
             None
         })
@@ -401,7 +419,8 @@ fn a_stream_that_does_not_open_plays_the_file() {
         locator.clone(),
         minted("http://127.0.0.1:9/api/v2/stream/ticket"),
         9111,
-        PathBuf::from(&path),
+        local(&path),
+        TranscodePreference::OFF,
     );
 
     let mut opened = open(&locator).expect("the file opens instead");
@@ -430,7 +449,8 @@ fn a_whole_copy_opens_without_the_network() {
             }),
         },
         9112,
-        PathBuf::from(&path),
+        local(&path),
+        TranscodePreference::OFF,
     );
 
     let mut opened = open(&locator).unwrap();
@@ -522,7 +542,7 @@ fn a_stream_that_fails_while_playing_carries_on_in_the_file_where_it_was() {
         pos: 0,
         fails_at: 30_001,
     };
-    let mut source = Fallback::new(stream, Some(path), 9113);
+    let mut source = Fallback::new(stream, Some(local(path)), 9113);
 
     let read = read_all(&mut source).unwrap();
 
@@ -544,7 +564,7 @@ fn a_seek_after_the_stream_failed_lands_in_the_file() {
         pos: 0,
         fails_at: 10_000,
     };
-    let mut source = Fallback::new(stream, Some(path), 9114);
+    let mut source = Fallback::new(stream, Some(local(path)), 9114);
     let mut head = vec![0u8; 10_000];
     source.read_exact(&mut head).unwrap();
     assert!(!source.in_file());
@@ -570,7 +590,7 @@ fn a_transcoded_stream_is_not_handed_to_the_file() {
         pos: 0,
         fails_at: 20_000,
     };
-    let mut source = Fallback::new(stream, Some(path), 9116);
+    let mut source = Fallback::new(stream, Some(local(path)), 9116);
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -592,6 +612,201 @@ fn a_transcode_as_long_as_the_file_is_not_handed_to_it() {
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
+}
+
+/// A file the link proved, then written again (replaced by another of the
+/// same length): the stream is not carried on in it, whose bytes may no
+/// longer be the server's.
+#[test]
+fn a_file_written_since_its_proof_is_not_handed_the_stream() {
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let stream = Breaks {
+        data: bytes.clone(),
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: 20_000,
+    };
+    let proved_before_the_write = LibraryFile {
+        path,
+        proved_at: Some(0),
+    };
+    let mut source = Fallback::new(stream, Some(proved_before_the_write), 9120);
+
+    assert!(read_all(&mut source).is_err());
+    assert!(!source.in_file());
+}
+
+/// A link made by MusicBrainz identifier proves no bytes: no carrying on.
+#[test]
+fn a_link_that_proves_no_bytes_is_not_handed_the_stream() {
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let stream = Breaks {
+        data: bytes.clone(),
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: 20_000,
+    };
+    let unproved = LibraryFile {
+        path,
+        proved_at: None,
+    };
+    let mut source = Fallback::new(stream, Some(unproved), 9121);
+
+    assert!(read_all(&mut source).is_err());
+    assert!(!source.in_file());
+}
+
+/// A short stereo WAV the decoder's own open reads.
+fn write_wav(path: &std::path::Path) {
+    let (rate, frames, channels) = (44_100_u32, 4_410_u32, 2_u16);
+    let data_len = frames * u32::from(channels) * 2;
+    let mut bytes = Vec::new();
+    bytes.extend(b"RIFF");
+    bytes.extend((36 + data_len).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(channels.to_le_bytes());
+    bytes.extend(rate.to_le_bytes());
+    bytes.extend((rate * u32::from(channels) * 2).to_le_bytes());
+    bytes.extend((channels * 2).to_le_bytes());
+    bytes.extend(16_u16.to_le_bytes());
+    bytes.extend(b"data");
+    bytes.extend(data_len.to_le_bytes());
+    bytes.resize(bytes.len() + data_len as usize, 0);
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// What the decoder opens for `path`, a load or a next track: the stream,
+/// or the library file a server-first path stands for when it does not open.
+fn decoder_opens(path: &std::path::Path) -> Result<Option<PathBuf>, String> {
+    crate::audio::decoder::open_or_its_file(path, |path| {
+        waveflow_core::playback::stream::ActiveStream::open(
+            path,
+            1,
+            100,
+            "library".into(),
+            None,
+            crate::audio::replay_gain::TrackGain::default(),
+            0,
+            false,
+        )
+    })
+    .map(|stream| stream.source_path)
+}
+
+/// A library track's WAV, linked `server_first` to `remote_id`.
+async fn linked_wav(pool: &SqlitePool, remote_id: &str) -> (tempfile::TempDir, PathBuf, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.wav");
+    write_wav(&path);
+    let text = path.to_string_lossy().into_owned();
+    linked(pool, &text, remote_id, "confirmed", "server_first").await;
+    (dir, path, text)
+}
+
+/// An output rebuild opens the load again by its locator after the ticket
+/// went (evicted by newer ones, or dropped by a mint that failed): the
+/// library file plays, never `Idle`.
+#[tokio::test]
+async fn a_rebuild_after_the_ticket_went_plays_the_file() {
+    let pool = pool().await;
+    let (_dir, file, text) = linked_wav(&pool, "sf-evicted").await;
+    let handed = play_path(&pool, 9122, 1, &text, |_| async {
+        Some(minted("http://127.0.0.1:9/api/v2/stream/ticket"))
+    })
+    .await;
+    assert!(network_locator::is_locator_path(&handed));
+
+    // The ticket evicted, as `MAX_ROUTES` newer ones would.
+    registry().routes.remove(handed.to_str().unwrap());
+
+    assert_eq!(decoder_opens(&handed).unwrap(), Some(file));
+}
+
+/// A transition took the next track's copy; the cache is cleared, then the
+/// output rebuilds and opens that copy's path again: the library file plays.
+#[tokio::test]
+async fn a_rebuild_after_the_cache_was_cleared_plays_the_file() {
+    let pool = pool().await;
+    let (_dir, file, text) = linked_wav(&pool, "sf-cleared").await;
+    let cache_dir = tempfile::tempdir().unwrap();
+    let target = CacheTarget {
+        dir: cache_dir.path().to_path_buf(),
+        name: "sf-cleared.wav".into(),
+    };
+    let Resolution::Pending(pending) = resolve_next(&pool, 9123, 1, &text).await else {
+        panic!("a ticket is still to mint");
+    };
+    let cache = target.clone();
+    pending
+        .mint(|_| async move {
+            Some(Minted {
+                url: "http://127.0.0.1:9/api/v2/stream/ticket".into(),
+                cache: Some(cache),
+            })
+        })
+        .await;
+    std::fs::copy(&file, target.dir.join(&target.name)).unwrap();
+    let Resolution::Ready(copy) = resolve_next(&pool, 9123, 1, &text).await else {
+        panic!("offered once its copy is whole");
+    };
+    assert_eq!(decoder_opens(&copy).unwrap(), Some(copy.clone()));
+
+    std::fs::remove_file(&copy).unwrap();
+
+    assert_eq!(decoder_opens(&copy).unwrap(), Some(file));
+}
+
+/// A copy that is whole but does not decode is removed, and the library file
+/// plays instead; the next play does not find the copy again.
+#[tokio::test]
+async fn a_copy_that_does_not_decode_is_dropped_for_the_file() {
+    let pool = pool().await;
+    let (_dir, file, text) = linked_wav(&pool, "sf-corrupt").await;
+    let cache_dir = tempfile::tempdir().unwrap();
+    let copy = cache_dir.path().join("sf-corrupt.wav");
+    std::fs::write(&copy, b"not audio at all").unwrap();
+    let cache = CacheTarget {
+        dir: cache_dir.path().to_path_buf(),
+        name: "sf-corrupt.wav".into(),
+    };
+    let handed = play_path(&pool, 9124, 1, &text, |_| async move {
+        Some(Minted {
+            url: "http://127.0.0.1:9/api/v2/stream/ticket".into(),
+            cache: Some(cache),
+        })
+    })
+    .await;
+
+    assert_eq!(decoder_opens(&handed).unwrap(), Some(file));
+    assert!(!copy.exists());
+}
+
+/// A ticket minted under another transcode than the one asked for now is not
+/// used again: the load mints its own.
+#[tokio::test]
+async fn a_changed_transcode_mints_a_new_ticket() {
+    let pool = pool().await;
+    let (_dir, path) = present_file();
+    linked(&pool, &path, "sf-pref", "confirmed", "server_first").await;
+    let mints = Cell::new(0);
+    play(&pool, 9125, &path, &mints, Some(URL)).await;
+    play(&pool, 9125, &path, &mints, Some(URL)).await;
+    assert_eq!(mints.get(), 1, "the same transcode uses its ticket again");
+
+    sqlx::query(
+        "INSERT INTO profile_setting (key, value, value_type, updated_at)
+         VALUES ('remote.transcode.format', 'opus', 'string', 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    play(&pool, 9125, &path, &mints, Some(URL)).await;
+
+    assert_eq!(mints.get(), 2);
 }
 
 /// A server on this machine that answers one GET with `body`.
@@ -642,15 +857,24 @@ fn a_fetch_keeps_the_whole_stream() {
             }),
         },
         9115,
-        path,
+        local(path),
+        TranscodePreference::OFF,
     );
 
+    let _serial = fetch_state_guard();
+    ACTIVE_PROFILE.store(9115, Ordering::Release);
     let overtaken = begin_fetch();
     let latest = begin_fetch();
-    assert!(!fetch(&locator, overtaken));
+    assert!(!fetch(&locator, overtaken, |_| None));
     assert!(!cache_dir.path().join("fetched.flac").exists());
 
-    assert!(fetch(&locator, latest));
+    // A switch to another profile: the ask begun before it starts nothing.
+    ACTIVE_PROFILE.store(9119, Ordering::Release);
+    assert!(!fetch(&locator, latest, |_| None));
+    assert!(!cache_dir.path().join("fetched.flac").exists());
+
+    ACTIVE_PROFILE.store(9115, Ordering::Release);
+    assert!(fetch(&locator, latest, |_| None));
     assert!(std::fs::read(cache_dir.path().join("fetched.flac")).unwrap() == bytes);
     let mut opened = open(&locator).unwrap();
     assert!(read_all(&mut opened).unwrap() == bytes);

@@ -4092,7 +4092,8 @@
       "podcast_download": "ポッドキャストのダウンロード",
       "clip_alignment": "歌詞をミュージックビデオに合わせています",
       "reconcile_bulk": "サーバーリンクへのコピー",
-      "server_push": "変更をサーバーへ送信"
+      "server_push": "変更をサーバーへ送信",
+      "server_copy": "次の曲をサーバーからコピー中"
     }
   },
   "smartRuleSummary": {

@@ -78,8 +78,14 @@ pub struct CacheTarget {
 /// and may contain anything, including a path separator. The extension is
 /// kept legible so the decoder can hint the probe from it, exactly as it does
 /// for a library file.
+///
+/// The `2:` marks the names the key of the bytes actually asked for fills
+/// (`remote::playback::stream_cache_target`). Before it, the remote queue
+/// filed an original the server streamed for want of room to transcode under
+/// the transcode's key; those names are no longer looked up, and the budget
+/// evicts them.
 pub fn file_name(track_id: &str, format: &str, bitrate: u32, ext: &str) -> String {
-    let key = blake3::hash(format!("{track_id}:{format}:{bitrate}").as_bytes())
+    let key = blake3::hash(format!("2:{track_id}:{format}:{bitrate}").as_bytes())
         .to_hex()
         .to_string();
     format!("{key}.{}", sanitize_ext(ext))

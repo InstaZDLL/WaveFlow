@@ -36,8 +36,8 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -47,6 +47,8 @@ use waveflow_core::network_locator;
 
 use crate::audio::http_source::HttpMediaSource;
 use crate::audio::stream_cache::{self, CacheTarget};
+use crate::remote::stream::TranscodePreference;
+use crate::tasks::TaskHandle;
 
 /// The locator source a server stream is opened under.
 pub const LOCATOR_SOURCE: &str = "waveflow-server";
@@ -68,8 +70,27 @@ const MINT_TIMEOUT: Duration = Duration::from_secs(4);
 /// playing is opened again from its own by an output rebuild.
 const MAX_ROUTES: usize = 32;
 
+/// How many paths handed to the decoder keep their library file
+/// ([`Registry::stand_ins`]). Each load or offer of a server-first track
+/// adds at most two, so the one an output rebuild opens again is always
+/// among the latest.
+const MAX_STAND_INS: usize = 4096;
+
 /// Bytes taken from the stream per read while a copy is fetched.
 const FETCH_CHUNK: usize = 256 * 1024;
+
+/// The library file a server track stands for.
+#[derive(Debug, Clone)]
+pub(crate) struct LibraryFile {
+    pub(crate) path: PathBuf,
+    /// When the link last proved the file holds the server's original bytes,
+    /// in milliseconds since the epoch: its `verified_at`, for a link made on
+    /// the whole file's hash. `None` for a link that proves no bytes (by
+    /// MusicBrainz identifier). A stream is carried on in the file at the
+    /// byte it reached only when the file was not written since
+    /// ([`Fallback`]).
+    pub(crate) proved_at: Option<i64>,
+}
 
 struct Route {
     url: String,
@@ -77,7 +98,10 @@ struct Route {
     profile_id: i64,
     /// The library file, opened instead when the stream does not open or
     /// stops reading.
-    file: PathBuf,
+    file: LibraryFile,
+    /// The transcode the profile asked for when the ticket was minted: a
+    /// ticket and a copy are used again only while it is the same.
+    preference: TranscodePreference,
     /// Where the stream's bytes are kept, in the profile's stream cache:
     /// filled as it plays, and fetched whole before the track is offered
     /// for a transition. `None` when they cannot be kept.
@@ -90,6 +114,13 @@ struct Registry {
     routes: HashMap<String, Route>,
     /// By profile: when its server last failed a mint, an open or a read.
     unreachable: HashMap<i64, Instant>,
+    /// The library file of each path handed to the decoder (a locator, a
+    /// copy), with the order it was last handed in. Apart from the tickets:
+    /// an output rebuild opens its load again after the ticket was evicted
+    /// ([`MAX_ROUTES`]) or the copy was removed (the cache cleared), and the
+    /// file must still be there to open ([`open_failed`]).
+    stand_ins: HashMap<PathBuf, (PathBuf, u64)>,
+    handed: u64,
 }
 
 impl Registry {
@@ -110,6 +141,54 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
 
 fn mark_unreachable(profile_id: i64) {
     registry().unreachable.insert(profile_id, Instant::now());
+}
+
+/// Note that `handed`, given to the decoder, stands for the library file
+/// `file`.
+fn stand_in(registry: &mut Registry, handed: PathBuf, file: &Path) {
+    registry.handed += 1;
+    let order = registry.handed;
+    if !registry.stand_ins.contains_key(&handed) && registry.stand_ins.len() >= MAX_STAND_INS {
+        if let Some(oldest) = registry
+            .stand_ins
+            .iter()
+            .min_by_key(|(_, (_, order))| *order)
+            .map(|(key, _)| key.clone())
+        {
+            registry.stand_ins.remove(&oldest);
+        }
+    }
+    registry
+        .stand_ins
+        .insert(handed, (file.to_path_buf(), order));
+}
+
+/// A load or an offer of `path` did not open: a copy removed since (the cache
+/// cleared, evicted), a copy that does not decode, a locator whose ticket is
+/// gone by an output rebuild. Removes the copy it may have read, which the
+/// server still holds, so the next play does not take it again, and names the
+/// library file to open instead, once. `None` for any other path.
+pub fn open_failed(path: &Path) -> Option<PathBuf> {
+    let (file, cache) = {
+        let registry = registry();
+        let file = registry.stand_ins.get(path)?.0.clone();
+        let cache = path
+            .to_str()
+            .and_then(|locator| registry.routes.get(locator))
+            .and_then(|route| route.cache.clone());
+        (file, cache)
+    };
+    let copy = if network_locator::is_locator_path(path) {
+        whole_copy(cache.as_ref())
+    } else {
+        Some(path.to_path_buf())
+    };
+    if let Some(copy) = copy.filter(|copy| copy.is_file()) {
+        if let Err(err) = std::fs::remove_file(&copy) {
+            tracing::debug!(%err, "server-first track: unplayable copy not removed");
+        }
+    }
+    Some(file)
 }
 
 /// The whole copy kept for a cache target, read outside the registry's lock.
@@ -140,7 +219,8 @@ pub enum Resolution {
 pub struct Pending {
     profile_id: i64,
     track_id: i64,
-    file: PathBuf,
+    file: LibraryFile,
+    preference: TranscodePreference,
     remote_id: String,
     locator: String,
 }
@@ -153,25 +233,26 @@ pub struct Minted {
 
 /// The server track a library track would play from, by its link alone:
 /// `None` for a track on a share, a DSD file (whose decoder a stream never
-/// reaches), offline mode, or no confirmed `server_first` link.
+/// reaches), offline mode, or no confirmed `server_first` link. With its
+/// locator and when the link last proved the file's bytes.
 async fn server_track(
     pool: &SqlitePool,
     profile_id: i64,
     track_id: i64,
     file_path: &str,
-) -> Option<(String, String)> {
+) -> Option<(String, String, Option<i64>)> {
     if network_locator::is_locator(file_path) || is_dsd(file_path) || crate::offline::is_offline() {
         return None;
     }
-    let remote_id = match super::reconciliation::server_first_remote_track(pool, track_id).await {
-        Ok(remote_id) => remote_id?,
+    let link = match super::reconciliation::server_first_remote_track(pool, track_id).await {
+        Ok(link) => link?,
         Err(err) => {
             tracing::warn!(%err, track_id, "server-first lookup failed; playing the file");
             return None;
         }
     };
-    let locator = locator(profile_id, &remote_id)?;
-    Some((remote_id, locator))
+    let locator = locator(profile_id, &link.remote_track_id)?;
+    Some((link.remote_track_id, locator, link.bytes_proved_at))
 }
 
 fn is_dsd(file_path: &str) -> bool {
@@ -215,44 +296,55 @@ async fn resolve_for(
     file_path: &str,
     transition: bool,
 ) -> Resolution {
-    let file = PathBuf::from(file_path);
-    let Some((remote_id, locator)) = server_track(pool, profile_id, track_id, file_path).await
+    let Some((remote_id, locator, proved_at)) =
+        server_track(pool, profile_id, track_id, file_path).await
     else {
-        return Resolution::Ready(file);
+        return Resolution::Ready(PathBuf::from(file_path));
     };
+    let file = LibraryFile {
+        path: PathBuf::from(file_path),
+        proved_at,
+    };
+    let preference = crate::remote::stream::preference(pool).await;
     let now = Instant::now();
     let (fresh, cache) = {
         let registry = registry();
         if registry.is_unreachable(profile_id, now) {
-            return Resolution::Ready(file);
+            return Resolution::Ready(file.path);
         }
         match registry.routes.get(&locator) {
-            Some(route) => (
+            // A ticket and a copy of another transcode than the one asked
+            // for now are not used again: the load mints its own.
+            Some(route) if route.preference == preference => (
                 now.duration_since(route.minted) < TICKET_REUSE,
                 route.cache.clone(),
             ),
-            None => (false, None),
+            _ => (false, None),
         }
     };
     let copy = whole_copy(cache.as_ref());
     if transition {
         // The copy itself, not the locator: the decoder opens a file, and a
-        // copy removed before it does (the cache cleared, evicted) fails that
-        // open, the transition left to the auto-advance, rather than reaching
-        // the server with a second of audio queued.
+        // copy removed before it does (the cache cleared, evicted) opens the
+        // library file instead ([`open_failed`]), never the server with a
+        // second of audio queued.
         if let Some(copy) = copy {
+            stand_in(&mut registry(), copy.clone(), &file.path);
             return Resolution::Ready(copy);
         }
     } else if copy.is_some() || fresh {
-        if let Some(route) = registry().routes.get_mut(&locator) {
-            route.file = file;
+        let mut registry = registry();
+        if let Some(route) = registry.routes.get_mut(&locator) {
+            route.file = file.clone();
+            stand_in(&mut registry, PathBuf::from(&locator), &file.path);
             return Resolution::Ready(PathBuf::from(locator));
         }
     }
     Resolution::Pending(Pending {
         profile_id,
         track_id,
-        file: PathBuf::from(file_path),
+        file,
+        preference,
         remote_id,
         locator,
     })
@@ -272,13 +364,18 @@ impl Pending {
             profile_id,
             track_id,
             file,
+            preference,
             remote_id,
             locator,
         } = self;
-        if let Some(route) = registry().routes.get_mut(&locator) {
-            if route.minted.elapsed() < TICKET_REUSE {
-                route.file = file;
-                return PathBuf::from(locator);
+        {
+            let mut registry = registry();
+            if let Some(route) = registry.routes.get_mut(&locator) {
+                if route.minted.elapsed() < TICKET_REUSE && route.preference == preference {
+                    route.file = file.clone();
+                    stand_in(&mut registry, PathBuf::from(&locator), &file.path);
+                    return PathBuf::from(locator);
+                }
             }
         }
         let asked = Instant::now();
@@ -289,13 +386,21 @@ impl Pending {
         // Offline mode switched on while the ticket was on its way: the
         // stream would be refused at its open, the file is right here.
         if crate::offline::is_offline() {
-            return file;
+            return file.path;
         }
         let mut registry = registry();
         match minted {
             Some(minted) => {
                 registry.unreachable.remove(&profile_id);
-                keep(&mut registry, locator.clone(), minted, profile_id, file);
+                stand_in(&mut registry, PathBuf::from(&locator), &file.path);
+                keep(
+                    &mut registry,
+                    locator.clone(),
+                    minted,
+                    profile_id,
+                    file,
+                    preference,
+                );
                 PathBuf::from(locator)
             }
             None => {
@@ -304,7 +409,8 @@ impl Pending {
                 // the locator it handed out must keep its route.
                 if let Some(route) = registry.routes.get_mut(&locator) {
                     if route.minted >= asked {
-                        route.file = file;
+                        route.file = file.clone();
+                        stand_in(&mut registry, PathBuf::from(&locator), &file.path);
                         return PathBuf::from(locator);
                     }
                 }
@@ -314,13 +420,20 @@ impl Pending {
                 );
                 registry.unreachable.insert(profile_id, Instant::now());
                 registry.routes.remove(&locator);
-                file
+                file.path
             }
         }
     }
 }
 
-fn keep(registry: &mut Registry, locator: String, minted: Minted, profile_id: i64, file: PathBuf) {
+fn keep(
+    registry: &mut Registry,
+    locator: String,
+    minted: Minted,
+    profile_id: i64,
+    file: LibraryFile,
+    preference: TranscodePreference,
+) {
     if !registry.routes.contains_key(&locator) {
         while registry.routes.len() >= MAX_ROUTES {
             let Some(oldest) = registry
@@ -341,6 +454,7 @@ fn keep(registry: &mut Registry, locator: String, minted: Minted, profile_id: i6
             minted: Instant::now(),
             profile_id,
             file,
+            preference,
             cache: minted.cache,
         },
     );
@@ -358,35 +472,74 @@ fn current_fetch() -> &'static Mutex<Option<(String, Arc<AtomicBool>)>> {
 /// profile left's track.
 static FETCH_GENERATION: AtomicU64 = AtomicU64::new(0);
 
+/// The profile active, as the last switch said ([`profile_changed`]): a
+/// fetch starts only for its tracks, whatever generation it holds, so an ask
+/// begun under the profile left can neither fetch its track nor stop the new
+/// profile's. [`NOT_TOLD`] until a switch says, [`NO_PROFILE`] when none is
+/// active.
+static ACTIVE_PROFILE: AtomicI64 = AtomicI64::new(NOT_TOLD);
+const NOT_TOLD: i64 = i64::MIN;
+const NO_PROFILE: i64 = i64::MIN + 1;
+
 /// Begin an ask for a fetch, before the mint that precedes it: what
 /// [`fetch`] is then handed.
 pub fn begin_fetch() -> u64 {
     FETCH_GENERATION.fetch_add(1, Ordering::AcqRel) + 1
 }
 
-/// Stop the fetch running, if one does, and any ask still minting: a profile
-/// switch makes it another profile's ticket and another profile's cache.
-pub fn stop_fetch() {
+/// Another profile is active, or none: stop the fetch running, if one does,
+/// and any ask still minting, which are the profile left's ticket and cache,
+/// and start no fetch but for `profile_id`'s tracks from now on.
+pub fn profile_changed(profile_id: Option<i64>) {
+    #[cfg(test)]
+    let _serial = tests::fetch_state_guard();
     let mut current = current_fetch()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    ACTIVE_PROFILE.store(profile_id.unwrap_or(NO_PROFILE), Ordering::Release);
     FETCH_GENERATION.fetch_add(1, Ordering::AcqRel);
     if let Some((_, cancel)) = current.take() {
         cancel.store(true, Ordering::Release);
     }
 }
 
+/// Stop the fetch running, asked from the status bar. The next track then
+/// waits for its copy, or plays its file, as for any copy not whole.
+fn cancel_fetch() {
+    if let Some((_, cancel)) = current_fetch()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        cancel.store(true, Ordering::Release);
+    }
+}
+
+/// Whether a fetch of `profile_id`'s track, asked as `generation`, may start.
+fn may_start(profile_id: i64, generation: u64) -> bool {
+    let active = ACTIVE_PROFILE.load(Ordering::Acquire);
+    (active == NOT_TOLD || active == profile_id)
+        && FETCH_GENERATION.load(Ordering::Acquire) == generation
+}
+
 /// Fetch the whole stream a minted locator names into the profile's stream
 /// cache, for the transition to it to open a file. Blocking: run it off the
 /// async workers. One at a time: a fetch for another track stops this one,
 /// and a second ask for the same track leaves the first to finish. An ask
-/// that is no longer the latest ([`begin_fetch`]) starts nothing.
+/// that is no longer the latest ([`begin_fetch`]), or for a profile no longer
+/// active ([`profile_changed`]), starts nothing. Once it starts, the fetch is
+/// a task of the status bar, `task` handing its handle (dropped at its end,
+/// whatever it was), and a stop asked there ends it.
 ///
 /// `true` once the copy is whole, or already was. A stream that cannot be
 /// kept (no declared length, no cache) leaves the route without a cache, so
 /// the track is not fetched again for nothing; a stream that fails marks
 /// the server unreachable, which has the file offered instead.
-pub fn fetch(locator: &str, generation: u64) -> bool {
+pub fn fetch(
+    locator: &str,
+    generation: u64,
+    task: impl FnOnce(crate::tasks::Cancellation) -> Option<TaskHandle>,
+) -> bool {
     let Some((url, cache, profile_id)) = registry()
         .routes
         .get(locator)
@@ -408,7 +561,7 @@ pub fn fetch(locator: &str, generation: u64) -> bool {
         let mut current = current_fetch()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if FETCH_GENERATION.load(Ordering::Acquire) != generation {
+        if !may_start(profile_id, generation) {
             return false;
         }
         if let Some((running, previous)) = current.as_ref() {
@@ -419,19 +572,26 @@ pub fn fetch(locator: &str, generation: u64) -> bool {
         }
         *current = Some((locator.to_string(), Arc::clone(&cancel)));
     }
+    let task = task(crate::tasks::cancel_fn(cancel_fetch));
     // `Ok(Some(declared))` once the body is read to its end, with whether
     // it declared its length; `Ok(None)` when stopped.
     let read = (|| -> Result<Option<bool>, String> {
         let mut source = HttpMediaSource::open_seekable_caching(&url, cache.clone())?;
-        let declared = source.byte_len().is_some();
+        let declared = source.declared_len();
         let mut buf = vec![0u8; FETCH_CHUNK];
+        let mut done = 0u64;
         loop {
             if cancel.load(Ordering::Acquire) {
                 return Ok(None);
             }
             match source.read(&mut buf) {
-                Ok(0) => return Ok(Some(declared)),
-                Ok(_) => {}
+                Ok(0) => return Ok(Some(declared.is_some())),
+                Ok(n) => {
+                    done += n as u64;
+                    if let Some(task) = task.as_ref() {
+                        task.progress(done, declared.unwrap_or(0));
+                    }
+                }
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) => return Err(format!("read: {err}")),
             }
@@ -459,8 +619,14 @@ pub fn fetch(locator: &str, generation: u64) -> bool {
                 declared,
                 "server-first track: stream not kept; not offered for a transition"
             );
+            // Only the route this fetch read: one minted since for the same
+            // track holds another ticket, whose stream may well be kept.
             if !declared {
-                if let Some(route) = registry().routes.get_mut(locator) {
+                if let Some(route) = registry()
+                    .routes
+                    .get_mut(locator)
+                    .filter(|route| route.url == url)
+                {
                     route.cache = None;
                 }
             }
@@ -487,7 +653,9 @@ pub fn fetch(locator: &str, generation: u64) -> bool {
 /// if it stops reading ([`Fallback`]). A stream that does not open — the
 /// server went away since its ticket, at a load or at an output rebuild's
 /// re-open — opens the library file instead, at the place the decoder asks
-/// for, and the profile plays its files for the next minute.
+/// for, and the profile plays its files for the next minute. A locator whose
+/// ticket is gone fails here, and the decoder opens the file it stands for
+/// ([`open_failed`]).
 pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
     let (url, file, cache, profile_id) = {
         let registry = registry();
@@ -529,7 +697,7 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
         Err(err) => {
             mark_unreachable(profile_id);
             tracing::warn!(%err, "server-first track: stream did not open; playing the file");
-            File::open(&file)
+            File::open(&file.path)
                 .map(|file| Box::new(file) as Box<dyn MediaSource>)
                 .map_err(|io| format!("open: {io}"))
         }
@@ -541,16 +709,19 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
 ///
 /// A confirmed link is an exact content match, so the server's original
 /// bytes are the file's: the decoder reads on from the same offset and never
-/// sees the switch. Only for a stream of the original bytes, by its URL,
-/// and when the file is as long as it: a transcode (another codec, other
-/// bytes) stays the track's failed read, whatever its length. A seek the stream cannot make lands in the
-/// file the same way. Either way the server is taken as unreachable for a
-/// minute.
+/// sees the switch. Only for a stream of the original bytes, by its URL;
+/// for a file the link proved to hold them (by its whole hash) and not
+/// written since, by its date; and for a file as long as the stream: a
+/// transcode (another codec, other bytes) stays the track's failed read,
+/// whatever its length, and so does a stream whose file was replaced since
+/// the link was checked. The decoder can then still open the file anew, by
+/// the time it reached. A seek the stream cannot make lands in the file the
+/// same way. Either way the server is taken as unreachable for a minute.
 pub(crate) struct Fallback<S> {
     stream: Option<S>,
     /// The file to carry on in; `None` for a stream that is not the
     /// original bytes.
-    file_path: Option<PathBuf>,
+    file_path: Option<LibraryFile>,
     file: Option<File>,
     pos: u64,
     len: Option<u64>,
@@ -559,7 +730,7 @@ pub(crate) struct Fallback<S> {
 }
 
 impl<S: MediaSource> Fallback<S> {
-    pub(crate) fn new(stream: S, file_path: Option<PathBuf>, profile_id: i64) -> Self {
+    pub(crate) fn new(stream: S, file_path: Option<LibraryFile>, profile_id: i64) -> Self {
         Self {
             len: stream.byte_len(),
             seekable: stream.is_seekable(),
@@ -582,23 +753,41 @@ impl<S: MediaSource> Fallback<S> {
     /// unreachable either way.
     fn take_over(&mut self, at: u64, err: io::Error) -> io::Result<&mut File> {
         mark_unreachable(self.profile_id);
-        let Some(path) = self.file_path.as_ref() else {
+        let Some(LibraryFile {
+            path,
+            proved_at: Some(proved_at),
+        }) = self.file_path.as_ref()
+        else {
             return Err(err);
         };
-        let same = self.len.is_some_and(|len| {
-            std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == len)
+        let Ok(mut file) = File::open(path) else {
+            return Err(err);
+        };
+        // Read from the file opened, so that one put in its place between
+        // the check and the open is not the one checked.
+        let same = file.metadata().is_ok_and(|meta| {
+            meta.is_file()
+                && Some(meta.len()) == self.len
+                && modified_ms(&meta).is_some_and(|modified| modified <= *proved_at)
         });
         if !same {
             return Err(err);
         }
-        let Ok(mut file) = File::open(path) else {
-            return Err(err);
-        };
         file.seek(SeekFrom::Start(at))?;
         tracing::warn!(error = %err, at, "server-first track: stream failed; carrying on in the file");
         self.stream = None;
         Ok(self.file.insert(file))
     }
+}
+
+/// When a file was last written, in milliseconds since the epoch.
+fn modified_ms(meta: &std::fs::Metadata) -> Option<i64> {
+    let since = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    i64::try_from(since.as_millis()).ok()
 }
 
 impl<S: MediaSource> Read for Fallback<S> {

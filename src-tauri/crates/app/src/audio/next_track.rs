@@ -312,8 +312,11 @@ async fn prewarm_next(app: &AppHandle) {
             .filter(|path| waveflow_core::network_locator::is_locator(path))
         {
             let locator = locator.to_string();
+            let task_app = app.clone();
             let fetched = tauri::async_runtime::spawn_blocking(move || {
-                crate::remote::server_source::fetch(&locator, generation)
+                crate::remote::server_source::fetch(&locator, generation, |cancel| {
+                    crate::tasks::start(&task_app, crate::tasks::TaskKind::ServerCopy, 0, cancel)
+                })
             })
             .await;
             if !matches!(fetched, Ok(true)) && !crate::offline::is_offline() {

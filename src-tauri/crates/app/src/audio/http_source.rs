@@ -162,6 +162,9 @@ pub struct HttpMediaSource {
     /// Total body length from `Content-Length`, when the server sent one.
     /// Enables `SeekFrom::End` and lets symphonia estimate a VBR duration.
     len: Option<u64>,
+    /// The `Content-Length` the answer declared, seekable or not: what a
+    /// copy of the body is filled to.
+    declared_len: Option<u64>,
     /// Whether this stream can be seeked. True only for a finite,
     /// range-capable file (a remote-queue track) — never for live radio,
     /// whose bytes are produced on the wire and have no rewind.
@@ -350,6 +353,7 @@ impl HttpMediaSource {
             client,
             pos: 0,
             len,
+            declared_len,
             seekable,
             metaint,
             bytes_until_meta: metaint,
@@ -385,6 +389,12 @@ impl HttpMediaSource {
     /// The answer's `Content-Type`, as sent.
     pub fn content_type(&self) -> Option<&str> {
         self.content_type.as_deref()
+    }
+
+    /// The body's length as the answer declared it, whether or not it can
+    /// seek ([`MediaSource::byte_len`] says only for one that can).
+    pub fn declared_len(&self) -> Option<u64> {
+        self.declared_len
     }
 }
 

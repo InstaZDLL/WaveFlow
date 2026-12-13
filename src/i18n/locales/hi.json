@@ -4095,7 +4095,8 @@
       "podcast_download": "पॉडकास्ट डाउनलोड",
       "clip_alignment": "बोलों को म्यूज़िक वीडियो से मिलाना",
       "reconcile_bulk": "सर्वर लिंक पर कॉपी",
-      "server_push": "सर्वर पर बदलाव भेजना"
+      "server_push": "सर्वर पर बदलाव भेजना",
+      "server_copy": "सर्वर से अगला ट्रैक कॉपी हो रहा है"
     }
   },
   "smartRuleSummary": {

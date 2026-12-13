@@ -4210,7 +4210,8 @@
       "podcast_download": "Téléchargement de podcast",
       "clip_alignment": "Calage des paroles sur un clip",
       "reconcile_bulk": "Copie sur les liens serveur",
-      "server_push": "Envoi des modifications au serveur"
+      "server_push": "Envoi des modifications au serveur",
+      "server_copy": "Copie du titre suivant depuis le serveur"
     }
   },
   "smartRuleSummary": {

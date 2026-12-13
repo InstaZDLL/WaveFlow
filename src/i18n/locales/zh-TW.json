@@ -4092,7 +4092,8 @@
       "podcast_download": "Podcast 下載",
       "clip_alignment": "將歌詞與音樂影片對齊",
       "reconcile_bulk": "透過伺服器連結複製",
-      "server_push": "向伺服器傳送變更"
+      "server_push": "向伺服器傳送變更",
+      "server_copy": "正在從伺服器複製下一首曲目"
     }
   },
   "smartRuleSummary": {

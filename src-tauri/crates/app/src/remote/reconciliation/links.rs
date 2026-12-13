@@ -344,9 +344,9 @@ pub async fn linked_remote_track(
 pub async fn server_first_remote_track(
     pool: &SqlitePool,
     local_track_id: i64,
-) -> AppResult<Option<String>> {
-    Ok(sqlx::query_scalar::<_, String>(
-        "SELECT remote_track_id FROM remote_track_link
+) -> AppResult<Option<ServerFirstLink>> {
+    let row = sqlx::query_as::<_, (String, String, i64)>(
+        "SELECT remote_track_id, method, verified_at FROM remote_track_link
           WHERE local_track_id = ?
             AND status = 'confirmed'
             AND playback_preference = 'server_first'
@@ -354,7 +354,23 @@ pub async fn server_first_remote_track(
     )
     .bind(local_track_id)
     .fetch_optional(pool)
-    .await?)
+    .await?;
+    Ok(
+        row.map(|(remote_track_id, method, verified_at)| ServerFirstLink {
+            remote_track_id,
+            bytes_proved_at: (method == "exact_full_hash").then_some(verified_at),
+        }),
+    )
+}
+
+/// A `server_first` link, as [`server_first_remote_track`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerFirstLink {
+    pub remote_track_id: String,
+    /// When the link last proved the local file holds the server track's
+    /// bytes (`verified_at`, in milliseconds): only a link made on the whole
+    /// file's hash does. `None` for one by MusicBrainz identifier.
+    pub bytes_proved_at: Option<i64>,
 }
 
 /// The local file a server track was proved to be, whichever copy the user

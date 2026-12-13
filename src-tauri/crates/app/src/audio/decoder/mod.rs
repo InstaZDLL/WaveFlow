@@ -451,16 +451,20 @@ fn decoder_loop(
                 };
 
                 let releases = crate::netlib::media::release_count();
-                let stream = match ActiveStream::open(
-                    &path,
-                    track_id,
-                    duration_ms,
-                    source_type.clone(),
-                    source_id,
-                    replay_gain,
-                    shared.dsd_taps.load(Ordering::Acquire) as usize,
-                    dop_engaged,
-                ) {
+                let dsd_taps = shared.dsd_taps.load(Ordering::Acquire) as usize;
+                let open = |path: &std::path::Path| {
+                    ActiveStream::open(
+                        path,
+                        track_id,
+                        duration_ms,
+                        source_type.clone(),
+                        source_id,
+                        replay_gain,
+                        dsd_taps,
+                        dop_engaged,
+                    )
+                };
+                let stream = match open_or_its_file(&path, open) {
                     Ok(s) => s,
                     Err(err) => {
                         tracing::warn!(?err, path = %path.display(), "open failed");
@@ -1070,6 +1074,29 @@ pub struct FinishedTrack {
     pub duration_ms: u64,
     pub source_type: String,
     pub source_id: Option<i64>,
+}
+
+/// Open `path` with `open`. A server-first load or offer that does not open
+/// — its copy removed or undecodable since it was handed, its ticket gone by
+/// an output rebuild — opens the library file it stands for instead, once:
+/// a file too, never the network
+/// ([`crate::remote::server_source::open_failed`]).
+pub(crate) fn open_or_its_file<T>(
+    path: &std::path::Path,
+    open: impl Fn(&std::path::Path) -> Result<T, String>,
+) -> Result<T, String> {
+    let opened = open(path);
+    #[cfg(feature = "sync_v2")]
+    let opened = opened.or_else(
+        |err| match crate::remote::server_source::open_failed(path) {
+            Some(file) => {
+                tracing::warn!(?err, "server-first track did not open; opening its file");
+                open(&file)
+            }
+            None => Err(err),
+        },
+    );
+    opened
 }
 
 #[cfg(test)]
