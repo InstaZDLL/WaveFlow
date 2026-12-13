@@ -108,12 +108,17 @@ impl Releasable {
             return Err(released());
         }
         let _reading = self.guard.reading();
-        let since = Instant::now();
         if let Some(op) = op {
             self.ops
                 .send(op)
                 .map_err(|_| io::Error::other("server stream closed"))?;
         }
+        self.answer(Instant::now())
+    }
+
+    /// The worker's answer to what [`Self::ask`] handed it at `since`, or
+    /// the released error once the stream is let go of.
+    fn answer(&self, since: Instant) -> io::Result<Answer> {
         let answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             match answers.recv_timeout(POLL) {
@@ -289,28 +294,31 @@ mod tests {
     }
 
     /// A release on record comes before the worker's answer, whatever it
-    /// brings back.
+    /// brings back. The answer is already there when it is looked for, so
+    /// only the look at the answer can say so: no wait runs out first.
     #[test]
     fn a_release_comes_before_the_answer() {
-        let (go, wait) = mpsc::channel();
-        let (hangs, began) = Hangs::new(wait);
-        let mut stream =
-            Releasable::open(move || Ok(Box::new(hangs) as Box<dyn MediaSource>)).unwrap();
-        let guard = Arc::clone(&stream.guard);
-        let (done, result) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 4];
-            let _ = done.send(stream.read(&mut buf));
-        });
-        began.recv_timeout(SOON).expect("the read began");
-        // Released, then answered, before the waiting side looks again.
-        guard.release();
-        go.send(()).unwrap();
+        let (ops, _worker) = mpsc::channel();
+        let (worker, answers) = mpsc::channel();
+        let stream = Releasable {
+            ops,
+            answers: Mutex::new(answers),
+            guard: Arc::new(ReadGuard::default()),
+            len: None,
+            seekable: AtomicBool::new(true),
+        };
+        worker.send((Answer::Read(Ok(vec![7])), true)).unwrap();
+        assert!(matches!(
+            stream.answer(Instant::now()),
+            Ok(Answer::Read(Ok(_)))
+        ));
 
-        assert!(result
-            .recv_timeout(SOON)
-            .expect("the read returns")
-            .is_err());
+        worker.send((Answer::Read(Ok(vec![7])), true)).unwrap();
+        stream.guard.release();
+        let err = stream.answer(Instant::now()).err().expect("released");
+        assert!(err
+            .to_string()
+            .contains(waveflow_core::playback::read_ahead::READ_RELEASED));
     }
 
     /// The bytes come through the worker unchanged when nothing lets go.

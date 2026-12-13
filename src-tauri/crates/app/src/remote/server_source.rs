@@ -461,7 +461,13 @@ async fn resolve_for(
         // library file instead ([`open_failed`]), never the server with a
         // second of audio queued.
         if let Some(copy) = copy {
-            stand_in(&mut registry(), copy.clone(), &file.path, profile_id);
+            let mut registry = registry();
+            // The account left between the choice of its copy and here:
+            // the copy is not handed as the next account's, the file is.
+            if registry.epoch(profile_id) != epoch {
+                return Resolution::Ready(file.path);
+            }
+            stand_in(&mut registry, copy.clone(), &file.path, profile_id);
             return Resolution::Ready(copy);
         }
     } else if copy.is_some() || fresh {

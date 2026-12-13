@@ -487,3 +487,132 @@ fn only_a_relative_path_is_accepted() {
     assert!(!is_relative("api/v2/canvas-stream/abc"));
     assert!(!is_relative(""));
 }
+
+/// A profile database under the real migrations, bound to a server and
+/// signed in with `known`.
+async fn bound_and_signed_in(known: &TokenPair) -> (sqlx::SqlitePool, RemoteBinding) {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(":memory:")
+        .await
+        .unwrap();
+    sqlx::migrate!("../../migrations/profile")
+        .run(&pool)
+        .await
+        .unwrap();
+    let binding = RemoteBinding {
+        server_url: "https://music.example".into(),
+        identity: RemoteIdentity::Waveflow {
+            account_id: "acc".into(),
+            device_id: "dev".into(),
+            cursor: 0,
+        },
+        active_library_id: None,
+        bootstrapped_at: None,
+    };
+    {
+        let mut conn = pool.acquire().await.unwrap();
+        binding::write(&mut conn, &binding).await.unwrap();
+        tokens::write(&mut conn, known).await.unwrap();
+    }
+    (pool, binding)
+}
+
+fn pair_named(name: &str) -> TokenPair {
+    TokenPair {
+        access_token: format!("wfa_{name}"),
+        refresh_token: format!("wfr_{name}"),
+        expires_at: Some(1_000_000),
+        username: Some("alice".into()),
+    }
+}
+
+/// The session that asked is still the profile's: the pair is stored, and
+/// the device the server names is adopted with it.
+#[tokio::test]
+async fn a_rotated_pair_is_stored_for_the_session_that_asked() {
+    let known = pair_named("known");
+    let (pool, binding) = bound_and_signed_in(&known).await;
+    let rotated = pair_named("rotated");
+    let mut conn = pool.acquire().await.unwrap();
+
+    assert!(
+        store_rotated(&mut conn, &binding, &known, &rotated, "dev-2".into())
+            .await
+            .unwrap()
+    );
+
+    assert_eq!(tokens::read(&mut conn).await.unwrap(), Some(rotated));
+    let stored = binding::read(&mut conn).await.unwrap().unwrap();
+    assert_eq!(stored.identity.device_id(), Some("dev-2"));
+}
+
+/// The user signed out while the server was answering the refresh (which a
+/// mint's task can outlive): the pair it brought back is not stored, and
+/// the profile stays signed out.
+#[tokio::test]
+async fn a_refresh_answered_after_a_sign_out_leaves_no_credentials() {
+    let known = pair_named("known");
+    let (pool, binding) = bound_and_signed_in(&known).await;
+    let mut conn = pool.acquire().await.unwrap();
+    tokens::clear(&mut conn).await.unwrap();
+
+    assert!(!store_rotated(
+        &mut conn,
+        &binding,
+        &known,
+        &pair_named("rotated"),
+        "dev".into()
+    )
+    .await
+    .unwrap());
+
+    assert_eq!(tokens::read(&mut conn).await.unwrap(), None);
+}
+
+/// The server was forgotten meanwhile: nothing is stored either, binding or
+/// credentials.
+#[tokio::test]
+async fn a_refresh_answered_after_the_server_was_forgotten_stores_nothing() {
+    let known = pair_named("known");
+    let (pool, binding) = bound_and_signed_in(&known).await;
+    let mut conn = pool.acquire().await.unwrap();
+    tokens::clear(&mut conn).await.unwrap();
+    binding::clear(&mut conn).await.unwrap();
+
+    assert!(!store_rotated(
+        &mut conn,
+        &binding,
+        &known,
+        &pair_named("rotated"),
+        "dev-2".into()
+    )
+    .await
+    .unwrap());
+
+    assert_eq!(tokens::read(&mut conn).await.unwrap(), None);
+    assert_eq!(binding::read(&mut conn).await.unwrap(), None);
+}
+
+/// Another session took the profile meanwhile (a sign-in again, another
+/// account): its pair is the one kept.
+#[tokio::test]
+async fn a_refresh_answered_after_another_sign_in_keeps_that_session() {
+    let known = pair_named("known");
+    let (pool, binding) = bound_and_signed_in(&known).await;
+    let newer = pair_named("newer");
+    let mut conn = pool.acquire().await.unwrap();
+    tokens::write(&mut conn, &newer).await.unwrap();
+
+    assert!(!store_rotated(
+        &mut conn,
+        &binding,
+        &known,
+        &pair_named("rotated"),
+        "dev".into()
+    )
+    .await
+    .unwrap());
+
+    assert_eq!(tokens::read(&mut conn).await.unwrap(), Some(newer));
+}

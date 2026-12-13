@@ -656,7 +656,47 @@ pub async fn refresh(
     // would let every subsequent mutation stamp the wrong device and 401,
     // so the two writes share one transaction.
     let mut tx = pool.begin().await?;
-    tokens::write(&mut tx, &pair).await?;
+    if !store_rotated(&mut tx, binding, known, &pair, fresh.device_id).await? {
+        // Nothing was written; the transaction ends with nothing in it.
+        return Err(AppError::Other(
+            "signed out while a token refresh was in flight".into(),
+        ));
+    }
+    tx.commit().await?;
+
+    Ok(pair)
+}
+
+/// Store the pair a refresh brought back, for the session that asked for
+/// it and no other: `false`, nothing written, when that session is no
+/// longer the profile's.
+///
+/// The request is made with no lock held, and can outlast the call that
+/// wanted it (a mint's task, which its limit stops waiting for). A sign-out
+/// or a forget meanwhile cleared the credentials, and writing the pair then
+/// would sign the profile back in behind the user's back; another account
+/// signed in holds its own pair, which this one must not replace. So the
+/// pair is written only while the stored refresh token is still the one
+/// that was sent and the profile is still bound to the same server: read
+/// and written in the caller's transaction, which takes the write lock
+/// first (`begin_write`), so nothing comes between the two.
+async fn store_rotated(
+    conn: &mut sqlx::SqliteConnection,
+    binding: &RemoteBinding,
+    known: &TokenPair,
+    pair: &TokenPair,
+    device_id: String,
+) -> AppResult<bool> {
+    let same_session = tokens::read(conn)
+        .await?
+        .is_some_and(|current| current.refresh_token == known.refresh_token);
+    let same_server = binding::read(conn).await?.is_some_and(|current| {
+        current.server_url.trim_end_matches('/') == binding.server_url.trim_end_matches('/')
+    });
+    if !same_session || !same_server {
+        return Ok(false);
+    }
+    tokens::write(conn, pair).await?;
 
     // The server echoes the device back rather than minting a new one,
     // so this normally matches what we already hold. Adopting it anyway
@@ -666,21 +706,19 @@ pub async fn refresh(
         account_id, cursor, ..
     } = &binding.identity
     {
-        if binding.identity.device_id() != Some(fresh.device_id.as_str()) {
+        if binding.identity.device_id() != Some(device_id.as_str()) {
             let updated = RemoteBinding {
                 identity: RemoteIdentity::Waveflow {
                     account_id: account_id.clone(),
-                    device_id: fresh.device_id,
+                    device_id,
                     cursor: *cursor,
                 },
                 ..binding.clone()
             };
-            binding::write(&mut tx, &updated).await?;
+            binding::write(conn, &updated).await?;
         }
     }
-    tx.commit().await?;
-
-    Ok(pair)
+    Ok(true)
 }
 
 /// An identifier the server handed us that cannot stand as one segment of

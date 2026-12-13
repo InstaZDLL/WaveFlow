@@ -14,14 +14,22 @@
 //! decoder needs no baseline of its own, which it could only read too late.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-#[derive(Default)]
-pub(crate) struct Replaced {
+/// What was sent, read and written in one go: a load and the stops it
+/// started from are one fact, and two sends that are not ordered by the
+/// engine's own lock (an output rebuild putting its load back, beside a
+/// user's load) must not leave half of each.
+struct Sent {
     /// How many `Stop`, `Unload` and `Shutdown` were sent.
-    stops: AtomicU64,
-    /// The intent of the newest load sent, and [`Self::stops`] when it was.
-    load: AtomicU64,
-    stops_at_load: AtomicU64,
+    stops: u64,
+    /// The intent of the newest load sent, and `stops` when it was.
+    load: u64,
+    stops_at_load: u64,
+}
+
+pub(crate) struct Replaced {
+    sent: Mutex<Sent>,
     /// The intent of the load the decoder accepted last; `0` before any.
     accepted: AtomicU64,
 }
@@ -29,27 +37,34 @@ pub(crate) struct Replaced {
 impl Replaced {
     pub(crate) const fn new() -> Self {
         Self {
-            stops: AtomicU64::new(0),
-            load: AtomicU64::new(0),
-            stops_at_load: AtomicU64::new(0),
+            sent: Mutex::new(Sent {
+                stops: 0,
+                load: 0,
+                stops_at_load: 0,
+            }),
             accepted: AtomicU64::new(0),
         }
     }
 
+    fn sent(&self) -> MutexGuard<'_, Sent> {
+        self.sent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// A `Stop`, an `Unload` or a `Shutdown` is about to be sent.
     pub(crate) fn stop_sent(&self) {
-        self.stops.fetch_add(1, Ordering::AcqRel);
+        self.sent().stops += 1;
     }
 
     /// A load of `intent` is about to be sent. One older than the newest
-    /// sent changes nothing: the decoder drops it, and it replaces nothing.
-    /// The same intent again (an output rebuild putting its load back after
-    /// its `Unload`) starts from the stops sent so far.
+    /// sent changes nothing: the decoder drops it, it replaces nothing, and
+    /// the newest never goes back. The same intent again (an output rebuild
+    /// putting its load back after its `Unload`) starts from the stops sent
+    /// so far.
     pub(crate) fn load_sent(&self, intent: u64) {
-        if intent >= self.load.load(Ordering::Acquire) {
-            self.load.store(intent, Ordering::Release);
-            self.stops_at_load
-                .store(self.stops.load(Ordering::Acquire), Ordering::Release);
+        let mut sent = self.sent();
+        if intent >= sent.load {
+            sent.load = intent;
+            sent.stops_at_load = sent.stops;
         }
     }
 
@@ -64,12 +79,11 @@ impl Replaced {
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     pub(crate) fn since_accepted(&self) -> bool {
         let accepted = self.accepted.load(Ordering::Acquire);
-        let sent = self.load.load(Ordering::Acquire);
-        if accepted == 0 || sent < accepted {
+        let sent = self.sent();
+        if accepted == 0 || sent.load < accepted {
             return false;
         }
-        sent > accepted
-            || self.stops.load(Ordering::Acquire) != self.stops_at_load.load(Ordering::Acquire)
+        sent.load > accepted || sent.stops != sent.stops_at_load
     }
 }
 

@@ -246,28 +246,7 @@ pub(super) fn play_track(
                         retry.heard_until_ms = None;
                         stream.seek_when_reopened_ms(ms)
                     }
-                    None => match stream.try_seek_ms(ms) {
-                        Some(landed) => landed,
-                        // A seek the stream refused (a server that takes no
-                        // range for a transcode, and whose file cannot take
-                        // over at the same byte) leaves it reading where it
-                        // was, under a clock moved to `ms`: the library file
-                        // of a server-first stream, sought there by time,
-                        // plays what the clock shows. Any other stream keeps
-                        // the best effort it always had.
-                        None => {
-                            let dsd_taps = shared.dsd_taps.load(Ordering::Acquire) as usize;
-                            match super::library_file_in_place(&stream, dsd_taps, ms) {
-                                Some((file, landed)) => {
-                                    stream = file;
-                                    stream.set_time_shift(shared.time_shift());
-                                    spent_retry[0] = None;
-                                    landed
-                                }
-                                None => ms,
-                            }
-                        }
-                    },
+                    None => seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms),
                 };
                 primary_slip_ms = ms.saturating_sub(landed);
                 reset_clock(shared, ms);
@@ -430,7 +409,8 @@ pub(super) fn play_track(
                 let ms = shared.written_position_ms();
                 primary_at_eof = false;
                 tail_drain = None;
-                primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
+                let landed = seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms);
+                primary_slip_ms = ms.saturating_sub(landed);
                 shared.rebase_clock(ms);
                 shared.seek_generation.fetch_add(1, Ordering::Release);
                 spectrum_analyzer.discard_pending();
@@ -469,7 +449,8 @@ pub(super) fn play_track(
                     primary_resampled.clear();
                     primary_at_eof = false;
                     tail_drain = None;
-                    primary_slip_ms = a_ms.saturating_sub(stream.seek_ms(a_ms));
+                    let landed = seek_or_its_file(&mut stream, shared, &mut spent_retry[0], a_ms);
+                    primary_slip_ms = a_ms.saturating_sub(landed);
                     reset_clock(shared, a_ms);
                     spectrum_analyzer.discard_pending();
                     reset_resampler_for_seek(&mut stream, shared, dst_sample_rate, dst_channels);
@@ -845,7 +826,8 @@ pub(super) fn play_track(
                         secondary_at_eof = false;
                         primary_resampled.clear();
                         secondary_resampled.clear();
-                        primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
+                        let landed = seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms);
+                        primary_slip_ms = ms.saturating_sub(landed);
                         wake_sent = false;
                         reset_clock(shared, ms);
                         spectrum_analyzer.discard_pending();
@@ -1020,6 +1002,10 @@ pub(super) fn play_track(
                 // natural EOF path lets the analytics worker hit
                 // the `TrackEnded` branch that pauses cleanly.
                 let sleep_armed_eof = shared.pause_after_current_track.load(Ordering::Relaxed);
+                // Asked again here, at the hand-off itself: an account that
+                // left since the top of this turn of the loop does not have
+                // its copy become the track playing.
+                super::next_of_an_account_that_left(&mut pending_next, shared);
                 if pending_next.is_some() && !sleep_armed_eof {
                     let listened = shared.session_listened_ms();
                     let _ = analytics_tx.send(AnalyticsMsg::CrossfadeStarted {
@@ -1150,7 +1136,8 @@ pub(super) fn play_track(
                 PushOutcome::Seek(ms) => {
                     primary_resampled.clear();
                     primary_at_eof = false;
-                    primary_slip_ms = ms.saturating_sub(stream.seek_ms(ms));
+                    let landed = seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms);
+                    primary_slip_ms = ms.saturating_sub(landed);
                     wake_sent = false;
                     reset_clock(shared, ms);
                     spectrum_analyzer.discard_pending();
@@ -1216,6 +1203,40 @@ pub(super) fn play_track(
 /// loop, and a pair of arguments would let one track's record context
 /// be applied to the other one's gain.
 #[inline]
+/// Seek `stream` to `ms`, and where decoding resumes.
+///
+/// A seek the stream refuses (a server that takes no range for a transcode,
+/// whose file cannot take over at the same byte) leaves it reading where it
+/// was: moving the clock to `ms` over it would show a place nothing plays
+/// at. So the library file of a server-first stream takes its place, opened
+/// afresh and sought there by time, with `spent`, its series of read
+/// retries, forgotten. Any other stream, and one whose file does not open
+/// or cannot be sought there either, keeps the best effort a seek always
+/// had: `ms`, the place asked for, since nothing better is known. One
+/// treatment for every seek of the track playing — the command, the A-B
+/// wrap, a speed change, and the ones met while pushing to a full ring or
+/// under a fade.
+fn seek_or_its_file(
+    stream: &mut ActiveStream,
+    shared: &SharedPlayback,
+    spent: &mut Option<ReadRetry>,
+    ms: u64,
+) -> u64 {
+    if let Some(landed) = stream.try_seek_ms(ms) {
+        return landed;
+    }
+    let dsd_taps = shared.dsd_taps.load(Ordering::Acquire) as usize;
+    match super::library_file_in_place(stream, dsd_taps, ms) {
+        Some((mut file, landed)) => {
+            file.set_time_shift(shared.time_shift());
+            *stream = file;
+            *spent = None;
+            landed
+        }
+        None => ms,
+    }
+}
+
 fn apply_replay_gain(buf: &mut [f32], shared: &SharedPlayback, stream: &ActiveStream) {
     let gain = replay_gain_of(shared, stream);
     if gain == 1.0 {
