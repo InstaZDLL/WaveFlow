@@ -98,19 +98,13 @@ pub async fn send_next(
         send(AudioCmd::ClearNextTrack { after: current_id });
         return Ok(());
     }
-    #[cfg(feature = "sync_v2")]
-    let Some(path) =
-        crate::remote::server_source::ready_path(pool, profile_id, track.id, &track.file_path)
-            .await
+    let Some(path) = crate::commands::player::plan_path(pool, profile_id, &track)
+        .await
+        .ready()
     else {
         crate::wavesync::note_next_offered(current_id, None);
         send(AudioCmd::ClearNextTrack { after: current_id });
         return Ok(());
-    };
-    #[cfg(not(feature = "sync_v2"))]
-    let path = {
-        let _ = profile_id;
-        track.as_path()
     };
     let replay_gain = crate::commands::player::fetch_replay_gain(pool, track.id).await;
 
@@ -299,27 +293,17 @@ async fn prewarm_next(app: &AppHandle) {
         return;
     };
     #[cfg(feature = "sync_v2")]
+    if let crate::commands::player::PlannedPath::Pending(pending) =
+        crate::commands::player::plan_path(&pool, profile_id, &track).await
     {
-        let state = &*state;
-        let minted = crate::remote::server_source::prepare(
-            &pool,
-            profile_id,
-            track.id,
-            &track.file_path,
-            |remote_id| async move {
-                crate::remote::stream::ticket_url(state, profile_id, &remote_id)
-                    .await
-                    .ok()
-            },
-        )
-        .await;
-        if minted {
-            drop(pool);
-            // Offer it now, if the decoder has already asked; a mint that
-            // failed has the file offered instead.
-            revise(app).await;
-            return;
-        }
+        // The lease goes back before the round trip: a profile switch
+        // waits on it.
+        drop(pool);
+        crate::commands::player::mint(&state, profile_id, pending).await;
+        // Offer it now, if the decoder has already asked; a mint that
+        // failed has the file offered instead.
+        revise(app).await;
+        return;
     }
     #[cfg(not(feature = "sync_v2"))]
     let _ = profile_id;
@@ -331,6 +315,32 @@ async fn prewarm_next(app: &AppHandle) {
             tauri::async_runtime::spawn(async move { revise(&app).await });
         });
     }
+}
+
+/// Ask the server of a next track that plays from it for a fresh ticket, in
+/// the background, and offer the answer again: called with [`wake`], half a
+/// minute before the track is asked for. Its ticket may have been minted
+/// when the track before it started, and a server gone since then would only
+/// be found by the decoder, opening it on its own thread with a second of
+/// audio queued. A failed mint has the file offered instead.
+#[cfg(feature = "sync_v2")]
+pub async fn recheck_server(
+    app: &AppHandle,
+    pool: &SqlitePool,
+    profile_id: i64,
+    next: &QueueTrack,
+) {
+    let Some(pending) =
+        crate::remote::server_source::recheck(pool, profile_id, next.id, &next.file_path).await
+    else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        crate::commands::player::mint(&state, profile_id, pending).await;
+        revise(&app).await;
+    });
 }
 
 /// How long before the next track is asked for it is woken ([`wake`]): far

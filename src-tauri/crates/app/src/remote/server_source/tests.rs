@@ -72,6 +72,25 @@ async fn linked(pool: &SqlitePool, path: &str, remote_id: &str, status: &str, pr
     .unwrap();
 }
 
+/// [`resolve`], minting the ticket with `mint` when it is not in hand: what
+/// a load that holds no lock does (`commands::player::play_path`).
+async fn play_path<M, F>(
+    pool: &SqlitePool,
+    profile_id: i64,
+    track_id: i64,
+    file_path: &str,
+    mint: M,
+) -> PathBuf
+where
+    M: FnOnce(String) -> F,
+    F: Future<Output = Option<String>>,
+{
+    match resolve(pool, profile_id, track_id, file_path).await {
+        Resolution::Ready(path) => path,
+        Resolution::Pending(pending) => pending.mint(mint).await,
+    }
+}
+
 /// A file that is there, as the case the defect was about.
 fn present_file() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
@@ -81,8 +100,8 @@ fn present_file() -> (tempfile::TempDir, String) {
     (dir, path)
 }
 
-/// Resolve track 1, counting the mints asked; `answer` is what each returns.
-async fn resolve(
+/// Play track 1, counting the mints asked; `answer` is what each returns.
+async fn play(
     pool: &SqlitePool,
     profile_id: i64,
     path: &str,
@@ -103,7 +122,7 @@ async fn server_first_plays_the_server_even_with_the_file_there() {
     linked(&pool, &path, "sf-present", "confirmed", "server_first").await;
     let mints = Cell::new(0);
 
-    let played = resolve(&pool, 9101, &path, &mints, Some(URL)).await;
+    let played = play(&pool, 9101, &path, &mints, Some(URL)).await;
 
     let expected = locator(9101, "sf-present").unwrap();
     assert_eq!(played, PathBuf::from(&expected));
@@ -117,7 +136,7 @@ async fn server_first_plays_the_server_even_with_the_file_there() {
         "the opener finds the ticket under the locator"
     );
     // The ticket in hand is used again: no second request.
-    let again = resolve(&pool, 9101, &path, &mints, Some(URL)).await;
+    let again = play(&pool, 9101, &path, &mints, Some(URL)).await;
     assert_eq!(again, PathBuf::from(&expected));
     assert_eq!(mints.get(), 1);
 }
@@ -129,7 +148,7 @@ async fn local_first_plays_the_file_and_asks_nothing() {
     linked(&pool, &path, "lf", "confirmed", "local_first").await;
     let mints = Cell::new(0);
 
-    let played = resolve(&pool, 9102, &path, &mints, Some(URL)).await;
+    let played = play(&pool, 9102, &path, &mints, Some(URL)).await;
 
     assert_eq!(played, PathBuf::from(&path));
     assert_eq!(mints.get(), 0);
@@ -143,7 +162,7 @@ async fn offline_plays_the_file_and_asks_nothing() {
     linked(&pool, &path, "sf-offline", "confirmed", "server_first").await;
     let mints = Cell::new(0);
 
-    let played = resolve(&pool, 9103, &path, &mints, Some(URL)).await;
+    let played = play(&pool, 9103, &path, &mints, Some(URL)).await;
 
     assert_eq!(played, PathBuf::from(&path));
     assert_eq!(mints.get(), 0);
@@ -156,7 +175,7 @@ async fn a_stale_link_plays_the_file() {
     linked(&pool, &path, "sf-stale", "stale", "server_first").await;
     let mints = Cell::new(0);
 
-    let played = resolve(&pool, 9104, &path, &mints, Some(URL)).await;
+    let played = play(&pool, 9104, &path, &mints, Some(URL)).await;
 
     assert_eq!(played, PathBuf::from(&path));
     assert_eq!(mints.get(), 0);
@@ -178,7 +197,7 @@ async fn an_unlinked_track_plays_the_file() {
     .unwrap();
     let mints = Cell::new(0);
 
-    let played = resolve(&pool, 9105, &path, &mints, Some(URL)).await;
+    let played = play(&pool, 9105, &path, &mints, Some(URL)).await;
 
     assert_eq!(played, PathBuf::from(&path));
     assert_eq!(mints.get(), 0);
@@ -193,18 +212,21 @@ async fn a_failed_mint_plays_the_file_and_is_not_retried_at_once() {
     linked(&pool, &path, "sf-down", "confirmed", "server_first").await;
     let mints = Cell::new(0);
 
-    let played = resolve(&pool, 9106, &path, &mints, None).await;
+    let played = play(&pool, 9106, &path, &mints, None).await;
     assert_eq!(played, PathBuf::from(&path));
     assert_eq!(mints.get(), 1);
 
-    let again = resolve(&pool, 9106, &path, &mints, Some(URL)).await;
+    let again = play(&pool, 9106, &path, &mints, Some(URL)).await;
     assert_eq!(again, PathBuf::from(&path));
     assert_eq!(mints.get(), 1, "no second request inside the minute");
-    assert_eq!(
-        ready_path(&pool, 9106, 1, &path).await,
-        Some(PathBuf::from(&path)),
+    assert!(
+        matches!(
+            resolve(&pool, 9106, 1, &path).await,
+            Resolution::Ready(p) if p.as_path() == std::path::Path::new(&path)
+        ),
         "the next track is offered from its file meanwhile"
     );
+    assert!(recheck(&pool, 9106, 1, &path).await.is_none());
 }
 
 /// Offline mode switched on while the ticket was on its way: the file.
@@ -225,26 +247,27 @@ async fn offline_during_the_mint_plays_the_file() {
 }
 
 /// The next track is offered without the network: not until its ticket is
-/// minted ahead, then under it.
+/// minted, then under it.
 #[tokio::test]
 async fn the_next_track_waits_for_its_ticket() {
     let pool = pool().await;
     let (_dir, path) = present_file();
     linked(&pool, &path, "sf-next", "confirmed", "server_first").await;
 
-    assert_eq!(ready_path(&pool, 9108, 1, &path).await, None);
-    let minted = prepare(&pool, 9108, 1, &path, |_| async { Some(URL.to_owned()) }).await;
-    assert!(minted);
+    let Resolution::Pending(pending) = resolve(&pool, 9108, 1, &path).await else {
+        panic!("a ticket is still to mint");
+    };
+    let expected = PathBuf::from(locator(9108, "sf-next").unwrap());
     assert_eq!(
-        ready_path(&pool, 9108, 1, &path).await,
-        Some(PathBuf::from(locator(9108, "sf-next").unwrap()))
+        pending.mint(|_| async { Some(URL.to_owned()) }).await,
+        expected
     );
-    // In hand now: nothing more to mint.
-    let again = prepare(&pool, 9108, 1, &path, |_| async {
-        None::<String>.or_else(|| panic!("minted twice"))
-    })
-    .await;
-    assert!(!again);
+    assert!(matches!(
+        resolve(&pool, 9108, 1, &path).await,
+        Resolution::Ready(p) if p == expected
+    ));
+    // Asked again before the transition, even with a ticket in hand.
+    assert!(recheck(&pool, 9108, 1, &path).await.is_some());
 }
 
 /// A DSD file has its own decoder, which a stream never reaches.
@@ -258,7 +281,7 @@ async fn a_dsd_file_plays_from_its_file() {
     linked(&pool, &path, "sf-dsd", "confirmed", "server_first").await;
     let mints = Cell::new(0);
 
-    let played = resolve(&pool, 9109, &path, &mints, Some(URL)).await;
+    let played = play(&pool, 9109, &path, &mints, Some(URL)).await;
 
     assert_eq!(played, PathBuf::from(&path));
     assert_eq!(mints.get(), 0);
@@ -280,4 +303,42 @@ fn the_opener_refuses_a_locator_it_minted_nothing_for() {
         .err()
         .unwrap();
     assert!(err.contains("no stream ticket"), "{err}");
+}
+
+/// A stream that does not open the first time after a load chose it — the
+/// server went away since the ticket — opens the file, and the profile's
+/// files play for the next minute. Plain tests: the opener is blocking.
+#[test]
+fn a_first_open_that_fails_plays_the_file() {
+    let (_dir, path) = present_file();
+    let locator = locator(9111, "sf-gone").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        "http://127.0.0.1:9/api/v2/stream/ticket".into(),
+        9111,
+        PathBuf::from(&path),
+    );
+
+    assert!(open(&locator).is_ok(), "the file opens instead");
+    assert!(registry().is_unreachable(9111, Instant::now()));
+}
+
+/// Once the stream has opened, an open again that fails (an output rebuild,
+/// a read that failed) is the track's failure, not a switch to the file.
+#[test]
+fn a_reopen_that_fails_is_not_handed_to_the_file() {
+    let (_dir, path) = present_file();
+    let locator = locator(9112, "sf-reopen").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        "http://127.0.0.1:9/api/v2/stream/ticket".into(),
+        9112,
+        PathBuf::from(&path),
+    );
+    registry().routes.get_mut(&locator).unwrap().opened = true;
+
+    assert!(open(&locator).is_err());
+    assert!(registry().is_unreachable(9112, Instant::now()));
 }

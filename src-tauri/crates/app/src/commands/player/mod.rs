@@ -126,39 +126,118 @@ pub(crate) async fn fetch_replay_gain(pool: &sqlx::SqlitePool, track_id: i64) ->
 
 /// What a `LoadAndPlay` of a library track opens: the server copy of a track
 /// the user set to play `server_first`, when the server hands out a stream
-/// ticket for it ([`crate::remote::server_source::play_path`]); its file
-/// otherwise. The load keeps the library row's id whichever it is, so the
-/// history and the queue stay on that row.
+/// ticket for it ([`crate::remote::server_source`]); its file otherwise. The
+/// load keeps the library row's id whichever it is, so the history and the
+/// queue stay on that row.
 ///
-/// May wait on the server for a ticket, a few seconds at most, and only for
-/// a `server_first` track whose ticket was not minted ahead (the next track's
-/// is: `next_track::prewarm_soon`).
+/// May wait on the server for a ticket, a few seconds at most: for a caller
+/// that holds no lock. One that resolves under the publish lock goes through
+/// [`plan_path`] and [`path_after_claim`].
 pub(crate) async fn play_path(
     state: &crate::state::AppState,
     pool: &sqlx::SqlitePool,
     profile_id: i64,
     track: &crate::queue::QueueTrack,
 ) -> std::path::PathBuf {
+    #[cfg(not(feature = "sync_v2"))]
+    let _ = state;
+    match plan_path(pool, profile_id, track).await {
+        PlannedPath::Ready(path) => path,
+        #[cfg(feature = "sync_v2")]
+        PlannedPath::Pending(pending) => mint(state, profile_id, pending).await,
+    }
+}
+
+/// What [`plan_path`] found without the network.
+pub(crate) enum PlannedPath {
+    /// What to open.
+    Ready(std::path::PathBuf),
+    /// The server copy, once its ticket is minted.
+    #[cfg(feature = "sync_v2")]
+    Pending(crate::remote::server_source::Pending),
+}
+
+impl PlannedPath {
+    /// The path, when no ticket is still to mint.
+    pub(crate) fn ready(self) -> Option<std::path::PathBuf> {
+        match self {
+            PlannedPath::Ready(path) => Some(path),
+            #[cfg(feature = "sync_v2")]
+            PlannedPath::Pending(_) => None,
+        }
+    }
+}
+
+/// [`play_path`] without the network, for a step that resolves its track
+/// under the publish lock.
+pub(crate) async fn plan_path(
+    pool: &sqlx::SqlitePool,
+    profile_id: i64,
+    track: &crate::queue::QueueTrack,
+) -> PlannedPath {
     #[cfg(feature = "sync_v2")]
     {
-        crate::remote::server_source::play_path(
-            pool,
-            profile_id,
-            track.id,
-            &track.file_path,
-            |remote_id| async move {
-                crate::remote::stream::ticket_url(state, profile_id, &remote_id)
-                    .await
-                    .ok()
-            },
-        )
-        .await
+        use crate::remote::server_source::{resolve, Resolution};
+        match resolve(pool, profile_id, track.id, &track.file_path).await {
+            Resolution::Ready(path) => PlannedPath::Ready(path),
+            Resolution::Pending(pending) => PlannedPath::Pending(pending),
+        }
     }
     #[cfg(not(feature = "sync_v2"))]
     {
-        let _ = (state, pool, profile_id);
-        track.as_path()
+        let _ = (pool, profile_id);
+        PlannedPath::Ready(track.as_path())
     }
+}
+
+/// The path a step that has claimed its dispatch under `publish` loads.
+///
+/// A ticket still to mint is minted with the lock given back, as
+/// `play_tracks_with_intent` gives it back for its slow reads (#632): a
+/// mint is a round trip to the server, which no other surface should wait
+/// on. The lock is then taken again and the dispatch claimed again; `None`
+/// when a newer load has claimed it meanwhile, and the step publishes
+/// nothing more.
+pub(crate) async fn path_after_claim<'a>(
+    state: &crate::state::AppState,
+    engine: &'a crate::audio::AudioEngine,
+    publish: tokio::sync::MutexGuard<'a, ()>,
+    intent: crate::audio::engine::LoadIntent,
+    profile_id: i64,
+    planned: PlannedPath,
+) -> Option<(std::path::PathBuf, tokio::sync::MutexGuard<'a, ()>)> {
+    #[cfg(not(feature = "sync_v2"))]
+    let _ = (state, engine, intent, profile_id);
+    match planned {
+        PlannedPath::Ready(path) => Some((path, publish)),
+        #[cfg(feature = "sync_v2")]
+        PlannedPath::Pending(pending) => {
+            drop(publish);
+            let path = mint(state, profile_id, pending).await;
+            let publish = engine.lock_publish().await;
+            if !engine.claim_dispatch(intent) {
+                tracing::debug!("step superseded while its stream ticket was minted");
+                return None;
+            }
+            Some((path, publish))
+        }
+    }
+}
+
+/// Mint `pending`'s ticket on `profile_id`'s server.
+#[cfg(feature = "sync_v2")]
+pub(crate) async fn mint(
+    state: &crate::state::AppState,
+    profile_id: i64,
+    pending: crate::remote::server_source::Pending,
+) -> std::path::PathBuf {
+    pending
+        .mint(|remote_id| async move {
+            crate::remote::stream::ticket_url(state, profile_id, &remote_id)
+                .await
+                .ok()
+        })
+        .await
 }
 
 #[cfg(test)]

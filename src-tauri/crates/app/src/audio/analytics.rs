@@ -294,7 +294,7 @@ async fn handle_message(
                 // to the queue it was read from. A track that ends while
                 // the user is picking something else must not leave the
                 // queue pointing at its successor.
-                let _publish = engine.lock_publish().await;
+                let publish = engine.lock_publish().await;
                 let repeat = queue::read_repeat_mode(&pool).await;
                 // A track that ends the queue: autoplay grows it here, as
                 // the Next button would, so playback goes on into it. Taken
@@ -309,8 +309,8 @@ async fn handle_message(
                     }
                 };
                 if let Some((index, track)) = next {
-                    let path =
-                        crate::commands::player::play_path(&state, &pool, profile_id, &track).await;
+                    let planned =
+                        crate::commands::player::plan_path(&pool, profile_id, &track).await;
                     let replay_gain =
                         crate::commands::player::fetch_replay_gain(&pool, track.id).await;
                     if !engine.claim_dispatch(*intent) {
@@ -332,6 +332,13 @@ async fn handle_message(
                         crate::autoplay::undo_if_added(topped_up, &pool).await;
                         return Err(format!("cursor: {e}"));
                     }
+                    let Some((path, _publish)) = crate::commands::player::path_after_claim(
+                        &state, engine, publish, *intent, profile_id, planned,
+                    )
+                    .await
+                    else {
+                        return Ok(());
+                    };
                     emit_track_changed(app, &state.paths, &track, Some(profile_id));
                     emit_queue_changed(app);
                     let _ = cmd_tx.send(AudioCmd::LoadAndPlay {
@@ -431,6 +438,11 @@ async fn handle_message(
             }
             let repeat = queue::read_repeat_mode(&pool).await;
             if let Ok(Some(next)) = queue::peek_next(&pool, repeat).await {
+                // A next track that plays from the server: its server asked
+                // again now, so one gone since its ticket was minted is known
+                // before the track is offered for the transition.
+                #[cfg(feature = "sync_v2")]
+                super::next_track::recheck_server(app, &pool, profile_id, &next).await;
                 super::next_track::wake(next.file_path);
             }
         }

@@ -572,7 +572,7 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
         (generation, next)
     };
     let state = app.state::<AppState>();
-    let Ok(pool) = state.require_profile_pool().await else {
+    let Ok((pool, profile_id)) = state.require_profile_snapshot().await else {
         return true;
     };
     let _publish = engine.lock_publish().await;
@@ -715,9 +715,16 @@ pub async fn host_prepare_next(app: &AppHandle) -> bool {
                 return true;
             }
             let replay_gain = crate::commands::player::fetch_replay_gain(&pool, track.id).await;
+            // A row the user set to play from the server, under the ticket
+            // minted ahead for it; its file when that ticket is not in hand,
+            // since this answer is not sent again once it is.
+            let path = crate::commands::player::plan_path(&pool, profile_id, &track)
+                .await
+                .ready()
+                .unwrap_or_else(|| track.as_path());
             let _ = engine.send(AudioCmd::SetNextTrack {
                 after: player_track,
-                path: track.as_path(),
+                path,
                 track_id: track.id,
                 duration_ms: track.duration_ms.max(0) as u64,
                 source_type: "manual".into(),
