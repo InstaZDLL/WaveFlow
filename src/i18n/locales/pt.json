@@ -5216,7 +5216,8 @@
     "wavesync_hand_over_ended": "A proposta de dirigir a sessão já não é válida.",
     "reconciliation_bulk_running": "Já está em curso uma cópia nas ligações.",
     "reconciliation_profile_changed": "Outro perfil ficou ativo: nada foi copiado.",
-    "reconciliation_binding_changed": "Iniciou sessão outra conta do servidor: a cópia parou e o que já foi copiado mantém-se."
+    "reconciliation_binding_changed": "Iniciou sessão outra conta do servidor: a cópia parou e o que já foi copiado mantém-se.",
+    "reconciliation_link_profile_changed": "Outro perfil ficou ativo: nada foi alterado."
   },
   "wavesync": {
     "menu": {

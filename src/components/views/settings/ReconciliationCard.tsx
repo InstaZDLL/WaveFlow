@@ -83,9 +83,11 @@ const BULK_TASK_KIND = "reconcile_bulk";
 const SMALL_BUTTON =
   "px-2.5 py-1 text-xs rounded-md border border-zinc-200 dark:border-zinc-700 disabled:opacity-40";
 
+/** Runs one write of the card on `profileId`, the profile whose rows the
+ * card shows; the backend refuses it once another profile is active. */
 type RunPair = (
   key: string,
-  action: () => Promise<void>,
+  action: (profileId: number) => Promise<void>,
   rescan: boolean,
 ) => Promise<void>;
 
@@ -121,6 +123,9 @@ export function ReconciliationCard() {
   // reads the counters again, whichever instance started it.
   const bulkRunning = useTasks().some((task) => task.kind === BULK_TASK_KIND);
   const activity = busy ?? (bulkRunning ? "bulk" : null);
+  // The page is mounted again on a profile switch, so what the card shows
+  // was read on this profile: every write names it.
+  const profileId = useProfile().activeProfile?.id ?? null;
 
   // Several reads of the counters can be in flight (a preference written,
   // an action on a row, a copy ending): only the last one asked is shown,
@@ -277,10 +282,11 @@ export function ReconciliationCard() {
 
   const runPair: RunPair = useCallback(
     async (key, action, rescan) => {
+      if (profileId === null) return;
       setBusy(key);
       setError(null);
       try {
-        await action();
+        await action(profileId);
         if (rescan) {
           const next = await remoteReconcileScan();
           // Keep existing candidates if another scan owns the run.
@@ -307,7 +313,7 @@ export function ReconciliationCard() {
         setBusy(null);
       }
     },
-    [readSummary, refreshLinks, t],
+    [profileId, readSummary, refreshLinks, t],
   );
 
   const onBulkApplying = useCallback((applying: boolean) => {
@@ -400,14 +406,16 @@ export function ReconciliationCard() {
               onConfirm={(localId, remoteId) =>
                 runPair(
                   `confirm:${localId}:${remoteId}`,
-                  () => remoteConfirmReconciliation(localId, remoteId),
+                  (profile) =>
+                    remoteConfirmReconciliation(localId, remoteId, profile),
                   true,
                 )
               }
               onReject={(localId, remoteId) =>
                 runPair(
                   `reject:${localId}:${remoteId}`,
-                  () => remoteRejectReconciliation(localId, remoteId),
+                  (profile) =>
+                    remoteRejectReconciliation(localId, remoteId, profile),
                   true,
                 )
               }
@@ -617,10 +625,7 @@ function BulkActions({
       setMessage(null);
       setPending(null);
       try {
-        const counts = await remotePreviewReconciliationBulk(
-          action,
-          profileId,
-        );
+        const counts = await remotePreviewReconciliationBulk(action, profileId);
         setPending({ action, label, counts, profileId });
       } catch (err) {
         setMessage({ tone: "error", text: backendErrorText(err, t) });
@@ -1156,7 +1161,8 @@ function LinkDetails({
                 const at = radios.indexOf(
                   document.activeElement as HTMLButtonElement,
                 );
-                const next = radios[(at + step + radios.length) % radios.length];
+                const next =
+                  radios[(at + step + radios.length) % radios.length];
                 next?.focus();
                 next?.click();
               }}
@@ -1372,15 +1378,17 @@ function LinkRowView({
                 onClick={() =>
                   void runPair(
                     `copy:${kind}:${direction}:${link.local_track_id}`,
-                    () =>
+                    (profile) =>
                       kind === "favorite"
                         ? remoteCopyReconciliationFavorite(
                             link.local_track_id,
                             direction,
+                            profile,
                           )
                         : remoteCopyReconciliationRating(
                             link.local_track_id,
                             direction,
+                            profile,
                           ),
                     false,
                   )
@@ -1400,10 +1408,11 @@ function LinkRowView({
           const preference = event.target.value as PlaybackPreference;
           void runPair(
             `preference:${link.local_track_id}`,
-            () =>
+            (profile) =>
               remoteSetReconciliationPreference(
                 link.local_track_id,
                 preference,
+                profile,
               ),
             false,
           );
@@ -1425,7 +1434,8 @@ function LinkRowView({
         onClick={() =>
           void runPair(
             `unlink:${link.local_track_id}`,
-            () => remoteRemoveReconciliationLink(link.local_track_id),
+            (profile) =>
+              remoteRemoveReconciliationLink(link.local_track_id, profile),
             false,
           )
         }
@@ -1453,9 +1463,12 @@ function PlaylistConversion() {
   const [preview, setPreview] = useState<PlaylistConversionPreview | null>(
     null,
   );
+  // The profile the preview was read on, which the conversion names.
+  const [previewProfileId, setPreviewProfileId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const profileId = useProfile().activeProfile?.id ?? null;
 
   const loadPlaylists = useCallback(async (isCancelled?: () => boolean) => {
     const [local, remote] = await Promise.all([
@@ -1505,7 +1518,7 @@ function PlaylistConversion() {
       : "";
 
   const inspect = useCallback(async () => {
-    if (!selectedSourceId) return;
+    if (!selectedSourceId || profileId === null) return;
     setBusy(true);
     setError(null);
     setSuccess(null);
@@ -1513,20 +1526,26 @@ function PlaylistConversion() {
       setPreview(
         await remotePreviewPlaylistConversion(direction, selectedSourceId),
       );
+      setPreviewProfileId(profileId);
     } catch (err) {
-      setError(String(err));
+      setError(backendErrorText(err, t));
     } finally {
       setBusy(false);
     }
-  }, [direction, selectedSourceId]);
+  }, [direction, profileId, selectedSourceId, t]);
 
   const convert = useCallback(async () => {
-    if (!selectedSourceId || !preview?.can_convert) return;
+    if (!selectedSourceId || !preview?.can_convert || previewProfileId === null)
+      return;
     setBusy(true);
     setError(null);
     setSuccess(null);
     try {
-      const result = await remoteConvertPlaylist(direction, selectedSourceId);
+      const result = await remoteConvertPlaylist(
+        direction,
+        selectedSourceId,
+        previewProfileId,
+      );
       setSuccess(
         direction === "local_to_server"
           ? t("remote.reconciliation.conversionSuccessServer", {
@@ -1539,11 +1558,18 @@ function PlaylistConversion() {
       setPreview(null);
       await loadPlaylists();
     } catch (err) {
-      setError(String(err));
+      setError(backendErrorText(err, t));
     } finally {
       setBusy(false);
     }
-  }, [direction, loadPlaylists, preview?.can_convert, selectedSourceId, t]);
+  }, [
+    direction,
+    loadPlaylists,
+    preview?.can_convert,
+    previewProfileId,
+    selectedSourceId,
+    t,
+  ]);
 
   return (
     <div className="border-t border-zinc-200 dark:border-zinc-800 pt-4 space-y-3">

@@ -243,7 +243,9 @@ error_kinds! {
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     ReconciliationBulkRunning,
     /// Another profile became active between a bulk copy's preview and its
-    /// confirmation: nothing was copied. `sync_v2` only, like the one above.
+    /// confirmation, or before a link's heart or rating was copied or a
+    /// playlist converted: nothing was copied. `sync_v2` only, like the one
+    /// above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     ReconciliationProfileChanged,
     /// The server account changed between a bulk copy's preview and one
@@ -251,6 +253,11 @@ error_kinds! {
     /// only, like the one above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     ReconciliationBindingChanged,
+    /// Another profile became active before a link of the reconciliation
+    /// was confirmed, refused, given a preference or removed: nothing was
+    /// changed. `sync_v2` only, like the one above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ReconciliationLinkProfileChanged,
     /// The ListenBrainz token field was left empty.
     ListenbrainzTokenEmpty,
     /// ListenBrainz did not accept the token.
