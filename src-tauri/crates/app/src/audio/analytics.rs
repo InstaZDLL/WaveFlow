@@ -366,6 +366,7 @@ async fn handle_message(
                     }
                     emit_track_changed(app, &state.paths, &track, Some(profile_id));
                     emit_queue_changed(app);
+                    crate::audio::engine::replaced().load_sent(intent.get());
                     let _ = cmd_tx.send(AudioCmd::LoadAndPlay {
                         intent: *intent,
                         path,

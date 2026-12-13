@@ -89,9 +89,20 @@ impl Releasable {
     }
 
     /// Hand `op` to the worker (none: the open's answer) and wait for its
-    /// answer, unless a command lets go of the stream meanwhile: at once once
-    /// released, or once a read asked about counts as stalled, as a share's
-    /// read does.
+    /// answer, unless a command lets go of the stream meanwhile: at once
+    /// once released, or once a read asked about counts as stalled, as a
+    /// share's read does.
+    ///
+    /// A command sent before this wait was on record found nothing to let
+    /// go of, nor to ask about (a Stop in the moment between the decoder
+    /// taking the load and this open): so a read held up that long also
+    /// asks the engine's sends whether the load it reads for was stopped or
+    /// replaced since it was sent. Only a read held up: one that answers in
+    /// time is left to end by the decoder's own look at its commands, which
+    /// credits the listen, as it always did. And a release on record comes
+    /// before the worker's answer: an error it brings back would otherwise
+    /// have the decoder open the library file in the stream's place while
+    /// the command that let go of it waits.
     fn ask(&self, op: Option<Op>) -> io::Result<Answer> {
         if self.guard.is_released() {
             return Err(released());
@@ -106,6 +117,7 @@ impl Releasable {
         let answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             match answers.recv_timeout(POLL) {
+                Ok(_) if self.guard.is_released() => return Err(released()),
                 Ok((answer, seekable)) => {
                     self.seekable.store(seekable, Ordering::Release);
                     return Ok(answer);
@@ -117,7 +129,10 @@ impl Releasable {
                     if self.guard.is_released() {
                         return Err(released());
                     }
-                    if since.elapsed() >= STALLED_AFTER && self.guard.is_requested() {
+                    if since.elapsed() >= STALLED_AFTER
+                        && (self.guard.is_requested()
+                            || crate::audio::engine::replaced().since_accepted())
+                    {
                         self.guard.release();
                         return Err(released());
                     }
@@ -194,12 +209,28 @@ impl MediaSource for Releasable {
 mod tests {
     use super::*;
 
-    /// A server that stops sending mid-body: a read waits until `go` says.
-    struct Hangs(Mutex<Receiver<()>>);
+    /// A server that stops sending mid-body: a read says it has begun, then
+    /// waits until `go` says.
+    struct Hangs {
+        go: Mutex<Receiver<()>>,
+        reading: Mutex<Sender<()>>,
+    }
+
+    impl Hangs {
+        fn new(go: Receiver<()>) -> (Self, Receiver<()>) {
+            let (reading, began) = mpsc::channel();
+            let hangs = Self {
+                go: Mutex::new(go),
+                reading: Mutex::new(reading),
+            };
+            (hangs, began)
+        }
+    }
 
     impl Read for Hangs {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            let _ = self.0.lock().unwrap().recv();
+            let _ = self.reading.lock().unwrap().send(());
+            let _ = self.go.lock().unwrap().recv();
             buf[0] = 7;
             Ok(1)
         }
@@ -224,29 +255,62 @@ mod tests {
         }
     }
 
+    /// How long a test waits for what must come at once.
+    const SOON: Duration = Duration::from_secs(10);
+
     /// A read the server holds up is let go of by a command, at once, and
     /// fails with the error nothing reports.
     #[test]
     fn a_hung_read_is_let_go_of() {
         let (go, wait) = mpsc::channel();
+        let (hangs, began) = Hangs::new(wait);
         let mut stream =
-            Releasable::open(move || Ok(Box::new(Hangs(Mutex::new(wait))) as Box<dyn MediaSource>))
-                .unwrap();
+            Releasable::open(move || Ok(Box::new(hangs) as Box<dyn MediaSource>)).unwrap();
         assert_eq!(stream.byte_len(), Some(10));
         assert_eq!(stream.seek(SeekFrom::Start(4)).unwrap(), 4);
         let guard = Arc::clone(&stream.guard);
-        let reader = std::thread::spawn(move || {
+        let (done, result) = mpsc::channel();
+        std::thread::spawn(move || {
             let mut buf = [0u8; 4];
-            stream.read(&mut buf)
+            let _ = done.send(stream.read(&mut buf));
         });
-        std::thread::sleep(Duration::from_millis(50));
+        // The worker is in the read, and the decoder waits for it.
+        began.recv_timeout(SOON).expect("the read began");
         guard.release();
 
-        let err = reader.join().unwrap().unwrap_err();
+        let err = result
+            .recv_timeout(SOON)
+            .expect("a read let go of returns")
+            .unwrap_err();
         assert!(err
             .to_string()
             .contains(waveflow_core::playback::read_ahead::READ_RELEASED));
         drop(go);
+    }
+
+    /// A release on record comes before the worker's answer, whatever it
+    /// brings back.
+    #[test]
+    fn a_release_comes_before_the_answer() {
+        let (go, wait) = mpsc::channel();
+        let (hangs, began) = Hangs::new(wait);
+        let mut stream =
+            Releasable::open(move || Ok(Box::new(hangs) as Box<dyn MediaSource>)).unwrap();
+        let guard = Arc::clone(&stream.guard);
+        let (done, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4];
+            let _ = done.send(stream.read(&mut buf));
+        });
+        began.recv_timeout(SOON).expect("the read began");
+        // Released, then answered, before the waiting side looks again.
+        guard.release();
+        go.send(()).unwrap();
+
+        assert!(result
+            .recv_timeout(SOON)
+            .expect("the read returns")
+            .is_err());
     }
 
     /// The bytes come through the worker unchanged when nothing lets go.
@@ -254,9 +318,9 @@ mod tests {
     fn a_read_answers_with_the_streams_bytes() {
         let (go, wait) = mpsc::channel();
         go.send(()).unwrap();
+        let (hangs, _began) = Hangs::new(wait);
         let mut stream =
-            Releasable::open(move || Ok(Box::new(Hangs(Mutex::new(wait))) as Box<dyn MediaSource>))
-                .unwrap();
+            Releasable::open(move || Ok(Box::new(hangs) as Box<dyn MediaSource>)).unwrap();
         let mut buf = [0u8; 4];
         assert_eq!(stream.read(&mut buf).unwrap(), 1);
         assert_eq!(buf[0], 7);

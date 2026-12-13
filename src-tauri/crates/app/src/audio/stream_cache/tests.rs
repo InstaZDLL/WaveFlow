@@ -190,7 +190,12 @@ fn a_stream_named_before_a_clear_does_not_put_it_back() {
     writer.write_at(0, &[0u8; 4]);
     assert!(lookup(dir.path(), &name).is_none());
     drop(writer);
-    assert_eq!(info(dir.path()), (0, 0), "no working file left behind");
+    // Read from the directory itself: `info` leaves working files out.
+    assert_eq!(
+        std::fs::read_dir(dir.path()).expect("read_dir").count(),
+        0,
+        "no working file left behind"
+    );
 
     let after = CacheTarget::new(dir.path().to_path_buf(), name.clone());
     let mut writer = CacheWriter::for_target(&after, 4).expect("writer");

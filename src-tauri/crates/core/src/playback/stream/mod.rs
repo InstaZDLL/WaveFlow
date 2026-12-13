@@ -863,6 +863,14 @@ impl ActiveStream {
     /// have. A failed seek reports `ms`, the position the caller asked
     /// for, since nothing better is known.
     pub fn seek_ms(&mut self, ms: u64) -> u64 {
+        self.try_seek_ms(ms).unwrap_or(ms)
+    }
+
+    /// [`Self::seek_ms`] that says when the seek failed: `None`, the stream
+    /// then left where its reader was (or, after a read that failed under
+    /// the seek, to be opened again at `ms`), for a caller that has
+    /// somewhere else to go rather than report a position nothing plays at.
+    pub fn try_seek_ms(&mut self, ms: u64) -> Option<u64> {
         // A seek back from the end makes the track's end come again.
         self.tail_flushed = false;
         let mode = if self.coarse_seek {
@@ -909,7 +917,7 @@ impl ActiveStream {
                             .and_then(|t| t.time_base)
                             .and_then(|tb| tb.calc_time(seeked.actual_ts))
                             .map(|t| (t.as_micros() / 1000) as u64);
-                        landed.map_or(ms, |l| l.min(ms))
+                        Some(landed.map_or(ms, |l| l.min(ms)))
                     }
                     Err(err) => {
                         tracing::warn!(?err, ms, "format seek failed");
@@ -929,7 +937,7 @@ impl ActiveStream {
                         if let Some(ts) = asked.filter(|_| read_failed) {
                             extent.seeked(ts.get());
                         }
-                        ms
+                        None
                     }
                 }
             }
@@ -955,10 +963,10 @@ impl ActiveStream {
                 let absolute = layout.data_offset + aligned;
                 if let Err(err) = file.seek(SeekFrom::Start(absolute)) {
                     tracing::warn!(?err, ms, "dsd seek failed");
-                    return ms;
+                    return None;
                 }
                 *bytes_read = aligned;
-                dsd_ms_for_byte_offset(layout, aligned)
+                Some(dsd_ms_for_byte_offset(layout, aligned))
             }
             StreamBackend::Dop {
                 file,
@@ -977,11 +985,11 @@ impl ActiveStream {
                 let absolute = layout.data_offset + aligned;
                 if let Err(err) = file.seek(SeekFrom::Start(absolute)) {
                     tracing::warn!(?err, ms, "dop seek failed");
-                    return ms;
+                    return None;
                 }
                 *bytes_read = aligned;
                 encoder.reset();
-                dsd_ms_for_byte_offset(layout, aligned)
+                Some(dsd_ms_for_byte_offset(layout, aligned))
             }
         }
     }

@@ -559,6 +559,7 @@ fn read_all(source: &mut impl Read) -> io::Result<Vec<u8>> {
 /// byte skipped or read twice.
 #[test]
 fn a_stream_that_fails_while_playing_carries_on_in_the_file_where_it_was() {
+    let _online = crate::offline::scoped_to_this_thread(false);
     let bytes = track_bytes();
     let (_dir, path) = file_holding(&bytes);
     let stream = Breaks {
@@ -582,6 +583,7 @@ fn a_stream_that_fails_while_playing_carries_on_in_the_file_where_it_was() {
 /// asked for.
 #[test]
 fn a_seek_after_the_stream_failed_lands_in_the_file() {
+    let _online = crate::offline::scoped_to_this_thread(false);
     let bytes = track_bytes();
     let (_dir, path) = file_holding(&bytes);
     let stream = Breaks {
@@ -609,6 +611,7 @@ fn a_seek_after_the_stream_failed_lands_in_the_file() {
 /// server is still taken as out of reach for the next loads.
 #[test]
 fn a_transcoded_stream_is_not_handed_to_the_file() {
+    let _online = crate::offline::scoped_to_this_thread(false);
     let bytes = track_bytes();
     let (_dir, path) = file_holding(&bytes);
     let stream = Breaks {
@@ -655,6 +658,7 @@ impl MediaSource for NoRanges {
 /// length it declared, and takes over; the stream still says it cannot seek.
 #[test]
 fn a_stream_without_ranges_carries_on_in_the_file_by_its_declared_length() {
+    let _online = crate::offline::scoped_to_this_thread(false);
     let bytes = track_bytes();
     let (_dir, path) = file_holding(&bytes);
     let stream = NoRanges(Breaks {
@@ -677,6 +681,7 @@ fn a_stream_without_ranges_carries_on_in_the_file_by_its_declared_length() {
 /// only a stream of the original is carried on in it.
 #[test]
 fn a_transcode_as_long_as_the_file_is_not_handed_to_it() {
+    let _online = crate::offline::scoped_to_this_thread(false);
     let bytes = track_bytes();
     let stream = Breaks {
         data: bytes.iter().map(|b| b ^ 0x5a).collect(),
@@ -696,6 +701,7 @@ fn a_transcode_as_long_as_the_file_is_not_handed_to_it() {
 /// longer be the server's.
 #[test]
 fn a_file_written_since_its_proof_is_not_handed_the_stream() {
+    let _online = crate::offline::scoped_to_this_thread(false);
     let bytes = track_bytes();
     let (_dir, path) = file_holding(&bytes);
     let stream = Breaks {
@@ -724,6 +730,7 @@ fn a_file_written_since_its_proof_is_not_handed_the_stream() {
 /// A link made by MusicBrainz identifier proves no bytes: no carrying on.
 #[test]
 fn a_link_that_proves_no_bytes_is_not_handed_the_stream() {
+    let _online = crate::offline::scoped_to_this_thread(false);
     let bytes = track_bytes();
     let (_dir, path) = file_holding(&bytes);
     let stream = Breaks {
@@ -847,9 +854,10 @@ async fn a_broken_transcode_carries_on_in_the_file_at_the_time_reached() {
 
     assert_eq!(carried.source_path, Some(file));
     assert_eq!(carried.track_id, 1);
-    assert!(landed <= 50);
-    // A copy, or any path that stands for nothing, is left to the decoder's
-    // own retries.
+    // In the packet that holds the place asked for: not the start of the
+    // file, which a seek that did nothing would leave it at.
+    assert!((1..=50).contains(&landed), "landed at {landed} ms");
+    // A path that stands for nothing is left to the decoder's own retries.
     playing.source_path = Some(PathBuf::from(&text));
     assert!(crate::audio::decoder::library_file_in_place(&playing, 0, 50).is_none());
 }
@@ -1196,7 +1204,12 @@ fn only_the_copy_that_was_opened_is_removed() {
         );
     };
     kept(&mut registry(), "opened.flac");
-    stand_in(&mut registry(), PathBuf::from(&locator), Path::new(&path));
+    stand_in(
+        &mut registry(),
+        PathBuf::from(&locator),
+        Path::new(&path),
+        9134,
+    );
     {
         let _serial = no_profile_told();
         open(&locator).unwrap();
@@ -1307,7 +1320,12 @@ fn a_failed_open_does_not_remove_an_earlier_copy() {
         local(&path),
         TranscodePreference::OFF,
     );
-    stand_in(&mut registry(), PathBuf::from(&locator), Path::new(&path));
+    stand_in(
+        &mut registry(),
+        PathBuf::from(&locator),
+        Path::new(&path),
+        9139,
+    );
     {
         let _serial = no_profile_told();
         open(&locator).unwrap();
@@ -1384,7 +1402,7 @@ fn a_locator_of_an_account_that_left_opens_its_own_file() {
         local(&path),
         TranscodePreference::OFF,
     );
-    stand_in(&mut registry(), PathBuf::from(&old), Path::new(&path));
+    stand_in(&mut registry(), PathBuf::from(&old), Path::new(&path), 9142);
 
     account_left(9142);
     let new = locator(9142, account_epoch(9142), "sf-same-id").unwrap();
@@ -1403,4 +1421,134 @@ fn a_locator_of_an_account_that_left_opens_its_own_file() {
         assert!(open(&old).is_err());
     }
     assert_eq!(open_failed(Path::new(&old)), Some(PathBuf::from(&path)));
+}
+
+/// A copy handed for a transition stands for its library file, and is the
+/// account's it was handed under: once that account has left, the decoder is
+/// told so and plays the file.
+#[test]
+fn a_copy_handed_under_an_account_that_left_is_told_apart() {
+    let copy = PathBuf::from("/cache/9143/sf-prepared.flac");
+    let file = Path::new("/music/prepared.flac");
+    stand_in(&mut registry(), copy.clone(), file, 9143);
+
+    assert!(!handed_under_an_account_that_left(&copy));
+    assert_eq!(library_file_of(&copy).as_deref(), Some(file));
+
+    let before = account_changes();
+    account_left(9143);
+    assert_ne!(account_changes(), before);
+    assert!(handed_under_an_account_that_left(&copy));
+    // A path handed for nothing is nobody's.
+    assert!(!handed_under_an_account_that_left(file));
+}
+
+/// A whole copy opened for a locator is read under the same check of the
+/// account as the stream: the account leaves, and the rest comes from the
+/// library file, at the byte reached.
+#[test]
+fn a_copy_read_under_an_account_that_left_carries_on_in_the_file() {
+    let _online = crate::offline::scoped_to_this_thread(false);
+    let (_dir, path) = file_holding(b"library-bytes");
+    let cache_dir = tempfile::tempdir().unwrap();
+    std::fs::write(cache_dir.path().join("copy.flac"), b"servers-bytes").unwrap();
+    let locator = locator(9144, account_epoch(9144), "sf-copy-left").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        Minted {
+            url: "http://127.0.0.1:9/api/v2/stream/ticket".into(),
+            cache: Some(CacheTarget::new(
+                cache_dir.path().to_path_buf(),
+                "copy.flac".into(),
+            )),
+        },
+        9144,
+        local(path),
+        TranscodePreference::OFF,
+    );
+    let mut opened = {
+        let _serial = no_profile_told();
+        open(&locator).unwrap()
+    };
+    let mut head = [0u8; 4];
+    opened.read_exact(&mut head).unwrap();
+    assert_eq!(&head, b"serv");
+
+    account_left(9144);
+
+    assert!(read_all(&mut opened).unwrap() == b"ary-bytes");
+    // A copy says nothing of its server.
+    assert!(!registry().is_unreachable(9144, Instant::now()));
+}
+
+/// A read of the server that fails mid-track drops the ticket it read under,
+/// as an open that fails does; one minted since for the same track stays.
+#[test]
+fn a_read_that_fails_drops_its_ticket() {
+    let _online = crate::offline::scoped_to_this_thread(false);
+    const URL: &str = "http://127.0.0.1:9/api/v2/stream/failing";
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let locator = locator(9145, 0, "sf-read-fails").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        minted(URL),
+        9145,
+        local(&path),
+        TranscodePreference::OFF,
+    );
+    let stream = Breaks {
+        data: bytes.clone(),
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: 10_000,
+    };
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(stream, Some(local(&path)), declared, 9145, account_of(9145))
+        .under_ticket(locator.clone(), URL.into());
+
+    assert!(read_all(&mut source).unwrap() == bytes);
+    assert!(!registry().routes.contains_key(&locator));
+}
+
+/// Offline mode switched on while a server stream plays: its next read asks
+/// the server nothing and comes from the file; the server is not taken as
+/// out of reach, and its ticket is kept for when the network is back.
+#[test]
+fn offline_mode_switched_on_mid_track_carries_on_in_the_file() {
+    let _online = crate::offline::scoped_to_this_thread(false);
+    const URL: &str = "http://127.0.0.1:9/api/v2/stream/offline";
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let locator = locator(9146, 0, "sf-goes-offline").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        minted(URL),
+        9146,
+        local(&path),
+        TranscodePreference::OFF,
+    );
+    let stream = Breaks {
+        data: vec![0; bytes.len()],
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: u64::MAX,
+    };
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(stream, Some(local(&path)), declared, 9146, account_of(9146))
+        .under_ticket(locator.clone(), URL.into());
+    let mut head = vec![0u8; 10_000];
+    source.read_exact(&mut head).unwrap();
+    assert!(!source.in_file());
+
+    crate::offline::flip_on_this_thread(true);
+    let rest = read_all(&mut source).unwrap();
+
+    assert!(source.in_file());
+    assert!(rest == bytes[10_000..]);
+    assert!(!registry().is_unreachable(9146, Instant::now()));
+    assert!(registry().routes.contains_key(&locator));
 }

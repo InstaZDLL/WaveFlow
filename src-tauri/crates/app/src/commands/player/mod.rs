@@ -278,28 +278,79 @@ pub(crate) async fn mint(
     // The transcode the load was resolved under, kept with the route: read
     // again here, it could have changed in between.
     let wanted = pending.preference();
-    // The check of the transcoder's room stops short of the mint's own
-    // limit, so a ticket in hand is kept, for the original bytes, when only
-    // that check is slow.
-    let check_by = std::time::Instant::now()
-        + crate::remote::server_source::MINT_TIMEOUT.saturating_sub(TRANSCODE_CHECK_MARGIN);
+    // The check of the transcoder's room, then the naming of the copy, each
+    // stop short of the mint's own limit, so a ticket in hand is kept when
+    // only one of them is slow: for the original bytes, or with no copy.
+    let limit = std::time::Instant::now() + crate::remote::server_source::MINT_TIMEOUT;
+    let by = TicketBy {
+        check: limit - TRANSCODE_CHECK_MARGIN,
+        name: limit - CACHE_NAME_MARGIN,
+    };
     pending
         .mint(|remote_id| async move {
-            let url = crate::remote::stream::ticket_url_as(
-                state,
-                profile_id,
-                &remote_id,
-                wanted,
-                Some(check_by),
-            )
-            .await
-            .ok()?;
-            let cache =
-                crate::remote::playback::stream_cache_target(state, profile_id, &remote_id, &url)
-                    .await;
-            Some(crate::remote::server_source::Minted { url, cache })
+            // On a task of its own, which the mint's limit does not cut
+            // short: asking for a ticket can renew the session's tokens
+            // first, and a renewal the server answered must be stored, or
+            // the pair it replaced is all the profile has left and the user
+            // signs in again. Past the limit the ticket is nobody's; the
+            // renewal is still the profile's.
+            match crate::netlib::app() {
+                Some(app) => tauri::async_runtime::spawn(async move {
+                    use tauri::Manager;
+                    let state = app.state::<crate::state::AppState>();
+                    ask_ticket(&state, profile_id, &remote_id, wanted, by).await
+                })
+                .await
+                .ok()
+                .flatten(),
+                // No app to run it under (a test): asked here.
+                None => ask_ticket(state, profile_id, &remote_id, wanted, by).await,
+            }
         })
         .await
+}
+
+/// When each step after the ticket stops being waited for.
+#[cfg(feature = "sync_v2")]
+#[derive(Clone, Copy)]
+struct TicketBy {
+    check: std::time::Instant,
+    name: std::time::Instant,
+}
+
+/// What the mint keeps of its limit after the naming of the copy.
+#[cfg(feature = "sync_v2")]
+const CACHE_NAME_MARGIN: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// A ticket for `remote_id` and where its bytes are kept.
+#[cfg(feature = "sync_v2")]
+async fn ask_ticket(
+    state: &crate::state::AppState,
+    profile_id: i64,
+    remote_id: &str,
+    wanted: crate::remote::stream::TranscodePreference,
+    by: TicketBy,
+) -> Option<crate::remote::server_source::Minted> {
+    // Read before the ticket is asked for: see `CacheTarget::asked_at`.
+    let asked = crate::audio::stream_cache::ClearsSeen::of(
+        &state.paths.profile_remote_stream_dir(profile_id),
+    );
+    let url =
+        crate::remote::stream::ticket_url_as(state, profile_id, remote_id, wanted, Some(by.check))
+            .await
+            .ok()?;
+    // The copy is optional: a name that is not worked out in time (a
+    // database read that waits) leaves the ticket, which plays uncached.
+    let left = by.name.saturating_duration_since(std::time::Instant::now());
+    let cache = tokio::time::timeout(
+        left,
+        crate::remote::playback::stream_cache_target(state, profile_id, remote_id, &url),
+    )
+    .await
+    .ok()
+    .flatten()
+    .map(|cache| cache.asked_at(asked));
+    Some(crate::remote::server_source::Minted { url, cache })
 }
 
 #[cfg(test)]

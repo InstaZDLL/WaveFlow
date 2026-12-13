@@ -176,8 +176,19 @@ pub(super) fn play_track(
     // drained, the place recorded) and finished once the file is back: the
     // resampler rebuilt and the file sought by the branch below.
     let mut speed_owed = false;
+    // The count of server accounts that left when the next track held ready
+    // was last checked against it.
+    let mut account_changes_seen = super::account_changes();
 
     'pkt: loop {
+        // An account left: a copy of its track held ready for the
+        // transition gives way to the library file. Not under a fade, which
+        // keeps the stream it started with.
+        let account_changes = super::account_changes();
+        if account_changes != account_changes_seen && !mix_active {
+            account_changes_seen = account_changes;
+            super::next_of_an_account_that_left(&mut pending_next, shared);
+        }
         match drain_commands(
             cmd_rx,
             producer,
@@ -235,7 +246,28 @@ pub(super) fn play_track(
                         retry.heard_until_ms = None;
                         stream.seek_when_reopened_ms(ms)
                     }
-                    None => stream.seek_ms(ms),
+                    None => match stream.try_seek_ms(ms) {
+                        Some(landed) => landed,
+                        // A seek the stream refused (a server that takes no
+                        // range for a transcode, and whose file cannot take
+                        // over at the same byte) leaves it reading where it
+                        // was, under a clock moved to `ms`: the library file
+                        // of a server-first stream, sought there by time,
+                        // plays what the clock shows. Any other stream keeps
+                        // the best effort it always had.
+                        None => {
+                            let dsd_taps = shared.dsd_taps.load(Ordering::Acquire) as usize;
+                            match super::library_file_in_place(&stream, dsd_taps, ms) {
+                                Some((file, landed)) => {
+                                    stream = file;
+                                    stream.set_time_shift(shared.time_shift());
+                                    spent_retry[0] = None;
+                                    landed
+                                }
+                                None => ms,
+                            }
+                        }
+                    },
                 };
                 primary_slip_ms = ms.saturating_sub(landed);
                 reset_clock(shared, ms);

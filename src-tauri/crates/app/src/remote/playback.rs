@@ -508,11 +508,17 @@ async fn play_current(app: &AppHandle, intent: LoadIntent) -> AppResult<()> {
         return Ok(());
     }
 
+    // Read before the ticket is asked for: an account that leaves while it
+    // is on its way clears the cache, and what this ticket streams is then
+    // not published into the next account's.
+    let asked = crate::audio::stream_cache::ClearsSeen::of(&cache_dir);
     let url = crate::remote::stream::ticket_url(&state, profile_id, &entry.id).await?;
     // Filed under the bytes the ticket asks for, not the preference: a
     // server with no room to transcode streams the original, which must not
     // be found later under the transcode's name.
-    let cache = stream_cache_target(&state, profile_id, &entry.id, &url).await;
+    let cache = stream_cache_target(&state, profile_id, &entry.id, &url)
+        .await
+        .map(|cache| cache.asked_at(asked));
     // A copy of the bytes this ticket asks for, which the lookup above, under
     // the preference's name, did not find: a saturated transcoder hands out
     // the original, filed as `raw`. Opened as the cached entry above is, the

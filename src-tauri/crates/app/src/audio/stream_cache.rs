@@ -86,12 +86,33 @@ impl CacheTarget {
         Self { dir, name, cleared }
     }
 
+    /// The same destination, as named when `seen` was read: for a target
+    /// whose name is only known once its ticket is back, and whose bytes
+    /// were asked for before (a clear of the directory while the ticket was
+    /// on its way, an account that left, is then one its writer publishes
+    /// nothing after).
+    pub fn asked_at(mut self, seen: ClearsSeen) -> Self {
+        self.cleared = seen.0;
+        self
+    }
+
     /// The same destination, named now: for a target kept to be written
     /// again later (a server track's route, reused for half an hour), which a
     /// clear of its directory since must not leave unable to publish ever
     /// after. A writer made from the old one still publishes nothing.
     pub fn renewed(&self) -> Self {
         Self::new(self.dir.clone(), self.name.clone())
+    }
+}
+
+/// How many times a directory had been cleared when this was read: see
+/// [`CacheTarget::asked_at`].
+#[derive(Debug, Clone, Copy)]
+pub struct ClearsSeen(u64);
+
+impl ClearsSeen {
+    pub fn of(dir: &Path) -> Self {
+        Self(clears_of(dir))
     }
 }
 

@@ -24,12 +24,14 @@ mod command;
 mod notice;
 mod output_switch;
 mod rebuild;
+mod replaced;
 mod resume;
 mod turns;
 
 pub use command::{AudioCmd, LoadIntent};
 pub use notice::{ExclusiveRefusal, OutputMode};
 pub(super) use rebuild::{FollowOutcome, OutputEvent, REBUILD_SETTLE_WINDOW};
+pub(crate) use replaced::replaced;
 pub(crate) use resume::LastLoadSource;
 pub use resume::{DetachedOrigin, LastLoad};
 #[cfg(test)]
@@ -424,6 +426,7 @@ impl AudioEngine {
         let deadline = tokio::time::Instant::now() + budget;
         // A window close may have sent it already, and then the channel is
         // closed: the thread is finishing or finished either way.
+        replaced().stop_sent();
         let _ = self.cmd_tx.send(AudioCmd::Shutdown);
         // Past the budget the play is lost, so a dead share, a station that is
         // reconnecting or an episode's host must not spend it.
@@ -495,6 +498,16 @@ impl AudioEngine {
                 .load(std::sync::atomic::Ordering::Acquire),
         );
         let published = cmd.load_intent();
+        // Counted before the send, under the lock that orders the sends: a
+        // reader that starts to wait after this command was sent still
+        // learns of it ([`replaced`]).
+        match published {
+            Some(intent) => replaced().load_sent(intent.get()),
+            None if matches!(cmd, AudioCmd::Stop | AudioCmd::Unload | AudioCmd::Shutdown) => {
+                replaced().stop_sent();
+            }
+            None => {}
+        }
         self.cmd_tx.send(cmd).map_err(|e| {
             // Nothing was queued, so the intent this recorded is one the
             // decoder will never see either.

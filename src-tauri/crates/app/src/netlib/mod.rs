@@ -327,6 +327,13 @@ fn app_handle() -> &'static OnceLock<AppHandle> {
     &APP
 }
 
+/// The app's handle, once [`start`] has run: for work that must outlive the
+/// call that began it (a task of its own), which a borrowed state cannot.
+#[cfg(feature = "sync_v2")]
+pub(crate) fn app() -> Option<AppHandle> {
+    app_handle().get().cloned()
+}
+
 fn notify_changed() {
     if let Some(app) = app_handle().get() {
         let _ = app.emit(CHANGED_EVENT, ());
