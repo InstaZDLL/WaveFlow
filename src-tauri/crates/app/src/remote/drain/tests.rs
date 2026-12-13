@@ -45,6 +45,13 @@ pub(crate) enum First {
     /// pair) while the refresh is out, which then answers the first device a
     /// rotated pair.
     SignInBackDuringRefresh,
+    /// Lets the server be forgotten while the first mutation is in flight,
+    /// and A sign in again under the same device, then accepts it.
+    ForgetThenSignInBack,
+    /// A's token is refused (`401`); the refresh lets the server be
+    /// forgotten and A sign in again under another device while it is out,
+    /// then answers that device a rotated pair. The replay is accepted.
+    ForgetDuringRetry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +90,19 @@ async fn answer(
             "refresh_token": "wfr_account_a_rotated",
             "expires_in": 3600,
             "device_id": "device-a",
+            "user": { "id": "account-a", "username": "alice" },
+        }))
+        .into_response();
+    }
+    if path == "/api/v2/auth/refresh" && server.first == First::ForgetDuringRetry {
+        let (state, url) = server.bench.lock().unwrap().clone().unwrap();
+        auth::forget_server(state).await.unwrap();
+        sign_in(state, &url, "account-a", "device-a2", TOKEN_A_AGAIN).await;
+        return axum::Json(serde_json::json!({
+            "access_token": "wfa_account_a_rotated",
+            "refresh_token": "wfr_account_a_rotated",
+            "expires_in": 3600,
+            "device_id": "device-a2",
             "user": { "id": "account-a", "username": "alice" },
         }))
         .into_response();
@@ -141,7 +161,10 @@ async fn answer(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_owned();
-    let refused = server.first == First::NewDeviceOnRetry && bearer == TOKEN_A;
+    let refused = matches!(
+        server.first,
+        First::NewDeviceOnRetry | First::ForgetDuringRetry
+    ) && bearer == TOKEN_A;
     let first = {
         let mut seen = server.seen.lock().unwrap();
         seen.push(Request {
@@ -161,6 +184,11 @@ async fn answer(
             "next_cursor": 9,
         }))
         .into_response();
+    }
+    if first && server.first == First::ForgetThenSignInBack {
+        let (state, url) = server.bench.lock().unwrap().clone().unwrap();
+        auth::forget_server(state).await.unwrap();
+        sign_in(state, &url, "account-a", "device-a", TOKEN_A).await;
     }
     if first
         && matches!(
@@ -500,4 +528,47 @@ async fn a_sign_in_back_during_a_refresh_builds_a_client_of_one_sign_in() {
     assert_eq!(report.sent, 1);
     assert_eq!(bench.seen(), vec![favorite("a-one", TOKEN_A_AGAIN)]);
     assert_eq!(bench.devices(), vec!["device-a2"]);
+}
+
+#[tokio::test]
+async fn a_pass_sends_nothing_a_forgotten_server_emptied_from_the_queue() {
+    let bench = Bench::new(First::ForgetThenSignInBack, &["a-one", "a-two"]).await;
+    let client = bench.client().await;
+
+    // The same account and device sign in again: the binding's identity is the
+    // one the client was built from, over a queue the forgetting emptied.
+    let error = pass(bench.state, PROFILE, &client).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        AppError::Shown {
+            kind: crate::error::ShownKind::RemoteAccountChanged,
+            ..
+        }
+    ));
+    assert_eq!(bench.seen(), vec![favorite("a-one", TOKEN_A)]);
+    assert!(bench.queued().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_refresh_that_adopts_a_new_sign_in_does_not_revive_the_purged_queue() {
+    let bench = Bench::new(First::ForgetDuringRetry, &["a-one", "a-two"]).await;
+    let client = bench.client().await;
+
+    let error = pass(bench.state, PROFILE, &client).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        AppError::Shown {
+            kind: crate::error::ShownKind::RemoteAccountChanged,
+            ..
+        }
+    ));
+    // The request in flight is replayed under the new sign-in; the second
+    // entry, purged meanwhile, never goes out.
+    assert_eq!(
+        bench.seen(),
+        vec![favorite("a-one", TOKEN_A), favorite("a-one", TOKEN_A_AGAIN)]
+    );
+    assert!(bench.queued().await.is_empty());
 }
