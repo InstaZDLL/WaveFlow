@@ -571,28 +571,63 @@ pub(crate) async fn cached_format(
     }
 }
 
-/// Where the stream cache keeps `track_id`'s bytes as `profile_id` streams
-/// them now: the key a remote-queue play of it fills, so the two paths share
-/// one copy.
+/// What a stream URL asks the server to transcode to, read off its query:
+/// `Some(None)` for the original bytes, `Some(Some((format, bitrate)))` for a
+/// transcode, `None` for one this does not know.
+pub(crate) fn asked_transcode(url: &str) -> Option<Option<(&'static str, u32)>> {
+    let query = url.split_once('?').map(|(_, query)| query);
+    let asked = |key: &str| {
+        query?
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
+    };
+    let Some(format) = asked("format") else {
+        return Some(None);
+    };
+    let format = match format {
+        "mp3" => "mp3",
+        "opus" => "opus",
+        _ => return None,
+    };
+    let bitrate = asked("bitrate")?.parse().ok()?;
+    Some(Some((format, bitrate)))
+}
+
+/// Where the stream cache keeps the bytes `url`, a ticket minted for
+/// `track_id`, streams: under the key a remote-queue play of the same request
+/// fills, so the two paths share one copy.
+///
+/// The format is read off the URL, not off the preference: [`ticket_url`]
+/// streams the original when the server has no room to transcode, and the
+/// preference may change while the ticket is on its way, so only what the
+/// URL asks for says which bytes land in the file. A transcode this does not
+/// know is not kept.
+///
+/// [`ticket_url`]: crate::remote::stream::ticket_url
 pub(crate) async fn stream_cache_target(
     state: &AppState,
     profile_id: i64,
     track_id: &str,
+    url: &str,
 ) -> Option<crate::audio::stream_cache::CacheTarget> {
-    let pool = state
-        .require_profile_pool_for(Some(profile_id))
-        .await
-        .ok()?;
-    let preference = crate::remote::stream::preference(&pool).await;
-    let (format_key, extension) = cached_format(&pool, track_id, preference).await;
+    let (format_key, extension, bitrate) = match asked_transcode(url)? {
+        Some((format_key, bitrate)) => (format_key, format_key.to_string(), bitrate),
+        None => {
+            let pool = state
+                .require_profile_pool_for(Some(profile_id))
+                .await
+                .ok()?;
+            let preference = crate::remote::stream::TranscodePreference {
+                format: crate::remote::stream::TranscodeFormat::Off,
+                ..crate::remote::stream::preference(&pool).await
+            };
+            let (format_key, extension) = cached_format(&pool, track_id, preference).await;
+            (format_key, extension, preference.bitrate)
+        }
+    };
     Some(crate::audio::stream_cache::CacheTarget {
         dir: state.paths.profile_remote_stream_dir(profile_id),
-        name: crate::audio::stream_cache::file_name(
-            track_id,
-            format_key,
-            preference.bitrate,
-            &extension,
-        ),
+        name: crate::audio::stream_cache::file_name(track_id, format_key, bitrate, &extension),
     })
 }
 

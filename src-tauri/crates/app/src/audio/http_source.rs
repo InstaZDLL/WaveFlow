@@ -104,16 +104,14 @@ fn mask_stream_ticket(path: &str) -> String {
 /// a spinner for a misconfigured station.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-// No request-level `timeout()` anywhere — reqwest::blocking's is a
-// deadline for the *entire* call, which would kill a long-running radio
-// stream, and a seekable body is a *long file* whose remainder streams
-// through one ranged GET, so a total timeout would cap its playback just
-// the same. A per-read (inter-read) timeout would be the right tool for a
-// stalled seek-reopen, but reqwest::blocking's `ClientBuilder` doesn't
-// expose one (only the async builder does). Rather than pull in a
-// watchdog-thread wrapper, we accept the same failure mode as radio: a
-// stalled read blocks the decoder thread until the user hits Stop, which
-// unwinds it through the next `try_recv`.
+// No `timeout()` is set, so reqwest::blocking's default of 30 s applies,
+// and it applies per call rather than to the whole transfer: the request
+// waits that long for the answer's headers, and each `read` of the body
+// that long for its bytes (`blocking::Response::read` arms the deadline on
+// every call), so a long radio stream or a seekable file streamed through
+// one ranged GET is never cut for its length. A server that stops sending
+// fails the read after 30 s; until then the read blocks the decoder thread
+// and a Stop waits for it, as for a stalled radio stream.
 
 /// User-Agent advertised to radio servers. radio-browser entries vary
 /// in how strictly they filter — some Icecast configs reject empty UAs

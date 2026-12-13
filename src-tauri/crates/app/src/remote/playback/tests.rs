@@ -532,3 +532,29 @@ fn a_start_that_worked_stays_installed() {
     assert!(settled.is_ok());
     assert_eq!(current(&session).as_deref(), Some("a"));
 }
+
+/// The cache key follows the bytes the URL asks for, not the preference: the
+/// original when the server had no room to transcode.
+#[test]
+fn a_stream_url_names_the_bytes_it_streams() {
+    assert_eq!(
+        asked_transcode("https://server.test/api/v2/stream/t"),
+        Some(None)
+    );
+    assert_eq!(
+        asked_transcode("https://server.test/api/v2/stream/t?format=opus&bitrate=128"),
+        Some(Some(("opus", 128)))
+    );
+    assert_eq!(
+        asked_transcode("https://server.test/api/v2/stream/t?bitrate=320&format=mp3"),
+        Some(Some(("mp3", 320)))
+    );
+    assert_eq!(
+        asked_transcode("https://server.test/api/v2/stream/t?format=flac&bitrate=0"),
+        None
+    );
+    assert_eq!(
+        asked_transcode("https://server.test/api/v2/stream/t?format=mp3"),
+        None
+    );
+}

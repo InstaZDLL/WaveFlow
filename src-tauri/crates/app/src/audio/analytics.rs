@@ -439,6 +439,12 @@ async fn handle_message(
             }
             let repeat = queue::read_repeat_mode(&pool).await;
             if let Ok(Some(next)) = queue::peek_next(&pool, repeat).await {
+                // A next track that plays from the server: its copy fetched
+                // now if it is not whole yet, its server asked again, so a
+                // server gone since the track started is known (and its file
+                // offered) before the decoder asks for the next track.
+                #[cfg(feature = "sync_v2")]
+                super::next_track::prewarm_soon(app);
                 super::next_track::wake(next.file_path);
             }
         }

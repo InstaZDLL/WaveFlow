@@ -519,7 +519,8 @@ fn a_seek_after_the_stream_failed_lands_in_the_file() {
 }
 
 /// A transcoded stream holds other bytes than the file: its failure is the
-/// track's failed read, never a switch to bytes from another codec.
+/// track's failed read, never a switch to bytes from another codec; the
+/// server is still taken as out of reach for the next loads.
 #[test]
 fn a_transcoded_stream_is_not_handed_to_the_file() {
     let bytes = track_bytes();
@@ -534,7 +535,7 @@ fn a_transcoded_stream_is_not_handed_to_the_file() {
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
-    assert!(!registry().is_unreachable(9116, Instant::now()));
+    assert!(registry().is_unreachable(9116, Instant::now()));
 }
 
 /// A server on this machine that answers one GET with `body`.

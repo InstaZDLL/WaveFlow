@@ -334,6 +334,17 @@ fn current_fetch() -> &'static Mutex<Option<(String, Arc<AtomicBool>)>> {
     CURRENT.get_or_init(|| Mutex::new(None))
 }
 
+/// Stop the fetch running, if one does: a profile switch makes it another
+/// profile's ticket and another profile's cache.
+pub fn stop_fetch() {
+    let mut current = current_fetch()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, cancel)) = current.take() {
+        cancel.store(true, Ordering::Release);
+    }
+}
+
 /// Fetch the whole stream a minted locator names into the profile's stream
 /// cache, for the transition to it to open a file. Blocking: run it off the
 /// async workers. One at a time: a fetch for another track stops this one,
@@ -478,7 +489,8 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
 /// sees the switch. Only when the file is as long as the stream, which a
 /// transcode (another codec, other bytes) never is: such a stream's failure
 /// stays the track's failed read. A seek the stream cannot make lands in the
-/// file the same way. The server is then taken as unreachable for a minute.
+/// file the same way. Either way the server is taken as unreachable for a
+/// minute.
 pub(crate) struct Fallback<S> {
     stream: Option<S>,
     file_path: PathBuf,
@@ -509,8 +521,10 @@ impl<S: MediaSource> Fallback<S> {
     }
 
     /// The stream failed with `err`: open the file at byte `at`, when it
-    /// holds the same bytes; `err` otherwise.
+    /// holds the same bytes; `err` otherwise. The server is taken as
+    /// unreachable either way.
     fn take_over(&mut self, at: u64, err: io::Error) -> io::Result<&mut File> {
+        mark_unreachable(self.profile_id);
         let same = self.len.is_some_and(|len| {
             std::fs::metadata(&self.file_path).is_ok_and(|meta| meta.is_file() && meta.len() == len)
         });
@@ -521,7 +535,6 @@ impl<S: MediaSource> Fallback<S> {
             return Err(err);
         };
         file.seek(SeekFrom::Start(at))?;
-        mark_unreachable(self.profile_id);
         tracing::warn!(error = %err, at, "server-first track: stream failed; carrying on in the file");
         self.stream = None;
         Ok(self.file.insert(file))

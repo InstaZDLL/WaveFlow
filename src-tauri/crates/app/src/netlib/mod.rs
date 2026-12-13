@@ -515,6 +515,9 @@ pub async fn reload_cache_limit(pool: &SqlitePool) {
 /// as down, never as the last profile's.
 pub fn profile_changed(profile_id: Option<i64>) {
     media::stop_prewarm();
+    // The server-first copy being fetched is the profile left's too.
+    #[cfg(feature = "sync_v2")]
+    crate::remote::server_source::stop_fetch();
     {
         let mut registry = registry().write().unwrap_or_else(PoisonError::into_inner);
         registry.profile = profile_id;

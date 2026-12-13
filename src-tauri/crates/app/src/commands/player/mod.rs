@@ -276,7 +276,8 @@ pub(crate) async fn mint(
                 .await
                 .ok()?;
             let cache =
-                crate::remote::playback::stream_cache_target(state, profile_id, &remote_id).await;
+                crate::remote::playback::stream_cache_target(state, profile_id, &remote_id, &url)
+                    .await;
             Some(crate::remote::server_source::Minted { url, cache })
         })
         .await

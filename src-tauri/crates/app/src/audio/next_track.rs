@@ -47,11 +47,11 @@ pub const AUTOMIX_PREFETCH_LEAD_MS: u64 = 2_000;
 /// a step is between moving the cursor and loading its track, and the
 /// load it sends replaces the track this answer would be for.
 ///
-/// A next track the user set to play from the server is offered under the
-/// stream ticket minted for it ahead ([`prewarm_soon`]); until that ticket is
-/// in hand, nothing is (`ClearNextTrack`), as for a share track not yet in
-/// the cache, and the mint that brings it sends the answer again. Nothing
-/// here asks the network. `profile_id` is the profile `pool` belongs to.
+/// A next track the user set to play from the server is offered once its
+/// whole copy is on disk, fetched ahead ([`prewarm_soon`]); until then,
+/// nothing is (`ClearNextTrack`), as for a share track not yet in the cache,
+/// and the fetch that makes it whole sends the answer again. Nothing here
+/// asks the network. `profile_id` is the profile `pool` belongs to.
 ///
 /// The caller holds the engine's publish lock.
 pub async fn send_next(
