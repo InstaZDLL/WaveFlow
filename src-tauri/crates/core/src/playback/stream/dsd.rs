@@ -191,13 +191,16 @@ impl ActiveStream {
         // header claims can end mid-cycle, and a partial cycle would
         // pair bytes across channels.
         let read = sub_stride_trim(read, stride);
-        if read == 0 {
+        // Same stop as the DSD → PCM path: a DSF's padding is zero
+        // bytes, which the DAC would play as full-scale negative DC.
+        let samples = samples_in_chunk(layout, *bytes_read, read as u64);
+        if read == 0 || samples == 0 {
             *bytes_read = layout.data_len_bytes;
             return Ok(true);
         }
         *bytes_read += read as u64;
         dsd_scratch.truncate(read);
-        encoder.encode_block(dsd_scratch, out);
+        encoder.encode_samples(dsd_scratch, samples, out);
         Ok(false)
     }
 }
@@ -212,6 +215,28 @@ pub(super) fn interleave_stride(layout: &DsdLayout) -> u64 {
         Some(block) => (block as u64) * (layout.channels.count() as u64),
         None => layout.channels.count() as u64,
     }
+}
+
+/// The DSD samples per channel that a chunk of `read` bytes, starting
+/// `bytes_read` into the payload, holds of the ones the header counts.
+///
+/// A DSF stores `samples_per_channel` and fills the last block of every
+/// channel out with zeros, so its payload runs up to a block per channel
+/// past its last sample; a DFF's count is its payload's, and this is
+/// always the whole chunk. Both offsets sit on whole interleave strides,
+/// which hold the same number of bytes of every channel. A header that
+/// counts no samples says nothing, and the payload is played whole.
+pub(super) fn samples_in_chunk(layout: &DsdLayout, bytes_read: u64, read: u64) -> u64 {
+    let channels = u64::from(layout.channels.count()).max(1);
+    let in_chunk = read / channels * 8;
+    if layout.samples_per_channel == 0 {
+        return in_chunk;
+    }
+    let before = bytes_read / channels * 8;
+    layout
+        .samples_per_channel
+        .saturating_sub(before)
+        .min(in_chunk)
 }
 
 /// Round a byte target down to a whole interleave stride and clamp it to

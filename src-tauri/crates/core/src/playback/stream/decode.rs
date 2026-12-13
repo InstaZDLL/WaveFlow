@@ -8,7 +8,7 @@ use symphonia::core::formats::TrackType;
 use crate::playback::channels::{ChannelLayout, ChannelMixer};
 use crate::playback::resampler::Resampler;
 
-use super::dsd::{interleave_stride, read_full_block, sub_stride_trim};
+use super::dsd::{interleave_stride, read_full_block, samples_in_chunk, sub_stride_trim};
 use super::resume::{ticks_to_frames, DecodeError};
 use super::{should_give_way, ActiveStream, StreamBackend, StreamExtent, DSD_READ_CHUNK};
 
@@ -265,7 +265,10 @@ impl ActiveStream {
                 // remainder rather than feed the converter bytes it
                 // would attribute to the wrong channel.
                 let read = sub_stride_trim(read, stride);
-                if read == 0 {
+                // What the block holds past the samples the header
+                // counts is a DSF's padding, decoded as −1: stop there.
+                let samples = samples_in_chunk(layout, *bytes_read, read as u64);
+                if read == 0 || samples == 0 {
                     *bytes_read = layout.data_len_bytes;
                     return Ok(true);
                 }
@@ -275,7 +278,7 @@ impl ActiveStream {
                 // Stage 1: DSD bitstream → PCM at source channel count
                 // and the converter's output rate (DSD64 → 44.1 kHz).
                 pcm_src_scratch.clear();
-                converter.decode_block(dsd_scratch, pcm_src_scratch);
+                converter.decode_samples(dsd_scratch, samples, pcm_src_scratch);
                 if pcm_src_scratch.is_empty() {
                     // The FIR is still priming on the first call —
                     // tell the engine we made progress without
