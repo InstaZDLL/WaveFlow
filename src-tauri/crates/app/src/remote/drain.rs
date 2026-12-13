@@ -14,7 +14,7 @@
 //! every later change behind it, forever.
 
 use crate::{
-    error::AppResult,
+    error::{AppError, AppResult},
     offline,
     remote::{
         client::{FailureKind, RemoteClient, RemoteFailure},
@@ -193,7 +193,7 @@ pub async fn drain(state: &AppState) -> AppResult<DrainReport> {
 /// [`drain`], for the queue of `profile` when one is given: another profile
 /// active by then answers `ProfileChanged` and sends nothing.
 async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<DrainReport> {
-    let mut report = DrainReport::default();
+    let report = DrainReport::default();
     if offline::is_offline() {
         return Ok(report);
     }
@@ -207,6 +207,27 @@ async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<Drai
     let Some(client) = RemoteClient::try_build_for(state, profile_id).await? else {
         return Ok(report);
     };
+    pass(state, profile_id, &client).await
+}
+
+/// One pass of `profile_id`'s queue through `client`, built for it.
+///
+/// The queue belongs to the account that wrote it, and a sign-in to another
+/// account empties it (`binding::clear_account_state`) in the transaction
+/// that binds the new one. So the pass sends only while the binding is still
+/// the one `client` was built from ([`RemoteClient::binding_identity`]):
+/// read once `PASS` is held, again before each request, and again under the
+/// write lock before a reply is written, each time with the entry itself
+/// still queued, since forgetting the server empties the queue too. On
+/// another binding, or an entry gone, it stops with nothing more sent, the
+/// entries it already read included — they are the old account's, and what
+/// is queued now is the new one's, which its own client sends.
+async fn pass(
+    state: &AppState,
+    profile_id: i64,
+    client: &RemoteClient<'_>,
+) -> AppResult<DrainReport> {
+    let mut report = DrainReport::default();
     // Resolve the leased pool once and keep the handle bound for the whole
     // pass — re-resolving per entry both churns the lease and risks a
     // profile swap landing mid-drain, applying one profile's queue against
@@ -223,10 +244,15 @@ async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<Drai
     // read and sent only while its own profile is the active one.
     let active = state.require_profile_id().await.ok();
     if active != Some(profile_id) {
-        return Err(crate::error::AppError::ProfileChanged {
+        return Err(AppError::ProfileChanged {
             expected: profile_id,
             active,
         });
+    }
+
+    // The wait can outlast a sign-in to another account too.
+    if !client.still_bound(&mut *pool.acquire().await?).await? {
+        return Err(account_changed());
     }
 
     let queued = {
@@ -237,9 +263,22 @@ async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<Drai
     };
 
     for entry in queued {
-        match send(&client, &entry).await {
+        // Read after the batch, so the first check also vouches for what
+        // the batch read; then before every later request, since a sign-in
+        // can land while one is out.
+        if !holds(client, &mut *pool.acquire().await?, entry.id).await? {
+            return Err(account_changed());
+        }
+        match send(client, &entry).await {
             Ok(echo) => {
                 let mut tx = pool.begin().await?;
+                // The reply is the old account's once another signed in
+                // while the request was out: its identifier or its track
+                // would land in the new account's projection.
+                if !holds(client, &mut tx, entry.id).await? {
+                    tx.rollback().await?;
+                    return Err(account_changed());
+                }
                 // Whatever the reply taught us and the entry's removal
                 // commit together. Resolving without removing would
                 // re-send a creation the server has already accepted,
@@ -268,30 +307,57 @@ async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<Drai
                 tx.commit().await?;
                 report.sent += 1;
             }
-            Err(failure) => {
-                let mut conn = pool.acquire().await?;
-                match failure.kind {
-                    FailureKind::Permanent => {
-                        tracing::warn!(
-                            operation = %entry.operation_id,
-                            kind = entry.mutation.kind(),
-                            %failure,
-                            "a queued change was refused and will not be retried"
-                        );
-                        mutation::mark_failed(&mut conn, entry.id, &failure.to_string()).await?;
-                        report.failed += 1;
+            Err(failure) => match failure.kind {
+                FailureKind::Permanent => {
+                    // Set aside only while the refused entry is the one the
+                    // pass read: purged while the request was out, there is
+                    // nothing left to mark nor to count.
+                    let mut tx = pool.begin().await?;
+                    if !holds(client, &mut tx, entry.id).await? {
+                        tx.rollback().await?;
+                        return Err(account_changed());
                     }
-                    FailureKind::Transient | FailureKind::Unauthorized => {
-                        mutation::record_attempt(&mut conn, entry.id, &failure.to_string()).await?;
-                        report.stopped_early = true;
-                        return Ok(report);
-                    }
+                    tracing::warn!(
+                        operation = %entry.operation_id,
+                        kind = entry.mutation.kind(),
+                        %failure,
+                        "a queued change was refused and will not be retried"
+                    );
+                    mutation::mark_failed(&mut tx, entry.id, &failure.to_string()).await?;
+                    tx.commit().await?;
+                    report.failed += 1;
                 }
-            }
+                FailureKind::Transient | FailureKind::Unauthorized => {
+                    let mut conn = pool.acquire().await?;
+                    mutation::record_attempt(&mut conn, entry.id, &failure.to_string()).await?;
+                    report.stopped_early = true;
+                    return Ok(report);
+                }
+            },
         }
     }
 
     Ok(report)
+}
+
+/// Whether `client` may still send entry `id`, or write its reply: the
+/// binding is still the one `client` was built from, and the entry is still
+/// queued. The identity alone does not vouch for the entry: a server
+/// forgotten and signed in again under the same account and device binds the
+/// same identity, over a queue its forgetting emptied.
+async fn holds(
+    client: &RemoteClient<'_>,
+    conn: &mut sqlx::SqliteConnection,
+    id: i64,
+) -> AppResult<bool> {
+    Ok(client.still_bound(&mut *conn).await? && mutation::is_queued(conn, id).await?)
+}
+
+fn account_changed() -> AppError {
+    AppError::shown(
+        crate::error::ShownKind::RemoteAccountChanged,
+        "another server account signed in: the push stopped",
+    )
 }
 
 /// A creation the server answered with an identifier inside the placeholder
@@ -618,3 +684,6 @@ async fn send(
         }
     }
 }
+
+#[cfg(test)]
+pub(super) mod tests;

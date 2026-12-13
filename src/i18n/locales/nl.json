@@ -5062,7 +5062,9 @@
     "wavesync_hand_over_ended": "Het voorstel om de sessie te leiden geldt niet meer.",
     "reconciliation_bulk_running": "Er loopt al een kopie over de koppelingen.",
     "reconciliation_profile_changed": "Een ander profiel werd actief: er is niets gekopieerd.",
-    "reconciliation_binding_changed": "Er is een ander serveraccount aangemeld: de kopie is gestopt, wat al gekopieerd was blijft behouden."
+    "reconciliation_binding_changed": "Er is een ander serveraccount aangemeld: de kopie is gestopt, wat al gekopieerd was blijft behouden.",
+    "reconciliation_link_profile_changed": "Een ander profiel werd actief: er is niets gewijzigd.",
+    "remote_account_changed": "Intussen is er een ander serveraccount aangemeld: de bewerking is gestopt."
   },
   "wavesync": {
     "menu": {

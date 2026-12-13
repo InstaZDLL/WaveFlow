@@ -1200,59 +1200,77 @@ export function remoteApplyReconciliationBulk(
   });
 }
 
+/** The writes on one link name `expectedProfileId`, the profile whose rows
+ * the card shows: another profile active refuses them
+ * (`reconciliation_link_profile_changed`, or for a copy
+ * `reconciliation_profile_changed`) before anything is written. */
 export function remoteConfirmReconciliation(
   localTrackId: number,
   remoteTrackId: string,
+  expectedProfileId: number,
 ): Promise<void> {
   return invoke<void>("remote_confirm_reconciliation", {
     localTrackId,
     remoteTrackId,
+    expectedProfileId,
   });
 }
 
 export function remoteRejectReconciliation(
   localTrackId: number,
   remoteTrackId: string,
+  expectedProfileId: number,
 ): Promise<void> {
   return invoke<void>("remote_reject_reconciliation", {
     localTrackId,
     remoteTrackId,
+    expectedProfileId,
   });
 }
 
 export function remoteSetReconciliationPreference(
   localTrackId: number,
   preference: PlaybackPreference,
+  expectedProfileId: number,
 ): Promise<void> {
   return invoke<void>("remote_set_reconciliation_preference", {
     localTrackId,
     preference,
+    expectedProfileId,
   });
 }
 
 export function remoteRemoveReconciliationLink(
   localTrackId: number,
+  expectedProfileId: number,
 ): Promise<void> {
-  return invoke<void>("remote_remove_reconciliation_link", { localTrackId });
+  return invoke<void>("remote_remove_reconciliation_link", {
+    localTrackId,
+    expectedProfileId,
+  });
 }
 
 export function remoteCopyReconciliationFavorite(
   localTrackId: number,
   direction: PlaylistConversionDirection,
+  expectedProfileId: number,
 ): Promise<void> {
   return invoke<void>("remote_copy_reconciliation_favorite", {
     localTrackId,
     direction,
+    expectedProfileId,
   });
 }
 
 export function remoteCopyReconciliationRating(
   localTrackId: number,
   direction: PlaylistConversionDirection,
+  expectedProfileId: number,
 ): Promise<void> {
   return invoke<void>("remote_copy_reconciliation_rating", {
     localTrackId,
     direction,
+    expectedProfileId,
   });
 }
 
@@ -1266,12 +1284,16 @@ export function remotePreviewPlaylistConversion(
   );
 }
 
+/** Convert into `expectedProfileId`, the profile the preview was read on;
+ * another one active refuses it (`reconciliation_profile_changed`). */
 export function remoteConvertPlaylist(
   direction: PlaylistConversionDirection,
   sourceId: string,
+  expectedProfileId: number,
 ): Promise<PlaylistConversionResult> {
   return invoke<PlaylistConversionResult>("remote_convert_playlist", {
     direction,
     sourceId,
+    expectedProfileId,
   });
 }

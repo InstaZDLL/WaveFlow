@@ -131,6 +131,37 @@ pub async fn read(conn: &mut SqliteConnection) -> AppResult<Option<RemoteBinding
     }))
 }
 
+/// The server account this profile is bound to, as one string: the
+/// address, the account and the device (or the Subsonic user), and the
+/// library it reads. A sign-in to another account, on this server or
+/// another, gives another string. `None` when the profile is bound to none.
+///
+/// What a bulk copy confirmed is checked against it, batch by batch, and
+/// what a [`super::client::RemoteClient`] was built from is kept with it,
+/// so a push stops before sending anything once the account is another.
+pub async fn binding_identity(conn: &mut SqliteConnection) -> AppResult<Option<String>> {
+    let row = sqlx::query(
+        "SELECT server_url, flavour, account_id, device_id, username, active_library_id
+           FROM remote_binding WHERE id = 1",
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let parts: [Option<String>; 6] = [
+        row.try_get("server_url")?,
+        row.try_get("flavour")?,
+        row.try_get("account_id")?,
+        row.try_get("device_id")?,
+        row.try_get("username")?,
+        row.try_get("active_library_id")?,
+    ];
+    serde_json::to_string(&parts)
+        .map(Some)
+        .map_err(|error| AppError::Other(error.to_string()))
+}
+
 /// Create or replace the binding.
 ///
 /// Replacing is a deliberate whole-row overwrite rather than a merge:

@@ -5056,7 +5056,9 @@
     "wavesync_hand_over_ended": "主持工作階段的邀請已失效。",
     "reconciliation_bulk_running": "連結之間的複製已在進行中。",
     "reconciliation_profile_changed": "另一個設定檔已啟用：未複製任何內容。",
-    "reconciliation_binding_changed": "已登入另一個伺服器帳號：複製已停止，已複製的內容保持不變。"
+    "reconciliation_binding_changed": "已登入另一個伺服器帳號：複製已停止，已複製的內容保持不變。",
+    "reconciliation_link_profile_changed": "另一個設定檔已啟用：未變更任何內容。",
+    "remote_account_changed": "其間已登入另一個伺服器帳號：作業已停止。"
   },
   "wavesync": {
     "menu": {

@@ -147,6 +147,14 @@ pub async fn bootstrap(
     {
         let pool = state.require_profile_pool_for(Some(profile_id)).await?;
         let mut tx = pool.begin().await?;
+        // The snapshot is the account the client was built for: once
+        // another signed in, writing it would hand that one this one's
+        // library and mark its projection bootstrapped at this journal's
+        // cursor.
+        if !client.still_bound(&mut tx).await? {
+            tx.rollback().await?;
+            return Err(account_changed());
+        }
         projection::apply_snapshot(&mut tx, &snapshot).await?;
         // Pinned, not `MAX`-ed: a snapshot is authoritative even when its
         // cursor is lower than a position reached before the projection
@@ -242,6 +250,25 @@ pub async fn catch_up(
 
         let pool = state.require_profile_pool_for(Some(profile_id)).await?;
         let mut tx = pool.begin().await?;
+        // A page of another account's journal, as for the snapshot.
+        if !client.still_bound(&mut tx).await? {
+            tx.rollback().await?;
+            return Err(account_changed());
+        }
+        // The same identity over another projection: forgetting the server
+        // and signing in again to the same account binds it afresh, never
+        // bootstrapped and at cursor 0, and a page read from the old cursor
+        // would land on an empty projection. The page applies only where it
+        // was asked from; otherwise the pass ends here and the next one takes
+        // the snapshot the new binding needs.
+        let here = binding::read(&mut tx).await?;
+        let asked_from_here = here.as_ref().is_some_and(|here| {
+            here.bootstrapped_at.is_some() && here.identity.cursor() == Some(report.cursor)
+        });
+        if !asked_from_here {
+            tx.rollback().await?;
+            return Ok(report);
+        }
 
         let mut failed = false;
         for change in &page.changes {
@@ -291,6 +318,13 @@ pub async fn catch_up(
     acknowledge(state, profile_id, client, report.cursor).await;
     backfill_missing_tracks(state, profile_id, client).await;
     Ok(report)
+}
+
+fn account_changed() -> AppError {
+    AppError::shown(
+        crate::error::ShownKind::RemoteAccountChanged,
+        "another server account signed in: the sync stopped",
+    )
 }
 
 /// Tell the server how far this device has got.
@@ -416,6 +450,10 @@ async fn backfill_missing_tracks(state: &AppState, profile_id: i64, client: &Rem
     let Ok(mut tx) = pool.begin().await else {
         return;
     };
+    // Tracks fetched for another account than the one bound now.
+    if !matches!(client.still_bound(&mut tx).await, Ok(true)) {
+        return;
+    }
     for song in &fetched {
         if let Err(error) = projection::cache_song(&mut tx, song).await {
             // Skip the one song we could not cache rather than abandoning
@@ -427,3 +465,6 @@ async fn backfill_missing_tracks(state: &AppState, profile_id: i64, client: &Rem
     }
     let _ = tx.commit().await;
 }
+
+#[cfg(test)]
+mod tests;

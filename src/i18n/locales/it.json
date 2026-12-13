@@ -5218,7 +5218,9 @@
     "wavesync_hand_over_ended": "La proposta di guidare la sessione non è più valida.",
     "reconciliation_bulk_running": "Una copia sui collegamenti è già in corso.",
     "reconciliation_profile_changed": "Un altro profilo è diventato attivo: non è stato copiato nulla.",
-    "reconciliation_binding_changed": "Si è connesso un altro account del server: la copia si è interrotta, ciò che era già stato copiato resta."
+    "reconciliation_binding_changed": "Si è connesso un altro account del server: la copia si è interrotta, ciò che era già stato copiato resta.",
+    "reconciliation_link_profile_changed": "Un altro profilo è diventato attivo: non è stato modificato nulla.",
+    "remote_account_changed": "Nel frattempo si è connesso un altro account del server: l'operazione si è interrotta."
   },
   "wavesync": {
     "menu": {
