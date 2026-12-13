@@ -346,7 +346,7 @@ async fn enrich_artist_named(
             // TheAudioDB biography in the active language stands for
             // Last.fm while Last.fm holds the key refused (step 5 falls
             // back on it), and only that long — once the hold is over the
-            // next visit asks Last.fm again.
+            // next visit asks Last.fm again — or while offline.
             let bio_fresh = match bio_reuse(
                 cached_bio_source.as_deref(),
                 cached_bio_language.as_deref(),
@@ -354,7 +354,13 @@ async fn enrich_artist_named(
                 &active_lang,
             ) {
                 BioReuse::Yes => true,
-                BioReuse::WhileLastfmHeld => lastfm_key_held(&state).await?,
+                // Offline, nothing would be asked anyway, and the step
+                // below returns an empty enrichment: the hold, which lives
+                // in memory, is gone after a restart, and losing it must
+                // not cost the page its picture and fanart.
+                BioReuse::WhileLastfmHeld => {
+                    crate::offline::is_offline() || lastfm_key_held(&state).await?
+                }
                 BioReuse::No => false,
             };
             // A row written before issue #482 never looked for fanart —
