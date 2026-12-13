@@ -761,7 +761,16 @@ async fn apply_batches(
             return Ok(true);
         }
         let held_since = Instant::now();
-        let mut tx = lock_waiters::begin_write(pool).await?;
+        let mut tx = match lock_waiters::begin_write(pool).await {
+            Ok(tx) => tx,
+            // The lock stayed taken past the busy timeout while a stop was
+            // asked: nothing more was written, so it ends as a stop, not as
+            // a failure.
+            Err(error) if crate::commands::analysis::is_busy(&error) && cancelled() => {
+                return Ok(true);
+            }
+            Err(error) => return Err(error.into()),
+        };
         // A stop asked while this waited for the lock is honoured before
         // the batch, not after it.
         if cancelled() {

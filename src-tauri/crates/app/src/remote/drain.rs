@@ -137,16 +137,13 @@ pub fn spawn(handle: tauri::AppHandle) {
 /// seen between two passes. What is left stays in `remote_mutation`, the
 /// queue on disk, and goes with the next gesture, sync or pass.
 ///
-/// Every pass drains the queue of the profile active when the push began:
-/// once another one is active, the push ends, and the first profile's
-/// queue waits on disk for that profile's next gesture or sync.
-pub fn spawn_until_settled(handle: tauri::AppHandle) {
+/// Every pass drains the queue of `profile_id`, the profile the copy wrote
+/// into: once another one is active, the push ends, and that queue waits
+/// on disk for its own profile's next gesture or sync.
+pub fn spawn_until_settled(handle: tauri::AppHandle, profile_id: i64) {
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
         let state = handle.state::<AppState>();
-        let Ok(profile_id) = state.require_profile_id().await else {
-            return;
-        };
         let mut task: Option<crate::tasks::TaskHandle> = None;
         let mut passes = 0_u32;
         let mut pushed = 0_u64;
@@ -221,6 +218,16 @@ async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<Drai
     // work that does nothing. Held for the rest of the function, so the
     // queue is read and drained by one pass at a time.
     let _pass = PASS.lock().await;
+
+    // The wait for the pass above can outlast a profile switch: a queue is
+    // read and sent only while its own profile is the active one.
+    let active = state.require_profile_id().await.ok();
+    if active != Some(profile_id) {
+        return Err(crate::error::AppError::ProfileChanged {
+            expected: profile_id,
+            active,
+        });
+    }
 
     let queued = {
         let mut conn = pool.acquire().await?;

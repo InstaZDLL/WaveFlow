@@ -117,6 +117,12 @@ export function TrackPropertiesModal({
         }
         try {
           const fresh = await getTrack(track.id);
+          // The form opened while the row was being read: applying it now
+          // would replace the draft, so it waits for the form to close.
+          if (editingRef.current) {
+            refreshAfterEdit.current = true;
+            return;
+          }
           if (fresh) setTrack(fresh);
         } catch (err) {
           console.error("[TrackProperties] get_track failed", err);
@@ -166,11 +172,13 @@ export function TrackPropertiesModal({
   useEffect(() => {
     editingRef.current = editing;
     if (editing || !refreshAfterEdit.current || track == null) return;
-    refreshAfterEdit.current = false;
     const trackId = track.id;
     getTrack(trackId)
       .then((fresh) => {
-        if (fresh && !editingRef.current) setTrack(fresh);
+        // Reopened meanwhile: the request stands for the next close.
+        if (editingRef.current) return;
+        refreshAfterEdit.current = false;
+        if (fresh) setTrack(fresh);
       })
       .catch((err) =>
         console.error("[TrackProperties] get_track failed", err),

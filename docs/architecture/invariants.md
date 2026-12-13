@@ -49,7 +49,7 @@ Per-profile settings live in `profile_setting` (typed key-value); app-wide setti
 - the optimistic update and the serialized write chain,
 - read/write cross-invalidation,
 - rollback to the last backend-confirmed value,
-- the `ready` gate,
+- the `ready` gate, and `loaded` beside it for a consumer that spreads the value (`ready` flips on a failed read too, which leaves the default in place; `loaded` only on a read that succeeded),
 - the profile-switch reset,
 - **cross-window propagation** — the write is re-broadcast to every other webview as `profile-setting:changed` and turned back into the window event by [`profileSettingBridge`](../../src/lib/profileSettingBridge.ts), and a hook that mounted before that listener went live re-reads once. `listen()` is asynchronous, so a window is deaf between its first mount and the promise resolving, which is exactly when a window opens (issue #741).
 

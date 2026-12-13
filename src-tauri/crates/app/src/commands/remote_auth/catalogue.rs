@@ -187,7 +187,7 @@ pub async fn remote_apply_reconciliation_bulk(
         _ => {}
     }
     if applied.touches_server() {
-        crate::remote::drain::spawn_until_settled(app);
+        crate::remote::drain::spawn_until_settled(app, expected_profile_id);
     }
     result.map_err(|failure| failure.error)
 }

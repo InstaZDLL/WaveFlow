@@ -18,6 +18,7 @@ import {
   Unlink,
   X,
 } from "lucide-react";
+import { interfaceIsRtl } from "../../../lib/direction";
 import { backendErrorText } from "../../../lib/backendError";
 import { listPlaylists, type Playlist } from "../../../lib/tauri/playlist";
 import {
@@ -133,8 +134,14 @@ export function ReconciliationCard() {
     return true;
   }, []);
 
+  // The links changed whatever the counters answer: the details read their
+  // first page again even when the summary fails or a newer read owns it.
   const refreshLinks = useCallback(async () => {
-    if (await readSummary()) setRevision((value) => value + 1);
+    try {
+      await readSummary();
+    } finally {
+      setRevision((value) => value + 1);
+    }
   }, [readSummary]);
 
   const wasBulkRunning = useRef(false);
@@ -279,13 +286,23 @@ export function ReconciliationCard() {
           // Keep existing candidates if another scan owns the run.
           if (!next.already_running) setReport(next);
         }
-        if (rescan) {
-          await refreshLinks();
-        } else if (await readSummary()) {
-          setRowRevision((value) => value + 1);
-        }
       } catch (err) {
         setError(backendErrorText(err, t));
+        setBusy(null);
+        return;
+      }
+      // The action is done: the rows it touched are read again whatever
+      // the counters do, and counters that cannot be read say so as a
+      // read that failed, not as the action failing.
+      try {
+        if (rescan) {
+          await refreshLinks();
+        } else {
+          setRowRevision((value) => value + 1);
+          await readSummary();
+        }
+      } catch {
+        setError(t("remote.reconciliation.detailsFailed"));
       } finally {
         setBusy(null);
       }
@@ -295,6 +312,12 @@ export function ReconciliationCard() {
 
   const onBulkApplying = useCallback((applying: boolean) => {
     setBusy(applying ? "bulk" : null);
+  }, []);
+
+  // A scan reads the default for the links it creates: while one is being
+  // written, it and every other action wait for the write to land.
+  const onPreferenceSaving = useCallback((saving: boolean) => {
+    setBusy(saving ? "preference" : null);
   }, []);
 
   if (!visible) return null;
@@ -392,7 +415,10 @@ export function ReconciliationCard() {
           ))}
 
           {summary && summary.links === 0 && (
-            <FirstLinksPreference locked={activity !== null} />
+            <FirstLinksPreference
+              locked={activity !== null}
+              onSaving={onPreferenceSaving}
+            />
           )}
 
           {summary && summary.links > 0 && (
@@ -406,6 +432,7 @@ export function ReconciliationCard() {
                 locked={busy !== "bulk" && (busy !== null || bulkRunning)}
                 onApplied={refreshLinks}
                 onApplying={onBulkApplying}
+                onPreferenceSaving={onPreferenceSaving}
               />
               <LinkDetails
                 summary={summary}
@@ -478,10 +505,13 @@ function DefaultPreferenceSelect({
   preference,
   disabled,
   onChange,
+  onSaving,
 }: {
   preference: ReturnType<typeof useRemotePlaybackPreference>;
   disabled: boolean;
   onChange?: () => void;
+  /** Told when the write starts and once it landed (or rolled back). */
+  onSaving: (saving: boolean) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -490,7 +520,11 @@ function DefaultPreferenceSelect({
       disabled={disabled || !preference.ready}
       onChange={(event) => {
         onChange?.();
-        void preference.setValue(event.target.value as PlaybackPreference);
+        onSaving(true);
+        // `setValue` never rejects: a refused write rolls back itself.
+        void preference
+          .setValue(event.target.value as PlaybackPreference)
+          .finally(() => onSaving(false));
       }}
       aria-label={t("remote.reconciliation.defaultPreferenceLabel")}
       title={t("remote.reconciliation.defaultPreferenceLabel")}
@@ -507,7 +541,13 @@ function DefaultPreferenceSelect({
 }
 
 /** Before the first link: only the default the first links will take. */
-function FirstLinksPreference({ locked }: { locked: boolean }) {
+function FirstLinksPreference({
+  locked,
+  onSaving,
+}: {
+  locked: boolean;
+  onSaving: (saving: boolean) => void;
+}) {
   const { t } = useTranslation();
   const preference = useRemotePlaybackPreference();
   return (
@@ -515,7 +555,11 @@ function FirstLinksPreference({ locked }: { locked: boolean }) {
       <span className="text-xs text-zinc-600 dark:text-zinc-300">
         {t("remote.reconciliation.defaultPreferenceLabel")}
       </span>
-      <DefaultPreferenceSelect preference={preference} disabled={locked} />
+      <DefaultPreferenceSelect
+        preference={preference}
+        disabled={locked}
+        onSaving={onSaving}
+      />
     </div>
   );
 }
@@ -540,6 +584,7 @@ function BulkActions({
   locked,
   onApplied,
   onApplying,
+  onPreferenceSaving,
 }: {
   summary: ReconciliationSummary;
   /** Another action of the card (a scan, a row) or a copy started from
@@ -548,6 +593,8 @@ function BulkActions({
   onApplied: () => Promise<void>;
   /** Holds the card's other actions while a copy is being written. */
   onApplying: (applying: boolean) => void;
+  /** Holds them while the default is being written. */
+  onPreferenceSaving: (saving: boolean) => void;
 }) {
   const { t } = useTranslation();
   const defaultPreference = useRemotePlaybackPreference();
@@ -721,11 +768,16 @@ function BulkActions({
           preference={defaultPreference}
           disabled={disabled}
           onChange={() => setPending(null)}
+          onSaving={onPreferenceSaving}
         />
+        {/* Only a value read from the profile goes to every link: before a
+            read succeeds the select shows the default, which may not be
+            what the profile holds. */}
         <button
           type="button"
-          disabled={disabled || !defaultPreference.ready}
+          disabled={disabled || !defaultPreference.loaded}
           onClick={() =>
+            defaultPreference.loaded &&
             void ask(
               { kind: "preference", preference: defaultPreference.value },
               `${playback} · ${t(
@@ -757,7 +809,10 @@ function BulkActions({
           <p className="text-xs font-medium text-zinc-800 dark:text-zinc-100">
             {pending.label}
           </p>
-          <BulkPreviewText counts={pending.counts} />
+          <BulkPreviewText
+            counts={pending.counts}
+            includesStale={pending.action.kind === "preference"}
+          />
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -831,7 +886,14 @@ function BulkRow({
 }
 
 /** "On the server: 12 to add · 3 to remove", one line per side that moves. */
-function BulkPreviewText({ counts }: { counts: ReconciliationBulkCounts }) {
+function BulkPreviewText({
+  counts,
+  includesStale,
+}: {
+  counts: ReconciliationBulkCounts;
+  /** The playback preference goes to stale links too, unlike the copies. */
+  includesStale: boolean;
+}) {
   const { t } = useTranslation();
   if (counts.links === 0) {
     return (
@@ -866,6 +928,9 @@ function BulkPreviewText({ counts }: { counts: ReconciliationBulkCounts }) {
         <p>
           {t("remote.reconciliation.previewLinks", { count: counts.links })}
         </p>
+      )}
+      {includesStale && counts.links > 0 && (
+        <p>{t("remote.reconciliation.previewIncludesStale")}</p>
       )}
     </div>
   );
@@ -1057,10 +1122,44 @@ function LinkDetails({
       {open && (
         <>
           <div className="flex flex-wrap items-center gap-2">
+            {/* A radio group: one tab stop, on the chosen option, and the
+                arrows move both the focus and the choice. */}
             <div
               role="radiogroup"
               aria-label={t("remote.reconciliation.detailsScope")}
               className="inline-flex rounded-md border border-zinc-200 dark:border-zinc-700 overflow-hidden"
+              onKeyDown={(event) => {
+                // Left and right follow the reading direction, as a
+                // native radio group's do; up and down do not.
+                const rtl = interfaceIsRtl();
+                const step =
+                  event.key === "ArrowDown"
+                    ? 1
+                    : event.key === "ArrowUp"
+                      ? -1
+                      : event.key === "ArrowRight"
+                        ? rtl
+                          ? -1
+                          : 1
+                        : event.key === "ArrowLeft"
+                          ? rtl
+                            ? 1
+                            : -1
+                          : 0;
+                if (step === 0) return;
+                event.preventDefault();
+                const radios = Array.from(
+                  event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                    '[role="radio"]',
+                  ),
+                );
+                const at = radios.indexOf(
+                  document.activeElement as HTMLButtonElement,
+                );
+                const next = radios[(at + step + radios.length) % radios.length];
+                next?.focus();
+                next?.click();
+              }}
             >
               {(
                 [
@@ -1076,6 +1175,7 @@ function LinkDetails({
                   type="button"
                   role="radio"
                   aria-checked={scope === value}
+                  tabIndex={scope === value ? 0 : -1}
                   onClick={() => setScope(value)}
                   className={`px-2.5 py-1 text-xs ${
                     scope === value

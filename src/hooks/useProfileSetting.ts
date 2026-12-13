@@ -71,6 +71,14 @@ export interface ProfileSetting<T> {
    */
   ready: boolean;
   /**
+   * `true` once a read of the active profile's value succeeded. `ready`
+   * also flips on a failed read, which leaves the default in place: a
+   * consumer that writes the value somewhere else (to every row of a
+   * table, say) waits for this instead, so a default the profile may not
+   * hold is shown but never spread.
+   */
+  loaded: boolean;
+  /**
    * Optimistic update. Accepts a value or an updater, which receives the
    * synchronously-current value so back-to-back calls each build on the
    * previous one rather than on a render-lagged snapshot.
@@ -143,6 +151,7 @@ export function useProfileSetting<T>(
 
   const [value, setValueState] = useState<T>(options.defaultValue);
   const [ready, setReady] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   // Authoritative copy read synchronously by `setValue` — React state
   // lags a render behind, so two rapid updates would otherwise both
@@ -182,6 +191,7 @@ export function useProfileSetting<T>(
     // that read fails.
     /* eslint-disable react-hooks/set-state-in-effect */
     setReady(false);
+    setLoaded(false);
     commit(defaultValue);
     /* eslint-enable react-hooks/set-state-in-effect */
     confirmedRef.current = defaultValue;
@@ -213,6 +223,7 @@ export function useProfileSetting<T>(
         const parsed = parse(raw);
         commit(parsed);
         confirmedRef.current = parsed;
+        setLoaded(true);
       } catch (err) {
         console.error(`[${optionsRef.current.label}] read failed`, err);
         // Nothing to hand back -- this read never took the token. It
@@ -346,5 +357,5 @@ export function useProfileSetting<T>(
     [commit, key, valueType, event],
   );
 
-  return { value, ready, revision, setValue };
+  return { value, ready, loaded, revision, setValue };
 }
