@@ -255,6 +255,20 @@ pub async fn catch_up(
             tx.rollback().await?;
             return Err(account_changed());
         }
+        // The same identity over another projection: forgetting the server
+        // and signing in again to the same account binds it afresh, never
+        // bootstrapped and at cursor 0, and a page read from the old cursor
+        // would land on an empty projection. The page applies only where it
+        // was asked from; otherwise the pass ends here and the next one takes
+        // the snapshot the new binding needs.
+        let here = binding::read(&mut tx).await?;
+        let asked_from_here = here.as_ref().is_some_and(|here| {
+            here.bootstrapped_at.is_some() && here.identity.cursor() == Some(report.cursor)
+        });
+        if !asked_from_here {
+            tx.rollback().await?;
+            return Ok(report);
+        }
 
         let mut failed = false;
         for change in &page.changes {

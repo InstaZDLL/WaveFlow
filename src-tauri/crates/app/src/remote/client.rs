@@ -163,6 +163,17 @@ impl RemoteFailure {
         }
     }
 
+    /// Transient: a refresh went through, but the profile could not be read
+    /// back to replay under it. The account is fine; a later pass reads it.
+    fn unverified() -> Self {
+        Self {
+            kind: FailureKind::Transient,
+            status: None,
+            code: None,
+            message: "the refreshed session could not be read back".into(),
+        }
+    }
+
     fn transport(error: reqwest::Error) -> Self {
         Self {
             // A transport error is a statement about the link, never
@@ -526,9 +537,13 @@ impl<'a> RemoteClient<'a> {
         let fresh = match refresh(ctx.state, ctx.profile_id, &ctx.binding, &ctx.pair).await {
             Ok(_) => match read_after_refresh(ctx.state, ctx.profile_id, &ctx.binding).await {
                 Ok(Some(fresh)) => fresh,
-                // Signed out since, another account signed in, or the
-                // profile could not be read: the refused token stands.
-                _ => return Self::interpret(response).await,
+                // Signed out since, or another account signed in: the
+                // refused token stands.
+                Ok(None) => return Self::interpret(response).await,
+                // The refresh stored a pair this read could not see: the
+                // account is fine, nothing was replayed, and a later pass
+                // reads it.
+                Err(_) => return Err(RemoteFailure::unverified()),
             },
             Err(err) if offline::is_offline() || says_nothing_of_the_account(&err) => {
                 return Err(RemoteFailure {
@@ -562,8 +577,10 @@ impl<'a> RemoteClient<'a> {
         // then stands, and the drain stops on it.
         if let Some(operation) = replay.headers().get(OPERATION_ID_HEADER) {
             let operation = operation.to_str().unwrap_or_default().to_owned();
-            if !operation_still_queued(ctx.state, ctx.profile_id, &operation).await {
-                return Self::interpret(response).await;
+            match operation_still_queued(ctx.state, ctx.profile_id, &operation).await {
+                Ok(true) => {}
+                Ok(false) => return Self::interpret(response).await,
+                Err(_) => return Err(RemoteFailure::unverified()),
             }
         }
         // The first request left before this could be tested again, and a
@@ -644,17 +661,15 @@ struct Stamp {
 }
 
 /// Whether the queued entry `operation` names is still in the profile's
-/// queue. A profile that cannot be read answers no, like the entry gone.
-async fn operation_still_queued(state: &AppState, profile_id: i64, operation: &str) -> bool {
-    let Ok(pool) = state.require_profile_pool_for(Some(profile_id)).await else {
-        return false;
-    };
-    let Ok(mut conn) = pool.acquire().await else {
-        return false;
-    };
-    super::mutation::is_operation_queued(&mut conn, operation)
-        .await
-        .unwrap_or(false)
+/// queue.
+async fn operation_still_queued(
+    state: &AppState,
+    profile_id: i64,
+    operation: &str,
+) -> AppResult<bool> {
+    let pool = state.require_profile_pool_for(Some(profile_id)).await?;
+    let mut conn = pool.acquire().await?;
+    super::mutation::is_operation_queued(&mut conn, operation).await
 }
 
 /// The binding, its identity and the tokens as they stand after a refresh,

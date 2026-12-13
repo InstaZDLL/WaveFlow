@@ -307,26 +307,33 @@ async fn pass(
                 tx.commit().await?;
                 report.sent += 1;
             }
-            Err(failure) => {
-                let mut conn = pool.acquire().await?;
-                match failure.kind {
-                    FailureKind::Permanent => {
-                        tracing::warn!(
-                            operation = %entry.operation_id,
-                            kind = entry.mutation.kind(),
-                            %failure,
-                            "a queued change was refused and will not be retried"
-                        );
-                        mutation::mark_failed(&mut conn, entry.id, &failure.to_string()).await?;
-                        report.failed += 1;
+            Err(failure) => match failure.kind {
+                FailureKind::Permanent => {
+                    // Set aside only while the refused entry is the one the
+                    // pass read: purged while the request was out, there is
+                    // nothing left to mark nor to count.
+                    let mut tx = pool.begin().await?;
+                    if !holds(client, &mut tx, entry.id).await? {
+                        tx.rollback().await?;
+                        return Err(account_changed());
                     }
-                    FailureKind::Transient | FailureKind::Unauthorized => {
-                        mutation::record_attempt(&mut conn, entry.id, &failure.to_string()).await?;
-                        report.stopped_early = true;
-                        return Ok(report);
-                    }
+                    tracing::warn!(
+                        operation = %entry.operation_id,
+                        kind = entry.mutation.kind(),
+                        %failure,
+                        "a queued change was refused and will not be retried"
+                    );
+                    mutation::mark_failed(&mut tx, entry.id, &failure.to_string()).await?;
+                    tx.commit().await?;
+                    report.failed += 1;
                 }
-            }
+                FailureKind::Transient | FailureKind::Unauthorized => {
+                    let mut conn = pool.acquire().await?;
+                    mutation::record_attempt(&mut conn, entry.id, &failure.to_string()).await?;
+                    report.stopped_early = true;
+                    return Ok(report);
+                }
+            },
         }
     }
 

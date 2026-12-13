@@ -52,6 +52,10 @@ pub(crate) enum First {
     /// forgotten and A sign in again under another device while it is out,
     /// then answers that device a rotated pair. A replay would be accepted.
     ForgetDuringRetry,
+    /// The journal page answered to A once the server was forgotten and A
+    /// signed in again under the same device while it was out: a page
+    /// ending at 9.
+    ForgetDuringSync,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,6 +140,17 @@ async fn answer(
             "expires_in": 3600,
             "device_id": "device-a",
             "user": { "id": "account-a", "username": "alice" },
+        }))
+        .into_response();
+    }
+    if server.first == First::ForgetDuringSync && path == "/api/v2/sync/changes" {
+        let (state, url) = server.bench.lock().unwrap().clone().unwrap();
+        auth::forget_server(state).await.unwrap();
+        sign_in(state, &url, "account-a", "device-a", TOKEN_A).await;
+        return axum::Json(serde_json::json!({
+            "changes": [],
+            "has_more": false,
+            "next_cursor": 9,
         }))
         .into_response();
     }
