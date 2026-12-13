@@ -282,3 +282,76 @@ fn a_plaintext_address_off_this_machine_is_refused() {
     let refused = LastfmClient::with_http(strict_http(), "http://ws.audioscrobbler.com/2.0/");
     assert!(matches!(refused, Err(BaseUrlError::Plaintext { .. })));
 }
+
+/// A key no other test uses: the refusals a key earns are held for the
+/// whole process, and the tests share one.
+fn key_of_this_test(name: &str) -> String {
+    format!("{name}-{}", std::process::id())
+}
+
+/// Error 33 is what every free key gets for a read method since
+/// 1 December 2026: an artist page would otherwise ask, fail and log on
+/// every visit.
+#[tokio::test]
+async fn a_key_refused_for_want_of_pro_is_not_asked_again() {
+    let provider = serve(Reply {
+        status: "403 Forbidden",
+        headers: &[],
+        body: r#"{"message":"Pro Required - The owner of this API key must have an active Pro subscription to call this method","error":33}"#,
+        announce_length: true,
+    })
+    .await;
+    let client = client_for(&provider.base_url);
+    let key = key_of_this_test("pro-required");
+
+    let first = client
+        .artist_get_info("Björk", &key)
+        .await
+        .expect_err("a refused key is a failure");
+    assert!(
+        matches!(first, LookupError::Refused { code: 33 }),
+        "{first:?}"
+    );
+    assert!(is_key_refusal_error(&first));
+    assert_eq!(provider.hits(), 1);
+
+    // Held for both read methods, with the code it was refused with.
+    let biography = client.artist_get_info("Sigur Rós", &key).await;
+    let similar = client.artist_get_similar("Sigur Rós", &key, 10).await;
+    assert!(matches!(biography, Err(LookupError::Refused { code: 33 })));
+    assert!(matches!(similar, Err(LookupError::Refused { code: 33 })));
+    assert_eq!(provider.hits(), 1, "a held key sends nothing");
+
+    // Another key is asked: a refusal belongs to the key it was given for.
+    let other = key_of_this_test("pro-required-other");
+    let _ = client.artist_get_info("Björk", &other).await;
+    assert_eq!(provider.hits(), 2);
+}
+
+/// A spent quota is lifted by the next minute: holding it for an hour
+/// would hide every biography for a throttled moment.
+#[tokio::test]
+async fn a_spent_quota_is_not_held() {
+    let provider = serve_json(r#"{"error":29,"message":"Rate limit exceeded"}"#).await;
+    let client = client_for(&provider.base_url);
+    let key = key_of_this_test("spent-quota");
+
+    for _ in 0..2 {
+        let error = client
+            .artist_get_info("Björk", &key)
+            .await
+            .expect_err("a throttled call is a failure");
+        assert!(!is_key_refusal_error(&error), "{error:?}");
+    }
+    assert_eq!(provider.hits(), 2);
+}
+
+#[test]
+fn only_the_codes_about_the_key_itself_are_key_refusals() {
+    for code in [4, 10, 26, 33] {
+        assert!(is_key_refusal(code), "{code}");
+    }
+    for code in [6, 8, 11, 16, 29] {
+        assert!(!is_key_refusal(code), "{code}");
+    }
+}

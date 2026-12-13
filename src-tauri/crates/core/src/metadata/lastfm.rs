@@ -12,8 +12,20 @@
 //!    and md5'ing the result. The session key obtained from
 //!    `auth.getMobileSession` is then included as `sk` on subsequent
 //!    calls. Rate limit ~5 req/s for scrobbles.
+//!
+//! **A refused key is not asked again for an hour.** Since 1 December
+//! 2026 Last.fm answers every method but the scrobbling ones with error
+//! 33 ("Pro Required") unless the account that owns the key has a Pro
+//! subscription. The read methods are asked on every artist page, so a
+//! refusal that says the key itself may not make the call
+//! ([`is_key_refusal`]) is remembered for that key, logged once with its
+//! reason, and answered without a request until the hour is over or the
+//! key changes. The signed methods are not held: scrobbling still works
+//! with a key Pro is required for.
 
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use md5::{Digest, Md5};
 use regex::Regex;
@@ -81,6 +93,101 @@ impl Default for LastfmClient {
 /// Last.fm's code for "the artist you supplied could not be found" —
 /// the one error that is an answer rather than a failure.
 const ERROR_NOT_FOUND: i64 = 6;
+
+/// Last.fm's code for "the owner of this API key must have an active Pro
+/// subscription to call this method", required since 1 December 2026
+/// for every method but the scrobbling ones.
+const ERROR_PRO_REQUIRED: i64 = 33;
+
+/// The codes that say the key itself may not make the call, whatever is
+/// asked: 4 (not permitted), 10 (invalid key), 26 (suspended key) and
+/// [`ERROR_PRO_REQUIRED`]. Not 29, a spent quota, which the next minute
+/// lifts.
+const KEY_REFUSAL_CODES: [i64; 4] = [4, 10, 26, ERROR_PRO_REQUIRED];
+
+/// How long a key a read method was refused for is answered without a
+/// request: long enough that browsing artists sends nothing, short
+/// enough that a subscription taken meanwhile is noticed without a
+/// restart.
+const KEY_REFUSAL_HOLD: Duration = Duration::from_secs(60 * 60);
+
+/// Whether `code` says the key itself may not make the call.
+pub fn is_key_refusal(code: i64) -> bool {
+    KEY_REFUSAL_CODES.contains(&code)
+}
+
+/// Whether `err` is a read method refused for its key, which the client
+/// has already logged once with its reason: a caller logs it at `debug`.
+pub fn is_key_refusal_error(err: &LookupError) -> bool {
+    matches!(err, LookupError::Refused { code } if is_key_refusal(*code))
+}
+
+/// The keys a read method was refused for, by digest (the key itself is
+/// never kept here), with the code and when. An entry goes once its hold
+/// is over; a user has one key at a time, so the map stays tiny.
+static REFUSED_KEYS: LazyLock<Mutex<HashMap<[u8; 16], (i64, Instant)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn key_digest(api_key: &str) -> [u8; 16] {
+    Md5::digest(api_key.as_bytes()).into()
+}
+
+/// The refusal still held for `api_key`, if any.
+fn held_refusal(api_key: &str) -> Option<i64> {
+    let digest = key_digest(api_key);
+    let held = REFUSED_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    held.get(&digest)
+        .filter(|(_, since)| since.elapsed() < KEY_REFUSAL_HOLD)
+        .map(|(code, _)| *code)
+}
+
+/// Remembers a key refusal for `api_key` and logs it, once per hold.
+fn hold_refusal(api_key: &str, code: i64) {
+    let digest = key_digest(api_key);
+    {
+        let mut held = REFUSED_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|_, (_, since)| since.elapsed() < KEY_REFUSAL_HOLD);
+        if held.contains_key(&digest) {
+            return;
+        }
+        held.insert(digest, (code, Instant::now()));
+    }
+    if code == ERROR_PRO_REQUIRED {
+        tracing::warn!(
+            code,
+            "Last.fm refused the API key: since 1 December 2026 the key's owner needs a \
+             Last.fm Pro subscription for anything but scrobbling. Artist biographies and \
+             similar artists are not asked of Last.fm for the next hour; scrobbling is \
+             not affected"
+        );
+    } else {
+        tracing::warn!(
+            code,
+            "Last.fm refused the API key itself. Artist biographies and similar artists \
+             are not asked of Last.fm for the next hour or until the key changes"
+        );
+    }
+}
+
+/// [`read_reply`] for a read method that carries `api_key`: answered
+/// without a request while a refusal of that key is held, and holding one
+/// when the answer is a key refusal.
+async fn read_keyed_reply<T: serde::de::DeserializeOwned>(
+    api_key: &str,
+    request: reqwest::RequestBuilder,
+    error_of: impl Fn(&T) -> Option<i64>,
+) -> Result<Option<T>, LookupError> {
+    if let Some(code) = held_refusal(api_key) {
+        return Err(LookupError::Refused { code });
+    }
+    let reply = read_reply(request, error_of).await;
+    if let Err(LookupError::Refused { code }) = reply {
+        if is_key_refusal(code) {
+            hold_refusal(api_key, code);
+        }
+    }
+    reply
+}
 
 /// Reads a read-only method's answer through the size ceiling, and
 /// sorts Last.fm's in-band `error` into the two things it can mean.
@@ -180,7 +287,8 @@ impl LastfmClient {
             ("format", "json"),
             ("autocorrect", "1"),
         ]);
-        let Some(resp) = read_reply(request, |r: &LastfmArtistGetInfoResponse| r.error).await?
+        let Some(resp) =
+            read_keyed_reply(api_key, request, |r: &LastfmArtistGetInfoResponse| r.error).await?
         else {
             return Ok(None);
         };
@@ -275,7 +383,9 @@ impl LastfmClient {
             ("autocorrect", "1"),
             ("limit", limit_str.as_str()),
         ]);
-        let Some(resp) = read_reply(request, |r: &LastfmSimilarResponse| r.error).await? else {
+        let Some(resp) =
+            read_keyed_reply(api_key, request, |r: &LastfmSimilarResponse| r.error).await?
+        else {
             return Ok(Vec::new());
         };
         let Some(payload) = resp.similarartists else {

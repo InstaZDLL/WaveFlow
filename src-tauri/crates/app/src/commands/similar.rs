@@ -26,7 +26,7 @@ use sqlx::SqlitePool;
 
 use waveflow_core::metadata::{
     deezer::{is_placeholder_artist_picture, DeezerClient},
-    lastfm::{is_lastfm_star_placeholder, LastfmClient},
+    lastfm::{is_key_refusal_error, is_lastfm_star_placeholder, LastfmClient},
     name_match::{normalize_name, select_by_name},
 };
 
@@ -679,6 +679,12 @@ async fn try_lastfm(api_key: Option<&str>, source_name: &str) -> Option<Vec<RawS
                 })
                 .collect(),
         ),
+        // Logged once, with its reason, by the client, which holds the
+        // key for an hour: not a line per artist.
+        Err(err) if is_key_refusal_error(&err) => {
+            tracing::debug!(?err, "Last.fm artist.getSimilar: the key is refused");
+            None
+        }
         Err(err) => {
             tracing::warn!(?err, "Last.fm artist.getSimilar failed");
             None

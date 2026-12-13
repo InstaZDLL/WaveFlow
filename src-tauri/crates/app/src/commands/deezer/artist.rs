@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use waveflow_core::metadata::{
     deezer::{is_placeholder_artist_picture, DeezerClient},
-    lastfm::LastfmClient,
+    lastfm::{self, LastfmClient},
     name_match::{normalize_name, select_by_name},
     theaudiodb::{make_summary, TheAudioDbClient},
 };
@@ -479,6 +479,12 @@ async fn enrich_artist_named(
                 match lastfm.artist_get_info(&artist_name, &api_key).await {
                     Ok(Some(info)) => (info.bio_summary, info.bio_full, true),
                     Ok(None) => (None, None, true),
+                    // Logged once, with its reason, by the client, which
+                    // holds the key for an hour: not a line per artist.
+                    Err(err) if lastfm::is_key_refusal_error(&err) => {
+                        tracing::debug!(?err, "Last.fm artist_get_info: the key is refused");
+                        (None, None, false)
+                    }
                     Err(err) => {
                         tracing::warn!(?err, "Last.fm artist_get_info failed");
                         (None, None, false)
