@@ -1,0 +1,271 @@
+//! A server stream read on a thread of its own, which the player's commands
+//! can let go of.
+//!
+//! A blocking HTTP read cannot be interrupted: a server that stops sending
+//! the body holds it up to the client's 30 s limit, and the decoder thread
+//! with it, so a Stop, a seek or the next load waited as long. A share's
+//! reader is let go of by those commands
+//! ([`crate::netlib::media::release_starved_readers`]); this one is too. The
+//! stream lives on a worker thread that does each read or seek; the decoder
+//! waits for the answer and, released, fails at once with the share's
+//! released error, which nothing reports. The worker finishes its read on
+//! its own and ends with the stream.
+
+use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use symphonia::core::io::MediaSource;
+
+use crate::netlib::reader::{ReadGuard, STALLED_AFTER};
+
+/// How often a waiting read looks at its guard.
+const POLL: Duration = Duration::from_millis(5);
+
+enum Op {
+    Read(usize),
+    Seek(SeekFrom),
+}
+
+enum Answer {
+    /// The stream's length, once open.
+    Opened(Result<Option<u64>, String>),
+    Read(io::Result<Vec<u8>>),
+    Seek(io::Result<u64>),
+}
+
+pub(crate) struct Releasable {
+    ops: Sender<Op>,
+    /// Behind a lock for `Sync` only: the decoder alone reads.
+    answers: Mutex<Receiver<(Answer, bool)>>,
+    guard: Arc<ReadGuard>,
+    len: Option<u64>,
+    /// As the stream last said: a stream that took over in its file can seek.
+    seekable: AtomicBool,
+}
+
+impl Releasable {
+    /// The stream `open` opens, opened and then read on a worker thread, its
+    /// guard registered with the player's commands from the open on: an
+    /// open that hangs (up to 10 s to connect, 30 s for the answer) is let go
+    /// of too.
+    pub(crate) fn open(
+        open: impl FnOnce() -> Result<Box<dyn MediaSource>, String> + Send + 'static,
+    ) -> Result<Self, String> {
+        let (ops, ops_rx) = mpsc::channel::<Op>();
+        let (answers_tx, answers) = mpsc::channel();
+        let guard = Arc::new(ReadGuard::default());
+        crate::netlib::media::register_reader(Arc::downgrade(&guard));
+        std::thread::Builder::new()
+            .name("server-stream".into())
+            .spawn(move || {
+                let source = match open() {
+                    Ok(source) => source,
+                    Err(err) => {
+                        let _ = answers_tx.send((Answer::Opened(Err(err)), false));
+                        return;
+                    }
+                };
+                let opened = Answer::Opened(Ok(source.byte_len()));
+                if answers_tx.send((opened, source.is_seekable())).is_ok() {
+                    serve(source, ops_rx, answers_tx);
+                }
+            })
+            .map_err(|err| format!("server stream thread: {err}"))?;
+        let mut stream = Self {
+            ops,
+            answers: Mutex::new(answers),
+            guard,
+            len: None,
+            seekable: AtomicBool::new(false),
+        };
+        match stream.ask(None).map_err(|err| err.to_string())? {
+            Answer::Opened(len) => stream.len = len?,
+            _ => return Err("server stream out of step".to_string()),
+        }
+        Ok(stream)
+    }
+
+    /// Hand `op` to the worker (none: the open's answer) and wait for its
+    /// answer, unless a command lets go of the stream meanwhile: at once once
+    /// released, or once a read asked about counts as stalled, as a share's
+    /// read does.
+    fn ask(&self, op: Option<Op>) -> io::Result<Answer> {
+        if self.guard.is_released() {
+            return Err(released());
+        }
+        let _reading = self.guard.reading();
+        let since = Instant::now();
+        if let Some(op) = op {
+            self.ops
+                .send(op)
+                .map_err(|_| io::Error::other("server stream closed"))?;
+        }
+        let answers = self.answers.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            match answers.recv_timeout(POLL) {
+                Ok((answer, seekable)) => {
+                    self.seekable.store(seekable, Ordering::Release);
+                    return Ok(answer);
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(io::Error::other("server stream closed"));
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    if self.guard.is_released() {
+                        return Err(released());
+                    }
+                    if since.elapsed() >= STALLED_AFTER && self.guard.is_requested() {
+                        self.guard.release();
+                        return Err(released());
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The share's released error, which the decoder does not report.
+fn released() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::ConnectionAborted,
+        waveflow_core::playback::read_ahead::READ_RELEASED,
+    )
+}
+
+/// The worker: one op at a time, until the reader is dropped. A reader let go
+/// of drops its channels, and the worker ends after the read it was in.
+fn serve(mut source: Box<dyn MediaSource>, ops: Receiver<Op>, answers: Sender<(Answer, bool)>) {
+    while let Ok(op) = ops.recv() {
+        let answer = match op {
+            Op::Read(want) => {
+                let mut buf = vec![0u8; want];
+                Answer::Read(source.read(&mut buf).map(|n| {
+                    buf.truncate(n);
+                    buf
+                }))
+            }
+            Op::Seek(to) => Answer::Seek(source.seek(to)),
+        };
+        if answers.send((answer, source.is_seekable())).is_err() {
+            return;
+        }
+    }
+}
+
+impl Read for Releasable {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        match self.ask(Some(Op::Read(buf.len())))? {
+            Answer::Read(read) => {
+                let bytes = read?;
+                buf[..bytes.len()].copy_from_slice(&bytes);
+                Ok(bytes.len())
+            }
+            _ => Err(io::Error::other("server stream out of step")),
+        }
+    }
+}
+
+impl Seek for Releasable {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        match self.ask(Some(Op::Seek(to)))? {
+            Answer::Seek(at) => at,
+            _ => Err(io::Error::other("server stream out of step")),
+        }
+    }
+}
+
+impl MediaSource for Releasable {
+    fn is_seekable(&self) -> bool {
+        self.seekable.load(Ordering::Acquire)
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        self.len
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A server that stops sending mid-body: a read waits until `go` says.
+    struct Hangs(Mutex<Receiver<()>>);
+
+    impl Read for Hangs {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let _ = self.0.lock().unwrap().recv();
+            buf[0] = 7;
+            Ok(1)
+        }
+    }
+
+    impl Seek for Hangs {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            match to {
+                SeekFrom::Start(at) => Ok(at),
+                _ => Ok(0),
+            }
+        }
+    }
+
+    impl MediaSource for Hangs {
+        fn is_seekable(&self) -> bool {
+            true
+        }
+
+        fn byte_len(&self) -> Option<u64> {
+            Some(10)
+        }
+    }
+
+    /// A read the server holds up is let go of by a command, at once, and
+    /// fails with the error nothing reports.
+    #[test]
+    fn a_hung_read_is_let_go_of() {
+        let (go, wait) = mpsc::channel();
+        let mut stream =
+            Releasable::open(move || Ok(Box::new(Hangs(Mutex::new(wait))) as Box<dyn MediaSource>))
+                .unwrap();
+        assert_eq!(stream.byte_len(), Some(10));
+        assert_eq!(stream.seek(SeekFrom::Start(4)).unwrap(), 4);
+        let guard = Arc::clone(&stream.guard);
+        let reader = std::thread::spawn(move || {
+            let mut buf = [0u8; 4];
+            stream.read(&mut buf)
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        guard.release();
+
+        let err = reader.join().unwrap().unwrap_err();
+        assert!(err
+            .to_string()
+            .contains(waveflow_core::playback::read_ahead::READ_RELEASED));
+        drop(go);
+    }
+
+    /// The bytes come through the worker unchanged when nothing lets go.
+    #[test]
+    fn a_read_answers_with_the_streams_bytes() {
+        let (go, wait) = mpsc::channel();
+        go.send(()).unwrap();
+        let mut stream =
+            Releasable::open(move || Ok(Box::new(Hangs(Mutex::new(wait))) as Box<dyn MediaSource>))
+                .unwrap();
+        let mut buf = [0u8; 4];
+        assert_eq!(stream.read(&mut buf).unwrap(), 1);
+        assert_eq!(buf[0], 7);
+    }
+
+    /// An open that fails says why, as the stream's own open would.
+    #[test]
+    fn an_open_that_fails_says_why() {
+        let opened = Releasable::open(|| Err("refused".to_string()));
+        assert_eq!(opened.err().as_deref(), Some("refused"));
+    }
+}

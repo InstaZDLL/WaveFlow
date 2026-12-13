@@ -109,6 +109,14 @@ pub(super) fn fetch_state_guard() -> std::sync::MutexGuard<'static, ()> {
     GATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// For a test that opens a locator: no switch of profile told, so that
+/// [`open`] does not take another test's active profile for a switch.
+fn no_profile_told() -> std::sync::MutexGuard<'static, ()> {
+    let serial = fetch_state_guard();
+    ACTIVE_PROFILE.store(NOT_TOLD, Ordering::Release);
+    serial
+}
+
 /// The library file at `path`, its bytes proved the server's after any
 /// write a test makes.
 fn local(path: impl Into<PathBuf>) -> LibraryFile {
@@ -429,6 +437,7 @@ fn a_stream_that_does_not_open_plays_the_file() {
         TranscodePreference::OFF,
     );
 
+    let _serial = no_profile_told();
     let mut opened = open(&locator).expect("the file opens instead");
     let mut read = Vec::new();
     opened.read_to_end(&mut read).unwrap();
@@ -459,6 +468,7 @@ fn a_whole_copy_opens_without_the_network() {
         TranscodePreference::OFF,
     );
 
+    let _serial = no_profile_told();
     let mut opened = open(&locator).unwrap();
     let mut read = Vec::new();
     opened.read_to_end(&mut read).unwrap();
@@ -549,7 +559,7 @@ fn a_stream_that_fails_while_playing_carries_on_in_the_file_where_it_was() {
         fails_at: 30_001,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(local(path)), declared, 9113);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9113, 0);
 
     let read = read_all(&mut source).unwrap();
 
@@ -572,7 +582,7 @@ fn a_seek_after_the_stream_failed_lands_in_the_file() {
         fails_at: 10_000,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(local(path)), declared, 9114);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9114, 0);
     let mut head = vec![0u8; 10_000];
     source.read_exact(&mut head).unwrap();
     assert!(!source.in_file());
@@ -599,7 +609,7 @@ fn a_transcoded_stream_is_not_handed_to_the_file() {
         fails_at: 20_000,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(local(path)), declared, 9116);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9116, 0);
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -645,7 +655,7 @@ fn a_stream_without_ranges_carries_on_in_the_file_by_its_declared_length() {
         fails_at: 30_001,
     });
     let declared = Some(bytes.len() as u64);
-    let mut source = Fallback::new(stream, Some(local(path)), declared, 9129);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9129, 0);
     assert!(!source.is_seekable());
 
     let read = read_all(&mut source).unwrap();
@@ -666,7 +676,7 @@ fn a_transcode_as_long_as_the_file_is_not_handed_to_it() {
         fails_at: 20_000,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, None, declared, 9118);
+    let mut source = Fallback::new(stream, None, declared, 9118, 0);
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -690,7 +700,7 @@ fn a_file_written_since_its_proof_is_not_handed_the_stream() {
         proved_at: Some(0),
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(proved_before_the_write), declared, 9120);
+    let mut source = Fallback::new(stream, Some(proved_before_the_write), declared, 9120, 0);
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -712,7 +722,7 @@ fn a_link_that_proves_no_bytes_is_not_handed_the_stream() {
         proved_at: None,
     };
     let declared = Some(stream.len);
-    let mut source = Fallback::new(stream, Some(unproved), declared, 9121);
+    let mut source = Fallback::new(stream, Some(unproved), declared, 9121, 0);
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
@@ -875,6 +885,7 @@ async fn a_copy_that_does_not_decode_is_dropped_for_the_file() {
     })
     .await;
 
+    let _serial = no_profile_told();
     assert_eq!(decoder_opens(&handed).unwrap(), Some(file));
     assert!(!copy.exists());
 }
@@ -957,7 +968,8 @@ async fn a_ticket_minted_as_the_account_left_is_not_kept() {
 fn a_copy_no_longer_wanted_stops() {
     let _serial = fetch_state_guard();
     let running = Arc::new(AtomicBool::new(false));
-    *current_fetch().lock().unwrap() = Some(("running".into(), Arc::clone(&running)));
+    *current_fetch().lock().unwrap() =
+        Some(("running".into(), "copy".into(), Arc::clone(&running)));
 
     let overtaken = begin_fetch();
     let _latest = begin_fetch();
@@ -1039,4 +1051,203 @@ fn a_fetch_keeps_the_whole_stream() {
     assert!(std::fs::read(cache_dir.path().join("fetched.flac")).unwrap() == bytes);
     let mut opened = open(&locator).unwrap();
     assert!(read_all(&mut opened).unwrap() == bytes);
+}
+
+/// The user clears the stream cache while a ticket is still fresh: the next
+/// fetch under that ticket still keeps its copy, rather than downloading it
+/// for nothing for the half hour the ticket is reused.
+#[test]
+fn a_fetch_after_the_cache_was_cleared_keeps_its_copy() {
+    let _online = crate::offline::scoped_to_this_thread(false);
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(b"audio");
+    let cache_dir = tempfile::tempdir().unwrap();
+    let locator = locator(9130, "sf-refill").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        Minted {
+            url: serve_once(bytes.clone()),
+            cache: Some(CacheTarget::new(
+                cache_dir.path().to_path_buf(),
+                "refill.flac".into(),
+            )),
+        },
+        9130,
+        local(path),
+        TranscodePreference::OFF,
+    );
+
+    stream_cache::clear(cache_dir.path()).unwrap();
+
+    let _serial = fetch_state_guard();
+    ACTIVE_PROFILE.store(9130, Ordering::Release);
+    let asked = begin_fetch();
+    assert!(fetch(&locator, asked, |_| None));
+    assert!(std::fs::read(cache_dir.path().join("refill.flac")).unwrap() == bytes);
+}
+
+/// The account a stream was opened under leaves while it plays (the server
+/// forgotten, another account signed in): the stream reads no more from the
+/// server and carries on in the file at the byte reached; the server that
+/// left is not taken as out of reach.
+#[test]
+fn a_stream_whose_account_left_carries_on_in_the_file() {
+    let _online = crate::offline::scoped_to_this_thread(false);
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let stream = Breaks {
+        data: bytes.clone(),
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: u64::MAX,
+    };
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(
+        stream,
+        Some(local(path)),
+        declared,
+        9131,
+        account_epoch(9131),
+    );
+    let mut head = vec![0u8; 10_000];
+    source.read_exact(&mut head).unwrap();
+    assert!(!source.in_file());
+
+    account_left(9131);
+    let mut read = head;
+    read.extend(read_all(&mut source).unwrap());
+
+    assert!(source.in_file());
+    assert!(read == bytes);
+    assert!(!registry().is_unreachable(9131, Instant::now()));
+}
+
+/// An account that leaves takes its server's minute out of reach with it,
+/// and a reader of that account that fails afterwards does not bring it back.
+#[test]
+fn an_account_that_leaves_takes_its_delay_with_it() {
+    let _online = crate::offline::scoped_to_this_thread(false);
+    let before = account_epoch(9132);
+    mark_unreachable(9132, before);
+    assert!(registry().is_unreachable(9132, Instant::now()));
+
+    account_left(9132);
+    assert!(!registry().is_unreachable(9132, Instant::now()));
+    mark_unreachable(9132, before);
+    assert!(!registry().is_unreachable(9132, Instant::now()));
+}
+
+/// A stream offline mode refused (a seek or a read asked of the server
+/// after the switch) says nothing of the server: the next load asks it.
+#[test]
+fn an_offline_refusal_does_not_take_the_server_for_out_of_reach() {
+    let _offline = crate::offline::scoped_to_this_thread(true);
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(&bytes);
+    let stream = Breaks {
+        data: bytes.clone(),
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: 10_000,
+    };
+    let declared = Some(stream.len);
+    let mut source = Fallback::new(stream, Some(local(path)), declared, 9133, 0);
+
+    assert!(read_all(&mut source).unwrap() == bytes);
+    assert!(!registry().is_unreachable(9133, Instant::now()));
+}
+
+/// A copy that does not decode is the one removed, not the one a ticket
+/// minted since (another transcode) has put in the route.
+#[test]
+fn only_the_copy_that_was_opened_is_removed() {
+    let (_dir, path) = present_file();
+    let cache_dir = tempfile::tempdir().unwrap();
+    std::fs::write(cache_dir.path().join("opened.flac"), b"broken").unwrap();
+    std::fs::write(cache_dir.path().join("other.flac"), b"other").unwrap();
+    let locator = locator(9134, "sf-two-copies").unwrap();
+    let kept = |registry: &mut Registry, name: &str| {
+        keep(
+            registry,
+            locator.clone(),
+            Minted {
+                url: "http://127.0.0.1:9/api/v2/stream/ticket".into(),
+                cache: Some(CacheTarget::new(
+                    cache_dir.path().to_path_buf(),
+                    name.into(),
+                )),
+            },
+            9134,
+            local(&path),
+            TranscodePreference::OFF,
+        );
+    };
+    kept(&mut registry(), "opened.flac");
+    stand_in(&mut registry(), PathBuf::from(&locator), Path::new(&path));
+    {
+        let _serial = no_profile_told();
+        open(&locator).unwrap();
+    }
+    kept(&mut registry(), "other.flac");
+
+    assert_eq!(open_failed(Path::new(&locator)), Some(PathBuf::from(&path)));
+    assert!(!cache_dir.path().join("opened.flac").exists());
+    assert!(cache_dir.path().join("other.flac").exists());
+}
+
+/// A fetch of the same track under another ticket fills another copy: the
+/// one running stops, and this one starts.
+#[test]
+fn a_fetch_of_another_copy_of_the_track_stops_the_running_one() {
+    let _online = crate::offline::scoped_to_this_thread(false);
+    let bytes = track_bytes();
+    let (_dir, path) = file_holding(b"audio");
+    let cache_dir = tempfile::tempdir().unwrap();
+    let locator = locator(9135, "sf-other-copy").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        Minted {
+            url: serve_once(bytes.clone()),
+            cache: Some(CacheTarget::new(
+                cache_dir.path().to_path_buf(),
+                "new.flac".into(),
+            )),
+        },
+        9135,
+        local(path),
+        TranscodePreference::OFF,
+    );
+
+    let _serial = fetch_state_guard();
+    ACTIVE_PROFILE.store(9135, Ordering::Release);
+    let running = Arc::new(AtomicBool::new(false));
+    *current_fetch().lock().unwrap() =
+        Some((locator.clone(), "old.flac".into(), Arc::clone(&running)));
+    let asked = begin_fetch();
+
+    assert!(fetch(&locator, asked, |_| None));
+    assert!(running.load(Ordering::Acquire));
+    assert!(std::fs::read(cache_dir.path().join("new.flac")).unwrap() == bytes);
+}
+
+/// A load published after a switch of profile, of the profile left, does not
+/// open that profile's server under the new one.
+#[test]
+fn a_locator_of_another_profile_does_not_open() {
+    let locator = locator(9136, "sf-other-profile").unwrap();
+    keep(
+        &mut registry(),
+        locator.clone(),
+        minted("http://127.0.0.1:9/api/v2/stream/ticket"),
+        9136,
+        local("/nowhere/song.flac"),
+        TranscodePreference::OFF,
+    );
+    let _serial = fetch_state_guard();
+    ACTIVE_PROFILE.store(9137, Ordering::Release);
+
+    assert!(open(&locator).is_err());
+    ACTIVE_PROFILE.store(NOT_TOLD, Ordering::Release);
 }

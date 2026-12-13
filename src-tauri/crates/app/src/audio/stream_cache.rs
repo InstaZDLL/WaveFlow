@@ -85,6 +85,14 @@ impl CacheTarget {
         let cleared = clears_of(&dir);
         Self { dir, name, cleared }
     }
+
+    /// The same destination, named now: for a target kept to be written
+    /// again later (a server track's route, reused for half an hour), which a
+    /// clear of its directory since must not leave unable to publish ever
+    /// after. A writer made from the old one still publishes nothing.
+    pub fn renewed(&self) -> Self {
+        Self::new(self.dir.clone(), self.name.clone())
+    }
 }
 
 /// How many times each directory was cleared ([`clear`]), held while a
@@ -330,6 +338,10 @@ impl CacheWriter {
 
     /// [`Self::create`] with a budget of its own, and the modification time
     /// the published file should carry.
+    ///
+    /// `None` for a body longer than the budget: the eviction that follows
+    /// its publish would remove it at once, the bytes written for nothing.
+    /// The stream plays all the same, uncached.
     pub fn create_limited(
         dir: &Path,
         name: &str,
@@ -337,7 +349,7 @@ impl CacheWriter {
         max_bytes: u64,
         modified: Option<std::time::SystemTime>,
     ) -> Option<Self> {
-        if len == 0 {
+        if len == 0 || len > max_bytes {
             return None;
         }
         fs::create_dir_all(dir).ok()?;

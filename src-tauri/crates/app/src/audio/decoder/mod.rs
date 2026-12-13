@@ -186,6 +186,7 @@ fn handle_playback_outcome(
                     source_type: finished.source_type,
                     source_id: finished.source_id,
                     intent,
+                    published: shared.newest_load_intent.load(Ordering::Acquire),
                 });
             } else {
                 // A finite non-library stream reached EOF. Radio is
@@ -1087,15 +1088,19 @@ pub(crate) fn open_or_its_file<T>(
 ) -> Result<T, String> {
     let opened = open(path);
     #[cfg(feature = "sync_v2")]
-    let opened = opened.or_else(
-        |err| match crate::remote::server_source::open_failed(path) {
+    let opened = opened.or_else(|err| {
+        // Let go of for a newer command: given up, not opened elsewhere.
+        if was_released(&err) {
+            return Err(err);
+        }
+        match crate::remote::server_source::open_failed(path) {
             Some(file) => {
                 tracing::warn!(?err, "server-first track did not open; opening its file");
                 open(&file)
             }
             None => Err(err),
-        },
-    );
+        }
+    });
     opened
 }
 

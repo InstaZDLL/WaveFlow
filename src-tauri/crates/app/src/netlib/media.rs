@@ -247,6 +247,14 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
     Ok(Box::new(read_ahead))
 }
 
+/// Let the player's commands release a blocking reader of another kind (a
+/// server-first stream): a read stalled under it fails at once, as a share's
+/// does, instead of holding a Stop, a seek or the next load.
+#[cfg(feature = "sync_v2")]
+pub(crate) fn register_reader(guard: Weak<ReadGuard>) {
+    register(guard, None);
+}
+
 fn register(direct: Weak<ReadGuard>, read_ahead: Option<ReadAheadRelease>) {
     if let Ok(mut streams) = active_streams().lock() {
         streams.push(ActiveStream { direct, read_ahead });

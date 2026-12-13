@@ -197,3 +197,13 @@ fn a_stream_named_before_a_clear_does_not_put_it_back() {
     writer.write_at(0, &[0u8; 4]);
     assert!(lookup(dir.path(), &name).is_some());
 }
+
+/// A body longer than the cache's budget is not written: its publish would
+/// evict it at once.
+#[test]
+fn a_body_longer_than_the_budget_is_not_cached() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(CacheWriter::create_limited(dir.path(), "big.flac", 2048, 1024, None).is_none());
+    assert!(CacheWriter::create_limited(dir.path(), "fits.flac", 1024, 1024, None).is_some());
+    assert!(!dir.path().join("big.flac").exists());
+}
