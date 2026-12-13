@@ -409,11 +409,9 @@ pub(super) fn play_track(
                     tracing::warn!(?err, "secondary resampler rebuild on speed change failed");
                 }
             }
-            primary_resampled.clear();
-            secondary_resampled.clear();
-            // What the ring and those buffers held was the audio right after
-            // what has been handed to the device, which plays out what it
-            // holds. The clock stays there, so the file goes back there:
+            // What the ring and the resampled buffers hold is the audio right
+            // after what has been handed to the device, which plays out what
+            // it holds. The clock stays there, so the file goes back there:
             // decoding on from where it had got to skipped that audio, up to
             // a ring's worth per change, and left the clock
             // behind what played, lyrics with it. Not during a fade, which
@@ -421,12 +419,20 @@ pub(super) fn play_track(
             // nowhere to go back to.
             if !mix_active && stream.duration_ms > 0 {
                 let ms = shared.written_position_ms();
+                // The seek before anything is dropped: one that goes nowhere
+                // (a server stream and its file both refusing it) leaves
+                // what is queued to play out, at the speed it was resampled
+                // for, and decoding to go on from where it had got to.
+                // Dropped all the same, that audio was skipped and the clock
+                // left behind by as much.
+                let Some(landed) = seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms)
+                else {
+                    continue;
+                };
+                primary_resampled.clear();
+                secondary_resampled.clear();
                 primary_at_eof = false;
                 tail_drain = None;
-                // `ms` is where the track already is: a seek that goes
-                // nowhere leaves the clock no further from what plays.
-                let landed =
-                    seek_or_its_file(&mut stream, shared, &mut spent_retry[0], ms).unwrap_or(ms);
                 primary_slip_ms = ms.saturating_sub(landed);
                 shared.rebase_clock(ms);
                 shared.seek_generation.fetch_add(1, Ordering::Release);
@@ -444,6 +450,8 @@ pub(super) fn play_track(
                 last_position_emit = Instant::now();
                 continue;
             }
+            primary_resampled.clear();
+            secondary_resampled.clear();
             drain_ring_silent(producer, shared);
         } else if stream.time_shift() != shift {
             stream.set_time_shift(shift);
