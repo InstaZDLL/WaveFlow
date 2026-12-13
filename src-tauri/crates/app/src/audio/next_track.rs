@@ -290,6 +290,11 @@ async fn prewarm_next(app: &AppHandle) {
     let Ok((pool, profile_id)) = state.require_profile_snapshot().await else {
         return;
     };
+    // Taken before the queue is read, under the profile's lease: a newer ask
+    // (the queue changed meanwhile) or a profile switch overtakes it, and
+    // what it then fetches is refused ([`crate::remote::server_source::fetch`]).
+    #[cfg(feature = "sync_v2")]
+    let generation = crate::remote::server_source::begin_fetch();
     let repeat = queue::read_repeat_mode(&pool).await;
     let Ok(Some(track)) = queue::peek_next(&pool, repeat).await else {
         return;
@@ -301,7 +306,6 @@ async fn prewarm_next(app: &AppHandle) {
         // The lease goes back before the round trips: a profile switch
         // waits on it.
         drop(pool);
-        let generation = crate::remote::server_source::begin_fetch();
         let path = crate::commands::player::mint(&state, profile_id, pending).await;
         if let Some(locator) = path
             .to_str()

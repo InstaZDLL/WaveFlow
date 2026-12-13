@@ -323,6 +323,37 @@ async fn the_next_track_waits_for_its_whole_copy() {
     ));
 }
 
+/// A mint that fails while another ask for the same track got its ticket
+/// (a step and the next track's fetch) leaves that ticket in place: the
+/// locator handed out with it must still open, and the server answered.
+#[tokio::test]
+async fn a_failed_mint_keeps_the_ticket_another_ask_got_meanwhile() {
+    let pool = pool().await;
+    let (_dir, path) = present_file();
+    linked(&pool, &path, "sf-race", "confirmed", "server_first").await;
+    let expected = locator(9117, "sf-race").unwrap();
+    let Resolution::Pending(pending) = resolve(&pool, 9117, 1, &path).await else {
+        panic!("a ticket is still to mint");
+    };
+
+    let played = pending
+        .mint(|_| async {
+            keep(
+                &mut registry(),
+                expected.clone(),
+                minted(URL),
+                9117,
+                PathBuf::from(&path),
+            );
+            None
+        })
+        .await;
+
+    assert_eq!(played, PathBuf::from(&expected));
+    assert!(registry().routes.contains_key(&expected));
+    assert!(!registry().is_unreachable(9117, Instant::now()));
+}
+
 /// A DSD file has its own decoder, which a stream never reaches.
 #[tokio::test]
 async fn a_dsd_file_plays_from_its_file() {
@@ -491,7 +522,7 @@ fn a_stream_that_fails_while_playing_carries_on_in_the_file_where_it_was() {
         pos: 0,
         fails_at: 30_001,
     };
-    let mut source = Fallback::new(stream, path, 9113);
+    let mut source = Fallback::new(stream, Some(path), 9113);
 
     let read = read_all(&mut source).unwrap();
 
@@ -513,7 +544,7 @@ fn a_seek_after_the_stream_failed_lands_in_the_file() {
         pos: 0,
         fails_at: 10_000,
     };
-    let mut source = Fallback::new(stream, path, 9114);
+    let mut source = Fallback::new(stream, Some(path), 9114);
     let mut head = vec![0u8; 10_000];
     source.read_exact(&mut head).unwrap();
     assert!(!source.in_file());
@@ -539,11 +570,28 @@ fn a_transcoded_stream_is_not_handed_to_the_file() {
         pos: 0,
         fails_at: 20_000,
     };
-    let mut source = Fallback::new(stream, path, 9116);
+    let mut source = Fallback::new(stream, Some(path), 9116);
 
     assert!(read_all(&mut source).is_err());
     assert!(!source.in_file());
     assert!(registry().is_unreachable(9116, Instant::now()));
+}
+
+/// A transcode as long as the file by chance is still not the file's bytes:
+/// only a stream of the original is carried on in it.
+#[test]
+fn a_transcode_as_long_as_the_file_is_not_handed_to_it() {
+    let bytes = track_bytes();
+    let stream = Breaks {
+        data: bytes.iter().map(|b| b ^ 0x5a).collect(),
+        len: bytes.len() as u64,
+        pos: 0,
+        fails_at: 20_000,
+    };
+    let mut source = Fallback::new(stream, None, 9118);
+
+    assert!(read_all(&mut source).is_err());
+    assert!(!source.in_file());
 }
 
 /// A server on this machine that answers one GET with `body`.

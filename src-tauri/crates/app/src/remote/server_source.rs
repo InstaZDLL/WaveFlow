@@ -281,6 +281,7 @@ impl Pending {
                 return PathBuf::from(locator);
             }
         }
+        let asked = Instant::now();
         let minted = tokio::time::timeout(MINT_TIMEOUT, mint(remote_id))
             .await
             .ok()
@@ -298,6 +299,15 @@ impl Pending {
                 PathBuf::from(locator)
             }
             None => {
+                // Another ask for the same track got its ticket meanwhile (a
+                // step and the next track's fetch): the server answered, and
+                // the locator it handed out must keep its route.
+                if let Some(route) = registry.routes.get_mut(&locator) {
+                    if route.minted >= asked {
+                        route.file = file;
+                        return PathBuf::from(locator);
+                    }
+                }
                 tracing::warn!(
                     track_id,
                     "server-first track: no stream ticket; playing the file"
@@ -409,15 +419,18 @@ pub fn fetch(locator: &str, generation: u64) -> bool {
         }
         *current = Some((locator.to_string(), Arc::clone(&cancel)));
     }
-    let read = (|| -> Result<bool, String> {
+    // `Ok(Some(declared))` once the body is read to its end, with whether
+    // it declared its length; `Ok(None)` when stopped.
+    let read = (|| -> Result<Option<bool>, String> {
         let mut source = HttpMediaSource::open_seekable_caching(&url, cache.clone())?;
+        let declared = source.byte_len().is_some();
         let mut buf = vec![0u8; FETCH_CHUNK];
         loop {
             if cancel.load(Ordering::Acquire) {
-                return Ok(false);
+                return Ok(None);
             }
             match source.read(&mut buf) {
-                Ok(0) => return Ok(true),
+                Ok(0) => return Ok(Some(declared)),
                 Ok(_) => {}
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
                 Err(err) => return Err(format!("read: {err}")),
@@ -436,19 +449,27 @@ pub fn fetch(locator: &str, generation: u64) -> bool {
         }
     }
     match read {
-        Ok(true) => {
-            // The writer publishes at the last byte it covers: a body that
-            // declared no length leaves nothing to publish.
-            if whole_copy(Some(&cache)).is_some() {
-                return true;
-            }
-            tracing::debug!("server-first track: stream not kept; not offered for a transition");
-            if let Some(route) = registry().routes.get_mut(locator) {
-                route.cache = None;
+        // The writer publishes at the last byte it covers.
+        Ok(Some(_)) if whole_copy(Some(&cache)).is_some() => true,
+        // A body that declared no length leaves nothing to publish, and
+        // never will: not fetched again. One whose copy could not be
+        // written (a full disk) is tried again at the next ask.
+        Ok(Some(declared)) => {
+            tracing::debug!(
+                declared,
+                "server-first track: stream not kept; not offered for a transition"
+            );
+            if !declared {
+                if let Some(route) = registry().routes.get_mut(locator) {
+                    route.cache = None;
+                }
             }
             false
         }
-        Ok(false) => false,
+        Ok(None) => false,
+        // A fetch stopped for another fails its read as often as it sees
+        // the stop: only one still wanted says the server failed.
+        Err(_) if cancel.load(Ordering::Acquire) => false,
         Err(err) => {
             tracing::warn!(%err, "server-first track: copy not fetched; playing the file");
             mark_unreachable(profile_id);
@@ -495,7 +516,16 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
         }
     };
     match opened {
-        Ok(stream) => Ok(Box::new(Fallback::new(stream, file, profile_id))),
+        Ok(stream) => {
+            // Only the original bytes are the file's: a transcode's failure
+            // is never carried on in the file, whatever its length.
+            let original = matches!(crate::remote::playback::asked_transcode(&url), Some(None));
+            Ok(Box::new(Fallback::new(
+                stream,
+                original.then_some(file),
+                profile_id,
+            )))
+        }
         Err(err) => {
             mark_unreachable(profile_id);
             tracing::warn!(%err, "server-first track: stream did not open; playing the file");
@@ -511,14 +541,16 @@ pub fn open(locator: &str) -> Result<Box<dyn MediaSource>, String> {
 ///
 /// A confirmed link is an exact content match, so the server's original
 /// bytes are the file's: the decoder reads on from the same offset and never
-/// sees the switch. Only when the file is as long as the stream, which a
-/// transcode (another codec, other bytes) never is: such a stream's failure
-/// stays the track's failed read. A seek the stream cannot make lands in the
+/// sees the switch. Only for a stream of the original bytes, by its URL,
+/// and when the file is as long as it: a transcode (another codec, other
+/// bytes) stays the track's failed read, whatever its length. A seek the stream cannot make lands in the
 /// file the same way. Either way the server is taken as unreachable for a
 /// minute.
 pub(crate) struct Fallback<S> {
     stream: Option<S>,
-    file_path: PathBuf,
+    /// The file to carry on in; `None` for a stream that is not the
+    /// original bytes.
+    file_path: Option<PathBuf>,
     file: Option<File>,
     pos: u64,
     len: Option<u64>,
@@ -527,7 +559,7 @@ pub(crate) struct Fallback<S> {
 }
 
 impl<S: MediaSource> Fallback<S> {
-    pub(crate) fn new(stream: S, file_path: PathBuf, profile_id: i64) -> Self {
+    pub(crate) fn new(stream: S, file_path: Option<PathBuf>, profile_id: i64) -> Self {
         Self {
             len: stream.byte_len(),
             seekable: stream.is_seekable(),
@@ -550,13 +582,16 @@ impl<S: MediaSource> Fallback<S> {
     /// unreachable either way.
     fn take_over(&mut self, at: u64, err: io::Error) -> io::Result<&mut File> {
         mark_unreachable(self.profile_id);
+        let Some(path) = self.file_path.as_ref() else {
+            return Err(err);
+        };
         let same = self.len.is_some_and(|len| {
-            std::fs::metadata(&self.file_path).is_ok_and(|meta| meta.is_file() && meta.len() == len)
+            std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == len)
         });
         if !same {
             return Err(err);
         }
-        let Ok(mut file) = File::open(&self.file_path) else {
+        let Ok(mut file) = File::open(path) else {
             return Err(err);
         };
         file.seek(SeekFrom::Start(at))?;

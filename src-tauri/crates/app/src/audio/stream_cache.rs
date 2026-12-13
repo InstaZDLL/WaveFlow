@@ -130,10 +130,6 @@ pub fn lookup(dir: &Path, name: &str) -> Option<PathBuf> {
 /// and never evicted.
 const WORKING_SUFFIX: &str = ".in-flight";
 
-/// How long a working file may go unwritten before [`evict`] takes it for one
-/// a process that ended left behind.
-const ORPHANED_AFTER: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
-
 /// Whether a directory entry is a working file rather than a published one.
 ///
 /// Judged on the **file name alone**. Testing the whole path made the answer
@@ -213,20 +209,8 @@ fn evict(dir: &Path, max_bytes: u64) {
             let path = entry.path();
             // Never evict a working file: a writer is holding it open right
             // now, and deleting it under that writer would spend a download
-            // to free bytes that were about to be freed anyway. Unless no
-            // writer has touched it for a day: a writer writes as playback
-            // or a fetch reads, so that one was left by a process that ended
-            // without dropping it, and nothing else would ever remove it.
+            // to free bytes that were about to be freed anyway.
             if is_working_file(&path) {
-                let orphaned = entry
-                    .metadata()
-                    .and_then(|meta| meta.modified())
-                    .ok()
-                    .and_then(|modified| modified.elapsed().ok())
-                    .is_some_and(|idle| idle > ORPHANED_AFTER);
-                if orphaned {
-                    let _ = fs::remove_file(&path);
-                }
                 return None;
             }
             let meta = entry.metadata().ok()?;
