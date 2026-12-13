@@ -1,4 +1,5 @@
 use super::{is_public_http_url, metadata_album_cache_complete};
+use crate::commands::integration::BioSource;
 
 #[test]
 fn album_cache_completeness_gates_refetch() {
@@ -215,4 +216,36 @@ mod artist_row {
         assert_eq!(bio.as_deref(), Some("Née à Reykjavík."));
         assert_eq!(source.as_deref(), Some("theaudiodb"));
     }
+}
+
+/// A cached biography is served under the source that wrote it, and a
+/// TheAudioDB one stands in for Last.fm only on the caller's say-so
+/// (while Last.fm holds the key refused), never for good.
+#[test]
+fn a_cached_biography_is_reused_under_its_own_source_or_as_a_stand_in() {
+    use super::artist::{bio_reuse, BioReuse};
+    let lastfm = BioSource::Lastfm;
+    let audiodb = BioSource::TheAudioDb;
+
+    assert_eq!(bio_reuse(Some("lastfm"), None, lastfm, "en"), BioReuse::Yes);
+    // A row written before the column existed reads as Last.fm.
+    assert_eq!(bio_reuse(None, None, lastfm, "en"), BioReuse::Yes);
+    assert_eq!(
+        bio_reuse(Some("theaudiodb"), Some("fr"), audiodb, "fr"),
+        BioReuse::Yes
+    );
+    assert_eq!(
+        bio_reuse(Some("theaudiodb"), Some("en"), audiodb, "fr"),
+        BioReuse::No
+    );
+    assert_eq!(bio_reuse(Some("lastfm"), None, audiodb, "en"), BioReuse::No);
+
+    assert_eq!(
+        bio_reuse(Some("theaudiodb"), Some("en"), lastfm, "en"),
+        BioReuse::WhileLastfmHeld
+    );
+    assert_eq!(
+        bio_reuse(Some("theaudiodb"), Some("de"), lastfm, "en"),
+        BioReuse::No
+    );
 }

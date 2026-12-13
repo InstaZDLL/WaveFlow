@@ -303,6 +303,7 @@ async fn a_key_refused_for_want_of_pro_is_not_asked_again() {
     .await;
     let client = client_for(&provider.base_url);
     let key = key_of_this_test("pro-required");
+    assert!(!is_key_held(&key));
 
     let first = client
         .artist_get_info("Björk", &key)
@@ -313,6 +314,10 @@ async fn a_key_refused_for_want_of_pro_is_not_asked_again() {
         "{first:?}"
     );
     assert!(is_key_refusal_error(&first));
+    assert!(
+        is_key_held(&key),
+        "what a caller asks before serving a stand-in"
+    );
     assert_eq!(provider.hits(), 1);
 
     // Held for both read methods, with the code it was refused with.
@@ -324,6 +329,7 @@ async fn a_key_refused_for_want_of_pro_is_not_asked_again() {
 
     // Another key is asked: a refusal belongs to the key it was given for.
     let other = key_of_this_test("pro-required-other");
+    assert!(!is_key_held(&other));
     let _ = client.artist_get_info("Björk", &other).await;
     assert_eq!(provider.hits(), 2);
 }

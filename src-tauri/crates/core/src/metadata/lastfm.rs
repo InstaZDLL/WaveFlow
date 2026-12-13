@@ -141,6 +141,13 @@ fn held_refusal(api_key: &str) -> Option<i64> {
         .map(|(code, _)| *code)
 }
 
+/// Whether the read methods are held refused for `api_key` right now —
+/// what lets a caller keep serving the biography it fell back on rather
+/// than ask again for one Last.fm will not give.
+pub fn is_key_held(api_key: &str) -> bool {
+    held_refusal(api_key).is_some()
+}
+
 /// Remembers a key refusal for `api_key` and logs it, once per hold.
 fn hold_refusal(api_key: &str, code: i64) {
     let digest = key_digest(api_key);
