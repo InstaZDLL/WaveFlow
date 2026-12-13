@@ -32,6 +32,9 @@ pub(crate) enum First {
     /// The snapshot and the journal page answered to A once B has signed
     /// in while they were out: cursor 42, and a page ending at 9.
     SwitchDuringSync,
+    /// A's token has lapsed, and the refresh answers A a rotated pair under
+    /// another device of the same account, which it writes into the binding.
+    NewDeviceOnRefresh,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +63,16 @@ async fn answer(
         .unwrap_or_default()
         .trim_start_matches("Bearer ")
         .to_owned();
+    if path == "/api/v2/auth/refresh" && server.first == First::NewDeviceOnRefresh {
+        return axum::Json(serde_json::json!({
+            "access_token": "wfa_account_a_rotated",
+            "refresh_token": "wfr_account_a_rotated",
+            "expires_in": 3600,
+            "device_id": "device-a2",
+            "user": { "id": "account-a", "username": "alice" },
+        }))
+        .into_response();
+    }
     if path == "/api/v2/auth/refresh" {
         if server.first != First::SwitchDuringRefresh {
             // No new pair: what a client ends up sending after a `401` is
@@ -226,7 +239,11 @@ impl Bench {
                     access_token: TOKEN_A.into(),
                     refresh_token: "wfr_account_a".into(),
                     // Long gone, so the client refreshes before anything.
-                    expires_at: (first == First::SwitchDuringRefresh).then_some(1),
+                    expires_at: matches!(
+                        first,
+                        First::SwitchDuringRefresh | First::NewDeviceOnRefresh
+                    )
+                    .then_some(1),
                     username: Some("alice".into()),
                 },
             )
@@ -367,4 +384,22 @@ async fn a_refresh_answered_after_another_sign_in_keeps_the_new_accounts_pair() 
     drop(conn);
     assert!(bench.seen().is_empty());
     assert_eq!(bench.queued().await, vec!["b-track".to_owned()]);
+}
+
+/// The device a refresh corrects is the same account's: the pass built
+/// after it sends, stamped with the new device.
+#[tokio::test]
+async fn a_device_corrected_by_a_refresh_is_not_another_account() {
+    let bench = Bench::new(First::NewDeviceOnRefresh, &["a-one"]).await;
+    let client = bench.client().await;
+
+    let report = pass(bench.state, PROFILE, &client).await.unwrap();
+
+    assert_eq!(client.device_id(), Some("device-a2"));
+    assert_eq!(report.sent, 1);
+    assert_eq!(
+        bench.seen(),
+        vec![favorite("a-one", "wfa_account_a_rotated")]
+    );
+    assert!(bench.queued().await.is_empty());
 }

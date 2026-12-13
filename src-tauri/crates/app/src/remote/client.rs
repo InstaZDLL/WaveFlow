@@ -309,11 +309,25 @@ impl<'a> RemoteClient<'a> {
 
         // Pre-emptive refresh: cheaper than discovering the lapse
         // mid-request and unwinding.
-        let pair = if pair.needs_refresh(chrono::Utc::now().timestamp_millis(), REFRESH_MARGIN_MS) {
-            refresh(state, profile_id, &binding, &pair).await?
-        } else {
-            pair
-        };
+        let (binding, identity, pair) =
+            if pair.needs_refresh(chrono::Utc::now().timestamp_millis(), REFRESH_MARGIN_MS) {
+                let pair = refresh(state, profile_id, &binding, &pair).await?;
+                // The refresh may have corrected the device in the binding:
+                // the client stamps, and keeps the identity of, the binding
+                // as it stands after it, still the same account's.
+                let pool = state.require_profile_pool_for(Some(profile_id)).await?;
+                let mut conn = pool.acquire().await?;
+                let mut read = sqlx::Connection::begin(&mut *conn).await?;
+                let stored = binding::read(&mut read).await?;
+                if !same_account(stored.as_ref(), &binding) {
+                    return Err(account_changed());
+                }
+                let identity = binding::binding_identity(&mut read).await?;
+                read.rollback().await?;
+                (stored.unwrap_or(binding), identity, pair)
+            } else {
+                (binding, identity, pair)
+            };
 
         let mut client = Self::from_parts(&binding, &pair)?;
         client.binding_identity = identity;
