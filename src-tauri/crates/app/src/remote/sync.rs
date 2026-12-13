@@ -427,3 +427,6 @@ async fn backfill_missing_tracks(state: &AppState, profile_id: i64, client: &Rem
     }
     let _ = tx.commit().await;
 }
+
+#[cfg(test)]
+mod tests;

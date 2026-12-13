@@ -12,13 +12,13 @@ use std::sync::{Arc, Mutex};
 // signs in first and queues; account B signs in on the same profile through the
 // sign-in's own `persist_session`, which purges A's queue, then queues its own.
 
-const PROFILE: i64 = 7;
+pub(crate) const PROFILE: i64 = 7;
 const TOKEN_A: &str = "wfa_account_a";
 const TOKEN_B: &str = "wfa_account_b";
 
 /// What the server does with the first mutation it receives.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum First {
+pub(crate) enum First {
     /// Accepts it, like every other.
     Accept,
     /// Lets B sign in while it is in flight, queue a change, then accepts it.
@@ -29,6 +29,9 @@ enum First {
     /// A's token has lapsed: the refresh a client starts with lets B sign
     /// in while it is out, then answers A a rotated pair.
     SwitchDuringRefresh,
+    /// The snapshot and the journal page answered to A once B has signed
+    /// in while they were out: cursor 42, and a page ending at 9.
+    SwitchDuringSync,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +77,22 @@ async fn answer(
         }))
         .into_response();
     }
+    if server.first == First::SwitchDuringSync {
+        let body = match path.as_str() {
+            "/api/v2/sync/snapshot" => Some(serde_json::json!({ "cursor": 42 })),
+            "/api/v2/sync/changes" => Some(serde_json::json!({
+                "changes": [],
+                "has_more": false,
+                "next_cursor": 9,
+            })),
+            _ => None,
+        };
+        if let Some(body) = body {
+            let (state, url) = server.bench.lock().unwrap().clone().unwrap();
+            sign_in_as_b(state, &url).await;
+            return axum::Json(body).into_response();
+        }
+    }
     let first = {
         let mut seen = server.seen.lock().unwrap();
         seen.push(Request {
@@ -82,7 +101,12 @@ async fn answer(
         });
         seen.len() == 1
     };
-    if first && server.first != First::Accept {
+    if first
+        && matches!(
+            server.first,
+            First::SwitchThenAccept | First::SwitchThenRefuse
+        )
+    {
         let (state, url) = server.bench.lock().unwrap().clone().unwrap();
         sign_in_as_b(state, &url).await;
         if server.first == First::SwitchThenRefuse {
@@ -129,12 +153,12 @@ async fn queue_favorite(pool: &sqlx::SqlitePool, track: &str) {
     .unwrap();
 }
 
-struct Bench {
+pub(crate) struct Bench {
     /// Never dropped: its plugin runtime holds a blocking HTTP client, which
     /// cannot be dropped from inside an async test, and the server signs B in
     /// through it.
-    state: &'static AppState,
-    pool: sqlx::SqlitePool,
+    pub(crate) state: &'static AppState,
+    pub(crate) pool: sqlx::SqlitePool,
     server: Arc<Server>,
     _dir: tempfile::TempDir,
 }
@@ -142,7 +166,7 @@ struct Bench {
 impl Bench {
     /// A profile signed in to account A on a local server, with A's hearts
     /// for `tracks` queued.
-    async fn new(first: First, tracks: &[&str]) -> Self {
+    pub(crate) async fn new(first: First, tracks: &[&str]) -> Self {
         use sqlx::sqlite::SqliteConnectOptions;
         use std::str::FromStr;
 
@@ -222,7 +246,7 @@ impl Bench {
     }
 
     /// The client a pass builds: A's, while A is signed in.
-    async fn client(&self) -> RemoteClient<'_> {
+    pub(crate) async fn client(&self) -> RemoteClient<'_> {
         RemoteClient::try_build_for(self.state, PROFILE)
             .await
             .unwrap()
