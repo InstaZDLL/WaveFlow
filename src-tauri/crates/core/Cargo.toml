@@ -222,8 +222,8 @@ symphonia = { version = "0.6", default-features = false, features = [
 # canvas they paint into. Same default-features-disabled tightening
 # the desktop already applies — the SVG is pure shapes + gradients,
 # no embedded raster or text.
-resvg = { version = "0.50", default-features = false }
-usvg = { version = "0.50", default-features = false }
+resvg = { version = "0.51", default-features = false }
+usvg = { version = "0.51", default-features = false }
 tiny-skia = "0.12"
 
 # Time stamps for the smart-playlist generators (`play_event.played_at`
@@ -266,7 +266,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"], optional = true }
 mdns-sd = { version = "0.22", optional = true }
-if-addrs = { version = "0.15", optional = true }
+if-addrs = { version = "0.16", optional = true }
 socket2 = { version = "0.6", optional = true }
 spake2 = { version = "0.4", optional = true }
 hmac = { version = "0.13", optional = true }
