@@ -274,7 +274,7 @@ quick-xml = { version = "0.42", features = ["serialize"] }
 # fast, and a share's behaviour is only known from what was tested against.
 smb2 = "=0.39.0"
 socket2 = "0.6"
-if-addrs = "0.15"
+if-addrs = "0.16"
 uuid = { version = "1", features = ["v4", "v5"] }
 
 # Profile export / import: bundle the per-profile `data.db` + the
