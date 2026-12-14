@@ -3140,7 +3140,7 @@ dependencies = [
  "jni-sys 0.3.1",
  "log",
  "thiserror 1.0.69",
- "walkdir",
+ "walkdir 2.5.1",
  "windows-sys 0.45.0",
 ]
 
@@ -3157,7 +3157,7 @@ dependencies = [
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
- "walkdir",
+ "walkdir 2.5.1",
  "windows-link 0.2.1",
 ]
 
@@ -3757,7 +3757,7 @@ dependencies = [
  "notify-types",
  "objc2-core-foundation",
  "objc2-core-services",
- "walkdir",
+ "walkdir 2.5.1",
  "windows-sys 0.61.2",
  "xxhash-rust",
 ]
@@ -6492,7 +6492,7 @@ dependencies = [
  "strsim",
  "tauri-utils",
  "tauri-winres",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -6516,7 +6516,7 @@ dependencies = [
  "tauri-utils",
  "thiserror 2.0.21",
  "uuid 1.29.3",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -6546,7 +6546,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tauri-utils",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -6797,7 +6797,7 @@ dependencies = [
  "url",
  "urlpattern",
  "uuid 1.29.3",
- "walkdir",
+ "walkdir 2.5.1",
 ]
 
 [[package]]
@@ -7559,6 +7559,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "walkdir"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6897e18abc193f58aec41069822e567ed64bd0a906f9fcf8165cc6e64c0f4ed7"
+dependencies = [
+ "cc",
+ "libc",
+ "same-file",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "want"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8025,7 +8037,7 @@ dependencies = [
  "url",
  "usvg",
  "uuid 1.29.3",
- "walkdir",
+ "walkdir 3.1.0",
  "wasapi",
  "waveflow-core",
  "waveflow-syncedlyrics",
