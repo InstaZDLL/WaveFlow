@@ -26,7 +26,7 @@ pub struct Identity {
 pub struct CertError(String);
 
 impl Identity {
-    /// A new self-signed certificate (ECDSA P-256).
+    /// A new self-signed certificate (ECDSA P-384, the default of `rcgen`).
     pub fn generate() -> Result<Self, CertError> {
         let made = rcgen::generate_simple_self_signed(vec![SERVER_NAME.to_string()])
             .map_err(|e| CertError(e.to_string()))?;

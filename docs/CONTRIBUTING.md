@@ -40,6 +40,12 @@ Windows: MSVC fails with `C1083: Cannot open compiler generated file`
 when the build directory path is long, so keep the checkout somewhere
 short rather than nested deep under a temp directory.
 
+The TLS library (AWS-LC, through `aws-lc-rs`) is compiled from C as
+well, by the same compiler and with no tool of its own. On Windows it
+assembles with NASM when NASM is on `PATH` and otherwise links the
+objects its crate ships prebuilt, so NASM is optional — see
+[RELEASING](RELEASING.md#the-tls-library-is-compiled-from-c).
+
 ### Install
 
 ```bash

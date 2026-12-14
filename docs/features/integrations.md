@@ -1,6 +1,6 @@
 # Integrations
 
-External services WaveFlow talks to. All clients use [`reqwest 0.12`](https://crates.io/crates/reqwest) with `rustls-tls` so there's no system OpenSSL dependency.
+External services WaveFlow talks to. All clients use [`reqwest 0.12`](https://crates.io/crates/reqwest) with `rustls-tls` so there's no system OpenSSL dependency; their cryptography is aws-lc-rs, the provider the app installs for the whole process at startup ([invariant](../architecture/invariants.md#one-tls-provider-installed-before-the-first-connection)).
 
 ## Offline mode
 

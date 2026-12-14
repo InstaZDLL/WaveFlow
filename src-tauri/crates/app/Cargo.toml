@@ -196,13 +196,18 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = [
     "rustls-tls-native-roots",
 ] }
 
-# rustls 0.23 requires a process-wide default `CryptoProvider` to be
-# installed before the first TLS handshake. reqwest configures its own
-# per-connector, but tokio-tungstenite's `connect_async` panics with
-# "no process-level CryptoProvider available" unless one is installed
-# at boot. We pull rustls directly to call `install_default()` once in
-# `lib.rs::run` (see the call site there).
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# The process-wide default `CryptoProvider` of rustls 0.23, installed once
+# in `lib.rs::run` (`startup::install_crypto_provider`) before the first
+# TLS handshake: aws-lc-rs, for its hybrid post-quantum key exchange
+# (X25519MLKEM768), which *ring* lacks. reqwest and the updater's client
+# take the installed provider ahead of their own (*ring*, which their
+# features still compile in and nothing then selects), and
+# tokio-tungstenite's `connect_async` has no other: it panics with "no
+# process-level CryptoProvider available" without one. aws-lc-rs builds a
+# C library (AWS-LC) with the target's C compiler; on Windows x86-64 the
+# crate's prebuilt assembly objects stand in for NASM when it is absent
+# (docs/RELEASING.md).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 
 # Regex for stripping HTML from Last.fm bio summaries
 regex = "1"
