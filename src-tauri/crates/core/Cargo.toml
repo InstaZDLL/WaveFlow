@@ -67,7 +67,6 @@ lan = [
     "dep:tokio-tungstenite",
     "dep:futures-util",
     "dep:rcgen",
-    "dep:ring",
     "dep:mdns-sd",
     "dep:if-addrs",
     "dep:socket2",
@@ -253,18 +252,19 @@ toml = { version = "1.1", optional = true }
 # rest of the workspace already pulls in transitively.
 sha2 = { version = "0.11", optional = true }
 # The LAN listener (`lan` feature). TLS over the rustls stack the app already
-# links, with `ring` as its provider (no aws-lc); the WebSocket of the
-# `tokio-tungstenite` the remote source already uses; a certificate generated
-# on the machine, DER only (no `pem`); the CSPRNG of `ring` for codes and
-# tokens; an mDNS daemon with no async runtime and no Avahi over D-Bus (so the
+# links, with aws-lc-rs as its provider (the one with the hybrid post-quantum
+# key exchange, X25519MLKEM768; it builds a C library, AWS-LC, with the
+# target's C compiler); the WebSocket of the `tokio-tungstenite` the remote
+# source already uses; a certificate generated on the machine by the same
+# library, DER only (no `pem`); the provider's CSPRNG for codes and tokens,
+# so no crypto crate is named here for itself; an mDNS daemon with no async runtime and no Avahi over D-Bus (so the
 # Flatpak needs no new permission); SPAKE2 so that the code is never sent and
 # cannot be guessed offline from a recorded exchange, and HMAC-SHA256 for the
 # confirmations that bind it to one TLS session.
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"], optional = true }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"], optional = true }
-ring = { version = "0.17", optional = true }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"], optional = true }
 mdns-sd = { version = "0.22", optional = true }
 if-addrs = { version = "0.15", optional = true }
 socket2 = { version = "0.6", optional = true }

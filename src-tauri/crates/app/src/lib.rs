@@ -83,11 +83,11 @@ use tauri_plugin_updater as _;
 
 use state::AppState;
 
+use startup::{install_crypto_provider, preflight_render_mode, preflight_schema_guard};
 #[cfg(target_os = "linux")]
 use startup::{
     preflight_appimage_gstreamer, preflight_file_dialogs, preflight_gstreamer_asset_plugin,
 };
-use startup::{preflight_render_mode, preflight_schema_guard};
 
 /// Set to `true` by the tray "Quit" menu before calling `app.exit()`.
 /// `WindowEvent::CloseRequested` checks the flag: if armed, the close
@@ -144,6 +144,10 @@ pub fn run() {
     // logged when the frontend reports ready are measured from the process
     // start rather than from whichever half touched the gate first (#626).
     commands::ready::mark_launch();
+
+    // Before anything can open a TLS connection: every client in the
+    // process, the updater's included, takes the provider found here.
+    install_crypto_provider();
 
     // Refuse a database written by a newer build BEFORE the event loop
     // exists. This is the only startup failure with a remedy the user

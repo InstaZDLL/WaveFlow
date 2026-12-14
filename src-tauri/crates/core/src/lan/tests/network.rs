@@ -2,14 +2,18 @@
 //! the exchange as they run between two machines.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
+use tokio_rustls::rustls::crypto::{aws_lc_rs, CryptoProvider};
+use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName};
+use tokio_rustls::rustls::{self, NamedGroup};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::lan::address::PeerFilter;
-use crate::lan::cert::Identity;
+use crate::lan::cert::{Fingerprint, Identity, SERVER_NAME};
 use crate::lan::client::{self, ClientStream, JoinError, Joined};
 use crate::lan::code::Code;
 use crate::lan::exchange::GuestExchange;
@@ -27,7 +31,10 @@ struct Host {
 }
 
 async fn host_with(code: Option<&Code>, handshake_timeout: Duration) -> Host {
-    let identity = Identity::generate().unwrap();
+    host_as(Identity::generate().unwrap(), code, handshake_timeout).await
+}
+
+async fn host_as(identity: Identity, code: Option<&Code>, handshake_timeout: Duration) -> Host {
     let (listener, incoming) = Listener::start(
         &identity,
         Config {
@@ -532,4 +539,140 @@ async fn none_answering_tells_the_first_failure_that_says_more() {
     );
     let (result, _, asked) = join_in_turn(&[Err(E::Unreachable), Err(E::TimedOut)]).await;
     assert_eq!((result, asked.len()), (Err(E::TimedOut), 2));
+}
+
+/// The groups a build from before aws-lc-rs had: *ring*'s list, in its order.
+const OLDER_GROUPS: [NamedGroup; 3] = [
+    NamedGroup::X25519,
+    NamedGroup::secp256r1,
+    NamedGroup::secp384r1,
+];
+
+/// The key exchange group a TLS session settled on, from either end.
+fn key_exchange<S>(conn: &rustls::ConnectionCommon<S>) -> NamedGroup {
+    conn.negotiated_key_exchange_group()
+        .expect("a finished handshake")
+        .name()
+}
+
+/// A provider that offers only [`OLDER_GROUPS`], so no hybrid group: what
+/// the TLS of an older build can agree on, which is all these tests ask.
+fn provider_of_an_older_build() -> Arc<CryptoProvider> {
+    let mut provider = aws_lc_rs::default_provider();
+    provider.kx_groups = vec![
+        aws_lc_rs::kx_group::X25519,
+        aws_lc_rs::kx_group::SECP256R1,
+        aws_lc_rs::kx_group::SECP384R1,
+    ];
+    assert_eq!(
+        provider
+            .kx_groups
+            .iter()
+            .map(|group| group.name())
+            .collect::<Vec<_>>(),
+        OLDER_GROUPS
+    );
+    Arc::new(provider)
+}
+
+#[tokio::test]
+async fn two_builds_of_today_agree_on_the_hybrid_key_exchange() {
+    let right = code("ABCDEFGH");
+    let mut host = host(Some(&right)).await;
+    let joined = client::join(host.addr, None, &right, CONTEXT, filter())
+        .await
+        .unwrap();
+    let Incoming::Accepted(accepted) = next(&mut host.incoming).await else {
+        panic!("not admitted");
+    };
+    assert_eq!(
+        key_exchange(joined.socket.get_ref().get_ref().1),
+        NamedGroup::X25519MLKEM768
+    );
+    assert_eq!(
+        key_exchange(accepted.socket.get_ref().get_ref().1),
+        NamedGroup::X25519MLKEM768
+    );
+}
+
+/// A guest from before the change joins a host of today: the host has the
+/// guest's groups in its list too, and the two settle on one of them.
+#[tokio::test]
+async fn a_guest_without_the_hybrid_group_is_still_answered() {
+    let host = host(None).await;
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from(host.identity.cert_der().to_vec()))
+        .unwrap();
+    let config = rustls::ClientConfig::builder_with_provider(provider_of_an_older_build())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let tcp = tokio::net::TcpStream::connect(host.addr).await.unwrap();
+    let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from(SERVER_NAME).unwrap(), tcp)
+        .await
+        .unwrap();
+    assert!(OLDER_GROUPS.contains(&key_exchange(tls.get_ref().1)));
+}
+
+/// A guest of today joins a host from before the change: the hybrid group
+/// it offers first is unknown to the host, which takes one of the others.
+#[tokio::test]
+async fn a_host_without_the_hybrid_group_is_still_joined() {
+    let identity = Identity::generate().unwrap();
+    let pin = identity.fingerprint();
+    let (chain, key) = identity.rustls_parts();
+    let config = rustls::ServerConfig::builder_with_provider(provider_of_an_older_build())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let served = tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let tls = tokio_rustls::TlsAcceptor::from(Arc::new(config))
+            .accept(tcp)
+            .await
+            .unwrap();
+        let group = key_exchange(tls.get_ref().1);
+        // The guest's WebSocket upgrade, so that its connection completes.
+        let socket = tokio_tungstenite::accept_async(tls).await.unwrap();
+        (group, socket)
+    });
+
+    let joined = client::reconnect(addr, pin, filter()).await.unwrap();
+    let (group, _socket) = served.await.unwrap();
+    assert!(OLDER_GROUPS.contains(&group));
+    assert_eq!(key_exchange(joined.socket.get_ref().get_ref().1), group);
+}
+
+/// A certificate and its key written by a build whose `rcgen` and TLS were
+/// on *ring* (the files under `testdata/`, made by `rcgen` 0.14.12 with its
+/// `ring` feature): kept by whoever stored them, they are read back by
+/// aws-lc-rs, served, and still the fingerprint a peer pinned.
+#[tokio::test]
+async fn a_certificate_made_before_the_change_still_serves() {
+    let cert = include_bytes!("testdata/ring-made-cert.der");
+    let key = include_bytes!("testdata/ring-made-key.der");
+    let pinned_then: Fingerprint =
+        "c6bb17755084066a131eb6b7360e1ce9f98ec8f6d7db9d9b10adb014361133bc"
+            .parse()
+            .unwrap();
+    let identity = Identity::from_der(cert.to_vec(), key.to_vec());
+    assert_eq!(identity.fingerprint(), pinned_then);
+
+    let right = code("ABCDEFGH");
+    let mut host = host_as(identity, Some(&right), HANDSHAKE_TIMEOUT).await;
+    let joined = client::join(host.addr, Some(pinned_then), &right, CONTEXT, filter())
+        .await
+        .unwrap();
+    assert_eq!(joined.fingerprint, pinned_then);
+    assert!(matches!(
+        next(&mut host.incoming).await,
+        Incoming::Accepted(_)
+    ));
 }

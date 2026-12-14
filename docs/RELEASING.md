@@ -839,6 +839,19 @@ curl -fsSL https://waveflow.app/install.sh | bash -s -- --beta  # beta channel
 
 The real fix is the one above: a **Developer ID** certificate plus **notarization**, after which a browser download opens like any other app and this script becomes a convenience rather than a workaround.
 
+## The TLS library is compiled from C
+
+rustls' provider is aws-lc-rs ([why, and where it is installed](architecture/invariants.md#one-tls-provider-installed-before-the-first-connection)), which builds AWS-LC from the source its `aws-lc-sys` crate carries, on every target, in every build. What that asks of a build machine:
+
+| Target                | Needs                                                                                                                                                                                                                              |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux, macOS          | The C compiler `opusic-sys` already needs, and nothing else: the crate drives the compiler itself (no CMake for it), its bindings are pregenerated for our targets (no bindgen, no libclang), and Go and Perl are a FIPS build's. |
+| Windows x86-64 (MSVC) | The MSVC toolchain. NASM is used when it is on `PATH`; when it is not, the crate links the assembly objects it ships prebuilt, which rustls asks for (`aws-lc-rs/prebuilt-nasm`).                                                  |
+
+No runner installs NASM, so **the Windows release is built with the prebuilt objects**. They come inside the crate `Cargo.lock` pins by checksum, like its sources; `AWS_LC_SYS_PREBUILT_NASM=0` refuses them, and the build then fails without NASM. Windows on ARM would need `clang-cl`, and is not a target we build.
+
+Nothing is downloaded at build time, so the Flatpak's offline sandbox builds it from `cargo-sources.json` like any other crate, and nothing is linked dynamically: the library is inside the binary, and no package gains a dependency. The cost is build time and size, about a minute of C on a cold cache.
+
 ## Notes
 
 - **Dev builds skip the updater entirely** (gated on

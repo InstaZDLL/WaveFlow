@@ -9,6 +9,7 @@ mod fatal;
 mod preflight;
 pub(crate) mod resume_point;
 mod setup;
+mod tls;
 mod tray;
 mod window;
 
@@ -19,4 +20,5 @@ pub(crate) use preflight::{
 };
 pub(crate) use preflight::{preflight_render_mode, preflight_schema_guard};
 pub(crate) use setup::setup;
+pub(crate) use tls::install_crypto_provider;
 pub(crate) use window::restore_bounds_and_reveal;

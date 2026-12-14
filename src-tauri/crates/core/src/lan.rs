@@ -59,18 +59,20 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// ([`crate::wavesync::frame::MAX_READ_LEN`] and its header), with room.
 pub const MAX_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
 
-/// `N` bytes from the system's CSPRNG, for codes, tokens and instance names.
+/// `N` bytes from the CSPRNG of the TLS provider ([`provider`]), for codes,
+/// tokens and instance names: AWS-LC's generator, seeded by the system's.
+/// The same source as the TLS keys, so the module names one crypto library.
 ///
 /// # Panics
 ///
-/// When the system has no randomness to give, which `ring` reports only on a
-/// platform it does not support at all: nothing here could run safely then.
+/// When the generator has nothing to give, which AWS-LC reports only when
+/// the system's own source failed it: nothing here could run safely then.
 pub fn random<const N: usize>() -> [u8; N] {
-    use ring::rand::{SecureRandom, SystemRandom};
     let mut bytes = [0u8; N];
-    SystemRandom::new()
+    provider()
+        .secure_random
         .fill(&mut bytes)
-        .expect("the system CSPRNG is unavailable");
+        .expect("the CSPRNG is unavailable");
     bytes
 }
 
@@ -82,16 +84,15 @@ fn websocket_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConf
 }
 
 /// The rustls provider every config here is built on, whatever the process
-/// installed as its default.
+/// installed as its default: aws-lc-rs, the one the app installs too.
 ///
-/// rustls 0.23.48 deprecates *ring* for lacking post-quantum key exchange.
-/// It is still the provider the whole app is built with; moving to
-/// aws-lc-rs (a C library to build on every target, the Flatpak's offline
-/// sandbox included) is its own change, so the warning is allowed here and
-/// at the app's two other call sites.
-#[allow(deprecated)]
+/// Its key exchange puts the hybrid X25519MLKEM768 first, so two builds
+/// that both have it agree on it and a recorded session does not open to
+/// whoever breaks X25519 alone later. A peer built before the change
+/// (*ring*, which has no such group) is still answered: X25519 and the
+/// NIST curves stay in the list, and the two settle on one of those.
 fn provider() -> std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider> {
-    std::sync::Arc::new(tokio_rustls::rustls::crypto::ring::default_provider())
+    std::sync::Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider())
 }
 
 #[cfg(test)]

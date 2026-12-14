@@ -167,17 +167,9 @@ pub(crate) fn setup(
     // so a build can carry the remote source or not.
     #[cfg(feature = "sync_v2")]
     {
-        // rustls 0.23 needs a process-wide CryptoProvider before
-        // the first TLS handshake, and `connect_async` is what
-        // trips it (reqwest configures its own per-connector).
-        // Without this a `sync_v2` build would panic on the first
-        // wss:// upgrade. A second call returns Err, which is
-        // harmless. *ring* is deprecated since rustls 0.23.48 (no
-        // post-quantum key exchange); see `waveflow_core::lan::provider`
-        // for why it stays.
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-
+        // Its `connect_async` builds a rustls config from the
+        // process-wide `CryptoProvider`, which `run` installed
+        // before the builder existed (`install_crypto_provider`).
         // The subscriber owns its own gates — unbound profile,
         // signed out, offline, no journal — so spawning it
         // unconditionally costs an idle loop and nothing else.
