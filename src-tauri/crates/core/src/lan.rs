@@ -91,8 +91,18 @@ fn websocket_config() -> tokio_tungstenite::tungstenite::protocol::WebSocketConf
 /// whoever breaks X25519 alone later. A peer built before the change
 /// (*ring*, which has no such group) is still answered: X25519 and the
 /// NIST curves stay in the list, and the two settle on one of those.
+///
+/// Built once and shared: [`random`] runs for every track a WaveSync queue
+/// takes in, and a fresh provider is a handful of allocations each time.
 fn provider() -> std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider> {
-    std::sync::Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider())
+    static PROVIDER: std::sync::OnceLock<
+        std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider>,
+    > = std::sync::OnceLock::new();
+    PROVIDER
+        .get_or_init(|| {
+            std::sync::Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider())
+        })
+        .clone()
 }
 
 #[cfg(test)]
