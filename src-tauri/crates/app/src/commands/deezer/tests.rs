@@ -1,4 +1,5 @@
 use super::{is_public_http_url, metadata_album_cache_complete};
+use crate::commands::integration::BioSource;
 
 #[test]
 fn album_cache_completeness_gates_refetch() {
@@ -110,6 +111,7 @@ mod artist_row {
                 full,
                 source: "lastfm",
                 language: None,
+                stand_in_language: None,
             },
             background_url: None,
             background_hash: None,
@@ -176,6 +178,37 @@ mod artist_row {
         assert_eq!(expires_at, 2_000 + CACHE_TTL_MS);
     }
 
+    /// While Last.fm refuses the key, a TheAudioDB biography the row
+    /// holds in the active language is shown through a visit that got
+    /// none, as the next visit would serve it from the cache; in another
+    /// language, or with the key no longer refused, it is not.
+    #[tokio::test]
+    async fn a_kept_stand_in_biography_is_shown_while_the_key_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool_with_app_schema(dir.path()).await;
+        let mut stand_in = row(1_000, true, Some("Born in Reykjavík."));
+        stand_in.bio.source = "theaudiodb";
+        stand_in.bio.language = Some("en");
+        upsert_artist_row(&pool, &stand_in).await.unwrap();
+
+        let mut refused = row(2_000, false, None);
+        refused.bio.stand_in_language = Some("en");
+        let (_, shown) = upsert_artist_row(&pool, &refused).await.unwrap();
+        assert_eq!(shown.as_deref(), Some("Born in Reykjavík."));
+
+        refused.bio.stand_in_language = Some("fr");
+        let (_, shown) = upsert_artist_row(&pool, &refused).await.unwrap();
+        assert_eq!(shown, None);
+
+        let (_, shown) = upsert_artist_row(&pool, &row(3_000, false, None))
+            .await
+            .unwrap();
+        assert_eq!(shown, None, "not a stand-in once the key is not refused");
+        let (bio, source, _) = stored(&pool).await;
+        assert_eq!(bio.as_deref(), Some("Born in Reykjavík."));
+        assert_eq!(source.as_deref(), Some("theaudiodb"));
+    }
+
     /// A first visit that failed to ask records no source, and is
     /// retried after the same window.
     #[tokio::test]
@@ -215,4 +248,36 @@ mod artist_row {
         assert_eq!(bio.as_deref(), Some("Née à Reykjavík."));
         assert_eq!(source.as_deref(), Some("theaudiodb"));
     }
+}
+
+/// A cached biography is served under the source that wrote it, and a
+/// TheAudioDB one stands in for Last.fm only on the caller's say-so
+/// (while Last.fm holds the key refused), never for good.
+#[test]
+fn a_cached_biography_is_reused_under_its_own_source_or_as_a_stand_in() {
+    use super::artist::{bio_reuse, BioReuse};
+    let lastfm = BioSource::Lastfm;
+    let audiodb = BioSource::TheAudioDb;
+
+    assert_eq!(bio_reuse(Some("lastfm"), None, lastfm, "en"), BioReuse::Yes);
+    // A row written before the column existed reads as Last.fm.
+    assert_eq!(bio_reuse(None, None, lastfm, "en"), BioReuse::Yes);
+    assert_eq!(
+        bio_reuse(Some("theaudiodb"), Some("fr"), audiodb, "fr"),
+        BioReuse::Yes
+    );
+    assert_eq!(
+        bio_reuse(Some("theaudiodb"), Some("en"), audiodb, "fr"),
+        BioReuse::No
+    );
+    assert_eq!(bio_reuse(Some("lastfm"), None, audiodb, "en"), BioReuse::No);
+
+    assert_eq!(
+        bio_reuse(Some("theaudiodb"), Some("en"), lastfm, "en"),
+        BioReuse::WhileLastfmHeld
+    );
+    assert_eq!(
+        bio_reuse(Some("theaudiodb"), Some("de"), lastfm, "en"),
+        BioReuse::No
+    );
 }

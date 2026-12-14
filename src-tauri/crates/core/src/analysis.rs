@@ -23,6 +23,11 @@
 //!
 //! Designed to run inside `spawn_blocking` because symphonia decode
 //! is CPU-bound and we don't want the tokio runtime to stall.
+//!
+//! A DSD file (DSF, DFF) is not analysed: symphonia decodes no DSD, and
+//! the DSD pipeline playback uses has no place in this decode loop yet.
+//! [`is_dsd_path`] refuses one before the probe, and the library sweep
+//! leaves them out through [`dsd_track_sql!`](crate::dsd_track_sql).
 
 use std::fs::File;
 use std::path::Path;
@@ -42,6 +47,9 @@ pub mod key;
 pub mod loudness;
 pub mod rhythm;
 pub mod spectrogram;
+
+#[cfg(test)]
+mod tests;
 
 use bandwidth::BandwidthMeter;
 use key::KeyDetector;
@@ -118,6 +126,30 @@ pub struct AnalysisResult {
     pub chroma: Option<[f64; 12]>,
     /// Where the high frequencies stop. See [`bandwidth`].
     pub bandwidth: Option<bandwidth::Bandwidth>,
+}
+
+/// Why [`analyze_file`] and [`spectrogram_file`] refuse a DSD file.
+pub const DSD_NOT_ANALYSED: &str = "DSD files are not analysed";
+
+/// Whether `path` names a DSD file (DSF or DFF), by its extension: the
+/// test playback branches on before its own probe. Symphonia decodes no
+/// DSD, so its probe would read the whole of its first mebibyte looking
+/// for a format it knows, log an error and fail.
+pub fn is_dsd_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("dsf") || ext.eq_ignore_ascii_case("dff"))
+}
+
+/// SQL: whether the track aliased `t` is a DSD file, by the extension of
+/// its path, as [`is_dsd_path`] reads it (`LIKE` ignores ASCII case). The
+/// analysis sweep leaves these out: a file it cannot read writes no row,
+/// so without this every sweep would try it again.
+#[macro_export]
+macro_rules! dsd_track_sql {
+    () => {
+        "(t.file_path LIKE '%.dsf' OR t.file_path LIKE '%.dff')"
+    };
 }
 
 /// Run the full analysis on a file. Returns the gathered metrics or
@@ -293,6 +325,9 @@ fn open_audio_with(
     path: &Path,
     probe: &symphonia::core::formats::probe::Probe,
 ) -> Result<OpenedAudio, String> {
+    if is_dsd_path(path) {
+        return Err(DSD_NOT_ANALYSED.to_string());
+    }
     let file = File::open(path).map_err(|e| format!("open: {e}"))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
