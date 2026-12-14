@@ -1904,6 +1904,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "filtra_types"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41f1c187a92e1ee39a2e70ca7c569d53302c13ed721cce8deefe834595263d9f"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4999,7 +5005,7 @@ dependencies = [
  "rgb",
  "svgtypes",
  "tiny-skia",
- "usvg",
+ "usvg 0.50.0",
 ]
 
 [[package]]
@@ -7457,6 +7463,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "usvg"
+version = "0.51.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df9fda038c83cfdaa2e872e0ca3256df6e5c31961285e316e642520c66d72074"
+dependencies = [
+ "data-url",
+ "filtra_types",
+ "imagesize",
+ "kurbo",
+ "log",
+ "pico-args",
+ "roxmltree",
+ "simplecss",
+ "siphasher",
+ "strict-num",
+ "svgtypes",
+ "tiny-skia-path",
+]
+
+[[package]]
 name = "utf8_iter"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8023,7 +8049,7 @@ dependencies = [
  "tracing-subscriber",
  "trash",
  "url",
- "usvg",
+ "usvg 0.51.0",
  "uuid 1.29.3",
  "walkdir",
  "wasapi",
@@ -8088,7 +8114,7 @@ dependencies = [
  "tracing",
  "unicode-normalization",
  "url",
- "usvg",
+ "usvg 0.51.0",
  "uuid 1.29.3",
  "wasmtime",
  "wasmtime-wasi",
