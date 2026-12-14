@@ -158,8 +158,12 @@ const ON_REPEAT_SVG: &str = include_str!("on_repeat.svg");
 /// without us touching coordinates. Errors are converted to CoreError so
 /// they ladder through the existing cover pipeline.
 fn render_on_repeat_canvas() -> CoreResult<RgbImage> {
-    let tree = usvg::Tree::from_str(ON_REPEAT_SVG, &usvg::Options::default())
-        .map_err(|e| CoreError::Audio(format!("on repeat: parse SVG: {e}")))?;
+    let tree = usvg::Tree::from_str(
+        ON_REPEAT_SVG,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .map_err(|e| CoreError::Audio(format!("on repeat: parse SVG: {e}")))?;
     let svg_size = tree.size();
     let scale = CANVAS_PX as f32 / svg_size.width().max(svg_size.height());
     let mut pixmap = tiny_skia::Pixmap::new(CANVAS_PX, CANVAS_PX)

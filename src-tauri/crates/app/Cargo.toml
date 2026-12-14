@@ -138,7 +138,7 @@ dirs = "7"
 chrono = { version = "0.4", features = ["serde"] }
 
 # Library scanning
-walkdir = "2"
+walkdir = "3"
 lofty = "0.25"
 # Standalone ID3v2 parser used to read the metadata blob embedded in
 # the DSF container's footer. Lofty doesn't accept a raw byte buffer
@@ -226,8 +226,8 @@ fast_image_resize = "6"
 # today, future families). default-features disabled because we don't
 # rasterise text or embedded raster — the SVGs are pure shapes/gradients,
 # which trims ~2 MB of font + image-codec deps from the bundle.
-resvg = { version = "0.50", default-features = false }
-usvg = { version = "0.50", default-features = false }
+resvg = { version = "0.51", default-features = false }
+usvg = { version = "0.51", default-features = false }
 tiny-skia = "0.12"
 anyhow = "1"
 
@@ -274,7 +274,7 @@ quick-xml = { version = "0.42", features = ["serialize"] }
 # fast, and a share's behaviour is only known from what was tested against.
 smb2 = "=0.39.0"
 socket2 = "0.6"
-if-addrs = "0.15"
+if-addrs = "0.16"
 uuid = { version = "1", features = ["v4", "v5"] }
 
 # Profile export / import: bundle the per-profile `data.db` + the
