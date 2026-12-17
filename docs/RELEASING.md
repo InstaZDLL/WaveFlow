@@ -290,6 +290,36 @@ updater errors. Common causes: pubkey mismatch (private/public
 keys regenerated), endpoint 404, malformed `latest.json`,
 signature corrupted on upload.
 
+## Security advisories
+
+Dependabot reads GitHub's advisory database only. An advisory published
+on RustSec alone never reaches it: the three `serde_json` ones of
+2026-12-06 raised no alert, and v2.4.0 kept shipping them, with fifteen
+`wasmtime` ones, while `main` happened to be fixed by a routine bump.
+
+[`rustsec.yml`](../.github/workflows/rustsec.yml) reads RustSec itself,
+with `cargo-audit`:
+
+- **every day**, on the lockfile of `main`, of the latest stable release
+  and of the latest pre-release when it is newer — an advisory published
+  after a release concerns the build people run, which `main` no longer
+  is. A release counts once it carries its files: release-please creates
+  it at tag time, before `release.yml` has built anything;
+- **on every pull request** that changes `src-tauri/Cargo.lock` or the
+  exceptions file.
+
+A red run names the vulnerable targets in its summary and the advisories
+in its log; a target that could not be audited (the database did not
+download) is reported as such, not as vulnerable. On `main`, bump the crate. On a tag, the published build is
+affected: bump on `main`, then release, from `main` or from a
+[maintenance branch](#patch-releases-from-a-maintenance-branch).
+
+An advisory that does not reach the build goes into
+[`src-tauri/.cargo/audit.toml`](../src-tauri/.cargo/audit.toml), with the
+reason and the condition for removing it. The file on `main` applies to
+the tags too. The job is not ported to GitLab; `cargo audit` runs the
+same there.
+
 ## Patch releases from a maintenance branch
 
 Once `main` carries features for the next minor or major, a fix for the

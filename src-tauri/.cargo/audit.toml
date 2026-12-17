@@ -1,4 +1,6 @@
-# Read by `cargo audit` when it is run from `src-tauri/`.
+# Read by `cargo audit` when it is run from `src-tauri/`, and by the daily
+# RustSec job (`.github/workflows/rustsec.yml`) for `main` and for the
+# released tags alike.
 #
 # RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, wrong scalar multiplication in
 # the AVX-512 backend):

@@ -1,0 +1,174 @@
+name: RustSec
+
+# Checks the Rust dependencies against the RustSec advisory database.
+#
+# Dependabot only reads GitHub's own advisory database, and an advisory
+# published on RustSec alone never reaches it: the three `serde_json`
+# advisories of 2026-12-06 raised no alert at all, and v2.4.0 went on
+# shipping them (with fifteen `wasmtime` ones) while `main` happened to be
+# fixed by a routine bump. This job reads RustSec itself.
+#
+# It audits more than `main`: an advisory published after a release
+# concerns the build people are running, which `main` no longer is. The
+# daily run therefore audits the lockfile of `main`, of the latest stable
+# release and of the latest pre-release when it is newer. A release counts
+# once it carries its files: release-please creates the GitHub release at
+# tag time, before `release.yml` has built anything, and an empty release
+# must not hide the previous one, which is still the build people run. A
+# red run is the signal to bump on `main` and, if a published build is
+# affected, to release one.
+#
+# Exceptions live in `src-tauri/.cargo/audit.toml`, each with its reason.
+# The one on `main` is applied to the tags too: it records a judgement
+# about the code, which an old tag does not get to revisit.
+
+on:
+  schedule:
+    # Daily, 05:23 UTC: off the hour, clear of the Monday cache cleanup.
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/.cargo/audit.toml"
+      - ".github/workflows/rustsec.yml"
+  pull_request:
+    paths:
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/.cargo/audit.toml"
+      - ".github/workflows/rustsec.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rustsec-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Bumped by hand; the binary is cached under this version.
+  CARGO_AUDIT_VERSION: "0.23.0"
+
+jobs:
+  audit:
+    name: RustSec advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+          # The tags' lockfiles are read with `git show`.
+          fetch-depth: 0
+
+      - name: Restore cargo-audit
+        id: cargo-audit-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ env.CARGO_AUDIT_VERSION }}-${{ runner.os }}
+
+      # Installed from the runner's temporary directory so the repository's
+      # `rust-toolchain.toml` does not fetch a second compiler for a tool.
+      - name: Install cargo-audit
+        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
+
+      # Run from `src-tauri/` so `.cargo/audit.toml` applies to every
+      # lockfile, and through the `cargo-audit` binary directly: `cargo
+      # audit` would make rustup install the pinned toolchain first.
+      - name: Audit
+        working-directory: src-tauri
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          locks_dir="$RUNNER_TEMP/locks"
+          mkdir -p "$locks_dir"
+          targets=()
+          failed=()
+          unaudited=()
+          {
+            echo "## RustSec"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$EVENT" = "pull_request" ]; then
+            cp Cargo.lock "$locks_dir/pull-request.lock"
+            targets+=("pull-request")
+          else
+            cp Cargo.lock "$locks_dir/main.lock"
+            targets+=("main")
+            # Every release, newest first, read in full: a stable one may sit
+            # behind any number of pre-releases. Drafts are not distributed,
+            # a release with no files yet has not replaced the one before it,
+            # and only versioned tags hold a build (`beta-channel` holds the
+            # beta updater manifest). Captured first so a failed listing
+            # fails the job instead of auditing `main` alone.
+            releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.draft | not) | select(.tag_name | test("^v[0-9]")) | select(.assets | length > 0) | [.tag_name, (.prerelease | tostring)] | @tsv')
+            stable=$(awk -F'\t' '$2 == "false" { print $1; exit }' <<<"$releases")
+            beta=$(awk -F'\t' '$2 == "true" { print $1; exit }' <<<"$releases")
+            # The channels are watched apart: a stable patch cut after a beta
+            # leaves that beta on its channel while its version is higher
+            # (release.yml keeps it there). A beta whose version the stable
+            # release has reached is no longer distributed.
+            newest=""
+            if [ -n "$beta" ]; then
+              beta_base="${beta%%-*}"
+              if [ -z "$stable" ] || { [ "$beta_base" != "$stable" ] && [ "$(printf '%s\n%s\n' "$stable" "$beta_base" | sort -V | tail -n 1)" = "$beta_base" ]; }; then
+                newest="$beta"
+              fi
+            fi
+            if [ -z "$stable" ]; then
+              echo "::error::No published stable release with files was found"
+              exit 1
+            fi
+            for tag in "$stable" "$newest"; do
+              [ -n "$tag" ] || continue
+              case " ${targets[*]} " in *" $tag "*) continue ;; esac
+              if git show "$tag:src-tauri/Cargo.lock" > "$locks_dir/$tag.lock" 2>/dev/null; then
+                targets+=("$tag")
+              else
+                # A selected release that cannot be read is not audited, and
+                # the run must say so rather than pass without it.
+                unaudited+=("$tag")
+                echo "::error::$tag: src-tauri/Cargo.lock could not be read"
+                echo "- \`$tag\`: **not audited**, its lockfile could not be read" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done
+          fi
+
+          for target in "${targets[@]}"; do
+            echo "::group::$target"
+            set +e
+            report=$(~/.cargo/bin/cargo-audit audit --json --file "$locks_dir/$target.lock")
+            status=$?
+            set -e
+            # The exit code alone cannot tell a vulnerable lockfile from an
+            # audit that never ran (the database could not be fetched): only
+            # a report that parses and says so counts as vulnerable.
+            found=$(jq -r '.vulnerabilities.found' <<<"$report" 2>/dev/null || echo "unknown")
+            if [ "$found" = "true" ]; then
+              failed+=("$target")
+              jq -r '.vulnerabilities.list[] | "\(.advisory.id) \(.package.name) \(.package.version): \(.advisory.title)"' <<<"$report"
+              echo "- \`$target\`: **vulnerable**, see the job log" >> "$GITHUB_STEP_SUMMARY"
+            elif [ "$found" = "false" ] && [ "$status" -eq 0 ]; then
+              echo "No known vulnerability."
+              echo "- \`$target\`: no known vulnerability" >> "$GITHUB_STEP_SUMMARY"
+            else
+              unaudited+=("$target")
+              echo "::error::$target could not be audited (exit $status)"
+              echo "- \`$target\`: **not audited**, see the job log" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "::endgroup::"
+          done
+
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::Known vulnerabilities in: ${failed[*]}"
+          fi
+          if [ "${#failed[@]}" -gt 0 ] || [ "${#unaudited[@]}" -gt 0 ]; then
+            exit 1
+          fi
