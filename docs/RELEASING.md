@@ -230,8 +230,9 @@ pushed by hand would start it on its own; release-please's does not):
   allows a hosted job.
 - Builds macOS (`*.dmg` + `*.app.tar.gz` + `.sig`) on `macos-latest`
   as a universal binary covering both Intel and Apple Silicon, and
-  codesigns the bundle — with a Developer ID + notarization when the
-  `APPLE_*` secrets are set, ad-hoc otherwise. Ad-hoc still leaves
+  codesigns the bundle — with a Developer ID + notarization of both the
+  `.app` and the `.dmg` when the `APPLE_*` secrets are set, ad-hoc
+  otherwise. Ad-hoc still leaves
   Gatekeeper warning first-launch users (right-click → Open once).
   The minisign signature on the updater payload is produced
   independently, so auto-updates work either way.
@@ -822,6 +823,8 @@ Signing happens **inside** `tauri build`, driven by `APPLE_SIGNING_IDENTITY`, no
 
 The verify step asserts the sealed-resources / `app.waveflow` / designated-requirement triple, because a silent signing failure would look like a clean release and quietly bring the per-launch prompt back.
 
+The bundler notarizes and staples the `.app` only: it builds the DMG from the stapled app and signs it, but never submits it. The app inside then opens on its own ticket, while the image a browser downloads has none and Gatekeeper's assessment of it fails (2.5.0-beta.1 shipped that way). So with notarization on, the `Notarize the macOS disk image` step runs [`scripts/release/notarize-dmg.sh`](../scripts/release/notarize-dmg.sh) before the assets are prepared: it submits the DMG, reads Apple's verdict from the JSON (`notarytool submit --wait` exits 0 on an `Invalid` one), prints the notary log when it is not `Accepted`, staples the ticket into the DMG and fails unless `spctl --assess --type open` answers `source=Notarized Developer ID`. The standby `.gitlab-ci.yml` runs the same script. Its bench, [`scripts/tests/notarize-dmg.test.sh`](../scripts/tests/notarize-dmg.test.sh), runs it on Linux against fakes of `xcrun`, `codesign` and `spctl` (an accepted, refused or timed-out submission, a failed upload, a ticket served late or never, Gatekeeper refusing, no image or two), in the `macOS installer` job of `ci.yml` on every pull request; the real submission only happens in a release run.
+
 ### The one-command installer, until there is a Developer ID
 
 Ad-hoc signing leaves the Gatekeeper half open: a `.dmg` downloaded by a browser carries `com.apple.quarantine`, and macOS refuses to open a quarantined app that is not notarized, with a dialog that offers no way through on macOS 15 and later short of System Settings → Privacy & Security → Open Anyway. [`scripts/install-macos.sh`](../scripts/install-macos.sh) is the way around it that does not ask users to lower a system setting:
@@ -837,7 +840,7 @@ curl -fsSL https://waveflow.app/install.sh | bash -s -- --beta  # beta channel
 - **How it is tested**: [`scripts/tests/install-macos.test.sh`](../scripts/tests/install-macos.test.sh) runs it on Linux with fakes for every macOS tool and for GitHub — version choice, refusals, the quarantine step, cleanup after a failure — and `--live` adds one real download of the current release. The `macOS installer` job of `ci.yml` runs ShellCheck and the bench on every pull request. Neither replaces a run on a Mac, which is how it was first checked (macOS 26, Apple silicon, the system's bash 3.2): install into a scratch `--dir`, the copy opening with no Gatekeeper dialog, `--force` quitting a running copy, `--no-unquarantine`, `--uninstall`. Not run there: the `sudo` path into a `/Applications` the account cannot write, and a download that arrives quarantined — `curl` never sets the flag, so `xattr -dr` was only checked on a copy flagged by hand. Opening a newer WaveFlow migrates the libraries an older one reads, so a test that launches the app needs a `HOME` of its own (`open -n --env HOME=…`).
 - **How it is served**: the script lives here, once. `waveflow.app/install.sh` is a redirect, configured in the site's repository, to `https://raw.githubusercontent.com/InstaZDLL/WaveFlow/main/scripts/install-macos.sh` (`curl -L` follows it). The file runs from `main()`, called on its last line, so a download cut short executes nothing.
 
-The real fix is the one above: a **Developer ID** certificate plus **notarization**, after which a browser download opens like any other app and this script becomes a convenience rather than a workaround.
+The real fix is the one above: a **Developer ID** certificate plus **notarization**, after which a browser download opens like any other app and this script becomes a convenience rather than a workaround. The release has been built that way since 2.5.0, app and DMG alike; the script's own messages still describe the ad-hoc build.
 
 ## The TLS library is compiled from C
 

@@ -368,6 +368,8 @@ release-macos:
       case "$details" in *"Identifier=app.waveflow"*) ;; *) echo "identifier is not app.waveflow"; exit 1 ;; esac
       case "$details" in *"Sealed Resources"*) ;; *) echo "no sealed resources"; exit 1 ;; esac
       if [ "$MACOS_NOTARIZE" = true ]; then spctl --assess --type exec --verbose=4 "$APP"; fi
+    # The DMG gets its own ticket, as in release.yml's "Notarize the macOS disk image".
+    - if [ "$MACOS_NOTARIZE" = true ]; then bash scripts/release/notarize-dmg.sh src-tauri/target/universal-apple-darwin/release/bundle; fi
     - python3 scripts/release/prepare-assets.py macos --base-url "$R2_PUBLIC_URL/releases/$TAG_NAME"
   artifacts:
     paths: [dist-release/, dist-manifest/]
