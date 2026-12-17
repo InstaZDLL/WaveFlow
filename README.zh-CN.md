@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/github/v/release/InstaZDLL/WaveFlow?style=flat-square&color=emerald&label=version" alt="版本" />
   <img src="https://img.shields.io/github/downloads/InstaZDLL/WaveFlow/total?style=flat-square&color=emerald&label=downloads" alt="下载量" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square" alt="Windows、macOS 和 Linux" />
-  <img src="https://img.shields.io/badge/tauri-2.12-blue?style=flat-square&logo=tauri" alt="Tauri 2" />
+  <img src="https://img.shields.io/badge/tauri-2.13-blue?style=flat-square&logo=tauri" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/react-19-61dafb?style=flat-square&logo=react" alt="React 19" />
   <img src="https://img.shields.io/badge/rust-stable-orange?style=flat-square&logo=rust" alt="Rust" />
   <img src="https://img.shields.io/badge/languages-17-10b981?style=flat-square" alt="17 种语言" />
@@ -111,7 +111,7 @@
 curl -fsSL https://waveflow.app/install.sh | bash
 ```
 
-WaveFlow 尚未经过 Apple 公证，因此 macOS 会拒绝打开通过浏览器下载的副本。该脚本只移除 WaveFlow.app 的隔离标记，不更改任何系统设置；`--help` 列出全部选项（`--beta`、`--user`、`--uninstall` 等）。脚本位于 [`scripts/install-macos.sh`](scripts/install-macos.sh)，运行前可先阅读。
+自 2.5.0 起，发布的 `.dmg` 使用 Developer ID 签名并经过 Apple 公证，因此也能像其他应用一样直接打开；更早的版本仍需要使用该脚本。该脚本只移除 WaveFlow.app 的隔离标记，不更改任何系统设置；`--help` 列出全部选项（`--beta`、`--user`、`--uninstall` 等）。脚本位于 [`scripts/install-macos.sh`](scripts/install-macos.sh)，运行前可先阅读。
 
 ## 功能
 

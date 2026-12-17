@@ -20,7 +20,7 @@
   <img src="https://img.shields.io/github/v/release/InstaZDLL/WaveFlow?style=flat-square&color=emerald&label=version" alt="Version" />
   <img src="https://img.shields.io/github/downloads/InstaZDLL/WaveFlow/total?style=flat-square&color=emerald&label=downloads" alt="Downloads" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square" alt="Windows, macOS and Linux" />
-  <img src="https://img.shields.io/badge/tauri-2.12-blue?style=flat-square&logo=tauri" alt="Tauri 2" />
+  <img src="https://img.shields.io/badge/tauri-2.13-blue?style=flat-square&logo=tauri" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/react-19-61dafb?style=flat-square&logo=react" alt="React 19" />
   <img src="https://img.shields.io/badge/rust-stable-orange?style=flat-square&logo=rust" alt="Rust" />
   <img src="https://img.shields.io/badge/languages-17-10b981?style=flat-square" alt="17 languages" />
