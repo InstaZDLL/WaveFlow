@@ -10,13 +10,10 @@ name: RustSec
 #
 # It audits more than `main`: an advisory published after a release
 # concerns the build people are running, which `main` no longer is. The
-# daily run therefore audits the lockfile of `main`, of the latest stable
-# release and of the latest pre-release when it is newer. A release counts
-# once it carries its files: release-please creates the GitHub release at
-# tag time, before `release.yml` has built anything, and an empty release
-# must not hide the previous one, which is still the build people run. A
-# red run is the signal to bump on `main` and, if a published build is
-# affected, to release one.
+# daily run therefore audits the lockfile of `main` and of every version
+# the updater's manifests offer, stable and beta, on GitHub and on the R2
+# mirror. A red run is the signal to bump on `main` and, if a published
+# build is affected, to release one.
 #
 # Exceptions live in `src-tauri/.cargo/audit.toml`, each with its reason.
 # The one on `main` is applied to the tags too: it records a judgement
@@ -87,7 +84,6 @@ jobs:
         working-directory: src-tauri
         env:
           EVENT: ${{ github.event_name }}
-          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -112,48 +108,39 @@ jobs:
             echo "- \`$own\`: **not audited**, its lockfile could not be read" >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ "$EVENT" != "pull_request" ]; then
-            # Every release, read in full: a stable one may sit behind any
-            # number of pre-releases. Drafts are not distributed,
-            # a release with no files yet has not replaced the one before it,
-            # and only versioned tags hold a build (`beta-channel` holds the
-            # beta updater manifest). Captured first so a failed listing
-            # fails the job instead of auditing `main` alone.
-            releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.draft | not) | select(.tag_name | test("^v[0-9]")) | select(.assets | length > 0) | [.tag_name, (.prerelease | tostring)] | @tsv')
-            # Two stable builds can be served at once. The updater reads the
-            # manifest of the release GitHub marks as latest, which a
-            # maintenance patch cut after a newer release becomes, while the
-            # R2 mirror keeps the higher version (it never moves backwards).
-            # So the highest version and GitHub's latest are both audited,
-            # the latter asked of GitHub rather than inferred.
-            stable=$(awk -F'\t' '$2 == "false" { print $1 }' <<<"$releases" | sort -V | tail -n 1)
-            stable_latest=$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name')
-            beta=$(awk -F'\t' '$2 == "true" { print $1 }' <<<"$releases" | sort -V | tail -n 1)
-            # The channels are watched apart: a stable patch cut after a beta
-            # leaves that beta on its channel while its version is higher
-            # (release.yml keeps it there). A beta whose version the stable
-            # release has reached is no longer distributed.
-            newest=""
-            if [ -n "$beta" ]; then
-              beta_base="${beta%%-*}"
-              if [ -z "$stable" ] || { [ "$beta_base" != "$stable" ] && [ "$(printf '%s\n%s\n' "$stable" "$beta_base" | sort -V | tail -n 1)" = "$beta_base" ]; }; then
-                newest="$beta"
+            # The builds people are offered are the ones the updater's four
+            # manifests name (commands/updater.rs): each channel on GitHub
+            # and on the R2 mirror. Those are read, not inferred from the
+            # list of releases: GitHub's latest release, a maintenance
+            # patch, a rerun of an old tag or a mirror left behind can each
+            # make a channel serve something other than the highest version.
+            # The same version on several channels is audited once. A
+            # manifest that cannot be read is a channel left unaudited.
+            manifests=(
+              "GitHub stable|https://github.com/$GH_REPO/releases/latest/download/latest.json"
+              "GitHub beta|https://github.com/$GH_REPO/releases/download/beta-channel/latest-beta.json"
+              "R2 stable|https://download.waveflow.app/stable/latest.json"
+              "R2 beta|https://download.waveflow.app/beta/latest.json"
+            )
+            for entry in "${manifests[@]}"; do
+              channel=${entry%%|*}
+              url=${entry#*|}
+              version=$(curl -fsSL --retry 3 --max-time 30 "$url" | jq -r '.version // empty' 2>/dev/null || true)
+              if [ -z "$version" ]; then
+                unaudited+=("$channel")
+                echo "::error::$channel: the updater manifest could not be read"
+                echo "- $channel: **not audited**, its updater manifest could not be read" >> "$GITHUB_STEP_SUMMARY"
+                continue
               fi
-            fi
-            if [ -z "$stable" ]; then
-              echo "::error::No published stable release with files was found"
-              exit 1
-            fi
-            for tag in "$stable" "$stable_latest" "$newest"; do
-              [ -n "$tag" ] || continue
-              case " ${targets[*]} " in *" $tag "*) continue ;; esac
+              tag="v$version"
+              echo "$channel serves $tag"
+              case " ${targets[*]} ${unaudited[*]} " in *" $tag "*) continue ;; esac
               if git show "$tag:src-tauri/Cargo.lock" > "$locks_dir/$tag.lock" 2>/dev/null; then
                 targets+=("$tag")
               else
-                # A selected release that cannot be read is not audited, and
-                # the run must say so rather than pass without it.
                 unaudited+=("$tag")
-                echo "::error::$tag: src-tauri/Cargo.lock could not be read"
-                echo "- \`$tag\`: **not audited**, its lockfile could not be read" >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::$tag ($channel): src-tauri/Cargo.lock could not be read"
+                echo "- \`$tag\` ($channel): **not audited**, its lockfile could not be read" >> "$GITHUB_STEP_SUMMARY"
               fi
             done
           fi

@@ -300,15 +300,15 @@ on RustSec alone never reaches it: the three `serde_json` ones of
 [`rustsec.yml`](../.github/workflows/rustsec.yml) reads RustSec itself,
 with `cargo-audit`:
 
-- **every day**, on the lockfile of `main`, of the highest stable
-  version, of the release GitHub marks as latest when that is another one,
-  and of the highest pre-release when it is newer than the stable — an
-  advisory published after a release concerns the build people run,
-  which `main` no longer is. Two stable builds can be served at once: a
-  patch from a maintenance branch becomes GitHub's latest release, whose
-  manifest the updater reads, while the R2 mirror keeps the higher
-  version. A release counts once it carries its files: release-please
-  creates it at tag time, before `release.yml` has built anything;
+- **every day**, on the lockfile of `main` and of each version the
+  updater is offered: the four manifests it reads (stable and beta, on
+  GitHub and on the R2 mirror, as in `commands/updater.rs`) name them. An
+  advisory published after a release concerns the build people run, which
+  `main` no longer is. The versions are read from the manifests rather than
+  inferred from the list of releases, because GitHub's latest release, a
+  patch from a maintenance branch, a rerun of an old tag or a mirror left
+  behind can each make a channel serve something other than the highest
+  version; a manifest that cannot be read leaves its channel unaudited;
 - **on every pull request** that changes `src-tauri/Cargo.lock` or the
   exceptions file.
 
@@ -317,8 +317,8 @@ with `main`'s exceptions file.
 
 A red run names the vulnerable targets in its summary and the advisories
 in its log; a target that could not be audited (the database did not
-download, or its lockfile could not be read) is reported as such, not as
-vulnerable. On `main`, bump the crate. On a tag, the published build is
+download, or its manifest or lockfile could not be read) is reported as
+such, not as vulnerable. On `main`, bump the crate. On a tag, the published build is
 affected: bump on `main`, then release, from `main` or from a
 [maintenance branch](#patch-releases-from-a-maintenance-branch).
 
