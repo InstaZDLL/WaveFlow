@@ -3,7 +3,7 @@ name: Release
 # Triggered when a tag like v0.1.0 lands. Builds Linux (AppImage) and
 # Windows (NSIS) bundles, signs the updater payloads with the project's
 # minisign key, signs the Windows binaries with SignPath, codesigns
-# (and optionally notarizes) the macOS bundle, and attaches everything
+# (and optionally notarizes) the macOS bundle and its DMG, and attaches everything
 # plus a merged latest.json updater manifest to the matching GitHub
 # release, then mirrors the lot onto Cloudflare R2 when configured.
 #
@@ -61,8 +61,9 @@ jobs:
   desktop:
     name: Build (${{ matrix.platform }})
     # Windows waits for two manual SignPath approvals; 360 minutes is the most
-    # a GitHub-hosted job may run.
-    timeout-minutes: ${{ matrix.platform == 'windows' && 360 || 60 }}
+    # a GitHub-hosted job may run. macOS waits on Apple's notary service twice,
+    # for the app and then for the DMG, which notarize-dmg.sh allows an hour.
+    timeout-minutes: ${{ matrix.platform == 'windows' && 360 || matrix.platform == 'macos' && 120 || 60 }}
     permissions:
       contents: write
       id-token: write
@@ -554,6 +555,22 @@ jobs:
           else
             echo "[verify] Skipping Gatekeeper assessment (not notarized)"
           fi
+
+      - name: Notarize the macOS disk image
+        if: matrix.platform == 'macos' && env.MACOS_NOTARIZE == 'true'
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        # The bundler notarizes and staples the .app, then wraps it in a DMG
+        # it only signs. The DMG is what a browser downloads, so it gets its
+        # own ticket here, before "Prepare release assets" copies it into
+        # dist-release/. See the script header.
+        run: |
+          BUNDLE=src-tauri/target/universal-apple-darwin/release/bundle
+          [ -d "$BUNDLE" ] || BUNDLE=src-tauri/target/release/bundle
+          bash .release-tools/scripts/release/notarize-dmg.sh "$BUNDLE"
 
       - name: Prepare release assets (macOS)
         if: matrix.platform == 'macos'

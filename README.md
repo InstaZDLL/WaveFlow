@@ -120,7 +120,7 @@ On macOS, one command downloads the latest release, checks it and installs it in
 curl -fsSL https://waveflow.app/install.sh | bash
 ```
 
-WaveFlow is not notarized by Apple yet, so macOS refuses to open a copy downloaded by a browser. The script removes the quarantine flag from WaveFlow.app only and changes no system setting; `--help` lists its options (`--beta`, `--user`, `--uninstall`, …). The script is [`scripts/install-macos.sh`](scripts/install-macos.sh), to read before running it.
+WaveFlow is signed and notarized by Apple, so the `.dmg` of each release opens like any other app too. The script removes the quarantine flag from WaveFlow.app only and changes no system setting; `--help` lists its options (`--beta`, `--user`, `--uninstall`, …). The script is [`scripts/install-macos.sh`](scripts/install-macos.sh), to read before running it.
 
 ## Features
 
