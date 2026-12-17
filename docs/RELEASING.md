@@ -300,17 +300,25 @@ on RustSec alone never reaches it: the three `serde_json` ones of
 [`rustsec.yml`](../.github/workflows/rustsec.yml) reads RustSec itself,
 with `cargo-audit`:
 
-- **every day**, on the lockfile of `main`, of the latest stable release
-  and of the latest pre-release when it is newer — an advisory published
-  after a release concerns the build people run, which `main` no longer
-  is. A release counts once it carries its files: release-please creates
-  it at tag time, before `release.yml` has built anything;
+- **every day**, on the lockfile of `main`, of the highest stable
+  version, of the release GitHub marks as latest when that is another one,
+  and of the highest pre-release when it is newer than the stable — an
+  advisory published after a release concerns the build people run,
+  which `main` no longer is. Two stable builds can be served at once: a
+  patch from a maintenance branch becomes GitHub's latest release, whose
+  manifest the updater reads, while the R2 mirror keeps the higher
+  version. A release counts once it carries its files: release-please
+  creates it at tag time, before `release.yml` has built anything;
 - **on every pull request** that changes `src-tauri/Cargo.lock` or the
   exceptions file.
 
+A run started by hand audits `main` whichever branch it is started from,
+with `main`'s exceptions file.
+
 A red run names the vulnerable targets in its summary and the advisories
 in its log; a target that could not be audited (the database did not
-download) is reported as such, not as vulnerable. On `main`, bump the crate. On a tag, the published build is
+download, or its lockfile could not be read) is reported as such, not as
+vulnerable. On `main`, bump the crate. On a tag, the published build is
 affected: bump on `main`, then release, from `main` or from a
 [maintenance branch](#patch-releases-from-a-maintenance-branch).
 

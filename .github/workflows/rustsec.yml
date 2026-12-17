@@ -59,6 +59,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           persist-credentials: false
+          # Outside a pull request the verdict is main's, and so is the
+          # exceptions file applied to the tags: a run started from another
+          # branch still audits main.
+          ref: ${{ github.event_name != 'pull_request' && 'main' || '' }}
           # The tags' lockfiles are read with `git show`.
           fetch-depth: 0
 
@@ -96,21 +100,34 @@ jobs:
             echo "## RustSec"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$EVENT" = "pull_request" ]; then
-            cp Cargo.lock "$locks_dir/pull-request.lock"
-            targets+=("pull-request")
+          # A lockfile that cannot be copied (a branch that deletes it) is a
+          # target the run must report, not a stop before the summary.
+          own="main"
+          [ "$EVENT" != "pull_request" ] || own="pull-request"
+          if cp Cargo.lock "$locks_dir/$own.lock"; then
+            targets+=("$own")
           else
-            cp Cargo.lock "$locks_dir/main.lock"
-            targets+=("main")
-            # Every release, newest first, read in full: a stable one may sit
-            # behind any number of pre-releases. Drafts are not distributed,
+            unaudited+=("$own")
+            echo "::error::$own: src-tauri/Cargo.lock could not be read"
+            echo "- \`$own\`: **not audited**, its lockfile could not be read" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$EVENT" != "pull_request" ]; then
+            # Every release, read in full: a stable one may sit behind any
+            # number of pre-releases. Drafts are not distributed,
             # a release with no files yet has not replaced the one before it,
             # and only versioned tags hold a build (`beta-channel` holds the
             # beta updater manifest). Captured first so a failed listing
             # fails the job instead of auditing `main` alone.
             releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.draft | not) | select(.tag_name | test("^v[0-9]")) | select(.assets | length > 0) | [.tag_name, (.prerelease | tostring)] | @tsv')
-            stable=$(awk -F'\t' '$2 == "false" { print $1; exit }' <<<"$releases")
-            beta=$(awk -F'\t' '$2 == "true" { print $1; exit }' <<<"$releases")
+            # Two stable builds can be served at once. The updater reads the
+            # manifest of the release GitHub marks as latest, which a
+            # maintenance patch cut after a newer release becomes, while the
+            # R2 mirror keeps the higher version (it never moves backwards).
+            # So the highest version and GitHub's latest are both audited,
+            # the latter asked of GitHub rather than inferred.
+            stable=$(awk -F'\t' '$2 == "false" { print $1 }' <<<"$releases" | sort -V | tail -n 1)
+            stable_latest=$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name')
+            beta=$(awk -F'\t' '$2 == "true" { print $1 }' <<<"$releases" | sort -V | tail -n 1)
             # The channels are watched apart: a stable patch cut after a beta
             # leaves that beta on its channel while its version is higher
             # (release.yml keeps it there). A beta whose version the stable
@@ -126,7 +143,7 @@ jobs:
               echo "::error::No published stable release with files was found"
               exit 1
             fi
-            for tag in "$stable" "$newest"; do
+            for tag in "$stable" "$stable_latest" "$newest"; do
               [ -n "$tag" ] || continue
               case " ${targets[*]} " in *" $tag "*) continue ;; esac
               if git show "$tag:src-tauri/Cargo.lock" > "$locks_dir/$tag.lock" 2>/dev/null; then
