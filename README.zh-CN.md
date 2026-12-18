@@ -111,7 +111,7 @@
 curl -fsSL https://waveflow.app/install.sh | bash
 ```
 
-自 2.5.0 起，发布的 `.dmg` 使用 Developer ID 签名并经过 Apple 公证，因此也能像其他应用一样直接打开；更早的版本仍需要使用该脚本。该脚本只移除 WaveFlow.app 的隔离标记，不更改任何系统设置；`--help` 列出全部选项（`--beta`、`--user`、`--uninstall` 等）。脚本位于 [`scripts/install-macos.sh`](scripts/install-macos.sh)，运行前可先阅读。
+自 2.5.0 起，发布的 `.dmg` 使用 Developer ID 签名并经过 Apple 公证，因此也能像其他应用一样直接打开；更早的版本仍需要使用该脚本。对于这类版本，该脚本只移除 WaveFlow.app 的隔离标记；它不更改任何系统设置；`--help` 列出全部选项（`--beta`、`--user`、`--uninstall` 等）。脚本位于 [`scripts/install-macos.sh`](scripts/install-macos.sh)，运行前可先阅读。
 
 ## 功能
 

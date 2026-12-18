@@ -4,15 +4,17 @@
 #   curl -fsSL https://waveflow.app/install.sh | bash
 #   curl -fsSL https://waveflow.app/install.sh | bash -s -- --beta
 #
-# Why this exists: the macOS bundle is signed ad hoc, not with a Developer
-# ID, and it is not notarized (docs/RELEASING.md, "macOS signing and the TCC
-# prompt"). A copy downloaded by a browser carries the com.apple.quarantine
-# flag, and Gatekeeper refuses to open a quarantined app it cannot match to
-# a notarized developer. This script downloads the release itself, checks
-# what it can, installs WaveFlow.app and clears that flag on WaveFlow.app
-# alone. It changes no system setting: Gatekeeper stays on for every other
-# app. The real fix is a Developer ID signature plus notarization, after
-# which this script is only a convenience.
+# Why this exists: until 2.5.0 the macOS bundle was signed ad hoc, not with
+# a Developer ID, and it was not notarized (docs/RELEASING.md, "macOS
+# signing and the TCC prompt"). A copy downloaded by a browser carries the
+# com.apple.quarantine flag, and Gatekeeper refuses to open a quarantined
+# app it cannot match to a notarized developer. This script downloads the
+# release itself, checks what it can, installs WaveFlow.app and, for such a
+# version, clears that flag on WaveFlow.app alone. It changes no system
+# setting: Gatekeeper stays on for every other app. Since 2.5.0 the release
+# is signed with a Developer ID and notarized by Apple: the script checks
+# that with Gatekeeper's own assessment, leaves the flag alone, and is only
+# a convenience.
 #
 # What it installs: WaveFlow_<version>_macos-universal.app.tar.gz from the
 # GitHub release, the payload the in-app updater installs, rather than the
@@ -31,10 +33,13 @@
 #   - codesign --verify --strict, with sealed resources and the app.waveflow
 #     identifier: every file of the bundle matches the signature sealed into
 #     it, so a damaged download is refused.
-# What it cannot check: who built it. An ad-hoc signature carries no
-# identity, and the updater's .sig file is a minisign signature, which
-# needs a tool macOS does not ship. Integrity comes from GitHub over HTTPS;
-# authenticity has to wait for a Developer ID.
+#   - for a version not signed ad hoc, spctl --assess: Gatekeeper names its
+#     source "Notarized Developer ID".
+# What it cannot check, for an ad-hoc version: who built it. An ad-hoc
+# signature carries no identity, and the updater's .sig file is a minisign
+# signature, which needs a tool macOS does not ship. Integrity comes from
+# GitHub over HTTPS; authenticity comes with the Developer ID of 2.5.0 and
+# later.
 #
 # Written for the bash 3.2 that macOS ships, using only tools that come with
 # the system: no jq, no Homebrew. Everything runs from main(), called on the
@@ -91,9 +96,10 @@ Options:
                      kept; the script prints where they are.
   -h, --help         Show this help.
 
-WaveFlow is not notarized by Apple yet. The installer removes the quarantine
-flag from WaveFlow.app only, so macOS lets it open; it changes no system
-setting. sudo is asked for only to write into /Applications when your
+Since 2.5.0, WaveFlow is signed with a Developer ID and notarized by Apple,
+and the installer leaves the quarantine flag alone. An older version is
+not notarized: for one, the installer removes the quarantine flag from
+WaveFlow.app only, so macOS lets it open; it changes no system setting. sudo is asked for only to write into /Applications when your
 account cannot, never for the whole script.
 EOF
 }
@@ -407,10 +413,26 @@ main() {
     die "$APP_NAME is not signed as $BUNDLE_ID. Nothing was installed."
   printf '%s\n' "$details" | grep -E '^Sealed Resources version=' >/dev/null ||
     die "$APP_NAME has no sealed resources: its files are not covered by the signature. Nothing was installed."
-  say "Signature verified (ad hoc, $BUNDLE_ID)."
+  # An ad-hoc signature says so on a line of its own. Anything else counts
+  # as notarized only on Gatekeeper's own word: its assessment names the
+  # source, and a Developer ID signature it accepts without a notarization
+  # says "source=Developer ID" instead. Every other copy is handled like an
+  # ad-hoc one.
+  local notarized=0 assessment=""
+  if ! printf '%s\n' "$details" | grep -Fx "Signature=adhoc" >/dev/null; then
+    assessment=$(spctl --assess --type execute -vv "$app" 2>&1) || true
+  fi
+  if printf '%s\n' "$assessment" | grep -Fx "source=Notarized Developer ID" >/dev/null; then
+    notarized=1
+    say "Signature verified (Developer ID, notarized by Apple, $BUNDLE_ID)."
+  else
+    say "Signature verified (ad hoc, $BUNDLE_ID)."
+  fi
 
-  if [ "$unquarantine" = 1 ]; then
-    say "WaveFlow is not notarized by Apple yet, so macOS would refuse to open a quarantined copy."
+  if [ "$notarized" = 1 ]; then
+    say "Notarized by Apple: the quarantine flag is left alone."
+  elif [ "$unquarantine" = 1 ]; then
+    say "WaveFlow $version is not notarized by Apple, so macOS would refuse to open a quarantined copy."
     say "Removing the quarantine flag from WaveFlow.app only; no system setting is changed."
     xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
     if xattr -p com.apple.quarantine "$app" >/dev/null 2>&1; then

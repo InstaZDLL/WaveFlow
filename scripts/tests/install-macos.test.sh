@@ -5,7 +5,7 @@
 #   bash scripts/tests/install-macos.test.sh --live   # plus one real download
 #
 # No Mac needed and nothing is downloaded: the macOS tools the installer
-# calls (uname, sw_vers, curl, codesign, xattr, osascript, ps, open,
+# calls (uname, sw_vers, curl, codesign, spctl, xattr, osascript, ps, open,
 # ditto, defaults, shasum, sudo, chown) are replaced by fakes in a
 # temporary PATH, GitHub by fixture files, and /Applications by a folder
 # (WAVEFLOW_SYSTEM_APPLICATIONS). What this proves is the script's logic:
@@ -124,6 +124,12 @@ case "$1" in
   --verify) exit "${FAKE_CODESIGN_RC:-0}" ;;
   -dv)
     echo "Identifier=${FAKE_CODESIGN_ID:-app.waveflow}" >&2
+    # An ad-hoc signature unless the case plays a Developer ID one.
+    if [ -n "${FAKE_DEVELOPER_ID:-}" ]; then
+      echo "Authority=Developer ID Application: Example (TEAMID0000)" >&2
+    else
+      echo "Signature=adhoc" >&2
+    fi
     # What codesign prints for a linker-only signature, and for a sealed one.
     if [ -n "${FAKE_LINKER_SIGNED:-}" ]; then
       echo "Sealed Resources=none" >&2
@@ -132,6 +138,22 @@ case "$1" in
     fi
     ;;
 esac
+EOF
+
+# Gatekeeper's verdict as the case sets it: notarized, accepted on a
+# Developer ID alone, or rejected. spctl -vv prints it on stderr.
+fake spctl <<'EOF'
+#!/usr/bin/env bash
+echo "spctl $*" >>"$FAKE_LOG"
+app=${*: -1}
+if [ -n "${FAKE_NOTARIZED:-}" ]; then
+  printf '%s: accepted\nsource=Notarized Developer ID\n' "$app" >&2
+elif [ -n "${FAKE_DEVELOPER_ACCEPTED:-}" ]; then
+  printf '%s: accepted\nsource=Developer ID\n' "$app" >&2
+else
+  printf '%s: rejected\n' "$app" >&2
+  exit 3
+fi
 EOF
 
 fake xattr <<'EOF'
@@ -314,6 +336,7 @@ logged() { grep -q -- "$1" "$CASE/log"; }
 not_logged() { ! grep -q -- "$1" "$CASE/log"; }
 err_has() { grep -q -- "$1" "$CASE/err"; }
 out_has() { grep -q -- "$1" "$CASE/out"; }
+not_out_has() { ! grep -q -- "$1" "$CASE/out"; }
 # Every xattr call names WaveFlow.app as its target, nothing else.
 xattr_only_on_app() {
   grep '^xattr ' "$CASE/log" | awk '{ print $NF }' | grep -v '/WaveFlow\.app$' | grep -q . && return 1
@@ -340,6 +363,8 @@ check "verifies the signature" logged "codesign --verify --strict"
 check "removes the quarantine flag" logged "xattr -dr com.apple.quarantine"
 check "quarantine only on WaveFlow.app" xattr_only_on_app
 check "explains the quarantine step" out_has "not notarized"
+check "says the signature is ad hoc" out_has "Signature verified (ad hoc"
+check "no gatekeeper assessment for ad hoc" not_logged "^spctl"
 check "no sudo when writable" not_logged "^sudo"
 check "does not launch with --no-launch" not_logged "^open"
 check "temporary folder removed" tmp_empty
@@ -510,6 +535,30 @@ if [ "$HARDLINK" = 1 ]; then
 else
   echo "skip [hardlink]: this file system or tar cannot write a hard link entry"
 fi
+
+# --- a notarized Developer ID version (2.5.0 and later) --------------------------
+new_case notarized
+run FAKE_DEVELOPER_ID=1 FAKE_NOTARIZED=1 -- --no-launch
+check "exit 0" [ "$RC" = 0 ]
+check "asks gatekeeper" logged "spctl --assess --type execute -vv"
+check "says it is notarized" out_has "notarized by Apple, app.waveflow"
+check "leaves the quarantine flag alone" not_logged "^xattr"
+check "does not call it unnotarized" not_out_has "is not notarized"
+
+# --- a Developer ID signature gatekeeper refuses -------------------------------
+new_case not-notarized
+run FAKE_DEVELOPER_ID=1 -- --no-launch
+check "exit 0" [ "$RC" = 0 ]
+check "asks gatekeeper" logged "spctl --assess --type execute"
+check "falls back to the quarantine step" logged "xattr -dr com.apple.quarantine"
+check "says it is not notarized" out_has "is not notarized"
+
+# --- a Developer ID signature gatekeeper accepts without a notarization ------
+new_case developer-id-only
+run FAKE_DEVELOPER_ID=1 FAKE_DEVELOPER_ACCEPTED=1 -- --no-launch
+check "exit 0" [ "$RC" = 0 ]
+check "falls back to the quarantine step" logged "xattr -dr com.apple.quarantine"
+check "does not claim a notarization" not_out_has "notarized by Apple, app.waveflow"
 
 # --- quarantine opt-out --------------------------------------------------------
 new_case no-unquarantine
