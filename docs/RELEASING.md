@@ -342,7 +342,10 @@ of that line:
    a pull request runs its base's copy of
    [`release-please-lockfile-build.yml`](../.github/workflows/release-please-lockfile-build.yml);
    a tag older than their `release/**` support has neither. Cherry-pick
-   the commit that added it.
+   the commit that added it, and the one that added
+   [`rustsec.yml`](../.github/workflows/rustsec.yml), so a pull request
+   that changes the branch's lockfile is audited before the patch ships
+   (a run started by hand audits `main`, not the branch).
 3. **Cherry-pick each fix** from `main` (signed: `git cherry-pick -S`),
    through a pull request into `release/X.Y.x` so CI runs on it. The
    **Maintenance branches** ruleset protects `release/**` the way `Main`

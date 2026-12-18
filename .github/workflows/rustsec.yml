@@ -126,10 +126,13 @@ jobs:
               channel=${entry%%|*}
               url=${entry#*|}
               # The whole read must succeed: jq can print a version and then
-              # fail on the rest of a truncated body. The version must name
-              # an existing tag exactly, never something git would resolve.
-              if ! version=$(curl -fsSL --retry 3 --max-time 30 "$url" | jq -er '.version | strings') \
-                || ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
+              # fail on the rest of a truncated body, and it reads several
+              # documents in a row, so the body is slurped and must be one
+              # object. The version must name an existing tag exactly, never
+              # something git would resolve.
+              if ! version=$(curl -fsSL --retry 3 --max-time 30 "$url" |
+                  jq -ers 'select(length == 1 and (.[0] | type) == "object") | .[0].version | strings') \
+                || ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
                 || ! git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
                 unaudited+=("$channel")
                 echo "::error::$channel: the updater manifest could not be read, or names no release tag"
