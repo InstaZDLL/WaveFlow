@@ -291,6 +291,44 @@ updater errors. Common causes: pubkey mismatch (private/public
 keys regenerated), endpoint 404, malformed `latest.json`,
 signature corrupted on upload.
 
+## Security advisories
+
+Dependabot reads GitHub's advisory database only. An advisory published
+on RustSec alone never reaches it: the three `serde_json` ones of
+2026-12-06 raised no alert, and v2.4.0 kept shipping them, with fifteen
+`wasmtime` ones, while `main` happened to be fixed by a routine bump.
+
+[`rustsec.yml`](../.github/workflows/rustsec.yml) reads RustSec itself,
+with `cargo-audit`:
+
+- **every day**, on the lockfile of `main` and of each version the
+  updater is offered: the four manifests it reads (stable and beta, on
+  GitHub and on the R2 mirror, as in `commands/updater.rs`) name them. An
+  advisory published after a release concerns the build people run, which
+  `main` no longer is. The versions are read from the manifests rather than
+  inferred from the list of releases, because GitHub's latest release, a
+  patch from a maintenance branch, a rerun of an old tag or a mirror left
+  behind can each make a channel serve something other than the highest
+  version; a manifest that cannot be read leaves its channel unaudited;
+- **on every pull request** that changes `src-tauri/Cargo.lock` or the
+  exceptions file.
+
+A run started by hand audits `main` whichever branch it is started from,
+with `main`'s exceptions file.
+
+A red run names the vulnerable targets in its summary and the advisories
+in its log; a target that could not be audited (the database did not
+download, or its manifest or lockfile could not be read) is reported as
+such, not as vulnerable. On `main`, bump the crate. On a tag, the published build is
+affected: bump on `main`, then release, from `main` or from a
+[maintenance branch](#patch-releases-from-a-maintenance-branch).
+
+An advisory that does not reach the build goes into
+[`src-tauri/.cargo/audit.toml`](../src-tauri/.cargo/audit.toml), with the
+reason and the condition for removing it. The file on `main` applies to
+the tags too. The job is not ported to GitLab; `cargo audit` runs the
+same there.
+
 ## Patch releases from a maintenance branch
 
 Once `main` carries features for the next minor or major, a fix for the
@@ -305,7 +343,10 @@ of that line:
    a pull request runs its base's copy of
    [`release-please-lockfile-build.yml`](../.github/workflows/release-please-lockfile-build.yml);
    a tag older than their `release/**` support has neither. Cherry-pick
-   the commit that added it.
+   the commit that added it, and the one that added
+   [`rustsec.yml`](../.github/workflows/rustsec.yml), so a pull request
+   that changes the branch's lockfile is audited before the patch ships
+   (a run started by hand audits `main`, not the branch).
 3. **Cherry-pick each fix** from `main` (signed: `git cherry-pick -S`),
    through a pull request into `release/X.Y.x` so CI runs on it. The
    **Maintenance branches** ruleset protects `release/**` the way `Main`

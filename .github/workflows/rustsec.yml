@@ -1,0 +1,185 @@
+name: RustSec
+
+# Checks the Rust dependencies against the RustSec advisory database.
+#
+# Dependabot only reads GitHub's own advisory database, and an advisory
+# published on RustSec alone never reaches it: the three `serde_json`
+# advisories of 2026-12-06 raised no alert at all, and v2.4.0 went on
+# shipping them (with fifteen `wasmtime` ones) while `main` happened to be
+# fixed by a routine bump. This job reads RustSec itself.
+#
+# It audits more than `main`: an advisory published after a release
+# concerns the build people are running, which `main` no longer is. The
+# daily run therefore audits the lockfile of `main` and of every version
+# the updater's manifests offer, stable and beta, on GitHub and on the R2
+# mirror. A red run is the signal to bump on `main` and, if a published
+# build is affected, to release one.
+#
+# Exceptions live in `src-tauri/.cargo/audit.toml`, each with its reason.
+# The one on `main` is applied to the tags too: it records a judgement
+# about the code, which an old tag does not get to revisit.
+
+on:
+  schedule:
+    # Daily, 05:23 UTC: off the hour, clear of the Monday cache cleanup.
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/.cargo/audit.toml"
+      - ".github/workflows/rustsec.yml"
+  pull_request:
+    paths:
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/.cargo/audit.toml"
+      - ".github/workflows/rustsec.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rustsec-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Bumped by hand; the binary is cached under this version.
+  CARGO_AUDIT_VERSION: "0.23.0"
+
+jobs:
+  audit:
+    name: RustSec advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+          # Outside a pull request the verdict is main's, and so is the
+          # exceptions file applied to the tags: a run started from another
+          # branch still audits main.
+          ref: ${{ github.event_name != 'pull_request' && 'main' || '' }}
+          # The tags' lockfiles are read with `git show`.
+          fetch-depth: 0
+
+      - name: Restore cargo-audit
+        id: cargo-audit-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ env.CARGO_AUDIT_VERSION }}-${{ runner.os }}
+
+      # Installed from the runner's temporary directory so the repository's
+      # `rust-toolchain.toml` does not fetch a second compiler for a tool.
+      - name: Install cargo-audit
+        if: steps.cargo-audit-cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
+
+      # Run from `src-tauri/` so `.cargo/audit.toml` applies to every
+      # lockfile, and through the `cargo-audit` binary directly: `cargo
+      # audit` would make rustup install the pinned toolchain first.
+      - name: Audit
+        working-directory: src-tauri
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          locks_dir="$RUNNER_TEMP/locks"
+          mkdir -p "$locks_dir"
+          targets=()
+          failed=()
+          unaudited=()
+          {
+            echo "## RustSec"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          # A lockfile that cannot be copied (a branch that deletes it) is a
+          # target the run must report, not a stop before the summary.
+          own="main"
+          [ "$EVENT" != "pull_request" ] || own="pull-request"
+          if cp Cargo.lock "$locks_dir/$own.lock"; then
+            targets+=("$own")
+          else
+            unaudited+=("$own")
+            echo "::error::$own: src-tauri/Cargo.lock could not be read"
+            echo "- \`$own\`: **not audited**, its lockfile could not be read" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$EVENT" != "pull_request" ]; then
+            # The builds people are offered are the ones the updater's four
+            # manifests name (commands/updater.rs): each channel on GitHub
+            # and on the R2 mirror. Those are read, not inferred from the
+            # list of releases: GitHub's latest release, a maintenance
+            # patch, a rerun of an old tag or a mirror left behind can each
+            # make a channel serve something other than the highest version.
+            # The same version on several channels is audited once. A
+            # manifest that cannot be read is a channel left unaudited.
+            manifests=(
+              "GitHub stable|https://github.com/$GH_REPO/releases/latest/download/latest.json"
+              "GitHub beta|https://github.com/$GH_REPO/releases/download/beta-channel/latest-beta.json"
+              "R2 stable|https://download.waveflow.app/stable/latest.json"
+              "R2 beta|https://download.waveflow.app/beta/latest.json"
+            )
+            for entry in "${manifests[@]}"; do
+              channel=${entry%%|*}
+              url=${entry#*|}
+              # The whole read must succeed: jq can print a version and then
+              # fail on the rest of a truncated body, and it reads several
+              # documents in a row, so the body is slurped and must be one
+              # object. The version must name an existing tag exactly, never
+              # something git would resolve.
+              if ! version=$(curl -fsSL --retry 3 --max-time 30 "$url" |
+                  jq -ers 'select(length == 1 and (.[0] | type) == "object") | .[0].version | strings') \
+                || ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+                || ! git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+                unaudited+=("$channel")
+                echo "::error::$channel: the updater manifest could not be read, or names no release tag"
+                echo "- $channel: **not audited**, its updater manifest could not be read or names no release tag" >> "$GITHUB_STEP_SUMMARY"
+                continue
+              fi
+              tag="v$version"
+              echo "$channel serves $tag"
+              case " ${targets[*]} ${unaudited[*]} " in *" $tag "*) continue ;; esac
+              if git show "$tag:src-tauri/Cargo.lock" > "$locks_dir/$tag.lock" 2>/dev/null; then
+                targets+=("$tag")
+              else
+                unaudited+=("$tag")
+                echo "::error::$tag ($channel): src-tauri/Cargo.lock could not be read"
+                echo "- \`$tag\` ($channel): **not audited**, its lockfile could not be read" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            done
+          fi
+
+          for target in "${targets[@]}"; do
+            echo "::group::$target"
+            set +e
+            report=$(~/.cargo/bin/cargo-audit audit --json --file "$locks_dir/$target.lock")
+            status=$?
+            set -e
+            # The exit code alone cannot tell a vulnerable lockfile from an
+            # audit that never ran (the database could not be fetched): only
+            # a report that parses and says so counts as vulnerable.
+            found=$(jq -r '.vulnerabilities.found' <<<"$report" 2>/dev/null || echo "unknown")
+            if [ "$found" = "true" ]; then
+              failed+=("$target")
+              jq -r '.vulnerabilities.list[] | "\(.advisory.id) \(.package.name) \(.package.version): \(.advisory.title)"' <<<"$report"
+              echo "- \`$target\`: **vulnerable**, see the job log" >> "$GITHUB_STEP_SUMMARY"
+            elif [ "$found" = "false" ] && [ "$status" -eq 0 ]; then
+              echo "No known vulnerability."
+              echo "- \`$target\`: no known vulnerability" >> "$GITHUB_STEP_SUMMARY"
+            else
+              unaudited+=("$target")
+              echo "::error::$target could not be audited (exit $status)"
+              echo "- \`$target\`: **not audited**, see the job log" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            echo "::endgroup::"
+          done
+
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::Known vulnerabilities in: ${failed[*]}"
+          fi
+          if [ "${#failed[@]}" -gt 0 ] || [ "${#unaudited[@]}" -gt 0 ]; then
+            exit 1
+          fi
