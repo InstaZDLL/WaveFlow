@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.5.1](https://github.com/InstaZDLL/WaveFlow/compare/v2.5.0...v2.5.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **ci:** count a manifest as read only when the whole read succeeds ([83f00c0](https://github.com/InstaZDLL/WaveFlow/commit/83f00c0c5affb89d0eeb849f0480b4597674e5b7))
+* **ci:** read a manifest as one json object and allow hyphens in a pre-release ([3063cbe](https://github.com/InstaZDLL/WaveFlow/commit/3063cbed95a258411105b92b73ae2babe2e50c47))
+* **install:** stop calling a notarized release unnotarized in the macos installer ([521327a](https://github.com/InstaZDLL/WaveFlow/commit/521327a1929a515fe8c0eaf89acc9cf18af6bc7d))
+* **install:** stop calling a notarized release unnotarized in the macos installer ([5138fcb](https://github.com/InstaZDLL/WaveFlow/commit/5138fcbc898561a10fa78db381df774803c263ac))
+
 ## [2.5.0](https://github.com/InstaZDLL/WaveFlow/compare/v2.4.0...v2.5.0) (2026-12-17)
 
 
