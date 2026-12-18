@@ -125,11 +125,15 @@ jobs:
             for entry in "${manifests[@]}"; do
               channel=${entry%%|*}
               url=${entry#*|}
-              version=$(curl -fsSL --retry 3 --max-time 30 "$url" | jq -r '.version // empty' 2>/dev/null || true)
-              if [ -z "$version" ]; then
+              # The whole read must succeed: jq can print a version and then
+              # fail on the rest of a truncated body. The version must name
+              # an existing tag exactly, never something git would resolve.
+              if ! version=$(curl -fsSL --retry 3 --max-time 30 "$url" | jq -er '.version | strings') \
+                || ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
+                || ! git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
                 unaudited+=("$channel")
-                echo "::error::$channel: the updater manifest could not be read"
-                echo "- $channel: **not audited**, its updater manifest could not be read" >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::$channel: the updater manifest could not be read, or names no release tag"
+                echo "- $channel: **not audited**, its updater manifest could not be read or names no release tag" >> "$GITHUB_STEP_SUMMARY"
                 continue
               fi
               tag="v$version"
