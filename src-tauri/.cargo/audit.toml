@@ -15,5 +15,23 @@
 #   depends on yet.
 #
 # Remove this exception once `spake2` moves to dalek 5.
+#
+# RUSTSEC-2026-0691, -0692 and -0693 (wasmtime before 51.0.2): `main` has the
+# fix, the exceptions are for v2.5.0 and v2.5.0-beta.1, which carry 51.0.1
+# and which none of the three reaches:
+# - 0691 (a nested entry on an async fiber gets a fresh stack limit) needs
+#   `call_async` and a `max_wasm_stack` above half of `async_stack_size`; the
+#   plugin host only makes synchronous calls and sets neither;
+# - 0692 (wrong code for the table instructions, a sandbox escape) is in the
+#   Winch compiler, which is not built in: plugins are compiled by Cranelift;
+# - 0693 (a collection on another thread misses the stack roots) needs the
+#   garbage collector, and the `gc` feature is off.
+#
+# Remove these three once no update channel serves a version before 2.5.1.
 [advisories]
-ignore = ["RUSTSEC-2026-0620"]
+ignore = [
+    "RUSTSEC-2026-0620",
+    "RUSTSEC-2026-0691",
+    "RUSTSEC-2026-0692",
+    "RUSTSEC-2026-0693",
+]
