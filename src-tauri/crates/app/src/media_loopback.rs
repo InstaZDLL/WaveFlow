@@ -234,6 +234,14 @@ fn range_response(
     out.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     out.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     out.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    // Lets the page read what it plays, which the visualizer needs for a
+    // music video's sound (the asset protocol answers the same for a local
+    // one). Any origin: the launch's token is what guards the address, and a
+    // page that has it could play the file already.
+    out.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
     if status == StatusCode::PARTIAL_CONTENT {
         let end = start + length - 1;
         if let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) {

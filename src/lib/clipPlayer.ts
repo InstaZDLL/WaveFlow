@@ -316,7 +316,8 @@ export function clipState(): ClipState {
   return state;
 }
 
-function element(): HTMLVideoElement | null {
+/** The element showing the open clip, `null` while no surface does. */
+export function clipElement(): HTMLVideoElement | null {
   return video && isCurrentClipSession(video.session) ? video.element : null;
 }
 
@@ -339,7 +340,7 @@ export function playClipElement(session: number, target: HTMLVideoElement) {
 }
 
 export function toggleClip(): void {
-  const target = element();
+  const target = clipElement();
   if (!target || !state.clip) return;
   const paused = activeGuard()?.busy() ? state.paused : target.paused;
   if (paused) playClip();
@@ -347,7 +348,7 @@ export function toggleClip(): void {
 }
 
 export function playClip(): void {
-  const target = element();
+  const target = clipElement();
   if (!target || !state.clip) return;
   if (activeGuard()?.play()) return;
   playClipElement(state.clip.session, target);
@@ -355,12 +356,12 @@ export function playClip(): void {
 
 export function pauseClip(): void {
   if (activeGuard()?.pause()) return;
-  element()?.pause();
+  clipElement()?.pause();
 }
 
 /** Seek the clip, in ms, inside its length. */
 export function seekClip(ms: number): void {
-  const target = element();
+  const target = clipElement();
   if (!target) return;
   const duration = Number.isFinite(target.duration) ? target.duration : 0;
   const seconds = Math.max(0, ms / 1000);

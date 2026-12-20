@@ -336,6 +336,7 @@ export function ImmersiveNowPlaying({
             color={visualizerColor}
             rainbow={rainbow}
             styleId={visualizerStyleId}
+            enabled={visualizerEnabled}
             glow
           />
           <ProgressBar

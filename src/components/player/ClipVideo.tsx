@@ -19,6 +19,7 @@ import {
   type ClipFailure,
 } from "../../lib/clipPlayer";
 import { playServerClip } from "../../lib/clipServerSource";
+import { canCaptureClip } from "../../lib/clipSpectrum";
 import { getClipGain, type ClipSource } from "../../lib/tauri/clip";
 
 /** Stop the clip this far before its end when the track's position would
@@ -160,6 +161,12 @@ function sessionElement(session: number, source: ClipSource): HTMLVideoElement {
     playServerClip(session, element, source.remoteTrackId);
     return element;
   }
+  // The visualizer reads the clip's sound (`clipSpectrum`), which the webview
+  // allows only for a source that says this page may: the asset protocol and
+  // the loopback server both do. Asked for before the source is set, and only
+  // where the sound can be read at all. A server's clip is left out: a server
+  // does not name this page's origin, and asking would stop it from playing.
+  if (canCaptureClip()) element.crossOrigin = "anonymous";
   element.addEventListener("error", () =>
     reportClipProgress(session, { failed: "unplayable" }),
   );
