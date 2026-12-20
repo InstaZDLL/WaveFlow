@@ -162,11 +162,15 @@ static LRC_LINE_STAMP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::
 /// counts; the one closing a line marks where it ends, not a word. Text
 /// before a line's first word stamp is a word sung at the line's own time,
 /// as `parseLrc` reads it. Word stamps in brackets are read as the
-/// others.
+/// others, and backing vocals time no line, which the frontend keeps apart
+/// from its words.
 fn lrc_has_timing(content: &str) -> bool {
-    let content = waveflow_core::lyrics::lrc::angle_word_stamps(content);
+    use waveflow_core::lyrics::lrc::{angle_word_stamps, without_background};
+
+    let content = angle_word_stamps(content);
+    let lines: Vec<_> = content.lines().map(without_background).collect();
     let mut word_times = std::collections::HashSet::new();
-    for line in content.lines() {
+    for line in lines.iter().map(AsRef::<str>::as_ref) {
         // Read like the frontend: lines without a line stamp are skipped,
         // and the words are found in what remains once those are removed.
         let line_times: Vec<u64> = LRC_LINE_STAMP
@@ -200,7 +204,7 @@ fn lrc_has_timing(content: &str) -> bool {
     }
     let mut per_time: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
     let mut sung = 0usize;
-    for line in content.lines() {
+    for line in lines.iter().map(AsRef::<str>::as_ref) {
         if LRC_LINE_STAMP.replace_all(line, "").trim().is_empty() {
             continue;
         }

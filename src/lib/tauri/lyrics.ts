@@ -716,8 +716,12 @@ export function joinWords(words: readonly LyricsWord[]): string {
 
 const LRC_LINE_STAMP_RE = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
 const LRC_WORD_STAMP_RE = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
-/** The stamps a line opens with: several when it repeats. */
-const LRC_OPENING_STAMPS_RE = /^(?:\s*\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])+/;
+/**
+ * The stamps a line opens with: several when it repeats, with `[bg: … ]`
+ * parts between them or not.
+ */
+const LRC_OPENING_STAMPS_RE =
+  /^(?:\s*(?:\[bg:[^[\]]*\]\s*)*\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])+/;
 /** The word stamp closing a line: where its last word ends. */
 const LRC_CLOSING_WORD_STAMP_RE = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>\s*$/;
 /** A stamp in brackets with text after it, other than another stamp. */
@@ -1113,6 +1117,20 @@ export function parseLrc(content: string): LyricsLine[] {
         endMs: i + 1 < wordStamps.length ? wordStamps[i + 1].timeMs : -1,
         text: body.slice(start, end),
       });
+    }
+
+    // A closing stamp before a word begins is stale: kept, it would take
+    // over from the last word at once, which would never light.
+    const closing = built[built.length - 1];
+    const sung = built.slice(0, -1);
+    if (
+      closing.text.trim() === "" &&
+      sung.some(
+        (w) => (w.timeMs < 0 ? lineStamps[0] : w.timeMs) > closing.timeMs,
+      )
+    ) {
+      built.pop();
+      sung[sung.length - 1].endMs = -1;
     }
 
     // Drop trailing empty segments without timing (artefact of a

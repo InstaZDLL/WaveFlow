@@ -272,7 +272,7 @@ pub fn angle_word_stamps(content: &str) -> Cow<'_, str> {
 }
 
 /// Whether a word of `line` is stamped in brackets. A stamp with nothing
-/// after it only says where the line ends.
+/// after it, or only backing vocals, says where the line ends.
 pub(crate) fn has_bracket_words(line: &str) -> bool {
     times_a_word(line, &bracket_word_stamps(line))
 }
@@ -280,7 +280,7 @@ pub(crate) fn has_bracket_words(line: &str) -> bool {
 fn times_a_word(line: &str, stamps: &[(usize, usize)]) -> bool {
     stamps.iter().enumerate().any(|(i, &(_, end))| {
         let next = stamps.get(i + 1).map_or(line.len(), |&(start, _)| start);
-        !line[end..next].trim().is_empty()
+        !without_background(&line[end..next]).trim().is_empty()
     })
 }
 
@@ -363,22 +363,29 @@ fn bracket_word_stamps(line: &str) -> Vec<(usize, usize)> {
 }
 
 /// Where the text of `line` starts, past the stamps it opens with, and the
-/// first of them, the one its word stamps are written for.
+/// first of them, the one its word stamps are written for. `[bg: … ]` parts
+/// between two of those stamps are passed over, as [`parse`] does.
 fn opening_stamps(line: &str) -> (usize, Option<&str>) {
     let mut rest = line;
+    let mut body = line;
     let mut first = None;
-    while let Some((stamp, tail)) = rest
+    while let Some((tag, tail)) = rest
         .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
         .strip_prefix('[')
         .and_then(|after| after.split_once(']'))
     {
-        if parse_lrc_time(stamp).is_none() {
+        if parse_lrc_time(tag).is_some() {
+            first.get_or_insert(tag);
+            body = tail;
+        } else if !tag
+            .strip_prefix(BACKGROUND_TAG)
+            .is_some_and(|inner| !inner.contains('['))
+        {
             break;
         }
-        first.get_or_insert(stamp);
         rest = tail;
     }
-    (line.len() - rest.len(), first)
+    (line.len() - body.len(), first)
 }
 
 /// `v` written for a line stamped at `t0`, moved to its copy at `t`. One
@@ -441,6 +448,11 @@ fn take_background(text: &str) -> (Cow<'_, str>, Vec<&str>) {
     }
     kept.push_str(rest);
     (Cow::Owned(kept), parts)
+}
+
+/// `text` without its `[bg: … ]` parts.
+pub fn without_background(text: &str) -> Cow<'_, str> {
+    take_background(text).0
 }
 
 /// The words of `[bg: … ]` parts, stamped where they are.
@@ -583,7 +595,8 @@ fn apply_offset(doc: &mut Document, offset: i64) {
 
 /// Split Enhanced LRC text into stamped units. `None` when the text has no
 /// word stamp at all. The second value is a trailing stamp with nothing
-/// after it: where the line ends.
+/// after it: where the line ends. A stamp closing a word before one was
+/// sung is stale, and ends nothing.
 fn parse_word_stamps(text: &str) -> Option<(Vec<Word>, Option<u64>)> {
     let mut segments: Vec<(Option<u64>, &str)> = Vec::new();
     let mut current: Option<u64> = None;
@@ -611,9 +624,12 @@ fn parse_word_stamps(text: &str) -> Option<(Vec<Word>, Option<u64>)> {
 
     let mut words: Vec<Word> = Vec::new();
     let mut line_end = None;
+    // The latest time a word begins at so far.
+    let mut latest = None;
     let last = segments.len() - 1;
     for (k, (stamp, segment)) in segments.into_iter().enumerate() {
         if segment.trim().is_empty() {
+            let stamp = stamp.filter(|&t| latest.map_or(true, |begin| t >= begin));
             if let Some(prev) = words.last_mut() {
                 if !segment.is_empty() {
                     prev.joined = false;
@@ -634,6 +650,7 @@ fn parse_word_stamps(text: &str) -> Option<(Vec<Word>, Option<u64>)> {
                 prev.joined = false;
             }
         }
+        latest = latest.max(stamp);
         let pieces: Vec<&str> = segment.split_whitespace().collect();
         for (p, piece) in pieces.iter().enumerate() {
             words.push(Word {
@@ -1157,6 +1174,11 @@ mod tests {
         assert_eq!(doc.lines[1].words[0].begin_ms, Some(10_000));
         assert_eq!(doc.lines[1].words[1].begin_ms, Some(10_500));
         assert_eq!(doc.lines[1].end_ms, Some(11_000));
+        // Backing vocals between two of the stamps part nothing.
+        let doc = parse("[00:01.00][bg:ah][00:10.00]hook\n[00:05.00]verse\n");
+        let begins: Vec<_> = doc.lines.iter().map(|l| l.begin_ms.unwrap()).collect();
+        assert_eq!(begins, vec![1000, 5000, 10_000]);
+        assert_eq!(doc.lines[2].text(), "hook");
     }
 
     #[test]
@@ -1205,6 +1227,22 @@ mod tests {
         assert_eq!(doc.lines[0].text(), "one two");
         assert_eq!(doc.lines[0].end_ms, Some(2500));
         assert_eq!(doc.lines[1].text(), "three [chorus]");
+        // Backing vocals after it are no word it stamps.
+        assert!(!has_bracket_words("[00:01.00]la[00:05.00][bg:ah]"));
+        assert!(has_bracket_words("[00:01.00]la[00:05.00][bg:ah]la"));
+    }
+
+    #[test]
+    fn a_closing_stamp_before_the_last_word_ends_nothing() {
+        for src in [
+            "[00:01.00]one[00:04.00]two[00:03.00]\n[00:05.00]next\n",
+            "[00:01.00]<00:01.00>one<00:04.00>two<00:03.00>\n[00:05.00]next\n",
+        ] {
+            let doc = parse(src);
+            assert_eq!(doc.lines[0].words[1].begin_ms, Some(4000));
+            assert_eq!(doc.lines[0].words[1].end_ms, None);
+            assert_eq!(doc.lines[0].end_ms, None);
+        }
     }
 
     #[test]

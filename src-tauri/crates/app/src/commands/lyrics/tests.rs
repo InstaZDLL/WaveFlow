@@ -976,6 +976,13 @@ fn lyrics_quality_follows_the_timing_the_renderer_reads() {
         lyrics_quality(&LyricsFormat::Plain, "one\ntwo"),
         LyricsQuality::Unsynced
     );
+    // Backing vocals are no words of the line: the stamps before them only
+    // say where each line ends.
+    let only_backed = "[00:00.00]one[00:05.00][bg:ah]\n[00:00.00]two[00:06.00][bg:ah]";
+    assert_eq!(
+        lyrics_quality(&LyricsFormat::Lrc, only_backed),
+        LyricsQuality::Unsynced
+    );
 }
 
 /// The chain must consult LRCLIB before providers that answer for
