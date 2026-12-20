@@ -1247,6 +1247,12 @@ fn lrc_with_every_line_on_one_time_is_untimed() {
     // the frontend reads it: lines on 0 with words at 5 s are timed.
     let prefixed = "[00:00.00]a <00:05.00>b\n[00:00.00]c <00:05.00>d";
     assert!(lyrics_are_synced(&LyricsFormat::EnhancedLrc, prefixed));
+    // Word stamps in brackets time words, as the others do, and one closing
+    // a line is no line of its own.
+    let brackets = "[00:00.00]a[00:05.00]b[00:06.00]\n[00:00.00]c[00:07.00]d[00:08.00]";
+    assert!(lyrics_are_synced(&LyricsFormat::EnhancedLrc, brackets));
+    let one_time = "[00:00.00]a[00:05.00]\n[00:00.00]b[00:06.00]\n[00:00.00]c[00:07.00]";
+    assert!(!lyrics_are_synced(&LyricsFormat::Lrc, one_time));
     // Exactly half is not more than half.
     assert!(lyrics_are_synced(
         &LyricsFormat::Lrc,

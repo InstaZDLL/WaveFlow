@@ -58,7 +58,7 @@ export type AssociatedLyricsKind = "translation" | "pronunciation";
  * provider served it (issue #585).
  *
  * `content` is a document in its own right — parse it with the same
- * `parseLrc` / TTML path as the primary one rather than assuming it
+ * LRC / TTML path as the primary one rather than assuming it
  * lines up positionally: a localized document may omit lines the
  * original has, so pairing them by index is wrong. `attachAssociatedLyrics`
  * in `lyricsLocalization.ts` pairs them by time.
@@ -716,6 +716,11 @@ export function joinWords(words: readonly LyricsWord[]): string {
 
 const LRC_LINE_STAMP_RE = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
 const LRC_WORD_STAMP_RE = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
+/** The stamps a line opens with: several when it repeats. */
+const LRC_OPENING_STAMPS_RE = /^(?:\s*\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])+/;
+/** A stamp in brackets with text after it, other than another stamp. */
+const LRC_BRACKET_WORD_RE =
+  /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]\s*(?!\s|$|\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])/;
 
 /** `mm:ss(.xx|:xx)?` → ms. Pads fractions to 3 digits then truncates. */
 function lrcStampToMs(
@@ -732,10 +737,11 @@ function lrcStampToMs(
 /**
  * One line of an LRC file as first read: a stamped line, its text with
  * the `[bg: … ]` parts taken out, and those parts; or `[bg: … ]` on a
- * line of its own, which has no stamp.
+ * line of its own, which has no stamp. `endMs` is where a stamp closing
+ * the line says it ends.
  */
 type LrcRow =
-  | { stamps: number[]; body: string; background: string[] }
+  | { stamps: number[]; body: string; background: string[]; endMs?: number }
   | { stamps: null; background: string[] };
 
 /**
@@ -760,9 +766,38 @@ function takeLrcBackground(text: string): { text: string; parts: string[] } {
   return { text: parts.length > 0 ? (kept + rest).trimEnd() : text, parts };
 }
 
+/**
+ * A row's word stamps written `<mm:ss.xx>`, whichever brackets its source
+ * used. Some write them as the line stamps are,
+ * `[00:01.00]la[00:01.50]la[00:02.00]`: read as line stamps, the line was
+ * shown once for each of them. Past the stamps a row opens with, one in
+ * brackets is a word stamp; with no word after any of them, they only say
+ * where the line ends (`endMs`) and leave the text. The core reader
+ * (`angle_word_stamps` in `lyrics::lrc`) follows the same rule.
+ */
+function angleWordStamps(raw: string): { raw: string; endMs?: number } {
+  const opening = LRC_OPENING_STAMPS_RE.exec(raw)?.[0];
+  if (opening === undefined) return { raw };
+  const body = raw.slice(opening.length);
+  if (LRC_BRACKET_WORD_RE.test(body)) {
+    return {
+      raw:
+        opening +
+        body.replace(LRC_LINE_STAMP_RE, (stamp) => `<${stamp.slice(1, -1)}>`),
+    };
+  }
+  const closing = Array.from(body.matchAll(LRC_LINE_STAMP_RE)).pop();
+  if (!closing) return { raw };
+  return {
+    raw: opening + body.replace(LRC_LINE_STAMP_RE, ""),
+    endMs: lrcStampToMs(closing[1], closing[2], closing[3]),
+  };
+}
+
 function readLrcRows(content: string): LrcRow[] {
   const rows: LrcRow[] = [];
-  for (const raw of content.split(/\r?\n/)) {
+  for (const row of content.split(/\r?\n/)) {
+    const { raw, endMs } = angleWordStamps(row);
     LRC_LINE_STAMP_RE.lastIndex = 0;
     const stamps: number[] = [];
     let m: RegExpExecArray | null;
@@ -773,7 +808,7 @@ function readLrcRows(content: string): LrcRow[] {
       raw.replace(LRC_LINE_STAMP_RE, ""),
     );
     if (stamps.length > 0) {
-      rows.push({ stamps, body: text, background: parts });
+      rows.push({ stamps, body: text, background: parts, endMs });
     } else if (parts.length > 0 && text.trim() === "") {
       rows.push({ stamps: null, background: parts });
     }
@@ -949,6 +984,10 @@ function voicedLrcLines(
       if (owns) last.push(lines.length);
       if (opens) firstSung.push(lines.length);
       if (agent !== null && body.trim() !== "") line.agent = agent;
+      if (row.endMs !== undefined && line.endMs < 0) {
+        const end = shiftedStamp(row.endMs, line.timeMs - row.stamps[0]);
+        if (end > line.timeMs) line.endMs = end;
+      }
       lines.push(line);
       agentOf.push(body.trim() === "" ? null : agent);
       partsOf.push([...row.background]);
@@ -976,26 +1015,17 @@ function voicedLrcLines(
 }
 
 /**
- * Parse a plain LRC string (line-level timestamps only) into a sorted
- * list of `LyricsLine`. Lines without a timestamp are dropped; a
- * single text line carrying multiple timestamps yields multiple
- * entries. Returns an empty array when no stamps are found — the
- * caller should fall back to plain rendering. Singers' markers and
- * backing vocals are read as in {@link parseEnhancedLrc}.
- */
-export function parseLrc(content: string): LyricsLine[] {
-  return voicedLrcLines(content, (body, stamps) => {
-    const text = body.trim();
-    return stamps.map((timeMs) => ({ timeMs, endMs: -1, text }));
-  });
-}
-
-/**
- * Parse Enhanced LRC (`[mm:ss.xx]La <mm:ss.xx>nuit <mm:ss.xx>tombe`).
+ * Parse LRC, plain or Enhanced
+ * (`[mm:ss.xx]La <mm:ss.xx>nuit <mm:ss.xx>tombe`), into a sorted list of
+ * `LyricsLine`. Lines without a timestamp are dropped; a text line opening
+ * with several of them yields as many entries. Returns an empty array when
+ * no stamps are found — the caller should fall back to plain rendering.
  * Each line keeps its line-level `timeMs` and gets a `words[]` array
- * with one entry per `<mm:ss.xx>word` token. A line with stamps but
- * no inline word stamps gracefully degrades to the plain LRC layout
- * (no `words` field).
+ * with one entry per `<mm:ss.xx>word` token (in brackets too, see
+ * {@link angleWordStamps}); a line with no word stamp has no `words`.
+ *
+ * One reader for both, as in the core: lyrics stored as plain LRC before
+ * word stamps in brackets were known are read as what they are.
  *
  * A file converted from a TTML marks who sings each line and the backing
  * vocals sung over it (`[00:12.34]v2:<00:12.34>la …`, then
@@ -1003,7 +1033,7 @@ export function parseLrc(content: string): LyricsLine[] {
  * other side, `side: "end"`, and the backing vocals become the line's
  * `background`, as a TTML document's do. Neither stays in the text.
  */
-export function parseEnhancedLrc(content: string): LyricsLine[] {
+export function parseLrc(content: string): LyricsLine[] {
   return voicedLrcLines(content, (body, lineStamps) => {
     const lines: LyricsLine[] = [];
     LRC_WORD_STAMP_RE.lastIndex = 0;
@@ -1722,9 +1752,8 @@ export function parseLyrics(
   if (!content.trim()) return [];
   switch (format) {
     case "lrc":
-      return parseLrc(content);
     case "enhanced_lrc":
-      return parseEnhancedLrc(content);
+      return parseLrc(content);
     case "ttml":
       return parseTtml(content);
     case "plain":

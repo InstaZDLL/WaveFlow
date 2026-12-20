@@ -161,8 +161,10 @@ static LRC_LINE_STAMP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::
 /// those words still carry the karaoke. Only a stamp followed by text
 /// counts; the one closing a line marks where it ends, not a word. Text
 /// before a line's first word stamp is a word sung at the line's own time,
-/// as `parseEnhancedLrc` reads it.
+/// as `parseLrc` reads it. Word stamps in brackets are read as the
+/// others.
 fn lrc_has_timing(content: &str) -> bool {
+    let content = waveflow_core::lyrics::lrc::angle_word_stamps(content);
     let mut word_times = std::collections::HashSet::new();
     for line in content.lines() {
         // Read like the frontend: lines without a line stamp are skipped,
