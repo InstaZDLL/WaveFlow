@@ -21,6 +21,7 @@ import { useSkin } from "../../hooks/useSkin";
 import { useProfile } from "../../hooks/useProfile";
 import { useVisualizerColor } from "../../hooks/useVisualizerColor";
 import { useVisualizerStyle } from "../../hooks/useVisualizerStyle";
+import { SETTING_WRITTEN_EVENT } from "../../lib/settingWrites";
 import { getVisualizerEnabled } from "../../lib/tauri/visualizer";
 import { useWebRadioFavorites } from "../../hooks/useWebRadioFavorites";
 import { usePlayerTrackContextMenu } from "../../hooks/usePlayerTrackContextMenu";
@@ -136,15 +137,26 @@ export function ImmersiveNowPlaying({
     profileId: number | undefined;
     on: boolean;
   }>({ profileId: undefined, on: false });
+  // Read again after a setting is written: a switch turned off just before
+  // the view opened may still be on its way to the backend at the first
+  // read. Only the latest answer is taken.
   useEffect(() => {
-    let cancelled = false;
-    getVisualizerEnabled()
-      .then((on) => {
-        if (!cancelled) setVisualizerOn({ profileId: activeProfileId, on });
-      })
-      .catch(() => undefined);
+    let latest = 0;
+    let active = true;
+    const read = () => {
+      const asked = ++latest;
+      getVisualizerEnabled()
+        .then((on) => {
+          if (!active || asked !== latest) return;
+          setVisualizerOn({ profileId: activeProfileId, on });
+        })
+        .catch(() => undefined);
+    };
+    read();
+    window.addEventListener(SETTING_WRITTEN_EVENT, read);
     return () => {
-      cancelled = true;
+      active = false;
+      window.removeEventListener(SETTING_WRITTEN_EVENT, read);
     };
   }, [activeProfileId]);
   const visualizerEnabled =

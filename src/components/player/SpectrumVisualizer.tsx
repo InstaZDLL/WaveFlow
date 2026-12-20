@@ -278,8 +278,13 @@ export function SpectrumVisualizer({
 
       // Paused, nothing is due: the shape holds where the music stopped.
       if (clipState().clip) {
-        const frame = enabled ? takeClipFrame(now) : null;
-        if (frame !== undefined) targetRef.current = frame;
+        if (enabled) {
+          const frame = takeClipFrame(now);
+          if (frame !== undefined) targetRef.current = frame;
+        } else {
+          releaseClipSpectrum();
+          targetRef.current = null;
+        }
       } else {
         releaseClipSpectrum();
         const due = takeDueFrame(now);
