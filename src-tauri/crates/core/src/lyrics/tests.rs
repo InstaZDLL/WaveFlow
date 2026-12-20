@@ -193,6 +193,15 @@ fn detect_format_enhanced_lrc_no_colon_frac() {
 }
 
 #[test]
+fn detect_format_enhanced_lrc_in_brackets() {
+    let sample = "[ti:Title]\n[00:01.000]la[00:01.500]la[00:02.000]";
+    assert_eq!(Format::detect(sample), Format::EnhancedLrc);
+    // A line repeated at several times, or closed by a stamp, is plain LRC.
+    let sample = "[00:01.00][00:10.00]hook\n[00:05.00]verse[00:08.00]";
+    assert_eq!(Format::detect(sample), Format::Lrc);
+}
+
+#[test]
 fn detect_format_ttml_xml_decl() {
     let sample = r#"<?xml version="1.0" encoding="UTF-8"?>
 <tt xmlns="http://www.w3.org/ns/ttml">

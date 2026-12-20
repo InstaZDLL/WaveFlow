@@ -39,23 +39,38 @@ fn plugin_format_to_app(f: PluginLyricsFormat) -> LyricsFormat {
 /// brackets with no timestamp stay `plain` rather than being promoted to
 /// `lrc`.
 ///
+/// One label may say less than the content: LRC whose word stamps are in
+/// brackets is found to be Enhanced LRC, and a plugin declaring it `lrc`
+/// is not wrong, as nothing else tells those brackets apart. Backing
+/// vocals on a line of their own are passed over, as the sniffing does.
+///
 /// What this catches: a document truncated in transit, a provider that
 /// changed format without saying, an `ttml` label on an HTML error page.
 /// What it does not: TTML that parses as XML and means nothing. That
 /// failure surfaces in the renderer, which is the only place that could
 /// have judged it anyway.
 pub(super) fn document_is_what_it_claims(content: &str, declared: LyricsFormat) -> bool {
-    !content.trim().is_empty() && detect_format(content) == declared
+    if content.trim().is_empty() {
+        return false;
+    }
+    let found = detect_format(content);
+    found == declared
+        || (declared == LyricsFormat::Lrc
+            && found == LyricsFormat::EnhancedLrc
+            && !content
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("[bg:"))
+                .any(waveflow_core::lyrics::word_stamp_present))
 }
 
-/// The format of a bundle's primary document, or `None`, logged, when the
+/// The format found in a bundle's primary document, or `None`, logged, when the
 /// document is not the format it declared ([`document_is_what_it_claims`]).
 /// The plugin tier ranks answers by it before any is cached, and the cache
 /// write checks it again: the rejection is the same in both places.
 fn usable_primary_format(bundle: &PluginLyricsBundle, plugin_id: &str) -> Option<LyricsFormat> {
     let format = plugin_format_to_app(bundle.primary.format);
     if document_is_what_it_claims(&bundle.primary.content, format) {
-        return Some(format);
+        return Some(detect_format(&bundle.primary.content));
     }
     tracing::warn!(
         plugin = %plugin_id,
@@ -139,8 +154,8 @@ pub(super) async fn cache_lyrics_bundle(
             Some(AssociatedLyrics {
                 kind,
                 language: a.document.language,
+                format: detect_format(&a.document.content),
                 content: a.document.content,
-                format,
             })
         })
         .collect();

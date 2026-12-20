@@ -9,6 +9,12 @@
 //! - a second line with the **same** timestamp is that line's
 //!   translation, the way most LRC sites ship bilingual lyrics.
 //!
+//! Some sources write the word stamps in the line stamps' brackets,
+//! `[00:01.00]la[00:01.50]la[00:02.00]`: past the stamps a line opens with,
+//! one in brackets is a word stamp ([`angle_word_stamps`]). A line repeated
+//! at several times has them all in front. A singer's marker in a line
+//! stamped so is one wherever it is, as right before a word stamp.
+//!
 //! LRC has no standard for singers or backing vocals. Files converted from
 //! a music service's TTML carry them in one convention, which is read:
 //!
@@ -48,16 +54,17 @@ enum Raw<'a> {
 /// every player does, but for backing vocals on a line of their own;
 /// `[offset:]` is applied to every time and dropped.
 pub fn parse(content: &str) -> Document {
+    let content = angle_word_stamps(content.trim_start_matches('\u{feff}'));
     let mut doc = Document::default();
     let mut offset: i64 = 0;
     let mut raws: Vec<Raw> = Vec::new();
 
-    for raw in content.trim_start_matches('\u{feff}').lines() {
+    for raw in content.lines() {
         let mut rest = raw.trim();
         let mut times = Vec::new();
         // `[bg: … ]` among the stamps, or as the whole line.
         let mut lead = Vec::new();
-        while let Some(after) = rest.strip_prefix('[') {
+        while let Some(after) = rest.trim_start().strip_prefix('[') {
             let Some((tag, tail)) = after.split_once(']') else {
                 break;
             };
@@ -247,6 +254,140 @@ pub fn parse(content: &str) -> Document {
     doc
 }
 
+/// The document with every word stamp written `<mm:ss.xx>`, whichever
+/// brackets its source used. Nothing is copied when all of them already are.
+pub fn angle_word_stamps(content: &str) -> Cow<'_, str> {
+    if !content
+        .lines()
+        .any(|line| !bracket_word_stamps(line).is_empty())
+    {
+        return Cow::Borrowed(content);
+    }
+    let mut out = String::with_capacity(content.len() + content.len() / 8);
+    for line in content.lines() {
+        angle_line(line, &mut out);
+        out.push('\n');
+    }
+    Cow::Owned(out)
+}
+
+/// Whether a word of `line` is stamped in brackets. A stamp with nothing
+/// after it, or only backing vocals, says where the line ends.
+pub(crate) fn has_bracket_words(line: &str) -> bool {
+    times_a_word(line, &bracket_word_stamps(line))
+}
+
+fn times_a_word(line: &str, stamps: &[(usize, usize)]) -> bool {
+    stamps.iter().enumerate().any(|(i, &(_, end))| {
+        let next = stamps.get(i + 1).map_or(line.len(), |&(start, _)| start);
+        !without_background(&line[end..next]).trim().is_empty()
+    })
+}
+
+fn angle_line(line: &str, out: &mut String) {
+    let stamps = bracket_word_stamps(line);
+    let (body, opening) = opening_stamps(line);
+    let (Some(stamp), false) = (opening, stamps.is_empty()) else {
+        out.push_str(line);
+        return;
+    };
+    let mut angled = String::with_capacity(line.len() - body);
+    let mut from = body;
+    for (start, end) in stamps {
+        angled.push_str(&line[from..start]);
+        angled.push('<');
+        angled.push_str(&line[start + 1..end - 1]);
+        angled.push('>');
+        from = end;
+    }
+    angled.push_str(&line[from..]);
+    out.push_str(&line[..body]);
+    // The text before the first word stamp is sung from the line's own
+    // stamp: these sources write that one once for both. A singer's marker
+    // and backing vocals open the text, and stay in front of it.
+    let sung = sung_from(&angled);
+    let (text, _) = take_background(&angled[sung..]);
+    let untimed_lead = parse_word_stamps(&text).is_some_and(|(words, _)| {
+        words.first().is_some_and(|w| w.begin_ms.is_none())
+            && words.iter().any(|w| w.begin_ms.is_some())
+    });
+    out.push_str(&angled[..sung]);
+    if untimed_lead {
+        out.push('<');
+        out.push_str(stamp);
+        out.push('>');
+    }
+    out.push_str(&angled[sung..]);
+}
+
+/// Where the words of a line's text start, past the singer's marker and
+/// the `[bg: … ]` parts that open it.
+fn sung_from(text: &str) -> usize {
+    let mut rest = text.trim_start();
+    let mut marked = false;
+    loop {
+        if let Some((_, tail)) = rest
+            .strip_prefix(BACKGROUND_OPEN)
+            .and_then(|inner| inner.split_once(']'))
+        {
+            rest = tail.trim_start();
+        } else if let Some((id, _)) = voice_marker(rest).filter(|_| !marked) {
+            marked = true;
+            rest = rest[id.len() + 1..].trim_start();
+        } else {
+            return text.len() - rest.len();
+        }
+    }
+}
+
+/// The stamps in brackets past the ones `line` opens with, as byte ranges,
+/// brackets included. None in a line that opens with no stamp.
+fn bracket_word_stamps(line: &str) -> Vec<(usize, usize)> {
+    let (body, opening) = opening_stamps(line);
+    let mut stamps = Vec::new();
+    if opening.is_none() {
+        return stamps;
+    }
+    // From each closing bracket back to the nearest opening one, so a line
+    // of unclosed brackets is read once.
+    let mut at = body;
+    while let Some(close) = line[at..].find(']').map(|i| at + i) {
+        if let Some(open) = line[at..close].rfind('[').map(|i| at + i) {
+            if parse_lrc_time(&line[open + 1..close]).is_some() {
+                stamps.push((open, close + 1));
+            }
+        }
+        at = close + 1;
+    }
+    stamps
+}
+
+/// Where the text of `line` starts, past the stamps it opens with, and the
+/// first of them, the one its word stamps are written for. `[bg: … ]` parts
+/// between two of those stamps are passed over, as [`parse`] does.
+fn opening_stamps(line: &str) -> (usize, Option<&str>) {
+    let mut rest = line;
+    let mut body = line;
+    let mut first = None;
+    while let Some((tag, tail)) = rest
+        .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
+        .strip_prefix('[')
+        .and_then(|after| after.split_once(']'))
+    {
+        if parse_lrc_time(tag).is_some() {
+            first.get_or_insert(tag);
+            body = tail;
+        } else if !tag
+            .strip_prefix(BACKGROUND_TAG)
+            .is_some_and(|inner| !inner.contains('['))
+        {
+            break;
+        }
+        rest = tail;
+    }
+    (line.len() - body.len(), first)
+}
+
 /// `v` written for a line stamped at `t0`, moved to its copy at `t`. One
 /// that cannot be held is no time.
 fn shift(v: u64, t: u64, t0: u64) -> Option<u64> {
@@ -284,19 +425,20 @@ fn attach_background(
 
 /// What opens a `[bg: … ]` part, inside its bracket.
 const BACKGROUND_TAG: &str = "bg:";
+/// The same with its bracket, as a line's text holds it.
+const BACKGROUND_OPEN: &str = "[bg:";
 
 /// Take the `[bg: … ]` parts out of a line's text: the text without them,
 /// and what each held. One left open is text.
 fn take_background(text: &str) -> (Cow<'_, str>, Vec<&str>) {
-    const OPEN: &str = "[bg:";
-    if !text.contains(OPEN) {
+    if !text.contains(BACKGROUND_OPEN) {
         return (Cow::Borrowed(text), Vec::new());
     }
     let mut kept = String::new();
     let mut parts = Vec::new();
     let mut rest = text;
-    while let Some(open) = rest.find(OPEN) {
-        let inner = &rest[open + OPEN.len()..];
+    while let Some(open) = rest.find(BACKGROUND_OPEN) {
+        let inner = &rest[open + BACKGROUND_OPEN.len()..];
         let Some(close) = inner.find(']') else {
             break;
         };
@@ -306,6 +448,11 @@ fn take_background(text: &str) -> (Cow<'_, str>, Vec<&str>) {
     }
     kept.push_str(rest);
     (Cow::Owned(kept), parts)
+}
+
+/// `text` without its `[bg: … ]` parts.
+pub fn without_background(text: &str) -> Cow<'_, str> {
+    take_background(text).0
 }
 
 /// The words of `[bg: … ]` parts, stamped where they are.
@@ -339,6 +486,11 @@ fn voice_marker(text: &str) -> Option<(&str, &str)> {
     }
     let tail = text[1 + digits..].strip_prefix(':')?;
     Some((&text[..1 + digits], tail.trim()))
+}
+
+/// Whether `text` is a singer's marker and nothing else.
+pub fn is_voice_marker(text: &str) -> bool {
+    voice_marker(text).is_some_and(|(_, tail)| tail.is_empty())
 }
 
 fn starts_with_word_stamp(text: &str) -> bool {
@@ -448,7 +600,8 @@ fn apply_offset(doc: &mut Document, offset: i64) {
 
 /// Split Enhanced LRC text into stamped units. `None` when the text has no
 /// word stamp at all. The second value is a trailing stamp with nothing
-/// after it: where the line ends.
+/// after it: where the line ends. A stamp closing a word before one was
+/// sung is stale, and ends nothing.
 fn parse_word_stamps(text: &str) -> Option<(Vec<Word>, Option<u64>)> {
     let mut segments: Vec<(Option<u64>, &str)> = Vec::new();
     let mut current: Option<u64> = None;
@@ -476,9 +629,12 @@ fn parse_word_stamps(text: &str) -> Option<(Vec<Word>, Option<u64>)> {
 
     let mut words: Vec<Word> = Vec::new();
     let mut line_end = None;
+    // The latest time a word begins at so far.
+    let mut latest = None;
     let last = segments.len() - 1;
     for (k, (stamp, segment)) in segments.into_iter().enumerate() {
         if segment.trim().is_empty() {
+            let stamp = stamp.filter(|&t| latest.map_or(true, |begin| t >= begin));
             if let Some(prev) = words.last_mut() {
                 if !segment.is_empty() {
                     prev.joined = false;
@@ -499,6 +655,7 @@ fn parse_word_stamps(text: &str) -> Option<(Vec<Word>, Option<u64>)> {
                 prev.joined = false;
             }
         }
+        latest = latest.max(stamp);
         let pieces: Vec<&str> = segment.split_whitespace().collect();
         for (p, piece) in pieces.iter().enumerate() {
             words.push(Word {
@@ -984,6 +1141,113 @@ mod tests {
         assert_eq!(l.words[3].begin_ms, Some(2000));
         assert_eq!(l.words[3].end_ms, Some(2800));
         assert_eq!(l.end_ms, Some(2800));
+    }
+
+    #[test]
+    fn reads_word_stamps_in_brackets() {
+        let doc = parse(
+            "\u{feff}[00:01.000]\u{9006}[00:01.500]\u{5149} [00:02.000]\u{767d}[00:02.600]
+[00:03.000]la [00:03.400]la[00:04.000]
+",
+        );
+        assert_eq!(doc.lines.len(), 2);
+        let l = &doc.lines[0];
+        assert_eq!(l.text(), "\u{9006}\u{5149} \u{767d}");
+        let begins: Vec<_> = l.words.iter().map(|w| w.begin_ms).collect();
+        assert_eq!(begins, [Some(1000), Some(1500), Some(2000)]);
+        assert_eq!(l.end_ms, Some(2600));
+        // Written back, they take the usual brackets.
+        let options = WriteOptions {
+            enhanced: true,
+            ..WriteOptions::default()
+        };
+        assert_eq!(
+            write(&doc, &options).unwrap().lines().last(),
+            Some("[00:03.00]<00:03.00>la <00:03.40>la <00:04.00>")
+        );
+    }
+
+    #[test]
+    fn a_line_repeated_at_several_times_keeps_its_stamps_in_front() {
+        let doc = parse("[00:10.00] [00:01.00]hook\n[00:05.00]verse\n");
+        let begins: Vec<_> = doc.lines.iter().map(|l| l.begin_ms.unwrap()).collect();
+        assert_eq!(begins, vec![1000, 5000, 10_000]);
+        assert!(!has_bracket_words("[00:10.00] [00:01.00]hook"));
+        // Word stamps in brackets are written for the first of the times.
+        let doc = parse("[00:01.00][00:10.00]la[00:01.50]la[00:02.00]\n");
+        assert_eq!(doc.lines.len(), 2);
+        assert_eq!(doc.lines[1].words[0].begin_ms, Some(10_000));
+        assert_eq!(doc.lines[1].words[1].begin_ms, Some(10_500));
+        assert_eq!(doc.lines[1].end_ms, Some(11_000));
+        // Backing vocals between two of the stamps part nothing.
+        let doc = parse("[00:01.00][bg:ah][00:10.00]hook\n[00:05.00]verse\n");
+        let begins: Vec<_> = doc.lines.iter().map(|l| l.begin_ms.unwrap()).collect();
+        assert_eq!(begins, vec![1000, 5000, 10_000]);
+        assert_eq!(doc.lines[2].text(), "hook");
+    }
+
+    #[test]
+    fn markers_stay_in_front_of_words_stamped_in_brackets() {
+        let doc = parse(
+            "[00:01.00][bg:ah]v1:la[00:01.50]la[00:02.00]
+[00:03.00]v2:da[00:03.50]da[00:04.00]
+",
+        );
+        assert_eq!(doc.lines[0].agent.as_deref(), Some("v1"));
+        assert_eq!(doc.lines[0].text(), "lala");
+        assert_eq!(doc.lines[1].agent.as_deref(), Some("v2"));
+        assert_eq!(doc.lines[1].words[1].begin_ms, Some(3500));
+        // The first word is sung from the line's stamp, marker or not, and
+        // backing vocals stamped in brackets are no words of the line.
+        assert_eq!(doc.lines[0].words[0].begin_ms, Some(1000));
+        assert_eq!(doc.lines[1].words[0].begin_ms, Some(3000));
+        let options = WriteOptions {
+            enhanced: true,
+            ..WriteOptions::default()
+        };
+        assert!(write(&doc, &options).is_ok());
+        let doc = parse("[00:01.00][bg:[00:01.20]ooh[00:01.40]]la[00:02.00]la[00:03.00]\n");
+        assert_eq!(doc.lines[0].words[0].begin_ms, Some(1000));
+        assert_eq!(doc.lines[0].background[0].begin_ms, Some(1200));
+        let doc = parse("[00:01.00]la la[bg:[00:01.20]ooh[00:01.40]]\n");
+        assert_eq!(doc.lines[0].words[0].begin_ms, None);
+        // Lines all on one time keep the timing their words give.
+        let doc = parse("[00:00.00]v1:a[00:05.00]b[00:06.00]\n[00:00.00]v2:c[00:05.00]d\n");
+        assert_eq!(doc.lines[0].words[1].begin_ms, Some(5000));
+        // One marker in a longer text is a singer's here too.
+        let doc = parse("[00:01.00]a\n[00:02.00]b\n[00:03.00]v2:c[00:04.00]d\n[00:05.00]e\n");
+        assert_eq!(doc.lines[2].agent.as_deref(), Some("v2"));
+        assert_eq!(doc.lines[2].text(), "cd");
+        // Brackets that close nothing are text.
+        assert!(!has_bracket_words("[00:01.00]la [[[ la"));
+        assert!(has_bracket_words("[00:01.00]la [x[00:01.50]la"));
+    }
+
+    #[test]
+    fn a_closing_stamp_in_brackets_ends_the_line() {
+        let src = "[00:01.00]one two[00:02.50]\n[00:04.00]three [chorus]\n";
+        assert!(!src.lines().any(has_bracket_words));
+        let doc = parse(src);
+        assert_eq!(doc.lines.len(), 2);
+        assert_eq!(doc.lines[0].text(), "one two");
+        assert_eq!(doc.lines[0].end_ms, Some(2500));
+        assert_eq!(doc.lines[1].text(), "three [chorus]");
+        // Backing vocals after it are no word it stamps.
+        assert!(!has_bracket_words("[00:01.00]la[00:05.00][bg:ah]"));
+        assert!(has_bracket_words("[00:01.00]la[00:05.00][bg:ah]la"));
+    }
+
+    #[test]
+    fn a_closing_stamp_before_the_last_word_ends_nothing() {
+        for src in [
+            "[00:01.00]one[00:04.00]two[00:03.00]\n[00:05.00]next\n",
+            "[00:01.00]<00:01.00>one<00:04.00>two<00:03.00>\n[00:05.00]next\n",
+        ] {
+            let doc = parse(src);
+            assert_eq!(doc.lines[0].words[1].begin_ms, Some(4000));
+            assert_eq!(doc.lines[0].words[1].end_ms, None);
+            assert_eq!(doc.lines[0].end_ms, None);
+        }
     }
 
     #[test]

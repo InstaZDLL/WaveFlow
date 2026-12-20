@@ -161,10 +161,16 @@ static LRC_LINE_STAMP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::
 /// those words still carry the karaoke. Only a stamp followed by text
 /// counts; the one closing a line marks where it ends, not a word. Text
 /// before a line's first word stamp is a word sung at the line's own time,
-/// as `parseEnhancedLrc` reads it.
+/// as `parseLrc` reads it. Word stamps in brackets are read as the
+/// others, and backing vocals time no line, which the frontend keeps apart
+/// from its words. Nor does a singer's marker, which is no word.
 fn lrc_has_timing(content: &str) -> bool {
+    use waveflow_core::lyrics::lrc::{angle_word_stamps, is_voice_marker, without_background};
+
+    let content = angle_word_stamps(content);
+    let lines: Vec<_> = content.lines().map(without_background).collect();
     let mut word_times = std::collections::HashSet::new();
-    for line in content.lines() {
+    for line in lines.iter().map(AsRef::<str>::as_ref) {
         // Read like the frontend: lines without a line stamp are skipped,
         // and the words are found in what remains once those are removed.
         let line_times: Vec<u64> = LRC_LINE_STAMP
@@ -179,7 +185,8 @@ fn lrc_has_timing(content: &str) -> bool {
         let Some(first) = stamps.first().and_then(|stamp| stamp.get(0)) else {
             continue;
         };
-        if !body[..first.start()].trim().is_empty() {
+        let lead = body[..first.start()].trim();
+        if !lead.is_empty() && !is_voice_marker(lead) {
             word_times.extend(line_times.iter().copied());
         }
         for (i, stamp) in stamps.iter().enumerate() {
@@ -198,7 +205,7 @@ fn lrc_has_timing(content: &str) -> bool {
     }
     let mut per_time: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
     let mut sung = 0usize;
-    for line in content.lines() {
+    for line in lines.iter().map(AsRef::<str>::as_ref) {
         if LRC_LINE_STAMP.replace_all(line, "").trim().is_empty() {
             continue;
         }

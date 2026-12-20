@@ -71,7 +71,8 @@ pub enum Format {
     /// `[mm:ss.xx]`-prefixed lines.
     Lrc,
     /// LRC with `<mm:ss.xx>` word stamps
-    /// (`[00:01.00]Hello <00:01.50>world`).
+    /// (`[00:01.00]Hello <00:01.50>world`), which some sources write in
+    /// the line stamps' brackets.
     EnhancedLrc,
     /// Apple-Music-style XML with `<span begin="…" end="…">` word timing.
     Ttml,
@@ -120,10 +121,11 @@ impl Format {
                 has_line_stamp = true;
                 // Inline word stamp: `<mm:ss(.xx)?>` somewhere after the
                 // first `]`. We scan the byte string directly to keep this
-                // cheap for large libraries.
+                // cheap for large libraries. Or in brackets, past the
+                // stamps the line opens with.
                 if let Some(close) = line.find(']') {
                     let body = &line[close + 1..];
-                    if word_stamp_present(body) {
+                    if word_stamp_present(body) || lrc::has_bracket_words(line) {
                         has_word_stamp = true;
                         break;
                     }

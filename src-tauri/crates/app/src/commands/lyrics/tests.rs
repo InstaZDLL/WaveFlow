@@ -37,6 +37,23 @@ fn a_document_must_look_like_the_format_it_declares() {
         LyricsFormat::Ttml
     ));
     assert!(!document_is_what_it_claims(lrc, LyricsFormat::EnhancedLrc));
+    assert!(!document_is_what_it_claims(enhanced, LyricsFormat::Lrc));
+
+    // Word stamps in brackets may be declared either way.
+    let brackets = "[00:12.00]Hel[00:12.50]lo[00:13.00]";
+    assert!(document_is_what_it_claims(brackets, LyricsFormat::Lrc));
+    assert!(document_is_what_it_claims(
+        brackets,
+        LyricsFormat::EnhancedLrc
+    ));
+
+    let backed = "[00:01.00]la[00:01.50]la\n[bg:<00:01.60>ooh <00:01.90>]";
+    assert!(document_is_what_it_claims(backed, LyricsFormat::Lrc));
+    let backed_inside = "[00:01.00]la [bg:<00:01.60>ooh <00:01.90>]\n[00:03.00]lo";
+    assert!(!document_is_what_it_claims(
+        backed_inside,
+        LyricsFormat::Lrc
+    ));
 
     // Empty is never a document, whatever it claims.
     assert!(!document_is_what_it_claims("", LyricsFormat::Plain));
@@ -967,6 +984,24 @@ fn lyrics_quality_follows_the_timing_the_renderer_reads() {
         lyrics_quality(&LyricsFormat::Plain, "one\ntwo"),
         LyricsQuality::Unsynced
     );
+    // Backing vocals are no words of the line: the stamps before them only
+    // say where each line ends.
+    let only_backed = "[00:00.00]one[00:05.00][bg:ah]\n[00:00.00]two[00:06.00][bg:ah]";
+    assert_eq!(
+        lyrics_quality(&LyricsFormat::Lrc, only_backed),
+        LyricsQuality::Unsynced
+    );
+    // Nor is a singer's marker, while a word before the first stamp is one.
+    let marked = "[00:00.00]v1:[00:05.00]one\n[00:00.00]v2:[00:05.00]two";
+    assert_eq!(
+        lyrics_quality(&LyricsFormat::EnhancedLrc, marked),
+        LyricsQuality::Unsynced
+    );
+    let led = "[00:00.00]v1:one[00:05.00]two\n[00:00.00]v2:three[00:05.00]four";
+    assert_eq!(
+        lyrics_quality(&LyricsFormat::EnhancedLrc, led),
+        LyricsQuality::Words
+    );
 }
 
 /// The chain must consult LRCLIB before providers that answer for
@@ -1247,6 +1282,12 @@ fn lrc_with_every_line_on_one_time_is_untimed() {
     // the frontend reads it: lines on 0 with words at 5 s are timed.
     let prefixed = "[00:00.00]a <00:05.00>b\n[00:00.00]c <00:05.00>d";
     assert!(lyrics_are_synced(&LyricsFormat::EnhancedLrc, prefixed));
+    // Word stamps in brackets time words, as the others do, and one closing
+    // a line is no line of its own.
+    let brackets = "[00:00.00]a[00:05.00]b[00:06.00]\n[00:00.00]c[00:07.00]d[00:08.00]";
+    assert!(lyrics_are_synced(&LyricsFormat::EnhancedLrc, brackets));
+    let one_time = "[00:00.00]a[00:05.00]\n[00:00.00]b[00:06.00]\n[00:00.00]c[00:07.00]";
+    assert!(!lyrics_are_synced(&LyricsFormat::Lrc, one_time));
     // Exactly half is not more than half.
     assert!(lyrics_are_synced(
         &LyricsFormat::Lrc,
