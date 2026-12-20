@@ -41,7 +41,8 @@ fn plugin_format_to_app(f: PluginLyricsFormat) -> LyricsFormat {
 ///
 /// One label may say less than the content: LRC whose word stamps are in
 /// brackets is found to be Enhanced LRC, and a plugin declaring it `lrc`
-/// is not wrong, as nothing else tells those brackets apart.
+/// is not wrong, as nothing else tells those brackets apart. Backing
+/// vocals on a line of their own are passed over, as the sniffing does.
 ///
 /// What this catches: a document truncated in transit, a provider that
 /// changed format without saying, an `ttml` label on an HTML error page.
@@ -56,7 +57,10 @@ pub(super) fn document_is_what_it_claims(content: &str, declared: LyricsFormat) 
     found == declared
         || (declared == LyricsFormat::Lrc
             && found == LyricsFormat::EnhancedLrc
-            && !waveflow_core::lyrics::word_stamp_present(content))
+            && !content
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("[bg:"))
+                .any(waveflow_core::lyrics::word_stamp_present))
 }
 
 /// The format found in a bundle's primary document, or `None`, logged, when the

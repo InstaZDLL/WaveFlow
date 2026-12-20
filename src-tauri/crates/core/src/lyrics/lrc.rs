@@ -488,6 +488,11 @@ fn voice_marker(text: &str) -> Option<(&str, &str)> {
     Some((&text[..1 + digits], tail.trim()))
 }
 
+/// Whether `text` is a singer's marker and nothing else.
+pub fn is_voice_marker(text: &str) -> bool {
+    voice_marker(text).is_some_and(|(_, tail)| tail.is_empty())
+}
+
 fn starts_with_word_stamp(text: &str) -> bool {
     text.strip_prefix('<')
         .and_then(|inner| inner.split_once('>'))

@@ -163,9 +163,9 @@ static LRC_LINE_STAMP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::
 /// before a line's first word stamp is a word sung at the line's own time,
 /// as `parseLrc` reads it. Word stamps in brackets are read as the
 /// others, and backing vocals time no line, which the frontend keeps apart
-/// from its words.
+/// from its words. Nor does a singer's marker, which is no word.
 fn lrc_has_timing(content: &str) -> bool {
-    use waveflow_core::lyrics::lrc::{angle_word_stamps, without_background};
+    use waveflow_core::lyrics::lrc::{angle_word_stamps, is_voice_marker, without_background};
 
     let content = angle_word_stamps(content);
     let lines: Vec<_> = content.lines().map(without_background).collect();
@@ -185,7 +185,8 @@ fn lrc_has_timing(content: &str) -> bool {
         let Some(first) = stamps.first().and_then(|stamp| stamp.get(0)) else {
             continue;
         };
-        if !body[..first.start()].trim().is_empty() {
+        let lead = body[..first.start()].trim();
+        if !lead.is_empty() && !is_voice_marker(lead) {
             word_times.extend(line_times.iter().copied());
         }
         for (i, stamp) in stamps.iter().enumerate() {
