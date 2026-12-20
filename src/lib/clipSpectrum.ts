@@ -212,22 +212,27 @@ function read(from: Tap, now: number): number[] {
  * `null` when this clip's sound cannot be read.
  */
 export function takeClipFrame(now: number): number[] | null | undefined {
-  if (clipState().failed || !canCaptureClip()) return null;
+  if (clipState().failed || !canCaptureClip()) {
+    releaseClipSpectrum();
+    return null;
+  }
   const element = clipElement();
   // Between two surfaces, or before the first has shown it.
   if (!element) return undefined;
+  // Another clip took over: the previous one's sound is let go now, not once
+  // this one can be read.
+  if (tap && tap.element !== element) releaseClipSpectrum();
   if (unreadable.has(element)) return null;
   if (
     element.paused ||
     element.seeking ||
     element.readyState < HTMLMediaElement.HAVE_FUTURE_DATA
   ) {
+    // The frame after a seek owes nothing to the one before it, as in
+    // `spectrum.rs`; the level is kept there too.
+    if (tap && element.seeking) tap.readAt = null;
     return undefined;
   }
-  if (tap?.element !== element) {
-    releaseClipSpectrum();
-    tap = open(element);
-    if (!tap) return null;
-  }
-  return read(tap, now);
+  tap ??= open(element);
+  return tap && read(tap, now);
 }
