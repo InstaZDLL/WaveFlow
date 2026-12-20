@@ -719,8 +719,7 @@ const LRC_WORD_STAMP_RE = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
 /** The stamps a line opens with: several when it repeats. */
 const LRC_OPENING_STAMPS_RE = /^(?:\s*\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])+/;
 /** The word stamp closing a line: where its last word ends. */
-const LRC_CLOSING_WORD_STAMP_RE =
-  /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>\s*$/;
+const LRC_CLOSING_WORD_STAMP_RE = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>\s*$/;
 /** A stamp in brackets with text after it, other than another stamp. */
 const LRC_BRACKET_WORD_RE =
   /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]\s*(?!\s|$|\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])/;
@@ -1798,7 +1797,7 @@ export function parseLyrics(
  * ends where the next begins, at the same instant: they last 0 ms and only
  * the last of the group ever lights. Here the first line of the group in
  * file order stays the line, the others become its `companions`, and the
- * line ends where the group did.
+ * line ends where the group did, unless the file gives its own end.
  *
  * Only a line with no word timing joins a group: two karaoke lines on one
  * stamp (a duet) keep their own words and stay apart, as before. Nor does
@@ -1822,7 +1821,13 @@ export function groupSharedStamps(lines: LyricsLine[]): LyricsLine[] {
       out.push(line);
       continue;
     }
-    let merged = runOnTo(head, line.leadEndMs ?? line.endMs);
+    // An end past the stamp they share is one the file gives, since an end
+    // only inferred is that stamp: the head keeps it, or the silence after
+    // a closed line would go.
+    const given = (head.leadEndMs ?? head.endMs) > head.timeMs;
+    let merged = given
+      ? { ...head }
+      : runOnTo(head, line.leadEndMs ?? line.endMs);
     if (line.background) {
       merged = overBackground({
         ...merged,
