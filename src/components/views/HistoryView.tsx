@@ -599,6 +599,8 @@ function DayGroup({
             >
               <Artwork
                 path={row.artwork_path}
+                path1x={row.artwork_path_1x}
+                path2x={row.artwork_path_2x}
                 className="w-10 h-10"
                 iconSize={18}
                 alt={row.album_title ?? row.title}

@@ -30,7 +30,7 @@ import {
   type TopTrackRow,
 } from "../../lib/tauri/stats";
 import { pickSaveFile } from "../../lib/tauri/dialog";
-import { resolveRemoteImage } from "../../lib/tauri/artwork";
+import { resolveArtwork } from "../../lib/tauri/artwork";
 import { useHiddenKpis, type StatsKpiId } from "../../hooks/useHiddenKpis";
 import { RangeSelector } from "./statistics/RangeSelector";
 import { KpiCard } from "./statistics/KpiCard";
@@ -361,6 +361,8 @@ export function StatisticsView({
                   artwork={
                     <Artwork
                       path={track.artwork_path}
+                      path1x={track.artwork_path_1x}
+                      path2x={track.artwork_path_2x}
                       className="w-10 h-10"
                       iconSize={16}
                       alt={track.title}
@@ -382,9 +384,14 @@ export function StatisticsView({
               emptyText={t("statistics.topArtists.empty")}
             >
               {topArtists.map((artist, i) => {
-                const artistSrc = resolveRemoteImage(
-                  artist.picture_path,
-                  artist.picture_url,
+                const artistSrc = resolveArtwork(
+                  {
+                    full: artist.picture_path,
+                    x1: artist.picture_path_1x,
+                    x2: artist.picture_path_2x,
+                    remoteUrl: artist.picture_url,
+                  },
+                  "2x",
                 );
                 return (
                   <TopRow
@@ -427,6 +434,8 @@ export function StatisticsView({
                   artwork={
                     <Artwork
                       path={album.artwork_path}
+                      path1x={album.artwork_path_1x}
+                      path2x={album.artwork_path_2x}
                       className="w-10 h-10"
                       iconSize={16}
                       alt={album.title}
