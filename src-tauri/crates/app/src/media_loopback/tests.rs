@@ -1,6 +1,8 @@
 #[cfg(target_os = "linux")]
 use super::local::is_plain_absolute;
-use super::video_mime;
+use super::{range_response, video_mime};
+use axum::body::Body;
+use axum::http::{header, HeaderValue, StatusCode};
 use std::path::Path;
 
 #[cfg(target_os = "linux")]
@@ -25,4 +27,17 @@ fn only_video_containers_are_served() {
     );
     assert_eq!(video_mime(Path::new("/a/cover.jpg")), None);
     assert_eq!(video_mime(Path::new("/a/noext")), None);
+}
+
+/// Without it the webview refuses to load a clip the visualizer reads the
+/// sound of (#1259), full or by range.
+#[test]
+fn the_page_may_read_what_is_served() {
+    for status in [StatusCode::OK, StatusCode::PARTIAL_CONTENT] {
+        let answer = range_response(status, "video/mp4", (0, 4, 8), Body::empty());
+        assert_eq!(
+            answer.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some(&HeaderValue::from_static("*"))
+        );
+    }
 }

@@ -302,6 +302,8 @@ function LikedTrackList({
             </span>
             <Artwork
               path={track.artwork_path}
+              path1x={track.artwork_path_1x}
+              path2x={track.artwork_path_2x}
               className="w-10 h-10"
               iconSize={18}
               alt={track.album_title ?? track.title}

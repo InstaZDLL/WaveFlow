@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 
 import { usePrefersReducedMotion } from "../../hooks/usePrefersReducedMotion";
 import type { VisualizerStyleId } from "../../hooks/useVisualizerStyle";
+import { clipState } from "../../lib/clipPlayer";
+import { releaseClipSpectrum, takeClipFrame } from "../../lib/clipSpectrum";
 import { startSpectrumFeed, takeDueFrame } from "../../lib/spectrumFeed";
 
 interface SpectrumVisualizerProps {
@@ -29,6 +31,12 @@ interface SpectrumVisualizerProps {
    * rectangles (`bars`).
    */
   styleId?: VisualizerStyleId;
+  /**
+   * Whether the visualizer setting is on. The backend sends no frames of a
+   * track while it is off; a music video's are read here, so this is what
+   * leaves them alone.
+   */
+  enabled?: boolean;
 }
 
 /** Curve thickness in CSS pixels, scaled by the device pixel ratio. */
@@ -86,6 +94,11 @@ const REDUCED_RELEASE_MS = 300;
  * the ring was emptied (a seek, a new track): the later ones describe
  * audio that will never play and are dropped.
  *
+ * **While a music video is open** (#1259), the track is paused and its sound
+ * is the webview's, so the frames come from
+ * [`clipSpectrum`](../../lib/clipSpectrum.ts) instead; a clip whose sound
+ * cannot be read settles onto the flat line.
+ *
  * The component is always safe to mount: the backend short-circuits the FFT
  * entirely when the visualizer toggle is off, and this just renders an
  * empty canvas in that case.
@@ -96,6 +109,7 @@ export function SpectrumVisualizer({
   rainbow = false,
   glow = false,
   styleId = "wave",
+  enabled = true,
 }: SpectrumVisualizerProps) {
   // An explicit colour wins; otherwise fall back to the immersive light
   // variant (`glow`) or the historical emerald default.
@@ -112,6 +126,7 @@ export function SpectrumVisualizer({
   // Already running from `PlayerProvider`; started here too so the
   // visualizer never depends on that.
   useEffect(() => startSpectrumFeed(), []);
+  useEffect(() => releaseClipSpectrum, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -262,8 +277,19 @@ export function SpectrumVisualizer({
         1 - Math.exp(-dt / (reducedMotion ? REDUCED_RELEASE_MS : RELEASE_MS));
 
       // Paused, nothing is due: the shape holds where the music stopped.
-      const due = takeDueFrame(now);
-      if (due) targetRef.current = due;
+      if (clipState().clip) {
+        if (enabled) {
+          const frame = takeClipFrame(now);
+          if (frame !== undefined) targetRef.current = frame;
+        } else {
+          releaseClipSpectrum();
+          targetRef.current = null;
+        }
+      } else {
+        releaseClipSpectrum();
+        const due = takeDueFrame(now);
+        if (due) targetRef.current = due;
+      }
 
       const target = targetRef.current;
       if (target && target.length > 0) {
@@ -279,8 +305,9 @@ export function SpectrumVisualizer({
               : drawn[i] + (t - drawn[i]) * release;
         }
       } else if (drawnRef.current) {
-        // No frame has arrived yet: whatever is drawn settles onto a flat
-        // line. A pause does not land here; it keeps the last frame.
+        // No frame has arrived yet, or none will (a clip whose sound cannot
+        // be read): whatever is drawn settles onto a flat line. A pause does
+        // not land here; it keeps the last frame.
         const drawn = drawnRef.current;
         const decay = 1 - release;
         let any = false;
@@ -389,7 +416,7 @@ export function SpectrumVisualizer({
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, [fill, rainbow, glow, styleId, reducedMotion]);
+  }, [fill, rainbow, glow, styleId, reducedMotion, enabled]);
 
   return (
     <canvas

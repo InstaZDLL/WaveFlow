@@ -909,6 +909,16 @@ export function TopBar({
                           >
                             <Artwork
                               path={artist.artwork_path ?? artist.picture_path}
+                              path1x={
+                                artist.artwork_path
+                                  ? artist.artwork_path_1x
+                                  : artist.picture_path_1x
+                              }
+                              path2x={
+                                artist.artwork_path
+                                  ? artist.artwork_path_2x
+                                  : artist.picture_path_2x
+                              }
                               remoteUrl={artist.picture_url}
                               className="w-10 h-10"
                               iconSize={16}
@@ -939,6 +949,8 @@ export function TopBar({
                           >
                             <Artwork
                               path={album.artwork_path}
+                              path1x={album.artwork_path_1x}
+                              path2x={album.artwork_path_2x}
                               className="w-10 h-10"
                               iconSize={16}
                               alt={album.title}
@@ -976,6 +988,8 @@ export function TopBar({
                           >
                             <Artwork
                               path={track.artwork_path}
+                              path1x={track.artwork_path_1x}
+                              path2x={track.artwork_path_2x}
                               className="w-10 h-10"
                               iconSize={16}
                               alt={track.title}

@@ -762,6 +762,8 @@ const SortableQueueRow = memo(function SortableQueueRow({
         </button>
         <Artwork
           path={item.artwork_path}
+          path1x={item.artwork_path_1x}
+          path2x={item.artwork_path_2x}
           className="w-10 h-10"
           iconSize={18}
           alt={item.album_title ?? item.title}

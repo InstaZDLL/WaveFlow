@@ -561,6 +561,8 @@ export function TrackTable({
                 (local ? (
                   <Artwork
                     path={track.artwork_path}
+                    path1x={track.artwork_path_1x}
+                    path2x={track.artwork_path_2x}
                     size="1x"
                     className="w-10 h-10"
                     iconSize={18}
