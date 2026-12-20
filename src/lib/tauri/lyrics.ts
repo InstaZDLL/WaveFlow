@@ -718,6 +718,9 @@ const LRC_LINE_STAMP_RE = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
 const LRC_WORD_STAMP_RE = /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>/g;
 /** The stamps a line opens with: several when it repeats. */
 const LRC_OPENING_STAMPS_RE = /^(?:\s*\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])+/;
+/** The word stamp closing a line: where its last word ends. */
+const LRC_CLOSING_WORD_STAMP_RE =
+  /<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>\s*$/;
 /** A stamp in brackets with text after it, other than another stamp. */
 const LRC_BRACKET_WORD_RE =
   /\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]\s*(?!\s|$|\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\])/;
@@ -738,10 +741,17 @@ function lrcStampToMs(
  * One line of an LRC file as first read: a stamped line, its text with
  * the `[bg: … ]` parts taken out, and those parts; or `[bg: … ]` on a
  * line of its own, which has no stamp. `endMs` is where a stamp closing
- * the line says it ends.
+ * the line says it ends, and `bracketed` whether its words are stamped in
+ * brackets.
  */
 type LrcRow =
-  | { stamps: number[]; body: string; background: string[]; endMs?: number }
+  | {
+      stamps: number[];
+      body: string;
+      background: string[];
+      endMs?: number;
+      bracketed: boolean;
+    }
   | { stamps: null; background: string[] };
 
 /**
@@ -775,29 +785,35 @@ function takeLrcBackground(text: string): { text: string; parts: string[] } {
  * where the line ends (`endMs`) and leave the text. The core reader
  * (`angle_word_stamps` in `lyrics::lrc`) follows the same rule.
  */
-function angleWordStamps(raw: string): { raw: string; endMs?: number } {
+function angleWordStamps(raw: string): {
+  raw: string;
+  endMs?: number;
+  bracketed: boolean;
+} {
   const opening = LRC_OPENING_STAMPS_RE.exec(raw)?.[0];
-  if (opening === undefined) return { raw };
+  if (opening === undefined) return { raw, bracketed: false };
   const body = raw.slice(opening.length);
   if (LRC_BRACKET_WORD_RE.test(body)) {
     return {
       raw:
         opening +
         body.replace(LRC_LINE_STAMP_RE, (stamp) => `<${stamp.slice(1, -1)}>`),
+      bracketed: true,
     };
   }
   const closing = Array.from(body.matchAll(LRC_LINE_STAMP_RE)).pop();
-  if (!closing) return { raw };
+  if (!closing) return { raw, bracketed: false };
   return {
     raw: opening + body.replace(LRC_LINE_STAMP_RE, ""),
     endMs: lrcStampToMs(closing[1], closing[2], closing[3]),
+    bracketed: false,
   };
 }
 
 function readLrcRows(content: string): LrcRow[] {
   const rows: LrcRow[] = [];
   for (const row of content.split(/\r?\n/)) {
-    const { raw, endMs } = angleWordStamps(row);
+    const { raw, endMs, bracketed } = angleWordStamps(row);
     LRC_LINE_STAMP_RE.lastIndex = 0;
     const stamps: number[] = [];
     let m: RegExpExecArray | null;
@@ -808,7 +824,16 @@ function readLrcRows(content: string): LrcRow[] {
       raw.replace(LRC_LINE_STAMP_RE, ""),
     );
     if (stamps.length > 0) {
-      rows.push({ stamps, body: text, background: parts, endMs });
+      const closing = LRC_CLOSING_WORD_STAMP_RE.exec(text);
+      rows.push({
+        stamps,
+        body: text,
+        background: parts,
+        endMs: closing
+          ? lrcStampToMs(closing[1], closing[2], closing[3])
+          : endMs,
+        bracketed,
+      });
     } else if (parts.length > 0 && text.trim() === "") {
       rows.push({ stamps: null, background: parts });
     }
@@ -827,7 +852,8 @@ const LRC_VOICE_RE = /^\s*(v\d{1,4}):\s*/;
  * The singer of each stamped row, and its text without the marker.
  *
  * A marker right before a word stamp is one wherever it is — no lyric is
- * written that way. Otherwise only when the file marks its singers
+ * written that way — and so is one in a line whose words are stamped in
+ * brackets, where the first word has no stamp of its own. Otherwise only when the file marks its singers
  * throughout, at least half of its lines with text (a translation on its
  * original's stamp carries none): a plain lyric may open on `v2:` once,
  * a file does not on every other line by chance. The core reader
@@ -851,7 +877,7 @@ function readLrcVoices(
     const rest = row.body.slice(match[0].length);
     LRC_WORD_STAMP_RE.lastIndex = 0;
     const stamp = LRC_WORD_STAMP_RE.exec(rest);
-    return throughout || stamp?.index === 0
+    return throughout || stamp?.index === 0 || (stamp && row.bracketed)
       ? { agent: match[1], body: rest }
       : { agent: null, body: row.body };
   });
@@ -986,7 +1012,9 @@ function voicedLrcLines(
       if (agent !== null && body.trim() !== "") line.agent = agent;
       if (row.endMs !== undefined && line.endMs < 0) {
         const end = shiftedStamp(row.endMs, line.timeMs - row.stamps[0]);
-        if (end > line.timeMs) line.endMs = end;
+        // One before a word starts is stale: that word would never light.
+        const stale = line.words?.some((word) => word.timeMs > end) ?? false;
+        if (end > line.timeMs && !stale) line.endMs = end;
       }
       lines.push(line);
       agentOf.push(body.trim() === "" ? null : agent);

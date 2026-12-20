@@ -37,6 +37,15 @@ fn a_document_must_look_like_the_format_it_declares() {
         LyricsFormat::Ttml
     ));
     assert!(!document_is_what_it_claims(lrc, LyricsFormat::EnhancedLrc));
+    assert!(!document_is_what_it_claims(enhanced, LyricsFormat::Lrc));
+
+    // Word stamps in brackets may be declared either way.
+    let brackets = "[00:12.00]Hel[00:12.50]lo[00:13.00]";
+    assert!(document_is_what_it_claims(brackets, LyricsFormat::Lrc));
+    assert!(document_is_what_it_claims(
+        brackets,
+        LyricsFormat::EnhancedLrc
+    ));
 
     // Empty is never a document, whatever it claims.
     assert!(!document_is_what_it_claims("", LyricsFormat::Plain));

@@ -12,7 +12,8 @@
 //! Some sources write the word stamps in the line stamps' brackets,
 //! `[00:01.00]la[00:01.50]la[00:02.00]`: past the stamps a line opens with,
 //! one in brackets is a word stamp ([`angle_word_stamps`]). A line repeated
-//! at several times has them all in front.
+//! at several times has them all in front. A singer's marker in a line
+//! stamped so is one wherever it is, as right before a word stamp.
 //!
 //! LRC has no standard for singers or backing vocals. Files converted from
 //! a music service's TTML carry them in one convention, which is read:
@@ -285,37 +286,58 @@ fn times_a_word(line: &str, stamps: &[(usize, usize)]) -> bool {
 
 fn angle_line(line: &str, out: &mut String) {
     let stamps = bracket_word_stamps(line);
-    let Some(&(first, _)) = stamps.first() else {
+    let (body, opening) = opening_stamps(line);
+    let (Some(stamp), false) = (opening, stamps.is_empty()) else {
         out.push_str(line);
         return;
     };
-    let (body, opening) = opening_stamps(line);
+    let mut angled = String::with_capacity(line.len() - body);
     let mut from = body;
+    for (start, end) in stamps {
+        angled.push_str(&line[from..start]);
+        angled.push('<');
+        angled.push_str(&line[start + 1..end - 1]);
+        angled.push('>');
+        from = end;
+    }
+    angled.push_str(&line[from..]);
     out.push_str(&line[..body]);
     // The text before the first word stamp is sung from the line's own
     // stamp: these sources write that one once for both. A singer's marker
-    // or backing vocals have to open the text, and stay there.
-    let lead = &line[body..first];
-    if let Some(stamp) = opening {
-        if times_a_word(line, &stamps)
-            && !lead.trim().is_empty()
-            && !crate::lyrics::word_stamp_present(lead)
-            && voice_marker(lead).is_none()
-            && !lead.contains(BACKGROUND_OPEN)
+    // and backing vocals open the text, and stay in front of it.
+    let sung = sung_from(&angled);
+    let (text, _) = take_background(&angled[sung..]);
+    let untimed_lead = parse_word_stamps(&text).is_some_and(|(words, _)| {
+        words.first().is_some_and(|w| w.begin_ms.is_none())
+            && words.iter().any(|w| w.begin_ms.is_some())
+    });
+    out.push_str(&angled[..sung]);
+    if untimed_lead {
+        out.push('<');
+        out.push_str(stamp);
+        out.push('>');
+    }
+    out.push_str(&angled[sung..]);
+}
+
+/// Where the words of a line's text start, past the singer's marker and
+/// the `[bg: … ]` parts that open it.
+fn sung_from(text: &str) -> usize {
+    let mut rest = text.trim_start();
+    let mut marked = false;
+    loop {
+        if let Some((_, tail)) = rest
+            .strip_prefix(BACKGROUND_OPEN)
+            .and_then(|inner| inner.split_once(']'))
         {
-            out.push('<');
-            out.push_str(stamp);
-            out.push('>');
+            rest = tail.trim_start();
+        } else if let Some((id, _)) = voice_marker(rest).filter(|_| !marked) {
+            marked = true;
+            rest = rest[id.len() + 1..].trim_start();
+        } else {
+            return text.len() - rest.len();
         }
     }
-    for (start, end) in stamps {
-        out.push_str(&line[from..start]);
-        out.push('<');
-        out.push_str(&line[start + 1..end - 1]);
-        out.push('>');
-        from = end;
-    }
-    out.push_str(&line[from..]);
 }
 
 /// The stamps in brackets past the ones `line` opens with, as byte ranges,
@@ -1148,6 +1170,27 @@ mod tests {
         assert_eq!(doc.lines[0].text(), "lala");
         assert_eq!(doc.lines[1].agent.as_deref(), Some("v2"));
         assert_eq!(doc.lines[1].words[1].begin_ms, Some(3500));
+        // The first word is sung from the line's stamp, marker or not, and
+        // backing vocals stamped in brackets are no words of the line.
+        assert_eq!(doc.lines[0].words[0].begin_ms, Some(1000));
+        assert_eq!(doc.lines[1].words[0].begin_ms, Some(3000));
+        let options = WriteOptions {
+            enhanced: true,
+            ..WriteOptions::default()
+        };
+        assert!(write(&doc, &options).is_ok());
+        let doc = parse("[00:01.00][bg:[00:01.20]ooh[00:01.40]]la[00:02.00]la[00:03.00]\n");
+        assert_eq!(doc.lines[0].words[0].begin_ms, Some(1000));
+        assert_eq!(doc.lines[0].background[0].begin_ms, Some(1200));
+        let doc = parse("[00:01.00]la la[bg:[00:01.20]ooh[00:01.40]]\n");
+        assert_eq!(doc.lines[0].words[0].begin_ms, None);
+        // Lines all on one time keep the timing their words give.
+        let doc = parse("[00:00.00]v1:a[00:05.00]b[00:06.00]\n[00:00.00]v2:c[00:05.00]d\n");
+        assert_eq!(doc.lines[0].words[1].begin_ms, Some(5000));
+        // One marker in a longer text is a singer's here too.
+        let doc = parse("[00:01.00]a\n[00:02.00]b\n[00:03.00]v2:c[00:04.00]d\n[00:05.00]e\n");
+        assert_eq!(doc.lines[2].agent.as_deref(), Some("v2"));
+        assert_eq!(doc.lines[2].text(), "cd");
         // Brackets that close nothing are text.
         assert!(!has_bracket_words("[00:01.00]la [[[ la"));
         assert!(has_bracket_words("[00:01.00]la [x[00:01.50]la"));
