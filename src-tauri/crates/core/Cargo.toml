@@ -265,7 +265,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"], optional = true }
-mdns-sd = { version = "0.22", optional = true }
+mdns-sd = { version = "0.23", optional = true }
 if-addrs = { version = "0.16", optional = true }
 socket2 = { version = "0.6", optional = true }
 spake2 = { version = "0.4", optional = true }
