@@ -16,8 +16,9 @@ import { usePlayerPosition } from "../../hooks/usePlayerPosition";
 import { useTrackLyrics } from "../../hooks/useTrackLyrics";
 import { useKaraokeWordFill } from "../../hooks/useKaraokeWordFill";
 import {
-  desktopLyricsLinePadding,
-  desktopLyricsOutline,
+  DESKTOP_LYRICS_SECOND_SCALE,
+  desktopLyricsLineStyle,
+  desktopLyricsSecondWeight,
   useDesktopLyricsStyle,
 } from "../../hooks/useDesktopLyricsStyle";
 import { useDesktopLyricsStatus } from "../../hooks/useDesktopLyricsStatus";
@@ -73,26 +74,22 @@ const EDGE_CURSOR: Record<ResizeDirection, string> = {
   SouthEast: "nwse-resize",
 };
 
-/** Size of the second line relative to the first. */
-const SECOND_LINE_SCALE = 0.62;
-
 /** How far a line may shrink to fit the window before it is cut with an
  *  ellipsis instead: below this it stops being readable at a glance. */
 const MIN_FIT_SCALE = 0.6;
 
 /**
- * Both lines share this: room for descenders and the outline, one line,
- * cut with an ellipsis only past {@link MIN_FIT_SCALE}.
+ * Both lines share this: one line, cut with an ellipsis only past
+ * {@link MIN_FIT_SCALE}.
  *
  * `truncate` clips at the element's box, and `leading-tight` made that box
  * shorter than the glyphs: the bottom of `g`, `y` and `p` was cut off, on
- * Linux in particular where the font's descent is deeper (#673). A roomier
- * line height keeps the descenders inside the box, and the padding, set
- * inline from `desktopLyricsLinePadding`, keeps the outline inside it at
- * any font size and outline width.
+ * Linux in particular where the font's descent is deeper (#673). The line
+ * height, the letter spacing and the padding that keeps descenders and
+ * the outline inside the box at any of their values are set inline, from
+ * `desktopLyricsLineStyle`.
  */
-const LINE_CLASS =
-  "desktop-lyrics-line max-w-full truncate text-center leading-snug";
+const LINE_CLASS = "desktop-lyrics-line max-w-full truncate text-center";
 
 /**
  * The floating desktop lyrics window (issue #582): the line being sung,
@@ -154,8 +151,10 @@ export function DesktopLyrics() {
     first = "WaveFlow";
   }
 
-  const shadow = desktopLyricsOutline(style.outlineWidth);
-  const padding = desktopLyricsLinePadding(style.outlineWidth);
+  const lineStyle = desktopLyricsLineStyle(style);
+  // What changes a line's natural width besides its text, so it is
+  // measured again.
+  const fitStyle = `${style.outlineWidth}:${style.letterSpacing}:${style.fontWeight}`;
   // Focus counts as much as the pointer: the buttons are reachable from
   // the keyboard, and a frame that only appears under the mouse would
   // leave a keyboard user tabbing through controls they cannot see.
@@ -267,30 +266,30 @@ export function DesktopLyrics() {
 
         <FitLine
           size={style.fontSize}
-          fitKey={`${padding}:${currentTrack?.id ?? ""}:${activeIndex}:${activeLine?.text ?? currentTrack?.title ?? ""}`}
-          className={`${LINE_CLASS} font-bold`}
+          fitKey={`${fitStyle}:${currentTrack?.id ?? ""}:${activeIndex}:${activeLine?.text ?? currentTrack?.title ?? ""}`}
+          className={LINE_CLASS}
           style={{
+            ...lineStyle,
+            fontWeight: style.fontWeight,
             color: activeLine?.words?.length
               ? "var(--dl-text)"
               : activeLine
                 ? "var(--dl-highlight)"
                 : "var(--dl-text)",
-            textShadow: shadow,
-            padding,
           }}
         >
           {first}
         </FitLine>
         {second && (
           <FitLine
-            size={Math.round(style.fontSize * SECOND_LINE_SCALE)}
-            fitKey={`${padding}:${second}`}
-            className={`${LINE_CLASS} font-semibold`}
+            size={Math.round(style.fontSize * DESKTOP_LYRICS_SECOND_SCALE)}
+            fitKey={`${fitStyle}:${second}`}
+            className={LINE_CLASS}
             style={{
+              ...lineStyle,
+              fontWeight: desktopLyricsSecondWeight(style.fontWeight),
               color: "var(--dl-text)",
               opacity: 0.85,
-              textShadow: shadow,
-              padding,
             }}
           >
             {second}

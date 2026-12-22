@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, type CSSProperties } from "react";
 
 import { useProfileSetting } from "./useProfileSetting";
 import { SETTINGS } from "../lib/settingsRegistry";
@@ -10,6 +10,15 @@ import { SETTINGS } from "../lib/settingsRegistry";
 export interface DesktopLyricsStyle {
   /** Font size of the current line, in px. The next line is smaller. */
   fontSize: number;
+  /** CSS weight of the current line, 100 to 900. The line under it is one
+   *  step lighter. A font without that weight draws its nearest one. */
+  fontWeight: number;
+  /** Space added after each character, in em, so it grows with the text.
+   *  `0` is the font's own spacing; below it the characters close up. */
+  letterSpacing: number;
+  /** Height of each row as a multiple of its font size: what sets the two
+   *  rows apart. */
+  lineHeight: number;
   /** Colour of text not yet sung, and of the next line. `#rrggbb`. */
   textColor: string;
   /** Colour of the sung part of the current line. `#rrggbb`. */
@@ -35,6 +44,15 @@ export interface DesktopLyricsStyle {
 
 export const FONT_SIZE_MIN = 20;
 export const FONT_SIZE_MAX = 72;
+export const FONT_WEIGHT_MIN = 100;
+export const FONT_WEIGHT_MAX = 900;
+export const FONT_WEIGHT_STEP = 100;
+export const LETTER_SPACING_MIN = -0.05;
+export const LETTER_SPACING_MAX = 0.5;
+export const LETTER_SPACING_STEP = 0.01;
+export const LINE_HEIGHT_MIN = 1;
+export const LINE_HEIGHT_MAX = 2.5;
+export const LINE_HEIGHT_STEP = 0.025;
 export const BACKGROUND_OPACITY_MAX = 80;
 export const OUTLINE_WIDTH_MAX = 6;
 
@@ -67,14 +85,64 @@ export function desktopLyricsOutline(width: number): string | undefined {
 }
 
 /**
- * Padding for a line drawn with that outline. The line is `truncate`, which
- * clips at its padding box, and a padding sized only in `em` is thinner
- * than a wide outline at a small font size (3 px at 20 px against up to
- * {@link OUTLINE_WIDTH_MAX}): the shadow would be cut at the sides and
- * along descenders. Whichever is larger wins.
+ * The line height below which `truncate` cuts into the glyphs: Tailwind's
+ * `leading-snug`, which the overlay was drawn with before the line height
+ * was a choice. `leading-tight` already lost the bottom of `g`, `y` and
+ * `p` (#673).
  */
-export function desktopLyricsLinePadding(outlineWidth: number): string {
-  return `max(0.1em, ${outlineWidth}px) max(0.15em, ${outlineWidth}px)`;
+const CLIP_SAFE_LINE_HEIGHT = 1.375;
+
+/** Size of the row under the current line, relative to that line. */
+export const DESKTOP_LYRICS_SECOND_SCALE = 0.62;
+
+/** The weight of the row under the current line: one step lighter, as
+ *  semibold was to bold before the weight was a choice. */
+export function desktopLyricsSecondWeight(fontWeight: number): number {
+  return Math.max(FONT_WEIGHT_MIN, fontWeight - FONT_WEIGHT_STEP);
+}
+
+/**
+ * What the chosen style puts on a line of the overlay, the same for both
+ * rows and for the preview in Settings. The weight is left to the caller,
+ * since the second row is lighter than the first.
+ *
+ * **Padding.** The line is `truncate`, which clips at its padding box, and
+ * a padding sized only in `em` is thinner than a wide outline at a small
+ * font size (3 px at 20 px against up to {@link OUTLINE_WIDTH_MAX}): the
+ * shadow would be cut at the sides and along descenders. Whichever is
+ * larger wins.
+ *
+ * **Line height.** One under {@link CLIP_SAFE_LINE_HEIGHT} would bring the
+ * cut descenders back, so the missing height is given back as padding,
+ * which the clip follows, and taken off again as a negative margin, which
+ * the layout follows: the rows sit as close as asked and are drawn whole.
+ *
+ * **Letter spacing** is added after every character, the last one
+ * included, which leaves a centred line half of it off its centre. As
+ * much again at the line's start puts it back; that side is the text's
+ * own, since a line takes its direction from what it says.
+ */
+export function desktopLyricsLineStyle(
+  style: Pick<
+    DesktopLyricsStyle,
+    "outlineWidth" | "letterSpacing" | "lineHeight"
+  >,
+): CSSProperties {
+  const block = `max(0.1em, ${style.outlineWidth}px)`;
+  const inline = `max(0.15em, ${style.outlineWidth}px)`;
+  const tight = Math.max(0, (CLIP_SAFE_LINE_HEIGHT - style.lineHeight) / 2);
+  const spaced = style.letterSpacing !== 0;
+  return {
+    lineHeight: style.lineHeight,
+    letterSpacing: spaced ? `${style.letterSpacing}em` : undefined,
+    textShadow: desktopLyricsOutline(style.outlineWidth),
+    paddingBlock: tight > 0 ? `calc(${block} + ${tight}em)` : block,
+    paddingInlineStart: spaced
+      ? `calc(${inline} + ${style.letterSpacing}em)`
+      : inline,
+    paddingInlineEnd: inline,
+    marginBlock: tight > 0 ? `${-tight}em` : undefined,
+  };
 }
 
 const KEY = "ui.desktop_lyrics_style";
@@ -89,6 +157,20 @@ function clamp(n: unknown, min: number, max: number, fallback: number) {
   return typeof n === "number" && Number.isFinite(n)
     ? Math.min(max, Math.max(min, Math.round(n)))
     : fallback;
+}
+
+/** A number kept inside its range and on its slider's steps. Rounded to
+ *  three places afterwards: `7 * 0.01` is `0.07000000000000001`. */
+function clampStep(
+  n: unknown,
+  min: number,
+  max: number,
+  step: number,
+  fallback: number,
+) {
+  if (typeof n !== "number" || !Number.isFinite(n)) return fallback;
+  const snapped = Math.round(n / step) * step;
+  return Number(Math.min(max, Math.max(min, snapped)).toFixed(3));
 }
 
 /** Field by field, so one bad value (a hand-edited row, a future build's
@@ -113,6 +195,27 @@ export function parseStyle(raw: string | null): DesktopLyricsStyle {
   const legacyOutline = parsed.outline === false ? 0 : d.outlineWidth;
   return {
     fontSize: clamp(parsed.fontSize, FONT_SIZE_MIN, FONT_SIZE_MAX, d.fontSize),
+    fontWeight: clampStep(
+      parsed.fontWeight,
+      FONT_WEIGHT_MIN,
+      FONT_WEIGHT_MAX,
+      FONT_WEIGHT_STEP,
+      d.fontWeight,
+    ),
+    letterSpacing: clampStep(
+      parsed.letterSpacing,
+      LETTER_SPACING_MIN,
+      LETTER_SPACING_MAX,
+      LETTER_SPACING_STEP,
+      d.letterSpacing,
+    ),
+    lineHeight: clampStep(
+      parsed.lineHeight,
+      LINE_HEIGHT_MIN,
+      LINE_HEIGHT_MAX,
+      LINE_HEIGHT_STEP,
+      d.lineHeight,
+    ),
     textColor: color(parsed.textColor, d.textColor),
     highlightColor: color(parsed.highlightColor, d.highlightColor),
     outlineWidth: clamp(
