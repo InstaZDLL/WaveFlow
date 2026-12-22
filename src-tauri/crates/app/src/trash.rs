@@ -17,8 +17,8 @@
 //!
 //! The work runs on a thread of its own: the crate initialises COM for
 //! the calling thread in apartment mode and panics if that thread already
-//! chose another mode, which a pooled thread that once served WASAPI may
-//! have.
+//! chose another mode, which a pooled thread, shared with everything else
+//! that blocks, may have done.
 
 use std::path::Path;
 
