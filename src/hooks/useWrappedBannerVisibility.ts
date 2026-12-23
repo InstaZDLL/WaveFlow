@@ -66,6 +66,8 @@ function parseDismissedYear(raw: string | null): number | null {
 
 export interface WrappedBannerVisibility {
   mode: WrappedBannerMode;
+  /** `false` until the active profile's mode is known. */
+  modeReady: boolean;
   inSeason: boolean;
   dismissedYear: number | null;
   /** Resolves whether the banner should render for a given recap year.
@@ -163,6 +165,7 @@ export function useWrappedBannerVisibility(): WrappedBannerVisibility {
 
   return {
     mode,
+    modeReady,
     inSeason,
     dismissedYear,
     shouldShow,

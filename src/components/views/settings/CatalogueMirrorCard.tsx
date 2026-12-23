@@ -23,6 +23,33 @@ import {
 } from "../../../lib/tauri/remoteServer";
 import { notifyRemoteChanged } from "../../../hooks/useRemoteSource";
 import { backendErrorText } from "../../../lib/backendError";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const VISIBLE: KeptMemory<boolean> = {
+  name: "catalogue mirror visible",
+  scope: "profile",
+  initial: false,
+};
+const STATS: KeptMemory<CatalogueStats | null> = {
+  name: "catalogue mirror stats",
+  scope: "profile",
+  initial: null,
+};
+const COVERS: KeptMemory<ArtworkCacheInfo | null> = {
+  name: "catalogue mirror covers",
+  scope: "profile",
+  initial: null,
+};
+const STREAMS: KeptMemory<StreamCacheInfo | null> = {
+  name: "catalogue mirror streams",
+  scope: "profile",
+  initial: null,
+};
+const DOWNLOADS: KeptMemory<DownloadsInfo | null> = {
+  name: "catalogue mirror downloads",
+  scope: "profile",
+  initial: null,
+};
 
 /** Mebibytes with one decimal, in the interface's language. Covers are tens
  *  of kilobytes each, so the interesting figure is always the total. */
@@ -48,15 +75,15 @@ function formatBytes(bytes: number, locale: string): string {
  */
 export function CatalogueMirrorCard() {
   const { t, i18n } = useTranslation();
-  const [visible, setVisible] = useState(false);
-  const [stats, setStats] = useState<CatalogueStats | null>(null);
+  const [visible, setVisible] = useKeptState(VISIBLE);
+  const [stats, , askStats] = useKeptState(STATS);
   const [report, setReport] = useState<CatalogueMirrorReport | null>(null);
   const [progress, setProgress] = useState<CatalogueMirrorProgress | null>(
     null,
   );
-  const [covers, setCovers] = useState<ArtworkCacheInfo | null>(null);
-  const [streams, setStreams] = useState<StreamCacheInfo | null>(null);
-  const [downloads, setDownloads] = useState<DownloadsInfo | null>(null);
+  const [covers, , askCovers] = useKeptState(COVERS);
+  const [streams, , askStreams] = useKeptState(STREAMS);
+  const [downloads, , askDownloads] = useKeptState(DOWNLOADS);
   const [busy, setBusy] = useState<
     null | "mirror" | "clear" | "covers" | "streams" | "downloads"
   >(null);
@@ -65,27 +92,31 @@ export function CatalogueMirrorCard() {
   const mountedRef = useRef(false);
 
   const refreshStats = useCallback(async () => {
+    const statsAnswered = askStats();
     const next = await remoteCatalogueStats();
-    if (mountedRef.current) setStats(next);
+    if (mountedRef.current) statsAnswered(next);
+    const coversAnswered = askCovers();
     try {
       const cache = await remoteArtworkCacheInfo();
-      if (mountedRef.current) setCovers(cache);
+      if (mountedRef.current) coversAnswered(cache);
     } catch {
       // Informational only — keep the last figure rather than blanking it.
     }
+    const streamsAnswered = askStreams();
     try {
       const cache = await remoteStreamCacheInfo();
-      if (mountedRef.current) setStreams(cache);
+      if (mountedRef.current) streamsAnswered(cache);
     } catch {
       // Same: a figure that failed to refresh is better than none.
     }
+    const downloadsAnswered = askDownloads();
     try {
       const kept = await remoteDownloadsInfo();
-      if (mountedRef.current) setDownloads(kept);
+      if (mountedRef.current) downloadsAnswered(kept);
     } catch {
       // Same again.
     }
-  }, []);
+  }, [askStats, askCovers, askStreams, askDownloads]);
 
   // Subscribe before the first read: the walk can start from another window,
   // and an event emitted while `listen()` is still resolving is lost for good.
@@ -117,7 +148,7 @@ export function CatalogueMirrorCard() {
       mountedRef.current = false;
       if (unlisten) unlisten();
     };
-  }, [refreshStats]);
+  }, [refreshStats, setVisible]);
 
   const mirror = useCallback(async () => {
     setBusy("mirror");

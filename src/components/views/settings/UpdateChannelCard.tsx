@@ -16,7 +16,7 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
  */
 export function UpdateChannelCard() {
   const { t } = useTranslation();
-  const { channel, loaded, setChannel } = useUpdateChannel();
+  const { channel, setChannel } = useUpdateChannel();
 
   const onToggle = async (enabled: boolean) => {
     try {
@@ -55,12 +55,11 @@ export function UpdateChannelCard() {
         {/* A boolean face on a `stable` / `beta` string, so the flip is
             against the channel rather than a checkbox event. */}
         <ToggleSwitch
-          enabled={channel === "beta"}
+          enabled={channel === null ? null : channel === "beta"}
           onToggle={() => {
             void onToggle(channel !== "beta");
           }}
           label={t("settings.updateChannel.title")}
-          disabled={!loaded}
         />
       </div>
     </section>

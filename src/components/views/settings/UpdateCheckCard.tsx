@@ -115,10 +115,10 @@ export function UpdateCheckCard() {
             {t("settings.updateCheck.checkNow")}
           </button>
           <ToggleSwitch
-            enabled={autoCheck}
+            enabled={ready ? autoCheck : null}
             onToggle={onToggle}
             label={t("settings.updateCheck.title")}
-            disabled={!ready || saving}
+            disabled={saving}
           />
         </div>
       </div>

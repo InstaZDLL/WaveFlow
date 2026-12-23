@@ -13,7 +13,7 @@ import {
 import {
   PLAYER_BAR_LAYOUT_EVENT,
   PLAYER_BAR_LAYOUT_KEYS,
-  usePlayerBarLayout,
+  usePlayerBarLayoutState,
 } from "../../../hooks/usePlayerBarLayout";
 import { setProfileSetting } from "../../../lib/tauri/profile";
 
@@ -40,7 +40,7 @@ const NOTIONS: ReadonlyArray<{ key: string; icon: LucideIcon }> = [
  */
 export function UnderstandingAudioCard() {
   const { t } = useTranslation();
-  const layout = usePlayerBarLayout();
+  const { layout, ready } = usePlayerBarLayoutState();
   const [busy, setBusy] = useState(false);
 
   const showStrip = async () => {
@@ -79,7 +79,9 @@ export function UnderstandingAudioCard() {
         ))}
       </dl>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="flex min-w-0 items-start gap-3 text-xs settings-description">
+        <p
+          className={`flex min-w-0 items-start gap-3 text-xs settings-description ${ready ? "" : "invisible"}`}
+        >
           <Activity
             size={16}
             className="settings-row-icon"
@@ -99,7 +101,7 @@ export function UnderstandingAudioCard() {
             onClick={() => {
               void showStrip();
             }}
-            disabled={busy}
+            disabled={busy || !ready}
             className="shrink-0 rounded-full bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-600 disabled:opacity-50"
           >
             {t("settings.understandingAudio.showStrip")}

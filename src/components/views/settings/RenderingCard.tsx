@@ -7,6 +7,13 @@ import {
   rendererStatus,
   type RendererStatus,
 } from "../../../lib/tauri/renderer";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const STATUS: KeptMemory<RendererStatus | null> = {
+  name: "renderer status",
+  scope: "app",
+  initial: null,
+};
 
 /**
  * How the interface is being drawn, and the way back from the software
@@ -19,7 +26,7 @@ import {
  */
 export function RenderingCard() {
   const { t } = useTranslation();
-  const [status, setStatus] = useState<RendererStatus | null>(null);
+  const [status, setStatus] = useKeptState(STATUS);
   const [retried, setRetried] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -33,7 +40,7 @@ export function RenderingCard() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setStatus]);
 
   const handleRetry = useCallback(async () => {
     setFailed(false);

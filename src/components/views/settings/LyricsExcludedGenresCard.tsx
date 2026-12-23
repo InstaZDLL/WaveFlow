@@ -38,11 +38,13 @@ export function LyricsExcludedGenresCard() {
 
       <div className="space-y-3">
         {genres.length === 0 ? (
-          <p className="text-xs settings-description">
+          <p
+            className={`text-xs settings-description ${ready ? "" : "invisible"}`}
+          >
             {t("settings.lyricsExcludedGenres.empty")}
           </p>
         ) : (
-          <ul className="flex flex-wrap gap-2">
+          <ul className={`flex flex-wrap gap-2 ${ready ? "" : "invisible"}`}>
             {genres.map((genre) => (
               <li
                 key={genre}

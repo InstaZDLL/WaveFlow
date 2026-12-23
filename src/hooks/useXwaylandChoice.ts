@@ -4,6 +4,13 @@ import {
   displayBackendStatus,
   type DisplayBackendStatus,
 } from "../lib/tauri/displayBackend";
+import { useKeptState, type KeptMemory } from "./useKeptSetting";
+
+const STATUS: KeptMemory<DisplayBackendStatus | null> = {
+  name: "display backend status",
+  scope: "app",
+  initial: null,
+};
 
 export interface XwaylandChoice {
   /** `null` until read, and off a Linux Wayland session (`available`
@@ -27,15 +34,15 @@ export interface XwaylandChoice {
  * `GDK_BACKEND` is set by the user's environment.
  */
 export function useXwaylandChoice(): XwaylandChoice {
-  const [status, setStatus] = useState<DisplayBackendStatus | null>(null);
+  const [status, setStatus, askStatus] = useKeptState(STATUS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     displayBackendStatus()
-      .then(setStatus)
+      .then(askStatus())
       .catch((err) => console.error("[useXwaylandChoice] status failed", err));
-  }, []);
+  }, [askStatus]);
 
   const available = status?.available ? status : null;
   const toggle = () => {

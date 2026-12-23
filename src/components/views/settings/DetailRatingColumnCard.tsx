@@ -10,7 +10,7 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
  */
 export function DetailRatingColumnCard() {
   const { t } = useTranslation();
-  const { enabled, setEnabled } = useDetailRatingColumn();
+  const { enabled, ready, setEnabled } = useDetailRatingColumn();
 
   return (
     <section
@@ -30,7 +30,7 @@ export function DetailRatingColumnCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={enabled}
+          enabled={ready ? enabled : null}
           onToggle={() => {
             void setEnabled(!enabled);
           }}

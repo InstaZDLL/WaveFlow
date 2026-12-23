@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { HardDrive } from "lucide-react";
@@ -13,6 +13,13 @@ import {
   type PodcastDownloadUsage,
 } from "../../../lib/tauri/podcast";
 import { formatBytes } from "../podcasts/format";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const USAGE: KeptMemory<PodcastDownloadUsage | null> = {
+  name: "podcast download usage",
+  scope: "profile",
+  initial: null,
+};
 
 /**
  * Settings → Storage: the most this profile keeps of downloaded episodes. Absent
@@ -25,7 +32,7 @@ export function PodcastQuotaCard() {
   const quota = usePodcastDownloadQuota();
   const { activeProfile } = useProfile();
   const activeProfileId = activeProfile?.id ?? null;
-  const [usage, setUsage] = useState<PodcastDownloadUsage | null>(null);
+  const [usage, setUsage] = useKeptState(USAGE);
 
   // A download can end while this is on screen. Subscribes first, then reads, so
   // one ending between the two is heard rather than lost.
@@ -59,7 +66,7 @@ export function PodcastQuotaCard() {
       cancelled = true;
       off?.();
     };
-  }, [activeProfileId, quota.value]);
+  }, [activeProfileId, quota.value, setUsage]);
 
   const used = usage?.usedBytes ?? 0;
   if (!enabled && used === 0) return null;

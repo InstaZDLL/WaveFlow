@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines } from "lucide-react";
 
@@ -12,6 +12,18 @@ import {
   useRemoteTranscode,
   type RemoteTranscodeFormat,
 } from "../../../hooks/useRemoteTranscode";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const VISIBLE: KeptMemory<boolean> = {
+  name: "remote transcode visible",
+  scope: "profile",
+  initial: false,
+};
+const SERVER: KeptMemory<RemoteTranscodeStatus | null> = {
+  name: "remote transcode server",
+  scope: "profile",
+  initial: null,
+};
 
 const FORMATS: ReadonlyArray<{
   id: RemoteTranscodeFormat;
@@ -56,8 +68,8 @@ export function RemoteTranscodeCard() {
   const { t } = useTranslation();
   const { format, bitrate, ready, setFormat, setBitrate } =
     useRemoteTranscode();
-  const [visible, setVisible] = useState(false);
-  const [server, setServer] = useState<RemoteTranscodeStatus | null>(null);
+  const [visible, setVisible] = useKeptState(VISIBLE);
+  const [server, setServer] = useKeptState(SERVER);
   const mountedRef = useRef(false);
 
   useEffect(() => {
@@ -89,7 +101,7 @@ export function RemoteTranscodeCard() {
     return () => {
       mountedRef.current = false;
     };
-  }, []);
+  }, [setVisible, setServer]);
 
   if (!visible || !ready) return null;
 

@@ -9,6 +9,7 @@ import {
   useCategoryModifications,
   useSettingsResetContext,
 } from "./settingsReset";
+import { readAllKept } from "../../../lib/keptSettings";
 import { SettingsResetModal } from "./SettingsResetModal";
 
 /**
@@ -58,6 +59,8 @@ export function SettingsCategoryHeader({
   const handleConfirm = useCallback(async () => {
     const { attempted, failed } = await resetCategory(category, ctx);
     if (failed.length < attempted) {
+      // Read again first: the page shows what it knew until then.
+      await readAllKept();
       // At least one setting moved: remount, so every control the view
       // read once shows what the database now holds. The failures, if
       // any, travel above the remount and reopen the dialog.

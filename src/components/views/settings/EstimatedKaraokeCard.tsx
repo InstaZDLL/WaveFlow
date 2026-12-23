@@ -31,12 +31,11 @@ export function EstimatedKaraokeCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={value}
+          enabled={ready ? value : null}
           onToggle={() => {
             void setValue(!value);
           }}
           label={t("settings.lyricsEstimateWords.title")}
-          disabled={!ready}
         />
       </div>
     </section>

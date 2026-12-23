@@ -34,12 +34,11 @@ export function HeldNoteGlowCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={value}
+          enabled={ready ? value : null}
           onToggle={() => {
             void setValue(!value);
           }}
           label={t("settings.lyricsHeldNotes.title")}
-          disabled={!ready}
         />
       </div>
     </section>

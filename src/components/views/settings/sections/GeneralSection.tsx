@@ -31,25 +31,24 @@ import {
 import { useProfile } from "../../../../hooks/useProfile";
 import { ProfilePictureEditor } from "../../../common/ProfilePictureEditor";
 
+/** The switches are `null` until their setting is known. */
 interface GeneralSectionProps {
-  autoStart: boolean;
-  autoplay: boolean;
-  autoplayResolved: boolean;
-  generatorAlbumMode: boolean;
-  generatorAlbumModeResolved: boolean;
+  autoStart: boolean | null;
+  autoplay: boolean | null;
+  generatorAlbumMode: boolean | null;
   handleLanguageChange: (code: string) => void;
   handleToggleAutoStart: () => void;
   handleToggleKeepAwake: () => void;
   handleToggleMinimizeToTray: () => void;
   handleToggleSingleClickPlay: () => void;
   handleToggleTrackChangeNotif: () => void;
-  keepAwake: boolean;
-  minimizeToTray: boolean;
+  keepAwake: boolean | null;
+  minimizeToTray: boolean | null;
   setAutoplay: (next: boolean) => Promise<void>;
   setGeneratorAlbumMode: (next: boolean) => Promise<void>;
-  singleClickPlay: boolean;
+  singleClickPlay: boolean | null;
   targetGroup: string | null;
-  trackChangeNotif: boolean;
+  trackChangeNotif: boolean | null;
 }
 
 /** The active profile's picture: chosen, changed or removed here. */
@@ -118,9 +117,8 @@ function WhatsNewRows() {
           </div>
         </div>
         <ToggleSwitch
-          enabled={autoOpen.value}
+          enabled={autoOpen.ready ? autoOpen.value : null}
           onToggle={() => void autoOpen.setValue(!autoOpen.value)}
-          disabled={!autoOpen.ready}
           label={t("settings.whatsNew.autoOpen.title")}
         />
       </div>
@@ -134,9 +132,8 @@ function WhatsNewRows() {
           </div>
         </div>
         <ToggleSwitch
-          enabled={button.value}
+          enabled={button.ready ? button.value : null}
           onToggle={() => void button.setValue(!button.value)}
-          disabled={!button.ready}
           label={t("settings.whatsNew.button.title")}
         />
       </div>
@@ -147,9 +144,7 @@ function WhatsNewRows() {
 export function GeneralSection({
   autoStart,
   autoplay,
-  autoplayResolved,
   generatorAlbumMode,
-  generatorAlbumModeResolved,
   handleLanguageChange,
   handleToggleAutoStart,
   handleToggleKeepAwake,
@@ -347,7 +342,6 @@ export function GeneralSection({
           <ToggleSwitch
             enabled={autoplay}
             onToggle={() => void setAutoplay(!autoplay)}
-            disabled={!autoplayResolved}
             label={t("settings.autoplay.title")}
           />
         </div>
@@ -366,7 +360,6 @@ export function GeneralSection({
           <ToggleSwitch
             enabled={generatorAlbumMode}
             onToggle={() => void setGeneratorAlbumMode(!generatorAlbumMode)}
-            disabled={!generatorAlbumModeResolved}
             label={t("settings.generatorAlbumMode.title")}
           />
         </div>

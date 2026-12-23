@@ -10,7 +10,7 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
  */
 export function FullscreenLyricsCenteringCard() {
   const { t } = useTranslation();
-  const { centered, setCentered } = useFullscreenLyricsCentering();
+  const { centered, ready, setCentered } = useFullscreenLyricsCentering();
 
   return (
     <section
@@ -34,7 +34,7 @@ export function FullscreenLyricsCenteringCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={centered}
+          enabled={ready ? centered : null}
           onToggle={() => {
             void setCentered(!centered);
           }}

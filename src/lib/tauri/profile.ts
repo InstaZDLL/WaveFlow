@@ -1,4 +1,5 @@
 import { invoke } from "./invoke";
+import { profileRowReader, profileRowWritten } from "../profileRows";
 
 /**
  * Profile row as returned by the Rust backend (mirrors `commands::profile::Profile`).
@@ -122,6 +123,20 @@ export function getProfileSetting(
   });
 }
 
+/**
+ * [`getProfileSetting`] for a consumer that shows the setting: the answer
+ * is kept for the next one to start from (`keptProfileRow`), and a row
+ * that was written while the read was away answers with what it holds now.
+ */
+export async function readProfileRow(
+  key: string,
+  profileId: number | null,
+): Promise<string | null> {
+  if (profileId === null) return getProfileSetting(key);
+  const settle = profileRowReader(profileId, key);
+  return settle(await getProfileSetting(key, profileId));
+}
+
 /** Upsert a typed value into the active profile's `profile_setting` table.
  *
  *  `expectedProfileId` is the profile the caller believes is active. The
@@ -143,5 +158,5 @@ export function setProfileSetting(
     value,
     valueType,
     expectedProfileId: expectedProfileId ?? null,
-  });
+  }).then(() => profileRowWritten(expectedProfileId ?? null, key, value));
 }

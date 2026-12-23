@@ -10,7 +10,7 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
  */
 export function ArtistHeroCard() {
   const { t } = useTranslation();
-  const { enabled, setEnabled } = useArtistHero();
+  const { enabled, resolved, setEnabled } = useArtistHero();
 
   return (
     <section aria-label={t("settings.artistHero.title")} className="px-4 py-3">
@@ -31,7 +31,7 @@ export function ArtistHeroCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={enabled}
+          enabled={resolved ? enabled : null}
           onToggle={() => {
             void setEnabled(!enabled);
           }}

@@ -1,14 +1,13 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Lock } from "lucide-react";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import {
   playerGetExclusiveOutputState,
   playerSetExclusiveOutput,
-  type ExclusiveOutputState,
 } from "../../../lib/tauri/player";
-import { SETTINGS } from "../../../lib/settingsRegistry";
+import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import { EXCLUSIVE_OUTPUT } from "../../../lib/settingSources";
 import { SettingsChoiceCards } from "./SettingsChoiceCards";
 import { OutputPathPreview } from "./settingsPreviews";
 
@@ -35,96 +34,30 @@ import { OutputPathPreview } from "./settingsPreviews";
  * the preference being on already. While it is engaged, a second note says the system volume no
  * longer applies: the device plays at its own hardware level, which is
  * wherever the sound server last left it and can be close to silent.
+ *
+ * The state is kept outside the card (`EXCLUSIVE_OUTPUT`), which hears
+ * every rebuild of the output, the engine's own included: opening an
+ * exclusive device takes a moment, and leaving the page meanwhile must not
+ * bring back the mode that is being left.
  */
 export function ExclusiveModeCard() {
   const { t } = useTranslation();
-  const [state, setState] = useState<ExclusiveOutputState | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { value: state, pending, change } = useKeptSetting(EXCLUSIVE_OUTPUT);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    playerGetExclusiveOutputState()
-      .then(setState)
-      .catch((err) => {
-        console.error("[ExclusiveModeCard] get failed", err);
-        setState({
-          requested: SETTINGS["audio.exclusive_output"].defaultValue,
-          engaged: false,
-          refusal: null,
-        });
-      });
-  }, []);
-
-  // The engine can rebuild the output stream on its own — a device
-  // flap (issue #405), a device switch from the output-device picker —
-  // without the user ever touching this toggle. Without this listener
-  // the card only ever reflected the mount-time read or the last manual
-  // click, and missed a fallback that silently dropped the engine to
-  // shared mode. `player:audio-mode-changed`
-  // carries no payload; a re-fetch here mirrors the one `toggle()`
-  // already does after a manual click.
-  useEffect(() => {
-    let unlisten: UnlistenFn | null = null;
-    // `listen()` is async, so the effect can unmount before it resolves.
-    // Without this flag the cleanup below runs while `unlisten` is still
-    // null, does nothing, and the handle assigned afterward is never
-    // released — a live listener leaks for the rest of the app's life
-    // every time this card mounts and unmounts (opening/closing Settings).
-    let cancelled = false;
-    (async () => {
-      try {
-        const stop = await listen("player:audio-mode-changed", () => {
-          playerGetExclusiveOutputState()
-            .then(setState)
-            .catch((err) => {
-              console.error(
-                "[ExclusiveModeCard] refresh after rebuild failed",
-                err,
-              );
-            });
-        });
-        if (cancelled) {
-          stop();
-        } else {
-          unlisten = stop;
-        }
-      } catch (err) {
-        console.error("[ExclusiveModeCard] listen failed", err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      if (unlisten) unlisten();
-    };
-  }, []);
-
-  const toggle = async (next: boolean) => {
-    setBusy(true);
+  const choose = async (exclusive: boolean) => {
     setError(null);
-    try {
-      await playerSetExclusiveOutput(next);
-      // Re-read: whether it engaged is only known once the output has
-      // been rebuilt, and the note below says so when it did not.
-      setState(await playerGetExclusiveOutputState());
-    } catch (err) {
-      console.error("[ExclusiveModeCard] toggle failed", err);
-      setError(String(err));
-      // A failed toggle still moves the engine (issue #405): it may have
-      // torn the old stream down before failing to open the new one. The
-      // success path re-reads for exactly this reason — do it here too,
-      // otherwise the switch keeps showing the mode the user just tried
-      // to leave and looks stuck.
-      try {
-        setState(await playerGetExclusiveOutputState());
-      } catch (refreshErr) {
-        console.error(
-          "[ExclusiveModeCard] refresh after failed toggle",
-          refreshErr,
-        );
-      }
-    } finally {
-      setBusy(false);
-    }
+    const outcome = await change({
+      apply: (held) => ({ ...held, requested: exclusive }),
+      write: async () => {
+        await playerSetExclusiveOutput(exclusive);
+        // Whether it engaged is only known once the output has been
+        // rebuilt, and the note below says so when it did not. A refused
+        // write reads it again too: the old stream may be gone (issue #405).
+        return playerGetExclusiveOutputState();
+      },
+    });
+    if (!outcome.saved) setError(String(outcome.error));
   };
 
   return (
@@ -148,11 +81,11 @@ export function ExclusiveModeCard() {
           labelledBy="settings-output-mode-label"
           minWidth={13}
           disabled={state === null}
-          busy={busy}
+          busy={pending}
           value={
             state === null ? null : state.requested ? "exclusive" : "shared"
           }
-          onChange={(mode) => void toggle(mode === "exclusive")}
+          onChange={(mode) => void choose(mode === "exclusive")}
           choices={[
             {
               value: "shared",
@@ -173,7 +106,7 @@ export function ExclusiveModeCard() {
         <p className="text-xs text-amber-600 dark:text-amber-400 mt-3">
           {error}
         </p>
-      ) : state?.requested && !state.engaged ? (
+      ) : pending ? null : state?.requested && !state.engaged ? (
         <p className="text-xs text-amber-600 dark:text-amber-400 mt-3">
           {t(
             state.refusal === "busy"

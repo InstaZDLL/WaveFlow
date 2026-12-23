@@ -11,6 +11,8 @@ const DEFAULT_ENABLED = SETTINGS[KEY].defaultValue;
 
 export interface DetailRatingColumn {
   enabled: boolean;
+  /** `false` until the active profile's choice is known. */
+  ready: boolean;
   setEnabled: (next: boolean) => Promise<void>;
 }
 
@@ -24,11 +26,11 @@ export interface DetailRatingColumn {
  * [`useProfileSetting`](./useProfileSetting.ts).
  */
 export function useDetailRatingColumn(): DetailRatingColumn {
-  const { value, setValue } = useProfileBooleanSetting({
+  const { value, ready, setValue } = useProfileBooleanSetting({
     key: KEY,
     defaultValue: DEFAULT_ENABLED,
     event: DETAIL_RATING_COLUMN_EVENT,
     label: "useDetailRatingColumn",
   });
-  return { enabled: value, setEnabled: setValue };
+  return { enabled: value, ready, setEnabled: setValue };
 }

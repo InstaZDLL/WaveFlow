@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { getProfileSetting } from "../lib/tauri/profile";
+import { useMemo } from "react";
+import { useProfileRows, type ProfileRowsOptions } from "./useProfileRows";
 import { SETTINGS, type SettingKey } from "../lib/settingsRegistry";
 
 /**
@@ -86,6 +86,17 @@ function parseCoverAction(raw: string | null): CoverAction {
   return DEFAULTS.coverAction;
 }
 
+const ROWS: ProfileRowsOptions = {
+  keys: [...Object.values(PLAYER_BAR_LAYOUT_KEYS), COVER_ACTION_KEY],
+  events: [
+    PLAYER_BAR_LAYOUT_EVENT,
+    "waveflow:sleep-timer-visibility",
+    "waveflow:ab-loop-visibility",
+    "waveflow:audio-quality-footer-visibility",
+  ],
+  label: "usePlayerBarLayout",
+};
+
 /**
  * React hook returning the resolved player-bar layout for the
  * active profile. Re-reads on the unified
@@ -97,52 +108,26 @@ function parseCoverAction(raw: string | null): CoverAction {
  * never blanks the player bar — the previous value stays in state.
  */
 export function usePlayerBarLayout(): PlayerBarLayout {
-  const [layout, setLayout] = useState<PlayerBarLayout>(DEFAULTS);
+  return usePlayerBarLayoutState().layout;
+}
 
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const boolKeys = Object.entries(PLAYER_BAR_LAYOUT_KEYS) as Array<
-          [BoolKey, string]
-        >;
-        const boolResults = await Promise.all(
-          boolKeys.map(async ([prop, key]) => {
-            const v = await getProfileSetting(key);
-            return [prop, parseBool(v, DEFAULTS[prop])] as const;
-          }),
-        );
-        const coverRaw = await getProfileSetting(COVER_ACTION_KEY);
-        if (cancelled) return;
-        const next: PlayerBarLayout = { ...DEFAULTS };
-        for (const [prop, value] of boolResults) {
-          next[prop] = value;
-        }
-        next.coverAction = parseCoverAction(coverRaw);
-        setLayout(next);
-      } catch (err) {
-        console.error("[usePlayerBarLayout] read failed", err);
-      }
+/** With `ready`, false until the layout is known: the Settings card shows
+ *  no choice before that, where the bar shows the defaults. */
+export function usePlayerBarLayoutState(): {
+  layout: PlayerBarLayout;
+  ready: boolean;
+} {
+  const { rows, ready } = useProfileRows(ROWS);
+  return useMemo(() => {
+    const layout: PlayerBarLayout = {
+      ...DEFAULTS,
+      coverAction: parseCoverAction(rows[COVER_ACTION_KEY] ?? null),
     };
-    void refresh();
-
-    const legacyEvents = [
-      "waveflow:sleep-timer-visibility",
-      "waveflow:ab-loop-visibility",
-      "waveflow:audio-quality-footer-visibility",
-    ];
-    window.addEventListener(PLAYER_BAR_LAYOUT_EVENT, refresh);
-    for (const evt of legacyEvents) {
-      window.addEventListener(evt, refresh);
+    for (const [prop, key] of Object.entries(PLAYER_BAR_LAYOUT_KEYS) as Array<
+      [BoolKey, string]
+    >) {
+      layout[prop] = parseBool(rows[key] ?? null, DEFAULTS[prop]);
     }
-    return () => {
-      cancelled = true;
-      window.removeEventListener(PLAYER_BAR_LAYOUT_EVENT, refresh);
-      for (const evt of legacyEvents) {
-        window.removeEventListener(evt, refresh);
-      }
-    };
-  }, []);
-
-  return layout;
+    return { layout, ready };
+  }, [rows, ready]);
 }

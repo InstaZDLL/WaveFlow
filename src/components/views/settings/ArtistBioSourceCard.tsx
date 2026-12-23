@@ -1,17 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BookOpen, Globe } from "lucide-react";
 
 import {
-  getBioSource,
   setBioSource,
-  getBioLanguage,
   setBioLanguage,
   BIO_LANGUAGES,
   type BioSource,
   type BioLanguage,
 } from "../../../lib/tauri/integration";
-import { SETTINGS } from "../../../lib/settingsRegistry";
+import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import type { KeptOutcome } from "../../../lib/keptSettings";
+import { BIO_LANGUAGE, BIO_SOURCE } from "../../../lib/settingSources";
 
 const SOURCES: ReadonlyArray<{ id: BioSource; name: string; hintKey: string }> =
   [
@@ -44,71 +44,27 @@ function languageLabel(uiLang: string, code: string): string {
  */
 export function ArtistBioSourceCard() {
   const { t, i18n } = useTranslation();
-  const [source, setSource] = useState<BioSource>(
-    SETTINGS["metadata.bio_source"].defaultValue,
-  );
-  const [language, setLanguage] = useState<BioLanguage>(
-    SETTINGS["metadata.bio_language"].defaultValue,
-  );
-  const [busy, setBusy] = useState(false);
+  const source = useKeptSetting(BIO_SOURCE);
+  const language = useKeptSetting(BIO_LANGUAGE);
   const [error, setError] = useState<string | null>(null);
-  const userTouchedRef = useRef(false);
+  const busy = source.pending || language.pending;
 
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([getBioSource(), getBioLanguage()])
-      .then(([s, l]) => {
-        if (cancelled || userTouchedRef.current) return;
-        setSource(s);
-        setLanguage(l);
-      })
-      .catch((err) => {
-        if (cancelled || userTouchedRef.current) return;
-        console.warn("[ArtistBioSourceCard] read failed", err);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const report = (outcome: KeptOutcome) => {
+    if (outcome.saved) return;
+    const { error: err } = outcome;
+    setError(err instanceof Error ? err.message : String(err));
+  };
 
   const onPickSource = async (next: BioSource) => {
-    if (next === source || busy) return;
-    userTouchedRef.current = true;
-    setBusy(true);
+    if (next === source.value || busy) return;
     setError(null);
-    const previous = source;
-    setSource(next);
-    try {
-      await setBioSource(next);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      // Re-sync from the source of truth rather than a possibly-stale
-      // local default (the click may have raced initial hydration).
-      getBioSource()
-        .then(setSource)
-        .catch(() => setSource(previous));
-    } finally {
-      setBusy(false);
-    }
+    report(await source.change({ apply: () => next, write: setBioSource }));
   };
 
   const onPickLanguage = async (next: BioLanguage) => {
-    if (next === language || busy) return;
-    userTouchedRef.current = true;
-    setBusy(true);
+    if (next === language.value || busy) return;
     setError(null);
-    const previous = language;
-    setLanguage(next);
-    try {
-      await setBioLanguage(next);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      getBioLanguage()
-        .then(setLanguage)
-        .catch(() => setLanguage(previous));
-    } finally {
-      setBusy(false);
-    }
+    report(await language.change({ apply: () => next, write: setBioLanguage }));
   };
 
   return (
@@ -137,14 +93,14 @@ export function ArtistBioSourceCard() {
         className="grid grid-cols-1 sm:grid-cols-2 gap-2"
       >
         {SOURCES.map(({ id, name, hintKey }) => {
-          const selected = source === id;
+          const selected = source.value === id;
           return (
             <button
               key={id}
               type="button"
               role="radio"
               aria-checked={selected}
-              disabled={busy}
+              disabled={busy || source.value === null}
               onClick={() => void onPickSource(id)}
               className={[
                 "flex flex-col items-start gap-1 rounded-xl border p-3 text-start transition-all disabled:opacity-50",
@@ -164,7 +120,7 @@ export function ArtistBioSourceCard() {
         })}
       </div>
 
-      {source === "theaudiodb" && (
+      {source.value === "theaudiodb" && (
         <label className="mt-3 flex items-center justify-between gap-3">
           <span className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
             <Globe
@@ -175,8 +131,8 @@ export function ArtistBioSourceCard() {
             {t("settings.artistBio.languageLabel")}
           </span>
           <select
-            value={language}
-            disabled={busy}
+            value={language.value ?? ""}
+            disabled={busy || language.value === null}
             onChange={(e) => void onPickLanguage(e.target.value as BioLanguage)}
             className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50"
           >

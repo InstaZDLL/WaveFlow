@@ -16,6 +16,18 @@ import {
   type UploadSurveyProgress,
 } from "../../../lib/tauri/remoteServer";
 import { backendErrorText } from "../../../lib/backendError";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const VISIBLE: KeptMemory<boolean> = {
+  name: "upload visible",
+  scope: "profile",
+  initial: false,
+};
+const LIBRARIES: KeptMemory<UploadLibrary[]> = {
+  name: "upload libraries",
+  scope: "profile",
+  initial: [],
+};
 
 /**
  * Settings → sending the server what it does not have.
@@ -34,9 +46,11 @@ import { backendErrorText } from "../../../lib/backendError";
  */
 export function UploadToServerCard() {
   const { t } = useTranslation();
-  const [visible, setVisible] = useState(false);
-  const [libraries, setLibraries] = useState<UploadLibrary[]>([]);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [visible, setVisible] = useKeptState(VISIBLE);
+  const [libraries, setLibraries] = useKeptState(LIBRARIES);
+  const [picked, setPicked] = useState<string | null>(
+    libraries[0]?.library_id ?? null,
+  );
   const [plan, setPlan] = useState<UploadPlan | null>(null);
   const [outcome, setOutcome] = useState<UploadOutcome | null>(null);
   const [surveyProgress, setSurveyProgress] =
@@ -64,25 +78,28 @@ export function UploadToServerCard() {
   ///
   /// Takes the caller's `current()` rather than closing over one, so the same
   /// guard covers the mount read and every later refresh.
-  const loadDestinations = useCallback(async (current: () => boolean) => {
-    try {
-      const status = await remoteGetStatus();
-      if (!current()) return;
-      const nextVisible = status.signed_in && status.bootstrapped;
-      setVisible(nextVisible);
-      if (!nextVisible) return;
-      const list = await remoteUploadLibraries();
-      if (!current()) return;
-      setLibraries(list);
-      setPicked((previous) =>
-        previous && list.some((library) => library.library_id === previous)
-          ? previous
-          : (list[0]?.library_id ?? null),
-      );
-    } catch {
-      if (current()) setVisible(false);
-    }
-  }, []);
+  const loadDestinations = useCallback(
+    async (current: () => boolean) => {
+      try {
+        const status = await remoteGetStatus();
+        if (!current()) return;
+        const nextVisible = status.signed_in && status.bootstrapped;
+        setVisible(nextVisible);
+        if (!nextVisible) return;
+        const list = await remoteUploadLibraries();
+        if (!current()) return;
+        setLibraries(list);
+        setPicked((previous) =>
+          previous && list.some((library) => library.library_id === previous)
+            ? previous
+            : (list[0]?.library_id ?? null),
+        );
+      } catch {
+        if (current()) setVisible(false);
+      }
+    },
+    [setVisible, setLibraries],
+  );
 
   // Subscribe before the first read, for the reason the mirror card gives: an
   // event emitted while `listen()` is still resolving is lost for good.
@@ -121,9 +138,9 @@ export function UploadToServerCard() {
     // Nothing from the outgoing profile may paint: reset first, then read.
     // Synchronous on purpose — deferring it would let one paint show the
     // previous profile's destinations, which is the whole failure this guards
-    // against. Same exception the other profile-scoped surfaces take.
+    // against. Same exception the other profile-scoped surfaces take. The
+    // libraries themselves are kept per profile.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLibraries([]);
     setPicked(null);
     setPlan(null);
     setOutcome(null);

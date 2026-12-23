@@ -109,6 +109,9 @@ export async function applyWindowChrome(
   return applied;
 }
 
+/** The backend answered once: a page opened again starts from the cache. */
+let answered = false;
+
 export interface WindowChromePreference extends WindowChromeState {
   /** `false` until the stored choice has been read. */
   ready: boolean;
@@ -135,7 +138,7 @@ export interface WindowChromePreference extends WindowChromeState {
  */
 export function useWindowChrome(): WindowChromePreference {
   const [state, setState] = useState<WindowChromeState>(readCached);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(answered);
   // One write at a time. Two fast clicks would otherwise race, and the
   // answer that lands last decides the state and the broadcast -- which
   // need not be the one the user clicked last. A ref, not state: the guard
@@ -152,10 +155,8 @@ export function useWindowChrome(): WindowChromePreference {
   // our own, or one another instance broadcast. Two instances are mounted
   // (the layout draws the bar, the Settings card offers the choice), so a
   // read still in flight when a choice lands would otherwise put the old
-  // frame back on screen and write it to the cache. Same shape as the
-  // revision counter in `useProfileScopedToggle` (#698), for the same
-  // reason: comparing the VALUE is not enough, only "is my answer still
-  // the current one" is.
+  // frame back on screen and write it to the cache. Comparing the VALUE
+  // is not enough, only "is my answer still the current one" is.
   const revision = useRef(0);
 
   useEffect(() => {
@@ -167,17 +168,17 @@ export function useWindowChrome(): WindowChromePreference {
         // Something newer landed while this was in flight; it already
         // describes the window, and this answer is history.
         if (revision.current !== readRevision) {
-          setReady(true);
+          setReady((answered = true));
           return;
         }
         setState(next);
         writeCached(next);
-        setReady(true);
+        setReady((answered = true));
       })
       .catch((err) => {
         console.error("[useWindowChrome] read failed", err);
         // Stay on the system frame: it is what the window already has.
-        if (!cancelled) setReady(true);
+        if (!cancelled) setReady((answered = true));
       });
     return () => {
       cancelled = true;

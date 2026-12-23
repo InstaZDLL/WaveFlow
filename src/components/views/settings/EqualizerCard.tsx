@@ -10,16 +10,24 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
 import {
-  playerGetEq,
-  playerOnEq,
   playerSetEqBand,
   playerSetEqEnabled,
   playerSetEqPreset,
   type EqPresetEntry,
 } from "../../../lib/tauri/eq";
+import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import { EQUALIZER } from "../../../lib/settingSources";
 import { SETTINGS } from "../../../lib/settingsRegistry";
 import { scrollMovesElement } from "../../../lib/anchorScroll";
 import { leftAligned } from "../../../lib/direction";
+import { ToggleSwitch } from "./ToggleSwitch";
+
+// The empty plot drawn before the curve is known, so nothing moves when it
+// is: the engine's own frame, with every band at rest.
+const REST_BANDS = SETTINGS["audio.eq_bands"].defaultValue;
+const REST_FREQS = [60, 150, 400, 1000, 2400, 15000];
+const REST_MAX_GAIN = 12;
+const NO_PRESETS: EqPresetEntry[] = [];
 
 /**
  * Spotify-style 6-band equaliser card. Renders a draggable curve over
@@ -27,25 +35,22 @@ import { leftAligned } from "../../../lib/direction";
  * Reset button. Backend lives in `src-tauri/src/audio/eq.rs`; this
  * component just wires the curve to the per-band atomic setters.
  *
- * Each draggable point writes through the Tauri command on every
- * pointermove (no local debounce — the backend atomic store + lazy
- * coefficient recompute makes this cheap, and per-frame updates feel
- * much more reactive than a debounced "release-only" mode).
+ * Each draggable point writes through the Tauri command as it moves (no
+ * debounce — the backend atomic store + lazy coefficient recompute makes
+ * this cheap, and per-frame updates feel much more reactive than a
+ * debounced "release-only" mode), one write at a time.
  */
 export function EqualizerCard() {
   const { t } = useTranslation();
 
-  const [enabled, setEnabled] = useState<boolean>(
-    SETTINGS["audio.eq_enabled"].defaultValue,
-  );
-  const [bands, setBands] = useState<number[]>([
-    ...SETTINGS["audio.eq_bands"].defaultValue,
-  ]);
-  const [freqs, setFreqs] = useState<number[]>([
-    60, 150, 400, 1000, 2400, 15000,
-  ]);
-  const [maxGain, setMaxGain] = useState(12);
-  const [presets, setPresets] = useState<EqPresetEntry[]>([]);
+  // Also changed from the player bar's popup: the `player:eq` broadcast
+  // brings it here (#166).
+  const { value: eq, change } = useKeptSetting(EQUALIZER);
+  const enabled = eq?.enabled ?? null;
+  const bands = eq?.bands_db ?? REST_BANDS;
+  const freqs = eq?.band_freqs ?? REST_FREQS;
+  const maxGain = eq?.max_gain_db ?? REST_MAX_GAIN;
+  const presets = eq?.presets ?? NO_PRESETS;
   const [presetOpen, setPresetOpen] = useState(false);
   // Viewport coords of the portaled preset menu (null until opened).
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(
@@ -77,45 +82,6 @@ export function EqualizerCard() {
       setMenuPos({ top, left });
     }
     setPresetOpen(true);
-  }, []);
-
-  // Hydrate from backend at mount, then keep in sync via `player:eq`
-  // broadcasts so a mutation from the player-bar popup (or any other
-  // surface) shows up here without remount (#166). The unlisten guard
-  // is async so we capture it on resolve and call it from cleanup.
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    playerGetEq()
-      .then((snap) => {
-        if (cancelled) return;
-        setEnabled(snap.enabled);
-        setBands(snap.bands_db);
-        setFreqs(snap.band_freqs);
-        setMaxGain(snap.max_gain_db);
-        setPresets(snap.presets);
-      })
-      .catch((err) => console.error("[EqualizerCard] hydrate failed", err));
-    playerOnEq((snap) => {
-      if (cancelled) return;
-      setEnabled(snap.enabled);
-      setBands(snap.bands_db);
-      setFreqs(snap.band_freqs);
-      setMaxGain(snap.max_gain_db);
-      setPresets(snap.presets);
-    })
-      .then((un) => {
-        if (cancelled) {
-          un();
-          return;
-        }
-        unlisten = un;
-      })
-      .catch((err) => console.error("[EqualizerCard] listen failed", err));
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
   }, []);
 
   // Identify the active preset by exact-gain match (within 0.01 dB).
@@ -169,44 +135,42 @@ export function EqualizerCard() {
     };
   }, [presetOpen]);
 
-  const handleToggle = useCallback(() => {
+  const handleToggle = () => {
     const next = !enabled;
-    setEnabled(next);
-    playerSetEqEnabled(next).catch((err) => {
-      console.error("[EqualizerCard] toggle failed", err);
-      setEnabled(!next);
+    void change({
+      lane: "enabled",
+      apply: (held) => ({ ...held, enabled: next }),
+      write: () => playerSetEqEnabled(next),
     });
-  }, [enabled]);
+  };
 
-  const handlePickPreset = useCallback(
-    (key: string) => {
-      const preset = presets.find((p) => p.key === key);
-      if (!preset) return;
-      setBands(preset.gains);
-      setPresetOpen(false);
-      playerSetEqPreset(key).catch((err) =>
-        console.error("[EqualizerCard] preset failed", err),
-      );
+  const handlePickPreset = (key: string) => {
+    const preset = presets.find((p) => p.key === key);
+    if (!preset) return;
+    setPresetOpen(false);
+    void change({
+      lane: "preset",
+      apply: (held) => ({ ...held, bands_db: preset.gains }),
+      write: () => playerSetEqPreset(key),
+    });
+  };
+
+  const updateBand = useCallback(
+    (index: number, gainDb: number) => {
+      const clamped = Math.max(-12, Math.min(12, gainDb));
+      // One lane per band: a drag sends its latest position, never a
+      // backlog of the ones it went through.
+      void change({
+        lane: `band ${index}`,
+        apply: (held) => ({
+          ...held,
+          bands_db: held.bands_db.map((g, i) => (i === index ? clamped : g)),
+        }),
+        write: () => playerSetEqBand(index, clamped),
+      });
     },
-    [presets],
+    [change],
   );
-
-  const handleReset = useCallback(() => {
-    handlePickPreset("flat");
-  }, [handlePickPreset]);
-
-  const updateBand = useCallback((index: number, gainDb: number) => {
-    const clamped = Math.max(-12, Math.min(12, gainDb));
-    setBands((prev) => {
-      if (Math.abs((prev[index] ?? 0) - clamped) < 0.01) return prev;
-      const next = [...prev];
-      next[index] = clamped;
-      return next;
-    });
-    playerSetEqBand(index, clamped).catch((err) =>
-      console.error("[EqualizerCard] set band failed", err),
-    );
-  }, []);
 
   return (
     <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 overflow-hidden">
@@ -249,12 +213,14 @@ export function EqualizerCard() {
               onClick={() => (presetOpen ? setPresetOpen(false) : openPreset())}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-zinc-300 dark:hover:border-zinc-600 text-sm text-zinc-800 dark:text-zinc-200 transition-colors"
             >
-              {t(`settings.equalizer.preset.${activePresetKey}`, {
-                defaultValue:
-                  activePresetKey === "custom"
-                    ? t("settings.equalizer.preset.custom")
-                    : activePresetKey,
-              })}
+              <span className={eq === null ? "invisible" : undefined}>
+                {t(`settings.equalizer.preset.${activePresetKey}`, {
+                  defaultValue:
+                    activePresetKey === "custom"
+                      ? t("settings.equalizer.preset.custom")
+                      : activePresetKey,
+                })}
+              </span>
               <ChevronDown size={14} className="text-zinc-400" />
             </button>
             {presetOpen &&
@@ -294,7 +260,7 @@ export function EqualizerCard() {
           </div>
           <button
             type="button"
-            onClick={handleReset}
+            onClick={() => handlePickPreset("flat")}
             className="text-xs px-3 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-600 transition-colors"
           >
             {t("settings.equalizer.reset")}
@@ -313,8 +279,8 @@ export function EqualizerCard() {
 }
 
 interface EqCurveProps {
-  bands: number[];
-  freqs: number[];
+  bands: readonly number[];
+  freqs: readonly number[];
   maxGain: number;
   onUpdateBand: (index: number, gainDb: number) => void;
 }
@@ -592,37 +558,6 @@ function EqCurve({ bands, freqs, maxGain, onUpdateBand }: EqCurveProps) {
         </svg>
       </div>
     </div>
-  );
-}
-
-/** Local mirror of `./ToggleSwitch`, the switch the Settings pages
- *  share. */
-function ToggleSwitch({
-  enabled,
-  onToggle,
-  label,
-}: {
-  enabled: boolean;
-  onToggle: () => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      role="switch"
-      aria-checked={enabled}
-      aria-label={label}
-      className={`relative w-12 h-7 rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-900 ${
-        enabled ? "bg-emerald-500" : "bg-zinc-300 dark:bg-zinc-600"
-      }`}
-    >
-      <div
-        className={`absolute top-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
-          enabled ? "start-[calc(100%-1.625rem)]" : "start-0.5"
-        }`}
-      />
-    </button>
   );
 }
 

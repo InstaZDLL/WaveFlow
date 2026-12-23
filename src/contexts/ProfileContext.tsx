@@ -12,6 +12,12 @@ import {
   type CreateProfileInput,
   type Profile,
 } from "../lib/tauri/profile";
+import {
+  keptProfileSwitchEnded,
+  keptProfileSwitchStarted,
+} from "../lib/keptSettings";
+import { refreshHiResBadgeVisibility } from "../hooks/useHiResBadgeVisibility";
+import { forgetProfileRows } from "../lib/profileRows";
 
 export function ProfileProvider({ children }: { children: ReactNode }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -67,7 +73,19 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const switchProfile = useCallback(
     async (profileId: number) => {
       try {
-        const updated = await apiSwitchProfile(profileId);
+        // The settings kept from one page to the next are the profile's:
+        // told around the switch, so nothing read across it is kept.
+        keptProfileSwitchStarted();
+        let updated: Profile | null = null;
+        try {
+          updated = await apiSwitchProfile(profileId);
+        } finally {
+          if (updated) {
+            forgetProfileRows();
+            refreshHiResBadgeVisibility();
+          }
+          keptProfileSwitchEnded(updated?.id ?? null);
+        }
         setActiveProfile(updated);
         // `last_used_at` changed, so the ordering of `profiles` may differ.
         await refresh();

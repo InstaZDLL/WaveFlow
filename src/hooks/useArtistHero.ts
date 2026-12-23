@@ -17,7 +17,7 @@ export interface ArtistHero {
   /** `false` until the stored preference has been read for the active
    *  profile. The hero gates on this: with an ON default, painting
    *  before the read lands would flash a backdrop at users who turned
-   *  it off. The Settings card doesn't need it — its checkbox settles. */
+   *  it off. The Settings switch shows no choice until then. */
   resolved: boolean;
   setEnabled: (next: boolean) => Promise<void>;
 }

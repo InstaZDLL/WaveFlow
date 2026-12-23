@@ -9,12 +9,13 @@ export interface FeatureCardProps {
   benefit: string;
   /**
    * A card that is a switch: the whole card toggles it, and `checked`
-   * draws the state. Leave both out for a card that only presents.
+   * draws the state, `null` while it is not known. Leave both out for a
+   * card that only presents.
    * The switch is a button laid over the card and not around it: what a
    * button holds is presentational, so a `status` inside it would never
    * be announced.
    */
-  checked?: boolean;
+  checked?: boolean | null;
   onToggle?: () => void;
   disabled?: boolean;
   /** Short facts in the card's corner ("Word by word", "Recommended"). */
@@ -48,6 +49,7 @@ export function FeatureCard({
   size = "default",
 }: FeatureCardProps) {
   const isSwitch = onToggle != null;
+  const inert = disabled || checked === null;
   const titleId = useId();
   const benefitId = useId();
   const body = (
@@ -88,7 +90,7 @@ export function FeatureCard({
           <span
             aria-hidden="true"
             className="feature-switch mt-0.5"
-            data-on={checked ? "true" : "false"}
+            data-on={checked === null ? "unknown" : checked ? "true" : "false"}
           />
         )}
       </div>
@@ -103,9 +105,9 @@ export function FeatureCard({
     return (
       <div
         data-checked={checked ? "true" : "false"}
-        data-switch={disabled ? "disabled" : "enabled"}
+        data-switch={inert ? "disabled" : "enabled"}
         className={`${frame} transition-colors ${
-          disabled
+          inert
             ? "opacity-60"
             : "hover:border-zinc-300 dark:hover:border-zinc-700"
         }`}
@@ -117,7 +119,8 @@ export function FeatureCard({
           aria-checked={!!checked}
           aria-labelledby={titleId}
           aria-describedby={benefitId}
-          disabled={disabled}
+          aria-busy={checked === null || undefined}
+          disabled={inert}
           onClick={onToggle}
           className="absolute inset-0 rounded-[inherit] bg-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-wait"
         />

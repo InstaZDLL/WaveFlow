@@ -9,8 +9,11 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
  */
 export function LyricsExpressiveMotionCard() {
   const { t } = useTranslation();
-  const { value: expressive, setValue: setExpressive } =
-    useLyricsExpressiveMotionSetting();
+  const {
+    value: expressive,
+    ready,
+    setValue: setExpressive,
+  } = useLyricsExpressiveMotionSetting();
 
   return (
     <section
@@ -34,7 +37,7 @@ export function LyricsExpressiveMotionCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={expressive}
+          enabled={ready ? expressive : null}
           onToggle={() => {
             void setExpressive(!expressive);
           }}

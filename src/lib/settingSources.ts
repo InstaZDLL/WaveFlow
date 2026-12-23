@@ -1,0 +1,469 @@
+/**
+ * The settings that live behind a command of their own, declared once for
+ * [`keptSettings`](./keptSettings.ts): how each is read, how it is saved,
+ * and what it is taken for when it cannot be read. A page and the
+ * onboarding step that show the same setting share the entry here, so
+ * they never disagree.
+ */
+import type { KeptToggle } from "../hooks/useKeptSetting";
+import { SETTINGS } from "./settingsRegistry";
+import type { KeptChange, KeptSource } from "./keptSettings";
+import { getAutoAnalyze, setAutoAnalyze } from "./tauri/analysis";
+import { getBackupConfig, type BackupConfig } from "./tauri/backup";
+import {
+  dlnaGetConfig,
+  dlnaGetStatus,
+  type DlnaConfig,
+  type DlnaStatus,
+} from "./tauri/dlna";
+import { playerGetEq, type EqSnapshot } from "./tauri/eq";
+import {
+  getBioLanguage,
+  getBioSource,
+  getDiscordRpcEnabled,
+  getLastfmApiKey,
+  getLastfmApiSecret,
+  getNotificationsTrackChange,
+  lastfmGetStatus,
+  setDiscordRpcEnabled,
+  setNotificationsTrackChange,
+  type BioLanguage,
+  type BioSource,
+  type LastfmStatus,
+} from "./tauri/integration";
+import { getClipsInLibrary, setClipsInLibrary } from "./tauri/libraryMedia";
+import {
+  getLyricsDefaultDestination,
+  getLyricsTranslationLang,
+  getPreferLrclib,
+  setPreferLrclib,
+  type LyricsDestination,
+} from "./tauri/lyrics";
+import {
+  mpdGetConfig,
+  mpdGetStatus,
+  type MpdConfig,
+  type MpdStatus,
+} from "./tauri/mpd";
+import { getOfflineMode, setOfflineMode } from "./tauri/offline";
+import {
+  playerGetAudioSettings,
+  playerGetExclusiveOutputState,
+  playerSetBalance,
+  playerSetCrossfade,
+  playerSetDsdDop,
+  playerSetDsdPrecision,
+  playerSetGapless,
+  playerSetKeepAwake,
+  playerSetMatchSourceRate,
+  playerSetMono,
+  playerSetNormalize,
+  playerSetPauseOnDeviceLoss,
+  playerSetReplayGain,
+  playerSetReplayGainMode,
+  playerSetReplayGainOptions,
+  playerSetStereoWidth,
+  type AudioSettingsSnapshot,
+  type DsdPrecisionTaps,
+  type ExclusiveOutputState,
+  type ReplayGainMode,
+} from "./tauri/player";
+import {
+  getAutoStart,
+  getMinimizeToTray,
+  getUiZoom,
+  setAutoStart,
+  setMinimizeToTray,
+} from "./tauri/preferences";
+import { getProfileSetting, setProfileSetting } from "./tauri/profile";
+import {
+  getAutoMix,
+  getDynamicCrossfade,
+  getSmartCrossfade,
+  setAutoMix,
+  setDynamicCrossfade,
+  setSmartCrossfade,
+} from "./tauri/smartCrossfade";
+import { getUpdateChannel, type UpdateChannel } from "./tauri/updater";
+import { getVisualizerEnabled, setVisualizerEnabled } from "./tauri/visualizer";
+import {
+  radioCatalogueStatus,
+  type RadioCatalogueStatus,
+} from "./tauri/webRadioCatalogue";
+
+// ─── The audio engine ─────────────────────────────────────────────────
+
+/** Everything the engine answers in one command. */
+export const AUDIO_SETTINGS: KeptSource<AudioSettingsSnapshot> = {
+  name: "audio settings",
+  scope: "profile",
+  read: playerGetAudioSettings,
+  fallback: {
+    normalize: SETTINGS["audio.normalize"].defaultValue,
+    mono: SETTINGS["audio.mono"].defaultValue,
+    balance: SETTINGS["audio.balance"].defaultValue,
+    stereo_width: SETTINGS["audio.stereo_width"].defaultValue,
+    crossfade_ms: SETTINGS["audio.crossfade_ms"].defaultValue,
+    replaygain: SETTINGS["audio.replaygain"].defaultValue,
+    replaygain_preamp_db: SETTINGS["audio.replaygain_preamp"].defaultValue,
+    replaygain_fallback_db: SETTINGS["audio.replaygain_fallback"].defaultValue,
+    replaygain_prevent_clipping:
+      SETTINGS["audio.replaygain_prevent_clipping"].defaultValue,
+    replaygain_mode: SETTINGS["audio.replaygain_mode"].defaultValue,
+    gapless: SETTINGS["audio.gapless"].defaultValue,
+    dsd_taps: SETTINGS["audio.dsd_precision"].defaultValue,
+    dsd_dop: SETTINGS["audio.dsd_dop"].defaultValue,
+    match_source_rate: SETTINGS["audio.match_source_rate"].defaultValue,
+    pause_on_device_loss: SETTINGS["audio.pause_on_device_loss"].defaultValue,
+    keep_awake: SETTINGS["playback.keep_awake"].defaultValue,
+  },
+};
+
+type AudioChange = KeptChange<AudioSettingsSnapshot>;
+
+const AUDIO_SWITCHES = {
+  normalize: playerSetNormalize,
+  mono: playerSetMono,
+  replaygain: playerSetReplayGain,
+  gapless: playerSetGapless,
+  dsd_dop: playerSetDsdDop,
+  match_source_rate: playerSetMatchSourceRate,
+  pause_on_device_loss: playerSetPauseOnDeviceLoss,
+  keep_awake: playerSetKeepAwake,
+} satisfies Partial<
+  Record<
+    keyof AudioSettingsSnapshot,
+    (on: boolean, profileId: number | null) => Promise<void>
+  >
+>;
+
+export type AudioSwitch = keyof typeof AUDIO_SWITCHES;
+
+// The sliders fire on every pixel of a drag and each write is a database
+// row, so theirs waits for a pause.
+const CROSSFADE_DELAY_MS = 300;
+const REPLAYGAIN_DELAY_MS = 250;
+const STEREO_DELAY_MS = 150;
+
+/** One lane per field: changes of the same one replace each other while
+ *  they wait, changes of two do not. */
+export const audioChange = {
+  toggle: (field: AudioSwitch, on: boolean): AudioChange => ({
+    lane: field,
+    apply: (s) => ({ ...s, [field]: on }),
+    write: (s, profileId) => AUDIO_SWITCHES[field](s[field], profileId),
+  }),
+  crossfade: (seconds: number, now = false): AudioChange => ({
+    lane: "crossfade",
+    delayMs: now ? undefined : CROSSFADE_DELAY_MS,
+    apply: (s) => ({ ...s, crossfade_ms: seconds * 1000 }),
+    write: (s, profileId) =>
+      playerSetCrossfade(Math.round(s.crossfade_ms / 1000), profileId),
+  }),
+  /** The three go in one command, hence in one lane. */
+  replayGainOptions: (
+    options: Partial<
+      Pick<
+        AudioSettingsSnapshot,
+        | "replaygain_preamp_db"
+        | "replaygain_fallback_db"
+        | "replaygain_prevent_clipping"
+      >
+    >,
+  ): AudioChange => ({
+    lane: "replaygain options",
+    delayMs: REPLAYGAIN_DELAY_MS,
+    apply: (s) => ({ ...s, ...options }),
+    write: (s, profileId) =>
+      playerSetReplayGainOptions(
+        {
+          preampDb: s.replaygain_preamp_db,
+          fallbackDb: s.replaygain_fallback_db,
+          preventClipping: s.replaygain_prevent_clipping,
+        },
+        profileId,
+      ),
+  }),
+  replayGainMode: (mode: ReplayGainMode): AudioChange => ({
+    lane: "replaygain mode",
+    apply: (s) => ({ ...s, replaygain_mode: mode }),
+    write: (s, profileId) =>
+      playerSetReplayGainMode(s.replaygain_mode, profileId),
+  }),
+  dsdPrecision: (taps: DsdPrecisionTaps): AudioChange => ({
+    lane: "dsd precision",
+    apply: (s) => ({ ...s, dsd_taps: taps }),
+    write: (_, profileId) => playerSetDsdPrecision(taps, profileId),
+  }),
+  balance: (value: number, now = false): AudioChange => ({
+    lane: "balance",
+    delayMs: now ? undefined : STEREO_DELAY_MS,
+    apply: (s) => ({ ...s, balance: value }),
+    write: (s, profileId) => playerSetBalance(s.balance, profileId),
+  }),
+  stereoWidth: (value: number, now = false): AudioChange => ({
+    lane: "stereo width",
+    delayMs: now ? undefined : STEREO_DELAY_MS,
+    apply: (s) => ({ ...s, stereo_width: value }),
+    write: (s, profileId) => playerSetStereoWidth(s.stereo_width, profileId),
+  }),
+};
+
+/**
+ * Shared or exclusive, and whether the device took it. The engine rebuilds
+ * the output on its own (a device lost, another one picked, issue #405)
+ * and says so without a payload, hence the event.
+ */
+export const EXCLUSIVE_OUTPUT: KeptSource<ExclusiveOutputState> = {
+  name: "exclusive output",
+  scope: "profile",
+  read: playerGetExclusiveOutputState,
+  fallback: {
+    requested: SETTINGS["audio.exclusive_output"].defaultValue,
+    engaged: false,
+    refusal: null,
+  },
+  events: ["player:audio-mode-changed"],
+};
+
+/** The equaliser, also changed from the player bar's popup. */
+export const EQUALIZER: KeptSource<EqSnapshot> = {
+  name: "equalizer",
+  scope: "profile",
+  read: playerGetEq,
+  events: ["player:eq"],
+};
+
+// ─── On/off settings ──────────────────────────────────────────────────
+
+type SwitchDefinition = [
+  name: string,
+  scope: KeptSource<boolean>["scope"],
+  read: () => Promise<boolean>,
+  write: KeptToggle["write"],
+  fallback: boolean,
+];
+
+function toggle(...definition: SwitchDefinition): KeptToggle {
+  const [name, scope, read, write, fallback] = definition;
+  return { source: { name, scope, read, fallback }, write };
+}
+
+export const SMART_CROSSFADE = toggle(
+  "smart crossfade",
+  "profile",
+  getSmartCrossfade,
+  setSmartCrossfade,
+  SETTINGS["audio.smart_crossfade"].defaultValue,
+);
+export const DYNAMIC_CROSSFADE = toggle(
+  "dynamic crossfade",
+  "profile",
+  getDynamicCrossfade,
+  setDynamicCrossfade,
+  SETTINGS["audio.dynamic_crossfade"].defaultValue,
+);
+export const AUTOMIX = toggle(
+  "automix",
+  "profile",
+  getAutoMix,
+  setAutoMix,
+  SETTINGS["audio.automix"].defaultValue,
+);
+export const VISUALIZER = toggle(
+  "visualizer",
+  "profile",
+  getVisualizerEnabled,
+  setVisualizerEnabled,
+  SETTINGS["ui.visualizer"].defaultValue,
+);
+// These two commands take no expected profile: a write still waiting is
+// dropped at a switch, one already sent cannot be refused.
+export const AUTO_ANALYZE = toggle(
+  "auto analyze",
+  "profile",
+  getAutoAnalyze,
+  (on) => setAutoAnalyze(on),
+  SETTINGS["audio.auto_analyze"].defaultValue,
+);
+export const PREFER_LRCLIB = toggle(
+  "prefer lrclib",
+  "profile",
+  getPreferLrclib,
+  (on) => setPreferLrclib(on),
+  SETTINGS["lyrics.prefer_lrclib"].defaultValue,
+);
+const SCAN_ON_START_KEY = "library.scan_on_start";
+export const SCAN_ON_START: KeptToggle = {
+  source: {
+    name: "scan on start",
+    scope: "profile",
+    read: async (profileId) => {
+      const raw = await getProfileSetting(SCAN_ON_START_KEY, profileId);
+      return raw == null
+        ? SETTINGS[SCAN_ON_START_KEY].defaultValue
+        : raw === "true" || raw === "1";
+    },
+    fallback: SETTINGS[SCAN_ON_START_KEY].defaultValue,
+  },
+  write: (on, profileId) =>
+    setProfileSetting(
+      SCAN_ON_START_KEY,
+      on ? "true" : "false",
+      "bool",
+      profileId,
+    ),
+};
+
+export const AUTO_START = toggle(
+  "auto start",
+  "app",
+  getAutoStart,
+  setAutoStart,
+  SETTINGS["app.auto_start"].defaultValue,
+);
+export const MINIMIZE_TO_TRAY = toggle(
+  "minimize to tray",
+  "app",
+  getMinimizeToTray,
+  setMinimizeToTray,
+  SETTINGS["app.minimize_to_tray"].defaultValue,
+);
+export const OFFLINE_MODE = toggle(
+  "offline mode",
+  "app",
+  getOfflineMode,
+  setOfflineMode,
+  SETTINGS["network.offline_mode"].defaultValue,
+);
+export const DISCORD_RPC = toggle(
+  "discord rpc",
+  "app",
+  getDiscordRpcEnabled,
+  setDiscordRpcEnabled,
+  SETTINGS["integrations.discord_rpc"].defaultValue,
+);
+export const TRACK_CHANGE_NOTIFICATION = toggle(
+  "track change notification",
+  "app",
+  getNotificationsTrackChange,
+  setNotificationsTrackChange,
+  SETTINGS["notifications.track_change"].defaultValue,
+);
+export const CLIPS_IN_LIBRARY = toggle(
+  "clips in library",
+  "app",
+  getClipsInLibrary,
+  setClipsInLibrary,
+  SETTINGS["media.clips_in_library"].defaultValue,
+);
+
+// ─── Choices ──────────────────────────────────────────────────────────
+
+/** `""` is off: `null` already says that it has not been read. */
+export const LYRICS_TRANSLATION: KeptSource<string> = {
+  name: "lyrics translation",
+  scope: "profile",
+  read: async () => (await getLyricsTranslationLang()) ?? "",
+  fallback: SETTINGS["lyrics.translation_lang"].defaultValue ?? "",
+};
+export const LYRICS_DESTINATION: KeptSource<LyricsDestination> = {
+  name: "lyrics destination",
+  scope: "app",
+  read: getLyricsDefaultDestination,
+  fallback: SETTINGS["lyrics.default_destination"].defaultValue,
+};
+export const BIO_SOURCE: KeptSource<BioSource> = {
+  name: "bio source",
+  scope: "app",
+  read: getBioSource,
+  fallback: SETTINGS["metadata.bio_source"].defaultValue,
+};
+export const BIO_LANGUAGE: KeptSource<BioLanguage> = {
+  name: "bio language",
+  scope: "app",
+  read: getBioLanguage,
+  fallback: SETTINGS["metadata.bio_language"].defaultValue,
+};
+export const UPDATE_CHANNEL: KeptSource<UpdateChannel> = {
+  name: "update channel",
+  scope: "app",
+  read: getUpdateChannel,
+  fallback: SETTINGS["updater.channel"].defaultValue,
+};
+export const UI_ZOOM: KeptSource<number> = {
+  name: "ui zoom",
+  scope: "app",
+  read: getUiZoom,
+  fallback: SETTINGS["ui.zoom_level"].defaultValue,
+};
+
+// ─── Services ─────────────────────────────────────────────────────────
+
+export const DLNA_CONFIG: KeptSource<DlnaConfig> = {
+  name: "dlna config",
+  scope: "app",
+  read: dlnaGetConfig,
+  fallback: {
+    enabled: SETTINGS["dlna.enabled"].defaultValue,
+    server_name: SETTINGS["dlna.server_name"].defaultValue,
+    port: SETTINGS["dlna.port"].defaultValue,
+  },
+};
+export const DLNA_STATUS: KeptSource<DlnaStatus> = {
+  name: "dlna status",
+  scope: "app",
+  read: dlnaGetStatus,
+};
+/** Holds the server's password, like the card did: never log a value. */
+export const MPD_CONFIG: KeptSource<MpdConfig> = {
+  name: "mpd config",
+  scope: "app",
+  read: mpdGetConfig,
+  fallback: {
+    enabled: SETTINGS["mpd.enabled"].defaultValue,
+    port: SETTINGS["mpd.port"].defaultValue,
+    password: "",
+  },
+};
+export const MPD_STATUS: KeptSource<MpdStatus> = {
+  name: "mpd status",
+  scope: "app",
+  read: mpdGetStatus,
+};
+
+export const BACKUP_CONFIG: KeptSource<BackupConfig> = {
+  name: "backup config",
+  scope: "app",
+  read: getBackupConfig,
+};
+/** An empty catalogue when it cannot be read, so the card can say so. */
+export const RADIO_CATALOGUE: KeptSource<RadioCatalogueStatus> = {
+  name: "radio catalogue",
+  scope: "app",
+  read: radioCatalogueStatus,
+  fallback: { count: 0, lastSyncedAt: null, localFirst: false },
+};
+
+export interface LastfmCredentials {
+  key: string;
+  secret: string;
+}
+/** The API key is the installation's; the session is the profile's. */
+export const LASTFM_CREDENTIALS: KeptSource<LastfmCredentials> = {
+  name: "lastfm credentials",
+  scope: "app",
+  read: async () => {
+    const [key, secret] = await Promise.all([
+      getLastfmApiKey(),
+      getLastfmApiSecret(),
+    ]);
+    return { key: key ?? "", secret: secret ?? "" };
+  },
+  fallback: { key: "", secret: "" },
+};
+export const LASTFM_STATUS: KeptSource<LastfmStatus> = {
+  name: "lastfm status",
+  scope: "profile",
+  read: lastfmGetStatus,
+};

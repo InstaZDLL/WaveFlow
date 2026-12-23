@@ -28,6 +28,13 @@ import {
   type NetworkSourceKind,
   type NetworkTestOutcome,
 } from "../../../lib/tauri/networkLibrary";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const CACHE: KeptMemory<{ bytes: number; entries: number } | null> = {
+  name: "network cache",
+  scope: "profile",
+  initial: null,
+};
 
 const KINDS: NetworkSourceKind[] = ["webdav", "smb"];
 const MIN_CACHE_GB = 1;
@@ -73,9 +80,7 @@ export function NetworkLibraryCard({ language }: { language: string }) {
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
   const [passwordFor, setPasswordFor] = useState<number | null>(null);
   const [newPassword, setNewPassword] = useState("");
-  const [cache, setCache] = useState<{ bytes: number; entries: number } | null>(
-    null,
-  );
+  const [cache, , askCache] = useKeptState(CACHE);
 
   const cacheLimit = useProfileSetting<number>({
     key: "network.cache_max_gb",
@@ -94,9 +99,9 @@ export function NetworkLibraryCard({ language }: { language: string }) {
 
   const readCache = useCallback(() => {
     getNetworkCacheInfo()
-      .then(setCache)
+      .then(askCache())
       .catch((err) => console.error("[NetworkLibraryCard] cache info", err));
-  }, []);
+  }, [askCache]);
   // The profile decides whose cache this is, and a switch keeps this card
   // mounted.
   useEffect(readCache, [readCache, activeProfile?.id]);

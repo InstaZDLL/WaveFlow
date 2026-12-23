@@ -16,6 +16,23 @@ import {
 } from "../../../lib/tauri/remoteServer";
 import { notifyRemoteChanged } from "../../../hooks/useRemoteSource";
 import { backendErrorText } from "../../../lib/backendError";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const AVAILABLE: KeptMemory<boolean | null> = {
+  name: "remote server available",
+  scope: "app",
+  initial: null,
+};
+const STATUS: KeptMemory<RemoteStatus | null> = {
+  name: "remote server status",
+  scope: "profile",
+  initial: null,
+};
+const OVERVIEW: KeptMemory<RemoteOverview | null> = {
+  name: "remote server overview",
+  scope: "profile",
+  initial: null,
+};
 
 /**
  * Settings → remote server binding (RFC-005).
@@ -41,14 +58,15 @@ import { backendErrorText } from "../../../lib/backendError";
  *
  * TypeScript cannot see a Cargo feature, so the card probes for its own
  * backend: if `remote_get_status` is not a registered command, the whole
- * thing renders nothing rather than showing a broken panel.
+ * thing renders nothing rather than showing a broken panel. Until the
+ * probe answers, its room is kept and nothing is shown in it.
  */
 export function RemoteServerCard() {
   const { t } = useTranslation();
-  const [available, setAvailable] = useState<boolean | null>(null);
-  const [status, setStatus] = useState<RemoteStatus | null>(null);
-  const [overview, setOverview] = useState<RemoteOverview | null>(null);
-  const [urlDraft, setUrlDraft] = useState("");
+  const [available, setAvailable] = useKeptState(AVAILABLE);
+  const [status, , askStatus] = useKeptState(STATUS);
+  const [overview, , askOverview] = useKeptState(OVERVIEW);
+  const [urlDraft, setUrlDraft] = useState(status?.server_url ?? "");
   const [probe, setProbe] = useState<RemoteProbeResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<
@@ -60,26 +78,29 @@ export function RemoteServerCard() {
     // Status is availability-critical; the overview is only counts. Read
     // them independently so a transient overview failure never blanks the
     // card, and neither call clobbers state after unmount.
+    const statusAnswered = askStatus();
     const next = await remoteGetStatus();
-    if (!mountedRef.current) return;
-    setStatus(next);
+    if (!mountedRef.current || !statusAnswered(next)) return;
     if (next.server_url) setUrlDraft(next.server_url);
+    const overviewAnswered = askOverview();
     try {
       const counts = await remoteGetOverview();
-      if (mountedRef.current) setOverview(counts);
+      if (mountedRef.current) overviewAnswered(counts);
     } catch {
       // Informational only — keep the last counts.
     }
-  }, []);
+  }, [askStatus, askOverview]);
 
   useEffect(() => {
     mountedRef.current = true;
     void (async () => {
+      const answered = askStatus();
       try {
         // Availability hinges on this one call alone: if it rejects, the
         // command is not registered (sync_v2 off) and the card hides.
-        await remoteGetStatus();
+        const first = await remoteGetStatus();
         if (!mountedRef.current) return;
+        answered(first);
         setAvailable(true);
         try {
           await refresh();
@@ -94,7 +115,7 @@ export function RemoteServerCard() {
     return () => {
       mountedRef.current = false;
     };
-  }, [refresh]);
+  }, [refresh, setAvailable, askStatus]);
 
   const run = useCallback(
     async (kind: NonNullable<typeof busy>, action: () => Promise<unknown>) => {
@@ -126,7 +147,7 @@ export function RemoteServerCard() {
     [run],
   );
 
-  if (available !== true) return null;
+  if (available === false) return null;
 
   const signedIn = status?.signed_in ?? false;
 
@@ -134,7 +155,9 @@ export function RemoteServerCard() {
     <div className="settings-block">
       <div className="flex items-start space-x-4">
         <Server size={16} className="settings-row-icon" aria-hidden="true" />
-        <div className="flex-1 min-w-0 space-y-4">
+        <div
+          className={`flex-1 min-w-0 space-y-4 ${available === null ? "invisible" : ""}`}
+        >
           <div>
             <h3 className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
               {t("remote.server.title")}

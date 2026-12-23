@@ -1,12 +1,8 @@
-import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderHeart } from "lucide-react";
 
-import {
-  getClipsInLibrary,
-  setClipsInLibrary,
-} from "../../../lib/tauri/libraryMedia";
-import { SETTINGS } from "../../../lib/settingsRegistry";
+import { useKeptToggle } from "../../../hooks/useKeptSetting";
+import { CLIPS_IN_LIBRARY } from "../../../lib/settingSources";
 import { ToggleSwitch } from "../../common/ToggleSwitch";
 
 /**
@@ -26,46 +22,7 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
  */
 export function ClipsInLibraryCard() {
   const { t } = useTranslation();
-  const [enabled, setEnabled] = useState<boolean>(
-    SETTINGS["media.clips_in_library"].defaultValue,
-  );
-  const [busy, setBusy] = useState(false);
-  const [hydrated, setHydrated] = useState(false);
-  // Guards the initial read against a click that beats it — the same
-  // sub-10 ms window the other cards in this panel guard.
-  const touched = useRef(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    getClipsInLibrary()
-      .then((value) => {
-        if (cancelled || touched.current) return;
-        setEnabled(value);
-      })
-      .catch((err) => console.error("[ClipsInLibraryCard] read failed", err))
-      .finally(() => {
-        if (!cancelled) setHydrated(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const onToggle = async () => {
-    if (busy) return;
-    touched.current = true;
-    const next = !enabled;
-    setBusy(true);
-    setEnabled(next);
-    try {
-      await setClipsInLibrary(next);
-    } catch (err) {
-      console.error("[ClipsInLibraryCard] write failed", err);
-      setEnabled(!next);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { on, toggle } = useKeptToggle(CLIPS_IN_LIBRARY);
 
   return (
     <div className="settings-row flex items-center justify-between">
@@ -85,9 +42,8 @@ export function ClipsInLibraryCard() {
         </div>
       </div>
       <ToggleSwitch
-        enabled={enabled}
-        onToggle={() => void onToggle()}
-        disabled={!hydrated || busy}
+        enabled={on}
+        onToggle={() => void toggle()}
         label={t("settings.clipsInLibrary.title")}
       />
     </div>

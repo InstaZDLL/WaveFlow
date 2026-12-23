@@ -18,6 +18,13 @@ import {
 import { formatBytes } from "../../../lib/format";
 import { invalidateAllMotionArtwork } from "../../../hooks/useAlbumMotionArtwork";
 import { invalidateAllTrackCanvas } from "../../../hooks/useTrackCanvas";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const USAGE: KeptMemory<DiskUsage | null> = {
+  name: "disk usage",
+  scope: "profile",
+  initial: null,
+};
 
 /**
  * How each rebuildable item is emptied: through the command its own card
@@ -51,7 +58,7 @@ const EMPTY: Partial<Record<DiskUsageEntry["id"], () => Promise<unknown>>> = {
  */
 export function DiskUsageCard({ language }: { language: string }) {
   const { t } = useTranslation();
-  const [usage, setUsage] = useState<DiskUsage | null>(null);
+  const [usage, setUsage] = useKeptState(USAGE);
   const [measuring, setMeasuring] = useState(true);
   const [failed, setFailed] = useState(false);
   const [confirming, setConfirming] = useState<DiskUsageEntry["id"] | null>(
@@ -79,7 +86,7 @@ export function DiskUsageCard({ language }: { language: string }) {
     } finally {
       if (mine === generation.current) setMeasuring(false);
     }
-  }, []);
+  }, [setUsage]);
 
   // The first measure: `measuring` already starts true, so nothing is set
   // before the answer arrives.
@@ -102,7 +109,7 @@ export function DiskUsageCard({ language }: { language: string }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setUsage]);
 
   // Emptied here or from another card on the page (the media caches
   // card): every figure shown measures again.

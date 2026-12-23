@@ -11,6 +11,14 @@ import {
   type ShortcutAction,
   type ShortcutBindings,
 } from "../../../lib/shortcuts";
+import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import type { KeptSource } from "../../../lib/keptSettings";
+
+const BINDINGS: KeptSource<ShortcutBindings> = {
+  name: "shortcuts",
+  scope: "profile",
+  read: loadBindings,
+};
 
 /**
  * Editor card for the keyboard-shortcut bindings. Click a row to enter
@@ -21,26 +29,19 @@ import {
  */
 export function ShortcutsCard() {
   const { t } = useTranslation();
-  const [bindings, setBindings] = useState<ShortcutBindings>(DEFAULT_BINDINGS);
+  const { value: bindings, change } = useKeptSetting(BINDINGS);
   const [capturingAction, setCapturingAction] = useState<ShortcutAction | null>(
     null,
   );
 
-  useEffect(() => {
-    loadBindings()
-      .then(setBindings)
-      .catch((err) => console.error("[ShortcutsCard] load failed", err));
-  }, []);
-
-  const commit = useCallback((next: ShortcutBindings) => {
-    setBindings(next);
-    saveBindings(next).catch((err) =>
-      console.error("[ShortcutsCard] save failed", err),
-    );
-  }, []);
+  const commit = useCallback(
+    (next: ShortcutBindings) =>
+      void change({ apply: () => next, write: saveBindings }),
+    [change],
+  );
 
   useEffect(() => {
-    if (!capturingAction) return;
+    if (!capturingAction || !bindings) return;
     const onKey = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
@@ -79,7 +80,7 @@ export function ShortcutsCard() {
 
   const handleUnbind = useCallback(
     (action: ShortcutAction) => {
-      commit({ ...bindings, [action]: "" });
+      if (bindings) commit({ ...bindings, [action]: "" });
     },
     [bindings, commit],
   );
@@ -93,6 +94,7 @@ export function ShortcutsCard() {
         <button
           type="button"
           onClick={handleResetAll}
+          disabled={bindings === null}
           className="flex items-center space-x-1 text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors"
         >
           <RotateCcw size={12} aria-hidden="true" />
@@ -101,7 +103,7 @@ export function ShortcutsCard() {
       </div>
       <ul className="divide-y divide-zinc-100 dark:divide-zinc-700/50">
         {SHORTCUT_ACTIONS.map((action) => {
-          const combo = bindings[action];
+          const combo = bindings?.[action];
           const isCapturing = capturingAction === action;
           return (
             <li
@@ -115,6 +117,7 @@ export function ShortcutsCard() {
                 <button
                   type="button"
                   onClick={() => setCapturingAction(action)}
+                  disabled={bindings === null}
                   className={`min-w-32 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors border ${
                     isCapturing
                       ? "border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
@@ -139,7 +142,9 @@ export function ShortcutsCard() {
                       ))}
                     </span>
                   ) : (
-                    <span className="text-zinc-400">
+                    <span
+                      className={`text-zinc-400 ${bindings === null ? "invisible" : ""}`}
+                    >
                       {t("settings.shortcuts.unbound")}
                     </span>
                   )}

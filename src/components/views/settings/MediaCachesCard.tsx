@@ -12,6 +12,8 @@ import {
   setCanvasCacheEnabled,
   clearCanvasCache,
 } from "../../../lib/tauri/canvas";
+import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import type { KeptSource } from "../../../lib/keptSettings";
 import { formatBytes } from "../../../lib/format";
 import {
   announceStorageChanged,
@@ -19,6 +21,26 @@ import {
 } from "../../../lib/tauri/storage";
 import { invalidateAllMotionArtwork } from "../../../hooks/useAlbumMotionArtwork";
 import { invalidateAllTrackCanvas } from "../../../hooks/useTrackCanvas";
+
+interface CacheInfo {
+  enabled: boolean;
+  sizeBytes: number;
+  fileCount: number;
+}
+
+const MOTION_CACHE: KeptSource<CacheInfo> = {
+  name: "motion cache",
+  scope: "app",
+  read: getMotionCacheInfo,
+};
+const CANVAS_CACHE: KeptSource<CacheInfo> = {
+  name: "canvas cache",
+  scope: "app",
+  read: getCanvasCacheInfo,
+};
+
+const errorText = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
 
 /**
  * Clearing deletes the files, and with the cache on the backend had answered
@@ -66,7 +88,7 @@ export function MediaCachesCard({ language }: { language: string }) {
             i18nPrefix="settings.motionArtwork"
             toggleId="motion-cache-toggle"
             language={language}
-            getInfo={getMotionCacheInfo}
+            source={MOTION_CACHE}
             setEnabled={setMotionCacheEnabled}
             clear={clearMotionCacheAndForget}
           />
@@ -74,7 +96,7 @@ export function MediaCachesCard({ language }: { language: string }) {
             i18nPrefix="settings.canvasCache"
             toggleId="canvas-cache-toggle"
             language={language}
-            getInfo={getCanvasCacheInfo}
+            source={CANVAS_CACHE}
             setEnabled={setCanvasCacheEnabled}
             clear={clearCanvasCacheAndForget}
           />
@@ -92,11 +114,7 @@ interface LocalCacheProps {
   toggleId: string;
   /** UI language, so the footprint reads "9,4 MB" where that is the norm. */
   language: string;
-  getInfo: () => Promise<{
-    enabled: boolean;
-    sizeBytes: number;
-    fileCount: number;
-  }>;
+  source: KeptSource<CacheInfo>;
   setEnabled: (enabled: boolean) => Promise<void>;
   clear: () => Promise<void>;
 }
@@ -105,90 +123,54 @@ function LocalCacheOption({
   i18nPrefix,
   toggleId,
   language,
-  getInfo,
+  source,
   setEnabled: persistEnabled,
   clear,
 }: LocalCacheProps) {
   const { t } = useTranslation();
-  const [enabled, setEnabled] = useState(false);
-  const [sizeBytes, setSizeBytes] = useState(0);
-  const [fileCount, setFileCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const {
+    value: info,
+    pending: saving,
+    error: loadError,
+    change,
+    reread,
+  } = useKeptSetting(source);
+  const enabled = info?.enabled ?? false;
+  const fileCount = info?.fileCount ?? 0;
   const [busy, setBusy] = useState(false);
   const [confirmingClear, setConfirmingClear] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    getInfo().then(
-      (info) => {
-        if (cancelled) return;
-        setEnabled(info.enabled);
-        setSizeBytes(info.sizeBytes);
-        setFileCount(info.fileCount);
-        setLoading(false);
-      },
-      (e) => {
-        if (cancelled) return;
-        setError(e instanceof Error ? e.message : String(e));
-        setLoading(false);
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [getInfo]);
+  const [actionError, setError] = useState<string | null>(null);
+  const error =
+    actionError ?? (loadError === null ? null : errorText(loadError));
 
   // Emptied from the disk space card on the same page: show the size the
-  // cache has now. Only the latest read paints, so an older one finishing
-  // last cannot put the size back.
+  // cache has now.
   useEffect(() => {
-    let live = true;
-    let latest = 0;
-    const onChanged = () => {
-      const mine = ++latest;
-      getInfo().then(
-        (info) => {
-          if (!live || mine !== latest) return;
-          setSizeBytes(info.sizeBytes);
-          setFileCount(info.fileCount);
-        },
-        () => {},
-      );
-    };
+    const onChanged = () => void reread();
     window.addEventListener(STORAGE_CHANGED_EVENT, onChanged);
-    return () => {
-      live = false;
-      window.removeEventListener(STORAGE_CHANGED_EVENT, onChanged);
-    };
-  }, [getInfo]);
+    return () => window.removeEventListener(STORAGE_CHANGED_EVENT, onChanged);
+  }, [reread]);
 
   const onToggle = useCallback(async () => {
     // Serialise against BOTH the toggle write and the clear op — ignore clicks
     // while either is in flight so a set + clear (or two sets) can't overlap.
     if (saving || busy) return;
     const next = !enabled;
-    setSaving(true);
-    setEnabled(next); // optimistic
     setError(null);
-    try {
-      await persistEnabled(next);
-      // No invalidation here, unlike after a clear, and on purpose. Turning
-      // the cache OFF deletes nothing, so every remembered local path still
-      // names a file that exists; turning it ON leaves remembered remote
-      // URLs, which still stream. Either way the source on screen stays
-      // playable, and invalidating would only reload every mounted video —
-      // a visible flicker and a fresh download or re-stream — to fix
-      // nothing. The new mode applies from the next lookup. A clear is the
-      // opposite case: it deletes the very files those paths name.
-    } catch (e) {
-      setEnabled(!next); // revert
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSaving(false);
-    }
-  }, [enabled, saving, busy, persistEnabled]);
+    // No invalidation here, unlike after a clear, and on purpose. Turning
+    // the cache OFF deletes nothing, so every remembered local path still
+    // names a file that exists; turning it ON leaves remembered remote
+    // URLs, which still stream. Either way the source on screen stays
+    // playable, and invalidating would only reload every mounted video —
+    // a visible flicker and a fresh download or re-stream — to fix
+    // nothing. The new mode applies from the next lookup. A clear is the
+    // opposite case: it deletes the very files those paths name.
+    const outcome = await change({
+      apply: (held) => ({ ...held, enabled: next }),
+      write: () => persistEnabled(next),
+    });
+    if (!outcome.saved) setError(errorText(outcome.error));
+  }, [enabled, saving, busy, change, persistEnabled]);
 
   const onClear = useCallback(async () => {
     // Don't start a clear while a toggle write (or another clear) is pending.
@@ -202,16 +184,14 @@ function LocalCacheOption({
     try {
       await clear();
       announceStorageChanged();
-      const info = await getInfo();
-      setSizeBytes(info.sizeBytes);
-      setFileCount(info.fileCount);
+      await reread();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
       setConfirmingClear(false);
     }
-  }, [confirmingClear, saving, busy, getInfo, clear]);
+  }, [confirmingClear, saving, busy, reread, clear]);
 
   return (
     <div>
@@ -241,26 +221,30 @@ function LocalCacheOption({
           type="button"
           role="switch"
           aria-checked={enabled}
-          disabled={loading || saving || busy}
+          disabled={info === null || saving || busy}
           onClick={onToggle}
           className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:opacity-50 ${
             enabled ? "bg-emerald-500" : "bg-zinc-300 dark:bg-zinc-700"
           }`}
         >
-          <span
-            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-              enabled
-                ? "translate-x-6 rtl:-translate-x-6"
-                : "translate-x-1 rtl:-translate-x-1"
-            }`}
-          />
+          {info !== null && (
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                enabled
+                  ? "translate-x-6 rtl:-translate-x-6"
+                  : "translate-x-1 rtl:-translate-x-1"
+              }`}
+            />
+          )}
         </button>
       </div>
 
       <div className="mt-2 flex items-center justify-between gap-4">
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+        <p
+          className={`text-xs text-zinc-500 dark:text-zinc-400 ${info === null ? "invisible" : ""}`}
+        >
           {t(`${i18nPrefix}.usage`, {
-            size: formatBytes(sizeBytes, language),
+            size: formatBytes(info?.sizeBytes ?? 0, language),
             files: fileCount,
           })}
         </p>

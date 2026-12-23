@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { getReleaseWebviewInTray } from "../lib/tauri/preferences";
 import { SETTING_WRITTEN_EVENT } from "../lib/settingWrites";
+import { useKeptState, type KeptMemory } from "./useKeptSetting";
+
+const RELEASE_IN_TRAY: KeptMemory<boolean | null> = {
+  name: "release webview in tray",
+  scope: "app",
+  initial: null,
+};
 
 /** How long a failed read waits before it is made again. */
 const RETRY_MS = 5_000;
@@ -11,7 +18,7 @@ const RETRY_MS = 5_000;
  * window makes (the switch, the Settings reset), so a view mounted while a
  * write was under way ends on the value written.
  *
- * `value` is `null` until a read answers. A failed read keeps the last value
+ * `value` is `null` until a read answers, then kept while the window lives. A failed read keeps the last value
  * known rather than taking a default: the backend still holds its own, and
  * reading "off" for it would make the page forget what it keeps for a
  * rebuilt window while the backend can still let it go. It is made again a
@@ -22,10 +29,8 @@ export function useReleaseWebviewInTrayState(): {
   value: boolean | null;
   failures: number;
 } {
-  const [state, setState] = useState<{
-    value: boolean | null;
-    failures: number;
-  }>({ value: null, failures: 0 });
+  const [value, setValue] = useKeptState(RELEASE_IN_TRAY);
+  const [failures, setFailures] = useState(0);
 
   useEffect(() => {
     let disposed = false;
@@ -37,15 +42,13 @@ export function useReleaseWebviewInTrayState(): {
       window.clearTimeout(retry);
       retry = undefined;
       getReleaseWebviewInTray()
-        .then((value) => {
-          if (!disposed && ticket === latest) {
-            setState((s) => ({ ...s, value }));
-          }
+        .then((answer) => {
+          if (!disposed && ticket === latest) setValue(answer);
         })
         .catch((err) => {
           console.error("[Settings] load release_webview_in_tray", err);
           if (disposed || ticket !== latest) return;
-          setState((s) => ({ value: s.value, failures: s.failures + 1 }));
+          setFailures((n) => n + 1);
           retry = window.setTimeout(read, RETRY_MS);
         });
     };
@@ -56,9 +59,9 @@ export function useReleaseWebviewInTrayState(): {
       window.clearTimeout(retry);
       window.removeEventListener(SETTING_WRITTEN_EVENT, read);
     };
-  }, []);
+  }, [setValue]);
 
-  return state;
+  return { value, failures };
 }
 
 /**
