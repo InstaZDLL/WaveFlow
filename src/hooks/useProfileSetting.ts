@@ -242,18 +242,19 @@ export function useProfileSetting<T>(
 
   useEffect(() => {
     let cancelled = false;
-    const { parse } = optionsRef.current;
+    const { defaultValue, parse } = optionsRef.current;
     // The refs follow the state onto this profile: the rollback target
     // and the value an updater builds on are never the previous one's.
     const start = startingFrom(optionsRef.current, activeProfileId).value;
     valueRef.current = start;
     // The row can be shown on a write another mount still has on its way:
-    // that one is not confirmed, and may be refused.
-    const confirm = (shown: T) => {
+    // that one is not confirmed, and may be refused. With no row confirmed
+    // yet, what it goes back to is the default.
+    const confirm = (otherwise: T) => {
       const row = confirmedProfileRow(activeProfileId, key);
-      confirmedRef.current = row ? parse(row.raw) : shown;
+      confirmedRef.current = row ? parse(row.raw) : otherwise;
     };
-    confirm(start);
+    confirm(defaultValue);
 
     const refresh = async () => {
       // A read does NOT take the token on the way in; it notes what the
@@ -296,8 +297,11 @@ export function useProfileSetting<T>(
         // refused since, which is then why this read was asked for: what
         // is known of the row without it is put back.
         const kept = keptProfileRow(activeProfileId, key);
-        if (!cancelled && relevant && kept) {
-          commit(activeProfileId, parse(kept.raw));
+        if (!cancelled && relevant) {
+          commit(
+            activeProfileId,
+            kept ? parse(kept.raw) : confirmedRef.current,
+          );
         }
       } finally {
         // Ready on any OUTCOME -- a read that failed leaves the
