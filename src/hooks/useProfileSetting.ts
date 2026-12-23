@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readProfileRow, setProfileSetting } from "../lib/tauri/profile";
-import { holdProfileRow, keptProfileRow } from "../lib/profileRows";
+import {
+  confirmedProfileRow,
+  holdProfileRow,
+  keptProfileRow,
+} from "../lib/profileRows";
 import { useProfile } from "./useProfile";
 import {
   PROFILE_SETTING_CHANGED,
@@ -243,7 +247,13 @@ export function useProfileSetting<T>(
     // and the value an updater builds on are never the previous one's.
     const start = startingFrom(optionsRef.current, activeProfileId).value;
     valueRef.current = start;
-    confirmedRef.current = start;
+    // The row can be shown on a write another mount still has on its way:
+    // that one is not confirmed, and may be refused.
+    const confirm = (shown: T) => {
+      const row = confirmedProfileRow(activeProfileId, key);
+      confirmedRef.current = row ? parse(row.raw) : shown;
+    };
+    confirm(start);
 
     const refresh = async () => {
       // A read does NOT take the token on the way in; it notes what the
@@ -271,7 +281,7 @@ export function useProfileSetting<T>(
         ownerSeqRef.current += 1;
         const parsed = parse(raw);
         commit(activeProfileId, parsed, true);
-        confirmedRef.current = parsed;
+        confirm(parsed);
       } catch (err) {
         console.error(`[${optionsRef.current.label}] read failed`, err);
         // Nothing to hand back -- this read never took the token. It
@@ -282,6 +292,13 @@ export function useProfileSetting<T>(
         // wanted rather than skipped over an optimistic value the
         // database had refused.
         relevant = ownerSeqRef.current === startedAt;
+        // What is shown may be a write another mount had on its way, and
+        // refused since, which is then why this read was asked for: what
+        // is known of the row without it is put back.
+        const kept = keptProfileRow(activeProfileId, key);
+        if (!cancelled && relevant && kept) {
+          commit(activeProfileId, parse(kept.raw));
+        }
       } finally {
         // Ready on any OUTCOME -- a read that failed leaves the
         // default in place, and never flipping this would gate the

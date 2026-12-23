@@ -136,6 +136,7 @@ export function ArtistBioSourceCard() {
             onChange={(e) => void onPickLanguage(e.target.value as BioLanguage)}
             className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm text-zinc-800 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50"
           >
+            {language.value === null && <option value="" hidden />}
             {BIO_LANGUAGES.map((code) => (
               <option key={code} value={code}>
                 {languageLabel(i18n.language, code)}

@@ -91,6 +91,10 @@ function writeCached(state: WindowChromeState) {
   }
 }
 
+/** What the backend last answered, which a page opened again starts from.
+ *  Not the cache, whose write may have failed. */
+let answered: WindowChromeState | null = null;
+
 /**
  * Apply and store a frame, then tell every consumer (the layout draws the
  * bar). Module-level so the reset of a Settings page takes the same path
@@ -100,6 +104,7 @@ export async function applyWindowChrome(
   next: WindowChrome,
 ): Promise<WindowChromeState> {
   const applied = await setWindowChrome(next);
+  answered = applied;
   writeCached(applied);
   window.dispatchEvent(
     new CustomEvent<WindowChromeState>(WINDOW_CHROME_EVENT, {
@@ -108,9 +113,6 @@ export async function applyWindowChrome(
   );
   return applied;
 }
-
-/** The backend answered once: a page opened again starts from the cache. */
-let answered = false;
 
 export interface WindowChromePreference extends WindowChromeState {
   /** `false` until the stored choice has been read. */
@@ -137,8 +139,10 @@ export interface WindowChromePreference extends WindowChromeState {
  * top bar, `"none"` means the desktop already drew it -- restyled or not.
  */
 export function useWindowChrome(): WindowChromePreference {
-  const [state, setState] = useState<WindowChromeState>(readCached);
-  const [ready, setReady] = useState(answered);
+  const [state, setState] = useState<WindowChromeState>(
+    () => answered ?? readCached(),
+  );
+  const [ready, setReady] = useState(answered !== null);
   // One write at a time. Two fast clicks would otherwise race, and the
   // answer that lands last decides the state and the broadcast -- which
   // need not be the one the user clicked last. A ref, not state: the guard
@@ -168,17 +172,19 @@ export function useWindowChrome(): WindowChromePreference {
         // Something newer landed while this was in flight; it already
         // describes the window, and this answer is history.
         if (revision.current !== readRevision) {
-          setReady((answered = true));
+          setReady(true);
           return;
         }
+        answered = next;
         setState(next);
         writeCached(next);
-        setReady((answered = true));
+        setReady(true);
       })
       .catch((err) => {
         console.error("[useWindowChrome] read failed", err);
         // Stay on the system frame: it is what the window already has.
-        if (!cancelled) setReady((answered = true));
+        // Not an answer: the next mount waits for its own.
+        if (!cancelled) setReady(true);
       });
     return () => {
       cancelled = true;

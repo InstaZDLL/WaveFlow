@@ -59,6 +59,16 @@ export function keptProfileRow(
   return row && known(row);
 }
 
+/** What the backend last said the row holds, a write on its way left out:
+ *  what a refused one goes back to. */
+export function confirmedProfileRow(
+  profileId: number | null,
+  key: string,
+): { raw: string | null } | undefined {
+  if (profileId === null) return undefined;
+  return rows.get(idOf(profileId, key))?.confirmed;
+}
+
 /**
  * Show `raw` as the row's value while a write of it is on its way. Call
  * what it returns once the write settled, with whether it was saved.

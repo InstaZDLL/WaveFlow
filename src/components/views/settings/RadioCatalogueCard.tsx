@@ -4,7 +4,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Database, HardDriveDownload, Trash2, Loader2 } from "lucide-react";
 
 import {
-  radioCatalogueStatus,
   downloadRadioCatalogue,
   clearRadioCatalogue,
   setRadioCatalogueLocalFirst,
@@ -31,7 +30,7 @@ export function RadioCatalogueCard({ language }: RadioCatalogueCardProps) {
     value: status,
     error: loadError,
     change,
-    put: setStatus,
+    reread,
   } = useKeptSetting(RADIO_CATALOGUE);
   const offline = useKeptToggle(OFFLINE_MODE).on ?? false;
   const [downloading, setDownloading] = useState(false);
@@ -72,10 +71,8 @@ export function RadioCatalogueCard({ language }: RadioCatalogueCardProps) {
     setError(null);
     setProgress(null);
     try {
-      const count = await downloadRadioCatalogue();
-      if (downloadSeqRef.current !== seq) return;
-      const fresh = await radioCatalogueStatus();
-      setStatus({ ...fresh, count });
+      await downloadRadioCatalogue();
+      await reread();
     } catch (err) {
       if (downloadSeqRef.current !== seq) return;
       console.error("[RadioCatalogueCard] download failed", err);
@@ -99,8 +96,7 @@ export function RadioCatalogueCard({ language }: RadioCatalogueCardProps) {
     downloadSeqRef.current++;
     try {
       await clearRadioCatalogue();
-      const fresh = await radioCatalogueStatus();
-      setStatus(fresh);
+      await reread();
       setError(null);
     } catch (err) {
       console.error("[RadioCatalogueCard] clear failed", err);

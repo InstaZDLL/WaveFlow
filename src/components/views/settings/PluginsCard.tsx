@@ -121,14 +121,21 @@ export function PluginsCard({
 
   const onUninstall = async (pluginId: string) => {
     setBusyId(pluginId);
-    try {
-      await uninstallPlugin(pluginId);
+    // Off the list once it is gone, whatever the read that follows says.
+    const outcome = await change({
+      lane: pluginId,
+      apply: (held) => held,
+      write: async (held) => {
+        await uninstallPlugin(pluginId);
+        return held.filter((p) => p.id !== pluginId);
+      },
+    });
+    setBusyId(null);
+    if (outcome.saved) {
       setConfirmingUninstall(null);
       notifyAvailabilityChanged();
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusyId(null);
+    } else {
+      setError(errorText(outcome.error));
     }
   };
 

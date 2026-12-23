@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   displayBackendSetXwayland,
   displayBackendStatus,
   type DisplayBackendStatus,
 } from "../lib/tauri/displayBackend";
-import { useKeptState, type KeptMemory } from "./useKeptSetting";
+import type { KeptSource } from "../lib/keptSettings";
+import { useKeptSetting } from "./useKeptSetting";
 
-const STATUS: KeptMemory<DisplayBackendStatus | null> = {
+/** Read by the store, so a reset of the page reads it again too. */
+const STATUS: KeptSource<DisplayBackendStatus> = {
   name: "display backend status",
   scope: "app",
-  initial: null,
+  read: displayBackendStatus,
 };
 
 export interface XwaylandChoice {
@@ -30,19 +32,13 @@ export interface XwaylandChoice {
 /**
  * Running through XWayland on a Linux Wayland session (#894), for every
  * place that offers it (Settings → Appearance, the onboarding): the status
- * read once, the choice stored for the next start. Nothing to choose when
- * `GDK_BACKEND` is set by the user's environment.
+ * read at each mount, the choice stored for the next start. Nothing to
+ * choose when `GDK_BACKEND` is set by the user's environment.
  */
 export function useXwaylandChoice(): XwaylandChoice {
-  const [status, setStatus, askStatus] = useKeptState(STATUS);
+  const { value: status, put: setStatus } = useKeptSetting(STATUS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    displayBackendStatus()
-      .then(askStatus())
-      .catch((err) => console.error("[useXwaylandChoice] status failed", err));
-  }, [askStatus]);
 
   const available = status?.available ? status : null;
   const toggle = () => {

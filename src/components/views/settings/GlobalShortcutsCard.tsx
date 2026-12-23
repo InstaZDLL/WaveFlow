@@ -13,12 +13,14 @@ import {
   type GlobalShortcutState,
   type GlobalShortcutsSnapshot,
 } from "../../../lib/tauri/globalShortcuts";
-import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import type { KeptSource } from "../../../lib/keptSettings";
 
-const SNAPSHOT: KeptMemory<GlobalShortcutsSnapshot | null> = {
+/** Read by the store, so a reset of the page reads it again too. */
+const SNAPSHOT: KeptSource<GlobalShortcutsSnapshot> = {
   name: "global shortcuts",
   scope: "app",
-  initial: null,
+  read: globalShortcutsStatus,
 };
 
 /** A combination tried and not kept, or a key that cannot be used. */
@@ -39,17 +41,11 @@ interface Refusal {
  */
 export function GlobalShortcutsCard() {
   const { t } = useTranslation();
-  const [snapshot, setSnapshot, askSnapshot] = useKeptState(SNAPSHOT);
+  const { value: snapshot, put: setSnapshot } = useKeptSetting(SNAPSHOT);
   const [capturing, setCapturing] = useState<GlobalShortcutAction | null>(null);
   const [pending, setPending] = useState<GlobalShortcutAction | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const capturingRef = useRef<GlobalShortcutAction | null>(null);
-
-  useEffect(() => {
-    globalShortcutsStatus()
-      .then(askSnapshot())
-      .catch((err) => console.error("[GlobalShortcutsCard] load failed", err));
-  }, [askSnapshot]);
 
   const apply = useCallback(
     async (action: GlobalShortcutAction, combo: string | null) => {

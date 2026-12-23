@@ -72,6 +72,10 @@ export function RemoteServerCard() {
   const [busy, setBusy] = useState<
     null | "probe" | "login" | "signout" | "sync" | "forget" | "dismiss"
   >(null);
+  // The binding a read of this mount answered with. What is kept from an
+  // earlier visit is enough to show, not to forget: a sign-in finished
+  // since would have the button drop another server than the one on screen.
+  const [confirmed, setConfirmed] = useState<string | null>(null);
   const mountedRef = useRef(false);
 
   const refresh = useCallback(async () => {
@@ -81,6 +85,7 @@ export function RemoteServerCard() {
     const statusAnswered = askStatus();
     const next = await remoteGetStatus();
     if (!mountedRef.current || !statusAnswered(next)) return;
+    setConfirmed(next.binding);
     if (next.server_url) setUrlDraft(next.server_url);
     const overviewAnswered = askOverview();
     try {
@@ -100,7 +105,7 @@ export function RemoteServerCard() {
         // command is not registered (sync_v2 off) and the card hides.
         const first = await remoteGetStatus();
         if (!mountedRef.current) return;
-        answered(first);
+        if (answered(first)) setConfirmed(first.binding);
         setAvailable(true);
         try {
           await refresh();
@@ -150,13 +155,28 @@ export function RemoteServerCard() {
   if (available === false) return null;
 
   const signedIn = status?.signed_in ?? false;
+  const binding = status?.binding ?? null;
+
+  const forget = () => {
+    if (binding === null || binding !== confirmed) return;
+    void run("forget", async () => {
+      try {
+        await remoteForgetServer(binding);
+      } catch (err) {
+        // Refused because the profile is bound to another one by now: show
+        // which. A failure of this read leaves the refusal to be told.
+        await refresh().catch(() => {});
+        throw err;
+      }
+    });
+  };
 
   return (
     <div className="settings-block">
       <div className="flex items-start space-x-4">
         <Server size={16} className="settings-row-icon" aria-hidden="true" />
         <div
-          className={`flex-1 min-w-0 space-y-4 ${available === null ? "invisible" : ""}`}
+          className={`flex-1 min-w-0 space-y-4 ${available === null || status === null ? "invisible" : ""}`}
         >
           <div>
             <h3 className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
@@ -258,9 +278,11 @@ export function RemoteServerCard() {
             {status?.server_url && (
               <button
                 type="button"
-                onClick={() => void run("forget", remoteForgetServer)}
-                disabled={busy !== null}
-                className="px-3 py-1.5 text-sm rounded-lg text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 inline-flex items-center gap-1.5 disabled:opacity-50"
+                onClick={forget}
+                // Dimmed for an action under way only: the read it waits
+                // for otherwise takes a few milliseconds of each visit.
+                disabled={busy !== null || binding !== confirmed}
+                className={`px-3 py-1.5 text-sm rounded-lg text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 inline-flex items-center gap-1.5 ${busy !== null ? "opacity-50" : ""}`}
                 // Destructive in a way signing out is not: this one
                 // discards changes that never reached the server.
                 title={t("remote.server.forgetTitle")}

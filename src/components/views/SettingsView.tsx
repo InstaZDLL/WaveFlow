@@ -1103,8 +1103,9 @@ function SettingsViewContent({
         await setLastfmApiSecret(lastfmSecretDraft);
       }
       putLastfmCredentials({ key: lastfmKey, secret: lastfmSecret });
-      setLastfmKey(null);
-      setLastfmSecret(null);
+      // The fields stay editable meanwhile: what was typed since is kept.
+      setLastfmKey((typed) => (typed === lastfmKeyDraft ? null : typed));
+      setLastfmSecret((typed) => (typed === lastfmSecretDraft ? null : typed));
       setLastfmSaved(true);
       window.setTimeout(() => setLastfmSaved(false), 2000);
       void refreshLastfmStatus();

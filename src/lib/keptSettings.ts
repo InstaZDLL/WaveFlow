@@ -24,14 +24,17 @@
  *   still waiting is merged with a later one of the same lane.
  * - **A read never lands on a decision.** An answer asked for before the
  *   last decision or write is dropped, and the setting read again once
- *   nothing is in flight.
+ *   nothing is in flight. Between two reads the one asked for last wins,
+ *   once it has answered: one that fails, or that a page left behind never
+ *   hands over, takes nothing from the other.
  * - **A refused write undoes itself.** What is shown is the confirmed
  *   value with the open decisions applied over it, so dropping one leaves
  *   the others; the setting is then read again.
  * - **Nothing crosses profiles.** A profile's settings are keyed by it
  *   and forgotten when it is left. The commands read whichever profile is
  *   active, so nothing asked for before or during a switch is kept, and a
- *   write still waiting is not sent under another profile.
+ *   write still waiting is not sent under another profile, whether the
+ *   switch succeeded or failed halfway.
  */
 import { listen } from "@tauri-apps/api/event";
 
@@ -99,6 +102,8 @@ interface Entry {
   snapshot: KeptSnapshot<unknown>;
   /** The newest read asked for. */
   read: number;
+  /** The newest read whose answer was taken. */
+  landed: number;
   /** Bumped by every decision, every write that settles and every value
    *  put in. */
   version: number;
@@ -121,8 +126,9 @@ const heard = new Set<string>();
 
 /** Bumped when a switch starts and when it ends. */
 let switches = 0;
-let switching = false;
-/** The profile the last switch went to, `null` before the first one. */
+/** Switches under way: a second one can be asked for during the first. */
+let switching = 0;
+/** The profile the last switch left active, `null` before the first one. */
 let switchedTo: number | null = null;
 
 const LEFT = "the profile changed before the setting was saved";
@@ -178,6 +184,7 @@ function entryFor(
       decisions: [],
       snapshot: UNKNOWN,
       read: 0,
+      landed: 0,
       version: 0,
       stale: false,
       error: null,
@@ -214,7 +221,7 @@ function hear(source: KeptSource<unknown>): void {
 
 async function readAgain(key: string, entry: Entry): Promise<void> {
   const { read } = entry.source;
-  if (!read || (isProfile(entry) && switching)) return;
+  if (!read || (isProfile(entry) && switching > 0)) return;
   const { version } = entry;
   const ticket = ++entry.read;
   const startedAt = switches;
@@ -226,10 +233,16 @@ async function readAgain(key: string, entry: Entry): Promise<void> {
     error = err;
     console.error(`[${entry.source.name}] read failed`, err);
   }
-  // Forgotten, or a newer read is the one that counts.
-  if (entries.get(key) !== entry || entry.read !== ticket) return;
+  // Forgotten, or a newer read has answered already.
+  if (entries.get(key) !== entry || ticket <= entry.landed) return;
   // The command answered for whichever profile was active.
   if (isProfile(entry) && switches !== startedAt) return;
+  // A newer read is still on its way: this one only counts for what it
+  // can say, in case that one fails.
+  if (ticket !== entry.read) {
+    const usable = entry.version === version && entry.decisions.length === 0;
+    if (!answer || !usable) return;
+  }
   if (entry.version !== version || entry.decisions.length > 0) {
     entry.stale = true;
     if (entry.decisions.length === 0) await readAgain(key, entry);
@@ -238,6 +251,7 @@ async function readAgain(key: string, entry: Entry): Promise<void> {
   entry.stale = false;
   entry.error = error;
   if (answer) {
+    entry.landed = ticket;
     entry.confirmed = answer;
   } else if (!entry.confirmed && entry.source.fallback !== undefined) {
     entry.confirmed = { value: entry.source.fallback };
@@ -249,7 +263,7 @@ async function readAgain(key: string, entry: Entry): Promise<void> {
 async function pump(key: string, entry: Entry): Promise<void> {
   if (entry.decisions.some((d) => d.state === "sending")) return;
   // Sent or thrown away once the switch says which.
-  if (switching && isProfile(entry)) return;
+  if (switching > 0 && isProfile(entry)) return;
   const next = entry.decisions.find((d) => d.state === "queued");
   if (!next) {
     if (entry.stale && entry.decisions.length === 0) {
@@ -327,7 +341,7 @@ function isLeft(
   return (
     source.scope === "profile" &&
     (profileId === null ||
-      switching ||
+      switching > 0 ||
       (switchedTo !== null && switchedTo !== profileId))
   );
 }
@@ -335,8 +349,8 @@ function isLeft(
 /**
  * For a card that reads by itself: call it as the read is sent, and what
  * it returns with the answer. The answer is dropped (`false`) when
- * something was put in since, which it knows nothing of, or when another
- * read was asked for after it.
+ * something was put in since, which it knows nothing of, or when a read
+ * asked for after it has answered already.
  */
 export function askKept<T>(
   source: KeptSource<T>,
@@ -349,7 +363,8 @@ export function askKept<T>(
   const ticket = ++entry.read;
   return (value) => {
     if (entries.get(key) !== entry || isLeft(source, profileId)) return false;
-    if (entry.read !== ticket || entry.version !== version) return false;
+    if (ticket <= entry.landed || entry.version !== version) return false;
+    entry.landed = ticket;
     entry.confirmed = { value };
     entry.error = null;
     publish(key, entry);
@@ -382,7 +397,7 @@ export function changeKept<T>(
 ): Promise<KeptOutcome> {
   const key = keyOf(source, profileId);
   const entry = entries.get(key);
-  if (!entry?.confirmed || (switching && isProfile(entry))) {
+  if (!entry?.confirmed || (switching > 0 && isProfile(entry))) {
     return Promise.resolve(notSaved("the setting has not been read yet"));
   }
   const lane = change.lane ?? "";
@@ -440,22 +455,24 @@ export async function readAllKept(): Promise<void> {
 /** A profile switch is being asked for: the commands answer for one
  *  profile or the other from here on. */
 export function keptProfileSwitchStarted(): void {
-  switching = true;
+  switching += 1;
   switches += 1;
 }
 
 /**
- * The switch is over. With the profile it went to: what was kept of the one
- * before goes, its waiting writes with it. With `null` it did not happen,
+ * The switch is over, and `active` is the profile the backend now answers
+ * for, `null` when it cannot be told. What was kept of any other profile
+ * goes, its waiting writes with it: they name no profile, and would land in
+ * that one. A switch that changed nothing leaves the settings of `active`,
  * and what was dropped meanwhile is read again.
  */
-export function keptProfileSwitchEnded(to: number | null): void {
-  switching = false;
-  if (to !== null) switchedTo = to;
+export function keptProfileSwitchEnded(active: number | null): void {
+  switching = Math.max(0, switching - 1);
   switches += 1;
+  if (active !== null) switchedTo = active;
   for (const [key, entry] of [...entries]) {
     if (!isProfile(entry)) continue;
-    if (to !== null) {
+    if (active === null || entry.profileId !== active) {
       entries.delete(key);
       for (const decision of entry.decisions) {
         window.clearTimeout(decision.timer);

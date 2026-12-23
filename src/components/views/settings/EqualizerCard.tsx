@@ -13,21 +13,16 @@ import {
   playerSetEqBand,
   playerSetEqEnabled,
   playerSetEqPreset,
-  type EqPresetEntry,
 } from "../../../lib/tauri/eq";
 import { useKeptSetting } from "../../../hooks/useKeptSetting";
 import { EQUALIZER } from "../../../lib/settingSources";
-import { SETTINGS } from "../../../lib/settingsRegistry";
 import { scrollMovesElement } from "../../../lib/anchorScroll";
 import { leftAligned } from "../../../lib/direction";
 import { ToggleSwitch } from "./ToggleSwitch";
 
 // The empty plot drawn before the curve is known, so nothing moves when it
 // is: the engine's own frame, with every band at rest.
-const REST_BANDS = SETTINGS["audio.eq_bands"].defaultValue;
-const REST_FREQS = [60, 150, 400, 1000, 2400, 15000];
-const REST_MAX_GAIN = 12;
-const NO_PRESETS: EqPresetEntry[] = [];
+const REST = EQUALIZER.fallback;
 
 /**
  * Spotify-style 6-band equaliser card. Renders a draggable curve over
@@ -47,10 +42,12 @@ export function EqualizerCard() {
   // brings it here (#166).
   const { value: eq, change } = useKeptSetting(EQUALIZER);
   const enabled = eq?.enabled ?? null;
-  const bands = eq?.bands_db ?? REST_BANDS;
-  const freqs = eq?.band_freqs ?? REST_FREQS;
-  const maxGain = eq?.max_gain_db ?? REST_MAX_GAIN;
-  const presets = eq?.presets ?? NO_PRESETS;
+  const {
+    bands_db: bands,
+    band_freqs: freqs,
+    max_gain_db: maxGain,
+    presets,
+  } = eq ?? REST;
   const [presetOpen, setPresetOpen] = useState(false);
   // Viewport coords of the portaled preset menu (null until opened).
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(

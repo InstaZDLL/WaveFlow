@@ -76,16 +76,25 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         // The settings kept from one page to the next are the profile's:
         // told around the switch, so nothing read across it is kept.
         keptProfileSwitchStarted();
-        let updated: Profile | null = null;
+        let updated: Profile;
         try {
           updated = await apiSwitchProfile(profileId);
-        } finally {
-          if (updated) {
+        } catch (err) {
+          // The backend can fail after the new profile is up (recording it
+          // as the last one used comes last), so it says which one it now
+          // answers for, and what is shown follows.
+          const active = await getActiveProfile().catch(() => null);
+          if (active?.id === profileId) {
             forgetProfileRows();
             refreshHiResBadgeVisibility();
+            setActiveProfile(active);
           }
-          keptProfileSwitchEnded(updated?.id ?? null);
+          keptProfileSwitchEnded(active?.id ?? null);
+          throw err;
         }
+        forgetProfileRows();
+        refreshHiResBadgeVisibility();
+        keptProfileSwitchEnded(updated.id);
         setActiveProfile(updated);
         // `last_used_at` changed, so the ordering of `profiles` may differ.
         await refresh();

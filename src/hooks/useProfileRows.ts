@@ -79,9 +79,11 @@ export function useProfileRows(options: ProfileRowsOptions): {
         console.error(`[${label}] read failed`, err);
       }
       if (cancelled || ticket !== latest) return;
+      // Failed: what is known of the rows, less a write refused since.
+      const known = startingFrom(keys, activeProfileId);
       setState((prev) => ({
         profileId: activeProfileId,
-        rows: rows ?? prev.rows,
+        rows: rows ?? (known.ready ? known.rows : prev.rows),
         ready: true,
       }));
     };

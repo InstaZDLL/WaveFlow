@@ -226,11 +226,19 @@ export const EXCLUSIVE_OUTPUT: KeptSource<ExclusiveOutputState> = {
   events: ["player:audio-mode-changed"],
 };
 
-/** The equaliser, also changed from the player bar's popup. */
-export const EQUALIZER: KeptSource<EqSnapshot> = {
+/** The equaliser, also changed from the player bar's popup. Its fallback
+ *  is the engine's own frame with every band at rest, and no preset. */
+export const EQUALIZER: KeptSource<EqSnapshot> & { fallback: EqSnapshot } = {
   name: "equalizer",
   scope: "profile",
   read: playerGetEq,
+  fallback: {
+    enabled: SETTINGS["audio.eq_enabled"].defaultValue,
+    bands_db: [...SETTINGS["audio.eq_bands"].defaultValue],
+    band_freqs: [60, 150, 400, 1000, 2400, 15000],
+    max_gain_db: 12,
+    presets: [],
+  },
   events: ["player:eq"],
 };
 

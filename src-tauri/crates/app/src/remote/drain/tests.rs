@@ -100,7 +100,7 @@ async fn answer(
     }
     if path == "/api/v2/auth/refresh" && server.first == First::ForgetDuringRetry {
         let (state, url) = server.bench.lock().unwrap().clone().unwrap();
-        auth::forget_server(state).await.unwrap();
+        forget(state).await;
         sign_in(state, &url, "account-a", "device-a2", TOKEN_A_AGAIN).await;
         return axum::Json(serde_json::json!({
             "access_token": "wfa_account_a_rotated",
@@ -145,7 +145,7 @@ async fn answer(
     }
     if server.first == First::ForgetDuringSync && path == "/api/v2/sync/changes" {
         let (state, url) = server.bench.lock().unwrap().clone().unwrap();
-        auth::forget_server(state).await.unwrap();
+        forget(state).await;
         sign_in(state, &url, "account-a", "device-a", TOKEN_A).await;
         return axum::Json(serde_json::json!({
             "changes": [],
@@ -202,7 +202,7 @@ async fn answer(
     }
     if first && server.first == First::ForgetThenSignInBack {
         let (state, url) = server.bench.lock().unwrap().clone().unwrap();
-        auth::forget_server(state).await.unwrap();
+        forget(state).await;
         sign_in(state, &url, "account-a", "device-a", TOKEN_A).await;
     }
     if first
@@ -247,6 +247,18 @@ async fn sign_in(state: &AppState, server_url: &str, account: &str, device: &str
     )
     .await
     .unwrap();
+}
+
+/// The binding as Settings shows it, to be handed back to forget it.
+async fn shown_binding(state: &AppState) -> String {
+    let pool = state.require_profile_pool().await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    binding::binding_identity(&mut conn).await.unwrap().unwrap()
+}
+
+async fn forget(state: &AppState) {
+    let shown = shown_binding(state).await;
+    auth::forget_server(state, &shown).await.unwrap();
 }
 
 async fn queue_favorite(pool: &sqlx::SqlitePool, track: &str) {
@@ -578,4 +590,32 @@ async fn a_refresh_that_adopts_a_new_sign_in_does_not_revive_the_purged_queue() 
     assert!(report.stopped_early);
     assert_eq!(bench.seen(), vec![favorite("a-one", TOKEN_A)]);
     assert!(bench.queued().await.is_empty());
+}
+
+/// The page showed A when B's sign-in finished: what the user meant to forget
+/// is not what is bound, and B's change has not left yet.
+#[tokio::test]
+async fn forgetting_a_server_replaced_since_drops_nothing_of_the_new_one() {
+    let bench = Bench::new(First::Accept, &["a-one"]).await;
+    let shown = shown_binding(bench.state).await;
+    bench.sign_in_as_b().await;
+
+    let error = auth::forget_server(bench.state, &shown).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        AppError::Shown {
+            kind: crate::error::ShownKind::RemoteAccountChanged,
+            ..
+        }
+    ));
+    assert_eq!(bench.queued().await, vec!["b-track".to_owned()]);
+    let mut conn = bench.pool.acquire().await.unwrap();
+    assert!(tokens::read(&mut conn).await.unwrap().is_some());
+    drop(conn);
+
+    forget(bench.state).await;
+    assert!(bench.queued().await.is_empty());
+    let mut conn = bench.pool.acquire().await.unwrap();
+    assert!(binding::read(&mut conn).await.unwrap().is_none());
 }

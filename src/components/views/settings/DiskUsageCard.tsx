@@ -58,7 +58,7 @@ const EMPTY: Partial<Record<DiskUsageEntry["id"], () => Promise<unknown>>> = {
  */
 export function DiskUsageCard({ language }: { language: string }) {
   const { t } = useTranslation();
-  const [usage, setUsage] = useKeptState(USAGE);
+  const [usage, , askUsage] = useKeptState(USAGE);
   const [measuring, setMeasuring] = useState(true);
   const [failed, setFailed] = useState(false);
   const [confirming, setConfirming] = useState<DiskUsageEntry["id"] | null>(
@@ -71,32 +71,34 @@ export function DiskUsageCard({ language }: { language: string }) {
 
   // Only the latest measure paints: one started by an emptying can
   // finish before the one the page opened with, which would then put
-  // the old figures back.
+  // the old figures back. The figures themselves outlive the card, so
+  // theirs is settled by the store, across a page left and opened again.
   const generation = useRef(0);
   const measure = useCallback(async () => {
     const mine = ++generation.current;
     setMeasuring(true);
     setFailed(false);
+    const answered = askUsage();
     try {
-      const next = await diskUsage();
-      if (mine === generation.current) setUsage(next);
+      answered(await diskUsage());
     } catch (err) {
       console.error("[DiskUsageCard] measure failed", err);
       if (mine === generation.current) setFailed(true);
     } finally {
       if (mine === generation.current) setMeasuring(false);
     }
-  }, [setUsage]);
+  }, [askUsage]);
 
   // The first measure: `measuring` already starts true, so nothing is set
   // before the answer arrives.
   useEffect(() => {
     let cancelled = false;
     const mine = ++generation.current;
+    const answered = askUsage();
     diskUsage().then(
       (next) => {
+        answered(next);
         if (cancelled || mine !== generation.current) return;
-        setUsage(next);
         setMeasuring(false);
       },
       (err) => {
@@ -109,7 +111,7 @@ export function DiskUsageCard({ language }: { language: string }) {
     return () => {
       cancelled = true;
     };
-  }, [setUsage]);
+  }, [askUsage]);
 
   // Emptied here or from another card on the page (the media caches
   // card): every figure shown measures again.

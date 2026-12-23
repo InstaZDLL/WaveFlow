@@ -58,24 +58,39 @@ export async function setSortIgnoreArticles(next: boolean): Promise<void> {
   if (mine === revision) publish(next);
 }
 
+/**
+ * Read the stored value once. An answer the user has chosen over is not
+ * taken, but the choice may then have failed to save: nothing would be
+ * known at all, so it is read again once the saves are through.
+ */
+function load() {
+  if (loaded) return;
+  loaded = true;
+  const started = revision;
+  const settle = (next: boolean) => {
+    if (started === revision) publish(next);
+    else {
+      void saving.then(() => {
+        if (ready) return;
+        loaded = false;
+        load();
+      });
+    }
+  };
+  getSortIgnoreArticles()
+    .then(settle)
+    .catch((err) => {
+      loaded = false;
+      console.error("[useSortIgnoreArticles] load failed", err);
+      settle(value);
+    });
+}
+
 export function useSortIgnoreArticles() {
   const current = useSyncExternalStore(subscribe, () => value);
   const isReady = useSyncExternalStore(subscribe, () => ready);
 
-  useEffect(() => {
-    if (loaded) return;
-    loaded = true;
-    const started = revision;
-    getSortIgnoreArticles()
-      .then((stored) => {
-        if (started === revision) publish(stored);
-      })
-      .catch((err) => {
-        loaded = false;
-        console.error("[useSortIgnoreArticles] load failed", err);
-        if (started === revision) publish(value);
-      });
-  }, []);
+  useEffect(load, []);
 
   return {
     ignoreArticles: current,

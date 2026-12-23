@@ -95,10 +95,11 @@ export interface KeptMemory<T> extends Pick<KeptSource<T>, "name" | "scope"> {
  * render it came from, so an answer that lands after a switch never shows
  * under the next profile. `memory` must be declared at module level.
  *
- * The third value is for a read of something the card also changes. The
- * controls are usable from the first frame, so the read of the mount can
- * answer after a change: call it as the read is sent, and what it returns
- * with the answer, which is dropped if it is out of date.
+ * The setter is for what an action answered. It reaches the card on screen
+ * even from a page that was left, which is right for an action and wrong
+ * for a read: a read goes through the third value, called as it is sent,
+ * and what that returns is called with the answer. The answer is dropped
+ * if something was put in since, or if a later read has answered.
  */
 export function useKeptState<T>(
   memory: KeptMemory<T>,

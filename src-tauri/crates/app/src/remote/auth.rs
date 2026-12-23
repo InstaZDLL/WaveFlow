@@ -477,10 +477,21 @@ pub async fn sign_out(state: &AppState) -> AppResult<()> {
 /// Forget the server entirely: credentials, binding, projection and any
 /// write that never made it out. One transaction — a half-forgotten
 /// server is worse than either state.
-pub async fn forget_server(state: &AppState) -> AppResult<()> {
+///
+/// `shown` is the [`binding::binding_identity`] the caller means to drop. A
+/// sign-in can finish while the user looks at the previous server, and the
+/// writes of the new one that never left would go with it: refused, with
+/// nothing dropped, unless the binding is still that one.
+pub async fn forget_server(state: &AppState, shown: &str) -> AppResult<()> {
     let profile_id = state.require_profile_id().await?;
     let pool = state.require_profile_pool_for(Some(profile_id)).await?;
     let mut tx = pool.begin().await?;
+    if binding::binding_identity(&mut tx).await?.as_deref() != Some(shown) {
+        return Err(AppError::shown(
+            crate::error::ShownKind::RemoteAccountChanged,
+            "another server account signed in: nothing was forgotten",
+        ));
+    }
     tokens::clear(&mut tx).await?;
     binding::clear_account_state(&mut tx).await?;
     binding::clear(&mut tx).await?;
