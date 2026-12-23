@@ -3,9 +3,11 @@ import {
   askKept,
   changeKept,
   keptSnapshot,
+  keptTurn,
   putKept,
   readKept,
   subscribeKept,
+  subscribeKeptTurn,
   type KeptChange,
   type KeptOutcome,
   type KeptSource,
@@ -98,8 +100,13 @@ export interface KeptMemory<T> extends Pick<KeptSource<T>, "name" | "scope"> {
  * The setter is for what an action answered. It reaches the card on screen
  * even from a page that was left, which is right for an action and wrong
  * for a read: a read goes through the third value, called as it is sent,
- * and what that returns is called with the answer. The answer is dropped
- * if something was put in since, or if a later read has answered.
+ * and what that returns is called with the answer. (The setter will do for
+ * a read whose answer is thrown away once its card is gone, of something
+ * no action on the card changes.) The answer is dropped if something was put in since, or if a later read has answered.
+ *
+ * Both functions change when a profile switch ends on the profile shown,
+ * so an effect that reads through them reads again: what it asked for
+ * during the switch was dropped.
  */
 export function useKeptState<T>(
   memory: KeptMemory<T>,
@@ -113,6 +120,9 @@ export function useKeptState<T>(
   const { value } = useSyncExternalStore(subscribe, () =>
     keptSnapshot<T>(memory, profileId),
   );
+  const turn = useSyncExternalStore(subscribeKeptTurn, () =>
+    keptTurn(profileId),
+  );
   const set = useCallback(
     (next: T | ((previous: T) => T)) => {
       const previous =
@@ -125,11 +135,13 @@ export function useKeptState<T>(
           : next,
       );
     },
-    [memory, profileId],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `turn` is there to change the function
+    [memory, profileId, turn],
   );
   const ask = useCallback(
     () => askKept<T>(memory, profileId),
-    [memory, profileId],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- as above
+    [memory, profileId, turn],
   );
   return [value ?? memory.initial, set, ask];
 }

@@ -172,6 +172,7 @@ export const audioChange = {
     >,
   ): AudioChange => ({
     lane: "replaygain options",
+    part: Object.keys(options).sort().join(),
     delayMs: REPLAYGAIN_DELAY_MS,
     apply: (s) => ({ ...s, ...options }),
     write: (s, profileId) =>

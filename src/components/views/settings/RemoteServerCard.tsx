@@ -122,6 +122,19 @@ export function RemoteServerCard() {
     };
   }, [refresh, setAvailable, askStatus]);
 
+  // A sign-in takes as long as the browser does: one started from a page
+  // that was left since announces itself, and this card reads it.
+  useEffect(() => {
+    const onRemoteChanged = () => {
+      refresh().catch(() => {
+        // Keep what is shown.
+      });
+    };
+    window.addEventListener("waveflow:remote-changed", onRemoteChanged);
+    return () =>
+      window.removeEventListener("waveflow:remote-changed", onRemoteChanged);
+  }, [refresh]);
+
   const run = useCallback(
     async (kind: NonNullable<typeof busy>, action: () => Promise<unknown>) => {
       setBusy(kind);

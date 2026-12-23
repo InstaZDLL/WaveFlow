@@ -123,7 +123,8 @@ export function PluginsCard({
     setBusyId(pluginId);
     // Off the list once it is gone, whatever the read that follows says.
     const outcome = await change({
-      lane: pluginId,
+      // Not the switch's lane, which would take its place while it waits.
+      lane: `uninstall ${pluginId}`,
       apply: (held) => held,
       write: async (held) => {
         await uninstallPlugin(pluginId);

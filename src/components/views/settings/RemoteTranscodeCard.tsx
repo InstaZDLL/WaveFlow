@@ -74,8 +74,8 @@ export function RemoteTranscodeCard() {
   const { t } = useTranslation();
   const { format, bitrate, ready, setFormat, setBitrate } =
     useRemoteTranscode();
-  const [signedInTo, setSignedInTo] = useKeptState(SIGNED_IN_TO);
-  const [asked, setAsked] = useKeptState(SERVER);
+  const [signedInTo, , askSignedInTo] = useKeptState(SIGNED_IN_TO);
+  const [asked, , askServer] = useKeptState(SERVER);
   const server = asked?.url === signedInTo ? asked?.answer : null;
   const mountedRef = useRef(false);
 
@@ -83,24 +83,24 @@ export function RemoteTranscodeCard() {
     mountedRef.current = true;
     void (async () => {
       let url: string | null = null;
+      const signedInAnswered = askSignedInTo();
       try {
         const status = await remoteGetStatus();
-        if (!mountedRef.current) return;
         if (status.signed_in) url = status.server_url;
       } catch {
         // No such command, or no answer: the card hides.
       }
-      if (!mountedRef.current) return;
-      setSignedInTo(url);
+      if (!mountedRef.current || !signedInAnswered(url)) return;
       if (url === null) return;
       // Its own catch, deliberately. This one is a network call to a server
       // that may be asleep, off the LAN, or simply behind an offline switch —
       // none of which is a reason to take the preference away. Sharing the
       // block above would have hidden the whole card exactly when someone is
       // most likely to be setting it: before leaving the network.
+      const serverAnswered = askServer();
       try {
         const answer = await remoteTranscodeStatus();
-        if (mountedRef.current) setAsked({ url, answer });
+        if (mountedRef.current) serverAnswered({ url, answer });
       } catch {
         // Leave what this server last said, or nothing: the ceilings are
         // informational, and the backend falls back to the original bytes
@@ -110,7 +110,7 @@ export function RemoteTranscodeCard() {
     return () => {
       mountedRef.current = false;
     };
-  }, [setSignedInTo, setAsked]);
+  }, [askSignedInTo, askServer]);
 
   if (signedInTo === null || !ready) return null;
 

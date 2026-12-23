@@ -101,6 +101,19 @@ export function UploadToServerCard() {
     [setVisible, setLibraries],
   );
 
+  // A profile switch that ends on this same profile changes the function:
+  // read again, and only that. A pass that is running stays on the card,
+  // where the reset below would drop its bar and its result.
+  const loadRef = useRef(loadDestinations);
+  useEffect(() => {
+    if (loadRef.current === loadDestinations) return;
+    loadRef.current = loadDestinations;
+    const generation = generationRef.current;
+    void loadDestinations(
+      () => mountedRef.current && generationRef.current === generation,
+    );
+  }, [loadDestinations]);
+
   // Subscribe before the first read, for the reason the mirror card gives: an
   // event emitted while `listen()` is still resolving is lost for good.
   //
@@ -168,7 +181,7 @@ export function UploadToServerCard() {
       } catch {
         // Progress is decoration; the card works without it.
       }
-      await loadDestinations(current);
+      await loadRef.current(current);
     })();
     // The destinations come from the mirror (`remote_library`), not from a
     // server call, so they only exist once the catalogue has been walked.
@@ -177,7 +190,7 @@ export function UploadToServerCard() {
     // even after a walk had just supplied what it was missing. The mirror
     // announces itself on `waveflow:remote-changed`; re-read on it.
     const onRemoteChanged = () => {
-      void loadDestinations(current);
+      void loadRef.current(current);
     };
     window.addEventListener("waveflow:remote-changed", onRemoteChanged);
     return () => {
@@ -185,7 +198,7 @@ export function UploadToServerCard() {
       window.removeEventListener("waveflow:remote-changed", onRemoteChanged);
       for (const off of offs) off();
     };
-  }, [activeProfileId, loadDestinations]);
+  }, [activeProfileId]);
 
   const survey = useCallback(async () => {
     const generation = generationRef.current;

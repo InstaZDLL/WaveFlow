@@ -68,6 +68,8 @@ export interface KeptSnapshot<T> {
 }
 
 export interface KeptChange<T> {
+  /** Sets everything its lane covers, or its `part` of it: once a later
+   *  one waits in its place, it is not applied any more. */
   apply: (value: T) => T;
   /**
    * Save it, from the value as it stands when its turn comes. Resolving to
@@ -78,6 +80,10 @@ export interface KeptChange<T> {
   /** Changes that replace each other while they wait. One lane for the
    *  whole setting unless named. */
   lane?: string;
+  /** What it sets of the lane, for a lane whose changes each set some of
+   *  it: only a later change of the same part replaces it, so a drag
+   *  leaves one step behind, not one per position. */
+  part?: string;
   /** Wait for a pause of this length, for a control that fires on every
    *  pixel of a drag. */
   delayMs?: number;
@@ -87,7 +93,8 @@ export type KeptOutcome = { saved: true } | { saved: false; error: unknown };
 
 interface Decision {
   lane: string;
-  apply: (value: unknown) => unknown;
+  /** What it does to the value, one step per part, in order. */
+  steps: Map<string, (value: unknown) => unknown>;
   write: (value: unknown, profileId: number | null) => Promise<unknown>;
   state: "waiting" | "queued" | "sending";
   timer: number | undefined;
@@ -131,11 +138,35 @@ let switching = 0;
 /** The profile the last switch left active, `null` before the first one. */
 let switchedTo: number | null = null;
 
+/** How many times a switch ended on the profile, whose settings can have
+ *  been on screen during it. */
+const turns = new Map<number, number>();
+/** And how many times on a profile nobody could name. */
+let unknownTurns = 0;
+const turnListeners = new Set<() => void>();
+
+/**
+ * Moves when a switch ends on `profileId`. What a card asked for during it
+ * was dropped, and the switch may leave that same profile on screen (it
+ * failed, or was asked for twice): the card then asks again.
+ */
+export function keptTurn(profileId: number | null): number {
+  return profileId === null ? 0 : unknownTurns + (turns.get(profileId) ?? 0);
+}
+
+export function subscribeKeptTurn(listener: () => void): () => void {
+  turnListeners.add(listener);
+  return () => turnListeners.delete(listener);
+}
+
 const LEFT = "the profile changed before the setting was saved";
 const notSaved = (reason: string): KeptOutcome => ({
   saved: false,
   error: new Error(reason),
 });
+
+const applied = (decision: Decision, value: unknown) =>
+  [...decision.steps.values()].reduce((held, step) => step(held), value);
 
 const isProfile = (entry: Entry) => entry.source.scope === "profile";
 
@@ -148,7 +179,7 @@ function same(a: unknown, b: unknown): boolean {
 
 function shown(entry: Entry): unknown {
   return entry.decisions.reduce<unknown>(
-    (value, decision) => decision.apply(value),
+    (value, decision) => applied(decision, value),
     entry.confirmed?.value,
   );
 }
@@ -277,7 +308,7 @@ async function pump(key: string, entry: Entry): Promise<void> {
     const held = await next.write(shown(entry), entry.profileId);
     // A command that answers nothing comes back as `null` over the bridge.
     entry.confirmed = {
-      value: held == null ? next.apply(entry.confirmed?.value) : held,
+      value: held == null ? applied(next, entry.confirmed?.value) : held,
     };
     outcome = { saved: true };
   } catch (error) {
@@ -401,25 +432,26 @@ export function changeKept<T>(
     return Promise.resolve(notSaved("the setting has not been read yet"));
   }
   const lane = change.lane ?? "";
-  const apply = change.apply as Decision["apply"];
+  const part = change.part ?? "";
+  const apply = change.apply as (value: unknown) => unknown;
   const write = change.write as Decision["write"];
   return new Promise((resolve) => {
     let decision = entry.decisions.find(
       (d) => d.lane === lane && d.state !== "sending",
     );
     if (decision) {
-      const before = decision.apply;
-      decision.apply = (value) => apply(before(value));
+      // Its turn is now the newest change's, in the lane as in the queue.
+      decision.steps.delete(part);
+      decision.steps.set(part, apply);
       decision.write = write;
       window.clearTimeout(decision.timer);
-      // Its turn is now the newest change's.
       const merged = decision;
       entry.decisions = entry.decisions.filter((d) => d !== merged);
       entry.decisions.push(merged);
     } else {
       decision = {
         lane,
-        apply,
+        steps: new Map([[part, apply]]),
         write,
         state: "queued",
         timer: undefined,
@@ -444,6 +476,40 @@ export function changeKept<T>(
   });
 }
 
+/** How long `flushKept` waits: past it, a command is stuck (an audio
+ *  driver that does not answer), and it holds nothing else up. */
+const FLUSH_LIMIT_MS = 3000;
+
+/**
+ * Send what waits for a pause or for its turn, and resolve once nothing of
+ * it is left, saved or refused, or after `FLUSH_LIMIT_MS`. For what writes
+ * around the store (a page put back to its defaults): a change still
+ * waiting would land after it.
+ */
+export async function flushKept(): Promise<void> {
+  const through: Promise<void>[] = [];
+  for (const [key, entry] of entries) {
+    for (const decision of entry.decisions) {
+      through.push(
+        new Promise((resolve) => decision.settle.push(() => resolve())),
+      );
+      if (decision.state !== "waiting") continue;
+      window.clearTimeout(decision.timer);
+      decision.state = "queued";
+    }
+    void pump(key, entry);
+  }
+  if (through.length === 0) return;
+  let limit: number | undefined;
+  await Promise.race([
+    Promise.all(through),
+    new Promise<void>((resolve) => {
+      limit = window.setTimeout(resolve, FLUSH_LIMIT_MS);
+    }),
+  ]);
+  window.clearTimeout(limit);
+}
+
 /**
  * Read everything kept again, for a change that went around the store (a
  * page put back to its defaults). Resolves once every answer is in.
@@ -464,7 +530,8 @@ export function keptProfileSwitchStarted(): void {
  * for, `null` when it cannot be told. What was kept of any other profile
  * goes, its waiting writes with it: they name no profile, and would land in
  * that one. A switch that changed nothing leaves the settings of `active`,
- * and what was dropped meanwhile is read again.
+ * and what was dropped meanwhile is read again. Not told, the page stays on
+ * the profile it shows: its values stay too, and only the writes go.
  */
 export function keptProfileSwitchEnded(active: number | null): void {
   switching = Math.max(0, switching - 1);
@@ -472,17 +539,27 @@ export function keptProfileSwitchEnded(active: number | null): void {
   if (active !== null) switchedTo = active;
   for (const [key, entry] of [...entries]) {
     if (!isProfile(entry)) continue;
-    if (active === null || entry.profileId !== active) {
-      entries.delete(key);
-      for (const decision of entry.decisions) {
+    if (entry.profileId !== active) {
+      const unsent = entry.decisions.filter((d) => d.state !== "sending");
+      entry.decisions = entry.decisions.filter((d) => d.state === "sending");
+      entry.version += 1;
+      if (active !== null) entries.delete(key);
+      for (const decision of unsent) {
         window.clearTimeout(decision.timer);
-        if (decision.state === "sending") continue;
         decision.settle.forEach((settle) => settle(notSaved(LEFT)));
       }
-      listeners.get(key)?.forEach((listener) => listener());
-    } else {
-      void readAgain(key, entry);
-      void pump(key, entry);
+      if (active !== null) {
+        listeners.get(key)?.forEach((listener) => listener());
+        continue;
+      }
+      publish(key, entry);
     }
+    void readAgain(key, entry);
+    void pump(key, entry);
   }
+  // Another switch is still under way: its end is the one to wait for.
+  if (switching > 0) return;
+  if (active === null) unknownTurns += 1;
+  else turns.set(active, (turns.get(active) ?? 0) + 1);
+  turnListeners.forEach((listener) => listener());
 }

@@ -49,6 +49,7 @@ export function BackupCard({ language }: BackupCardProps) {
   // folder + retention would each need their own debounced setter.
   const persist = async (patch: Partial<BackupConfig>) => {
     const outcome = await change({
+      part: Object.keys(patch).sort().join(),
       apply: (held) => ({ ...held, ...patch }),
       write: (next) =>
         setBackupConfig({

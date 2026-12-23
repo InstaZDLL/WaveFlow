@@ -9,7 +9,7 @@ import {
   useCategoryModifications,
   useSettingsResetContext,
 } from "./settingsReset";
-import { readAllKept } from "../../../lib/keptSettings";
+import { flushKept, readAllKept } from "../../../lib/keptSettings";
 import { SettingsResetModal } from "./SettingsResetModal";
 
 /**
@@ -57,6 +57,9 @@ export function SettingsCategoryHeader({
   }, [completed, category, consume]);
 
   const handleConfirm = useCallback(async () => {
+    // A slider's last position can still be waiting to be saved: it goes
+    // first, or it would undo the reset once its turn came.
+    await flushKept();
     const { attempted, failed } = await resetCategory(category, ctx);
     if (failed.length < attempted) {
       // Read again first: the page shows what it knew until then.
