@@ -51,6 +51,10 @@ export function UploadToServerCard() {
   const [picked, setPicked] = useState<string | null>(
     libraries[0]?.library_id ?? null,
   );
+  // The libraries come from a read of this mount: those kept from an
+  // earlier one can be another server's, if the profile signed in to it
+  // since, and nothing is sent on them.
+  const [listed, setListed] = useState(false);
   const [plan, setPlan] = useState<UploadPlan | null>(null);
   const [outcome, setOutcome] = useState<UploadOutcome | null>(null);
   const [surveyProgress, setSurveyProgress] =
@@ -89,6 +93,7 @@ export function UploadToServerCard() {
         const list = await remoteUploadLibraries();
         if (!current()) return;
         setLibraries(list);
+        setListed(true);
         setPicked((previous) =>
           previous && list.some((library) => library.library_id === previous)
             ? previous
@@ -155,6 +160,7 @@ export function UploadToServerCard() {
     // libraries themselves are kept per profile.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPicked(null);
+    setListed(false);
     setPlan(null);
     setOutcome(null);
     // Including the busy flag: the in-flight call's `finally` now belongs to
@@ -384,7 +390,7 @@ export function UploadToServerCard() {
                   <select
                     id="remote-upload-library"
                     value={picked ?? ""}
-                    disabled={running}
+                    disabled={running || !listed}
                     onChange={(event) => setPicked(event.target.value)}
                     className="px-2 py-1.5 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 disabled:opacity-50"
                   >
@@ -400,7 +406,7 @@ export function UploadToServerCard() {
                   <button
                     type="button"
                     onClick={() => void upload()}
-                    disabled={running || !picked}
+                    disabled={running || !listed || !picked}
                     className="px-3 py-1.5 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 inline-flex items-center gap-1.5 disabled:opacity-50"
                   >
                     {busy === "upload" ? (

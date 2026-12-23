@@ -49,7 +49,6 @@ import {
   MPD_STATUS,
   OFFLINE_MODE,
   PREFER_LRCLIB,
-  SCAN_ON_START,
   SMART_CROSSFADE,
   TRACK_CHANGE_NOTIFICATION,
   UI_ZOOM,
@@ -60,6 +59,7 @@ import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useSortIgnoreArticles } from "../../hooks/useSortIgnoreArticles";
 import { ArrowLeft } from "lucide-react";
+import { useScanOnStart } from "../../hooks/useScanOnStart";
 import { useSingleClickPlay } from "../../hooks/useSingleClickPlay";
 import type { ViewId } from "../../types";
 import {
@@ -325,8 +325,14 @@ function SettingsViewContent({
     useKeptToggle(AUTO_START);
   const { on: minimizeToTray, toggle: handleToggleMinimizeToTray } =
     useKeptToggle(MINIMIZE_TO_TRAY);
-  const { on: scanOnStart, toggle: handleToggleScanOnStart } =
-    useKeptToggle(SCAN_ON_START);
+  const {
+    value: scanOnStart,
+    ready: scanOnStartReady,
+    setValue: setScanOnStart,
+  } = useScanOnStart();
+  const handleToggleScanOnStart = useCallback(() => {
+    void setScanOnStart((previous) => !previous);
+  }, [setScanOnStart]);
   const { value: uiZoom, change: changeUiZoom } = useKeptSetting(UI_ZOOM);
   const {
     value: singleClickPlay,
@@ -1353,7 +1359,7 @@ function SettingsViewContent({
                   libraries={libraries}
                   localArtistRescanStatus={localArtistRescanStatus}
                   savingIgnoreArticles={savingIgnoreArticles}
-                  scanOnStart={scanOnStart}
+                  scanOnStart={scanOnStartReady ? scanOnStart : null}
                   setIsDuplicatesOpen={setIsDuplicatesOpen}
                   targetGroup={targetGroup}
                 />

@@ -141,7 +141,10 @@ export function GlobalShortcutsCard() {
   // Leaving the page mid-recording puts the shortcuts back too.
   useEffect(
     () => () => {
-      if (capturingRef.current) void suspendGlobalShortcuts(false);
+      if (!capturingRef.current) return;
+      // Over for a suspend still on its way, which would show as current.
+      capturingRef.current = null;
+      void suspendGlobalShortcuts(false);
     },
     [],
   );

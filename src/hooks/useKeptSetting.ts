@@ -22,8 +22,9 @@ export interface KeptSetting<T> {
   /** Why the last read failed; the value stays what it was. */
   error: unknown;
   change: (change: KeptChange<T>) => Promise<KeptOutcome>;
-  /** Put in what a command just answered. */
-  put: (value: T) => void;
+  /** Put in what a command just answered, or what it did to the value the
+   *  backend had confirmed. */
+  put: (value: T | ((confirmed: T) => T)) => void;
   reread: () => Promise<void>;
 }
 
@@ -52,7 +53,8 @@ export function useKeptSetting<T>(source: KeptSource<T>): KeptSetting<T> {
   const actions = useMemo(
     () => ({
       change: (change: KeptChange<T>) => changeKept(source, profileId, change),
-      put: (next: T) => putKept(source, profileId, next),
+      put: (next: T | ((confirmed: T) => T)) =>
+        putKept(source, profileId, next),
       reread: () => readKept(source, profileId),
     }),
     [source, profileId],

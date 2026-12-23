@@ -75,7 +75,6 @@ import {
   setAutoStart,
   setMinimizeToTray,
 } from "./tauri/preferences";
-import { getProfileSetting, setProfileSetting } from "./tauri/profile";
 import {
   getAutoMix,
   getDynamicCrossfade,
@@ -302,27 +301,6 @@ export const PREFER_LRCLIB = toggle(
   (on) => setPreferLrclib(on),
   SETTINGS["lyrics.prefer_lrclib"].defaultValue,
 );
-const SCAN_ON_START_KEY = "library.scan_on_start";
-export const SCAN_ON_START: KeptToggle = {
-  source: {
-    name: "scan on start",
-    scope: "profile",
-    read: async (profileId) => {
-      const raw = await getProfileSetting(SCAN_ON_START_KEY, profileId);
-      return raw == null
-        ? SETTINGS[SCAN_ON_START_KEY].defaultValue
-        : raw === "true" || raw === "1";
-    },
-    fallback: SETTINGS[SCAN_ON_START_KEY].defaultValue,
-  },
-  write: (on, profileId) =>
-    setProfileSetting(
-      SCAN_ON_START_KEY,
-      on ? "true" : "false",
-      "bool",
-      profileId,
-    ),
-};
 
 export const AUTO_START = toggle(
   "auto start",

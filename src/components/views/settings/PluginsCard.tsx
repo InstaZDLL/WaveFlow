@@ -77,6 +77,7 @@ export function PluginsCard({
     value: installed,
     error: loadError,
     change,
+    put,
     reread,
   } = useKeptSetting(PLUGINS);
   const plugins = installed ?? NO_PLUGINS;
@@ -121,22 +122,20 @@ export function PluginsCard({
 
   const onUninstall = async (pluginId: string) => {
     setBusyId(pluginId);
-    // Off the list once it is gone, whatever the read that follows says.
-    const outcome = await change({
-      // Not the switch's lane, which would take its place while it waits.
-      lane: `uninstall ${pluginId}`,
-      apply: (held) => held,
-      write: async (held) => {
-        await uninstallPlugin(pluginId);
-        return held.filter((p) => p.id !== pluginId);
-      },
-    });
-    setBusyId(null);
-    if (outcome.saved) {
+    // Sent at once rather than behind the switches: held up, it could
+    // remove another version installed from the catalogue meanwhile.
+    try {
+      await uninstallPlugin(pluginId);
+      // Off the list, whatever the read that follows says.
+      put((confirmed) => confirmed.filter((p) => p.id !== pluginId));
       setConfirmingUninstall(null);
       notifyAvailabilityChanged();
-    } else {
-      setError(errorText(outcome.error));
+    } catch (err) {
+      setError(errorText(err));
+      // It can fail once the plugin is gone, on the data it left.
+      void reread();
+    } finally {
+      setBusyId(null);
     }
   };
 

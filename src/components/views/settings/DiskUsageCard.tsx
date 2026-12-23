@@ -99,6 +99,9 @@ export function DiskUsageCard({ language }: { language: string }) {
       (next) => {
         answered(next);
         if (cancelled || mine !== generation.current) return;
+        // Asked again after a switch that failed: an earlier measure may
+        // have failed too.
+        setFailed(false);
         setMeasuring(false);
       },
       (err) => {

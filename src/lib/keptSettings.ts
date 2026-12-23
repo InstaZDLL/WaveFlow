@@ -74,7 +74,8 @@ export interface KeptChange<T> {
   /**
    * Save it, from the value as it stands when its turn comes. Resolving to
    * a value says what the backend now holds, for a command whose outcome
-   * is not what was asked.
+   * is not what was asked. Never one made from the value handed in, which
+   * has the other changes still waiting in it: they would be confirmed.
    */
   write: (value: T, profileId: number | null) => Promise<void | T>;
   /** Changes that replace each other while they wait. One lane for the
@@ -141,8 +142,6 @@ let switchedTo: number | null = null;
 /** How many times a switch ended on the profile, whose settings can have
  *  been on screen during it. */
 const turns = new Map<number, number>();
-/** And how many times on a profile nobody could name. */
-let unknownTurns = 0;
 const turnListeners = new Set<() => void>();
 
 /**
@@ -151,7 +150,7 @@ const turnListeners = new Set<() => void>();
  * failed, or was asked for twice): the card then asks again.
  */
 export function keptTurn(profileId: number | null): number {
-  return profileId === null ? 0 : unknownTurns + (turns.get(profileId) ?? 0);
+  return profileId === null ? 0 : (turns.get(profileId) ?? 0);
 }
 
 export function subscribeKeptTurn(listener: () => void): () => void {
@@ -160,6 +159,7 @@ export function subscribeKeptTurn(listener: () => void): () => void {
 }
 
 const LEFT = "the profile changed before the setting was saved";
+const STUCK = "a change sent before this one did not answer";
 const notSaved = (reason: string): KeptOutcome => ({
   saved: false,
   error: new Error(reason),
@@ -182,6 +182,18 @@ function shown(entry: Entry): unknown {
     (value, decision) => applied(decision, value),
     entry.confirmed?.value,
   );
+}
+
+/** Drop the changes not sent yet; one already sent cannot be taken back. */
+function dropUnsent(entry: Entry, reason: string): void {
+  const unsent = entry.decisions.filter((d) => d.state !== "sending");
+  if (unsent.length === 0) return;
+  entry.decisions = entry.decisions.filter((d) => d.state === "sending");
+  entry.version += 1;
+  for (const decision of unsent) {
+    window.clearTimeout(decision.timer);
+    decision.settle.forEach((settle) => settle(notSaved(reason)));
+  }
 }
 
 function publish(key: string, entry: Entry): void {
@@ -403,16 +415,26 @@ export function askKept<T>(
   };
 }
 
-/** Put in what a command just answered the setting holds. */
+/**
+ * Put in what a command just answered the setting holds, or with a
+ * function, what it did to the value the backend had confirmed: the
+ * changes still waiting are not in it, and stay to be saved.
+ */
 export function putKept<T>(
   source: KeptSource<T>,
   profileId: number | null,
-  value: T,
+  value: T | ((confirmed: T) => T),
 ): void {
   if (isLeft(source, profileId)) return;
   const entry = entryFor(source, profileId);
+  if (typeof value === "function") {
+    if (!entry.confirmed) return;
+    const did = value as (confirmed: T) => T;
+    entry.confirmed = { value: did(entry.confirmed.value as T) };
+  } else {
+    entry.confirmed = { value };
+  }
   entry.version += 1;
-  entry.confirmed = { value };
   entry.error = null;
   publish(keyOf(source, profileId), entry);
 }
@@ -482,9 +504,10 @@ const FLUSH_LIMIT_MS = 3000;
 
 /**
  * Send what waits for a pause or for its turn, and resolve once nothing of
- * it is left, saved or refused, or after `FLUSH_LIMIT_MS`. For what writes
- * around the store (a page put back to its defaults): a change still
- * waiting would land after it.
+ * it is left, saved or refused. For what writes around the store (a page
+ * put back to its defaults): a change still waiting would land after it.
+ * Past `FLUSH_LIMIT_MS`, what could not be sent is dropped for that reason,
+ * and shows its saved value again.
  */
 export async function flushKept(): Promise<void> {
   const through: Promise<void>[] = [];
@@ -501,13 +524,18 @@ export async function flushKept(): Promise<void> {
   }
   if (through.length === 0) return;
   let limit: number | undefined;
-  await Promise.race([
-    Promise.all(through),
-    new Promise<void>((resolve) => {
-      limit = window.setTimeout(resolve, FLUSH_LIMIT_MS);
+  const stuck = await Promise.race([
+    Promise.all(through).then(() => false),
+    new Promise<boolean>((resolve) => {
+      limit = window.setTimeout(() => resolve(true), FLUSH_LIMIT_MS);
     }),
   ]);
   window.clearTimeout(limit);
+  if (!stuck) return;
+  for (const [key, entry] of entries) {
+    dropUnsent(entry, STUCK);
+    publish(key, entry);
+  }
 }
 
 /**
@@ -519,7 +547,8 @@ export async function readAllKept(): Promise<void> {
 }
 
 /** A profile switch is being asked for: the commands answer for one
- *  profile or the other from here on. */
+ *  profile or the other from here on. Until `keptProfileSwitchEnded` says
+ *  which, a profile's settings are shown but neither read nor changed. */
 export function keptProfileSwitchStarted(): void {
   switching += 1;
   switches += 1;
@@ -527,39 +556,28 @@ export function keptProfileSwitchStarted(): void {
 
 /**
  * The switch is over, and `active` is the profile the backend now answers
- * for, `null` when it cannot be told. What was kept of any other profile
+ * for: called only once that is known. What was kept of any other profile
  * goes, its waiting writes with it: they name no profile, and would land in
  * that one. A switch that changed nothing leaves the settings of `active`,
- * and what was dropped meanwhile is read again. Not told, the page stays on
- * the profile it shows: its values stay too, and only the writes go.
+ * and what was dropped meanwhile is read again.
  */
-export function keptProfileSwitchEnded(active: number | null): void {
+export function keptProfileSwitchEnded(active: number): void {
   switching = Math.max(0, switching - 1);
   switches += 1;
-  if (active !== null) switchedTo = active;
+  switchedTo = active;
   for (const [key, entry] of [...entries]) {
     if (!isProfile(entry)) continue;
     if (entry.profileId !== active) {
-      const unsent = entry.decisions.filter((d) => d.state !== "sending");
-      entry.decisions = entry.decisions.filter((d) => d.state === "sending");
-      entry.version += 1;
-      if (active !== null) entries.delete(key);
-      for (const decision of unsent) {
-        window.clearTimeout(decision.timer);
-        decision.settle.forEach((settle) => settle(notSaved(LEFT)));
-      }
-      if (active !== null) {
-        listeners.get(key)?.forEach((listener) => listener());
-        continue;
-      }
-      publish(key, entry);
+      entries.delete(key);
+      dropUnsent(entry, LEFT);
+      listeners.get(key)?.forEach((listener) => listener());
+      continue;
     }
     void readAgain(key, entry);
     void pump(key, entry);
   }
   // Another switch is still under way: its end is the one to wait for.
   if (switching > 0) return;
-  if (active === null) unknownTurns += 1;
-  else turns.set(active, (turns.get(active) ?? 0) + 1);
+  turns.set(active, (turns.get(active) ?? 0) + 1);
   turnListeners.forEach((listener) => listener());
 }
