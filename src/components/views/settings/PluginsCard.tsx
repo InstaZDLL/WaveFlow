@@ -23,7 +23,7 @@ import {
 } from "../../../lib/tauri/plugins";
 import { PLUGIN_AVAILABILITY_EVENT } from "../../../hooks/usePluginAvailability";
 import { useKeptSetting } from "../../../hooks/useKeptSetting";
-import type { KeptSource } from "../../../lib/keptSettings";
+import { askKept, type KeptSource } from "../../../lib/keptSettings";
 import { useLocalizedText } from "../../../hooks/useLocalizedText";
 import { PluginOptions } from "./PluginOptions";
 import { ToggleSwitch } from "../../common/ToggleSwitch";
@@ -123,12 +123,14 @@ export function PluginsCard({
   // The list is read again before the question is asked: the one on screen
   // can be from an earlier opening of the page, and a version the user has
   // not seen is not theirs to remove. A read that fails says so, and the
-  // same button asks again.
+  // same button asks again. An answer that comes after a newer one is
+  // dropped, and the question asked over that one.
   const onAskUninstall = async (pluginId: string) => {
     setBusyId(pluginId);
     setError(null);
     try {
-      put(await listInstalledPlugins());
+      const answered = askKept(PLUGINS, null);
+      answered(await listInstalledPlugins());
       setConfirmingUninstall(pluginId);
     } catch (err) {
       setError(errorText(err));
