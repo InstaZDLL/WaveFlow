@@ -45,6 +45,10 @@
 //!   tiny tiny_http server on `127.0.0.1:<random>` that serves files
 //!   from a whitelist registry built up as covers are advertised, and
 //!   hand SMTC `http://127.0.0.1:<port>/artwork/<basename>` URLs.
+//! - souvlaki writes a field of the card only when it is given a value,
+//!   so a track without a cover, an album or an artist would show the
+//!   previous track's: `smtc::Thumbnail` takes the thumbnail off, and an
+//!   absent album or artist is written as an empty text.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -238,6 +242,10 @@ struct Backend {
     /// works without them.
     #[cfg(target_os = "windows")]
     options: Option<smtc::Options>,
+    /// The session's thumbnail, cleared for a track without a cover.
+    /// `None` when the session would not hand out its display updater.
+    #[cfg(target_os = "windows")]
+    thumbnail: Option<smtc::Thumbnail>,
 }
 
 #[cfg(target_os = "linux")]
@@ -274,6 +282,12 @@ impl Backend {
             return None;
         }
         #[cfg(target_os = "windows")]
+        let thumbnail = hwnd.and_then(|hwnd| {
+            smtc::Thumbnail::attach(hwnd)
+                .inspect_err(|err| tracing::warn!(%err, "media_controls: thumbnail"))
+                .ok()
+        });
+        #[cfg(target_os = "windows")]
         let options = hwnd.and_then(|hwnd| {
             let handler = move |request| {
                 let event = match request {
@@ -292,16 +306,40 @@ impl Backend {
             controls,
             #[cfg(target_os = "windows")]
             options,
+            #[cfg(target_os = "windows")]
+            thumbnail,
         })
     }
 
     fn set_metadata(&mut self, cached: &CachedMetadata) {
         let duration =
             (cached.duration_ms > 0).then(|| Duration::from_millis(cached.duration_ms as u64));
+        // On Windows souvlaki writes only the fields it is given and
+        // leaves the others as the previous track set them: a track
+        // without a cover kept the last one's, and a station (no album)
+        // the album of the track before it. The thumbnail is taken off
+        // here, before souvlaki's `Update` publishes the card, and an
+        // absent album or artist goes out as an empty text. macOS needs
+        // neither: souvlaki builds its now-playing dictionary afresh on
+        // every call and copies the artwork over only when given a cover.
+        #[cfg(target_os = "windows")]
+        let (artist, album) = {
+            if cached.cover_url.is_none() {
+                if let Some(Err(err)) = self.thumbnail.as_ref().map(smtc::Thumbnail::clear) {
+                    tracing::warn!(%err, "media_controls: clear thumbnail");
+                }
+            }
+            (
+                Some(cached.artist.as_deref().unwrap_or_default()),
+                Some(cached.album.as_deref().unwrap_or_default()),
+            )
+        };
+        #[cfg(not(target_os = "windows"))]
+        let (artist, album) = (cached.artist.as_deref(), cached.album.as_deref());
         let meta = souvlaki::MediaMetadata {
             title: Some(&cached.title),
-            artist: cached.artist.as_deref(),
-            album: cached.album.as_deref(),
+            artist,
+            album,
             cover_url: cached.cover_url.as_deref(),
             duration,
         };

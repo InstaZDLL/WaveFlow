@@ -626,6 +626,48 @@ mod tests {
         assert!(changes.recv_timeout(QUIET).is_err());
     }
 
+    /// The whole `Metadata` is the last track's: a key the new track
+    /// has no value for is absent, never the previous track's value —
+    /// which souvlaki's Windows backend got wrong for the cover.
+    #[test]
+    fn a_track_without_a_cover_or_an_album_shows_none_of_the_last_ones() {
+        let peer = peer();
+        let player = player(&peer.client);
+
+        peer.mpris
+            .set_metadata(Metadata {
+                title: Some("With".into()),
+                artist: Some("Artist".into()),
+                album: Some("Album".into()),
+                art_url: Some("file:///cover.jpg".into()),
+                length_us: Some(180_000_000),
+            })
+            .unwrap();
+        peer.mpris
+            .set_metadata(Metadata {
+                title: Some("Without".into()),
+                artist: None,
+                album: None,
+                art_url: None,
+                length_us: None,
+            })
+            .unwrap();
+
+        let metadata: HashMap<String, OwnedValue> = player.get_property("Metadata").unwrap();
+        assert_eq!(
+            <&str>::try_from(&metadata["xesam:title"]).unwrap(),
+            "Without"
+        );
+        for key in [
+            "mpris:artUrl",
+            "xesam:album",
+            "xesam:artist",
+            "mpris:length",
+        ] {
+            assert!(!metadata.contains_key(key), "{key} outlived its track");
+        }
+    }
+
     #[test]
     fn the_rest_of_the_player_answers_as_before() {
         let peer = peer();

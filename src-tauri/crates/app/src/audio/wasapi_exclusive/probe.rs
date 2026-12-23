@@ -4,7 +4,7 @@ use crate::error::{AppError, AppResult};
 
 use super::layouts::collect_layout_candidates;
 use super::session::pick_device;
-use super::{ComApartment, ExclusiveSampleFormat, FORMAT_FALLBACK_CHAIN};
+use super::{in_own_mta, ExclusiveSampleFormat, FORMAT_FALLBACK_CHAIN};
 
 /// Ask the driver what it accepts **in exclusive mode** (#593).
 ///
@@ -20,24 +20,31 @@ use super::{ComApartment, ExclusiveSampleFormat, FORMAT_FALLBACK_CHAIN};
 /// Blocking, and not cheap: one COM round trip per pair. It belongs
 /// behind [`crate::audio::capabilities::probe_output_device`], which asks once
 /// per device and remembers the answer.
+///
+/// The questions are asked on a thread of the probe's own (see
+/// [`in_own_mta`]), never on the caller's: the caller is a blocking-pool
+/// thread, and one that cpal has enumerated devices from is in a
+/// single-threaded apartment for good, where the probe's
+/// `CoInitializeEx(MTA)` is refused with `RPC_E_CHANGED_MODE`.
 pub(in crate::audio) fn probe_capabilities(
+    device_name: Option<&str>,
+) -> AppResult<crate::audio::capabilities::DeviceCapabilities> {
+    let device_name = device_name.map(str::to_string);
+    in_own_mta("wf-wasapi-probe", move || {
+        probe_in_apartment(device_name.as_deref())
+    })
+}
+
+/// [`probe_capabilities`]' questions, asked from inside the apartment
+/// [`in_own_mta`] opened for them: every interface below is released
+/// before it closes.
+fn probe_in_apartment(
     device_name: Option<&str>,
 ) -> AppResult<crate::audio::capabilities::DeviceCapabilities> {
     use crate::audio::capabilities::{
         CapabilitySource, DeviceCapabilities, DeviceFormat, PROBE_RATES,
     };
     use std::collections::BTreeSet;
-
-    // The probe can run on any thread the command hands it, so it
-    // initialises COM like the render thread does. Already-initialised is
-    // not an error.
-    wasapi::initialize_mta()
-        .ok()
-        .map_err(|e| AppError::Audio(format!("CoInitializeEx(MTA) failed: {e:?}")))?;
-    // Declared *before* every COM object below, so that it drops last:
-    // locals are destroyed in reverse declaration order, and releasing an
-    // interface after `CoUninitialize` is undefined behaviour.
-    let _com = ComApartment;
 
     let requested = device_name.map(str::to_string);
     let device = pick_device(&requested)?;

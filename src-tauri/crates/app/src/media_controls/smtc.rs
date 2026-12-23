@@ -14,13 +14,21 @@
 //! / `AutoRepeatModeChangeRequested`, which leave the published value as it
 //! was: the request is forwarded, and the new value is set by
 //! [`Options::set`] once the player has saved it, as on Linux.
+//!
+//! [`Thumbnail`] takes the card's thumbnail off for a track without a
+//! cover. souvlaki sets it when it is given one and leaves it alone when
+//! it is not, so such a track showed the previous track's; an album or an
+//! artist can be cleared through souvlaki with an empty text, an image
+//! cannot.
 
 use windows::core::Ref;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::{
     AutoRepeatModeChangeRequestedEventArgs, MediaPlaybackAutoRepeatMode,
     ShuffleEnabledChangeRequestedEventArgs, SystemMediaTransportControls,
+    SystemMediaTransportControlsDisplayUpdater,
 };
+use windows::Storage::Streams::RandomAccessStreamReference;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
@@ -47,11 +55,7 @@ impl Options {
         hwnd: *mut std::ffi::c_void,
         handler: impl Fn(Request) + Send + Sync + Clone + 'static,
     ) -> windows::core::Result<Self> {
-        let interop = windows::core::factory::<
-            SystemMediaTransportControls,
-            ISystemMediaTransportControlsInterop,
-        >()?;
-        let session: SystemMediaTransportControls = unsafe { interop.GetForWindow(HWND(hwnd)) }?;
+        let session = session(hwnd)?;
 
         let on_shuffle = handler.clone();
         let shuffle_token = session.ShuffleEnabledChangeRequested(&TypedEventHandler::new(
@@ -99,6 +103,38 @@ impl Drop for Options {
             .session
             .RemoveAutoRepeatModeChangeRequested(self.repeat_token);
     }
+}
+
+/// The thumbnail on the card of `hwnd`'s session.
+///
+/// The updater the window's session hands out is the one souvlaki writes
+/// the card through — measured: a thumbnail taken off through this handle
+/// is absent from the card souvlaki's next `Update` publishes, and the
+/// shell then shows none.
+pub(super) struct Thumbnail(SystemMediaTransportControlsDisplayUpdater);
+
+impl Thumbnail {
+    pub(super) fn attach(hwnd: *mut std::ffi::c_void) -> windows::core::Result<Self> {
+        Ok(Self(session(hwnd)?.DisplayUpdater()?))
+    }
+
+    /// Take the thumbnail off. Nothing is published here: the card goes
+    /// out with souvlaki's `Update` for the track that has no cover.
+    pub(super) fn clear(&self) -> windows::core::Result<()> {
+        self.0.SetThumbnail(None::<&RandomAccessStreamReference>)
+    }
+}
+
+/// The SMTC session of `hwnd`: the window's one session object, the very
+/// one souvlaki holds.
+fn session(hwnd: *mut std::ffi::c_void) -> windows::core::Result<SystemMediaTransportControls> {
+    let interop = windows::core::factory::<
+        SystemMediaTransportControls,
+        ISystemMediaTransportControlsInterop,
+    >()?;
+    // SAFETY: called only from `Backend::start`, with the main window's
+    // handle that `init` has just taken, while that window exists.
+    unsafe { interop.GetForWindow(HWND(hwnd)) }
 }
 
 /// WaveFlow's repeat modes as SMTC names them: one to one, as for MPRIS.

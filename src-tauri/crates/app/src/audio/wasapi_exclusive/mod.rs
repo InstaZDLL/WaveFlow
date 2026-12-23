@@ -156,8 +156,9 @@ fn output_thread_main(
     requested: Option<RequestedFormat>,
 ) {
     // COM init for this thread. MTA is the right choice for an audio
-    // worker that doesn't touch UI. Any HRESULT other than S_OK /
-    // S_FALSE / RPC_E_CHANGED_MODE is a hard error.
+    // worker that doesn't touch UI. S_OK and S_FALSE pass; anything else
+    // is a hard error, `RPC_E_CHANGED_MODE` included — which a thread
+    // spawned just for this, with no apartment yet, never gets.
     let hr = wasapi::initialize_mta();
     if let Err(err) = hr.ok() {
         let _ = init_tx.send(Err(AppError::Audio(format!(
@@ -386,11 +387,9 @@ struct ExclusiveSession {
 /// here: the event loops called `deinitialize()` while their client and
 /// render interfaces were still alive.
 ///
-/// It matters most in [`probe_capabilities`], which has a dozen exits
-/// and runs on a **tokio blocking-pool thread**: pooled, long-lived, and
-/// reused by everything else that blocks. An unbalanced init there
-/// leaves that thread inside an apartment it never asked for, and raises
-/// COM's reference count once per probe for the life of the process.
+/// Both sites are threads of our own, and the guard is the last thing
+/// either drops: the render thread, and the thread [`in_own_mta`] spawns
+/// to ask [`probe_capabilities`]' questions.
 struct ComApartment;
 
 impl Drop for ComApartment {
@@ -401,6 +400,42 @@ impl Drop for ComApartment {
         // balances that init and drops after every object it guards.
         unsafe { wasapi::deinitialize() };
     }
+}
+
+/// Run `work` on a thread spawned for it, inside a multithreaded
+/// apartment that thread opens first and closes once `work` returns, and
+/// wait for the answer.
+///
+/// The thread is the point. A caller's thread carries whatever apartment
+/// was last opened on it, and a pooled one is shared with cpal, whose
+/// WASAPI host initialises COM **single-threaded** on every thread it
+/// enumerates devices from and keeps it until that thread exits. On such
+/// a thread `CoInitializeEx(MTA)` is refused with `RPC_E_CHANGED_MODE`:
+/// the capability probe, run on tokio's blocking pool, came back
+/// unavailable as soon as the output-device list had been opened once. A
+/// fresh thread has no apartment, so the init succeeds there whatever ran
+/// before, and nothing opened here outlives it on anyone else's thread.
+///
+/// `work` releases every interface it opens before it returns — they are
+/// its locals — so `T` carries an answer, not a COM object.
+fn in_own_mta<T: Send + 'static>(
+    name: &str,
+    work: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    std::thread::Builder::new()
+        .name(name.to_string())
+        .spawn(move || {
+            wasapi::initialize_mta()
+                .ok()
+                .map_err(|e| AppError::Audio(format!("CoInitializeEx(MTA) failed: {e:?}")))?;
+            // Built before `work` opens anything, so it drops after every
+            // interface `work` held.
+            let _com = ComApartment;
+            work()
+        })
+        .map_err(|e| AppError::Audio(format!("could not start the {name} thread: {e}")))?
+        .join()
+        .map_err(|_| AppError::Audio(format!("the {name} thread panicked")))?
 }
 
 /// The render thread's claim on the CPU, held for as long as it runs.
