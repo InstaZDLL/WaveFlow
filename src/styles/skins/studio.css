@@ -72,6 +72,13 @@
   --studio-accent-soft: color-mix(in srgb, var(--accent-400) 12%, transparent);
 }
 
+/* The shell's own ink, on the body as well: a dialog or a menu portalled
+   out of the shell inherits from here, and a text that names no colour
+   (a drawing in `currentColor`) was black on the dark surfaces. */
+:root[data-skin="studio"] body {
+  color: var(--studio-ink-2);
+}
+
 /* ── Top bar: opaque, one line under it, controls on one 32 px grid ── */
 
 /* The bar was a translucent sheet over a backdrop blur: the one blur

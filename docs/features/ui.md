@@ -161,11 +161,14 @@ overlapping over the chosen length, live beside its slider, and the player-bar
 row keeps its live preview. The drawings are boxes and gradients, never an image
 or a CSS blur.
 
-Every colour of the page comes from `--st-*` tokens set on `.settings-view` in
+Every colour of the page comes from `--st-*` tokens set on the root in
 [`settings.css`](../../src/components/views/settings/settings.css): Studio's
 light and dark values, and under the fluid layout the material's own `--fe-*`
 tokens, which each of Fluid, Liquid, Pulse, Editorial and Lounge redefines — so
-one stylesheet draws the page in all six skins. High contrast strengthens the
+one stylesheet draws the page in all six skins. On the root rather than on the page,
+because the onboarding draws the same choice cards in a dialog portalled to the
+body: a token undefined there is not an error but the inherited colour, black on
+Studio's dark ground. High contrast strengthens the
 card edges and dividers; Editorial squares the cards' corners. The choice cards
 are styled by their own classes rather than colour utilities, because the
 materials restyle anything that looks like a selected settings row by matching

@@ -2,14 +2,19 @@
    Settings — titled groups of cards, choices as cards with a
    drawing of what they do.
 
-   Every colour below comes from the `--st-*` tokens set on
-   `.settings-view`: Studio's light and dark values here, and under
-   the fluid layout the material's own `--fe-*` tokens, which each
-   material (Fluid, Liquid, Pulse, Editorial, Lounge) redefines — so
-   one set of rules draws the page in all six skins.
+   Every colour below comes from the `--st-*` tokens: Studio's light
+   and dark values here, and under the fluid layout the material's own
+   `--fe-*` tokens, which each material (Fluid, Liquid, Pulse,
+   Editorial, Lounge) redefines — so one set of rules draws the page in
+   all six skins.
+
+   They are set on the root, not on the page: the choice cards are also
+   drawn by the welcome dialog, which is portalled to the body. An
+   undefined token is not an error there, it is a colour that falls back
+   to the inherited one — black on Studio's dark ground.
    ============================================================ */
 
-.settings-view {
+:root {
   --st-card: #ffffff;
   --st-card-edge: var(--color-zinc-200);
   --st-edge-hover: var(--color-zinc-300);
@@ -27,7 +32,7 @@
 
 /* The dark selector mirrors the `dark:` variant in app.css: Lounge and
    Pulse are dark skins that never set `.dark` on a light theme. */
-:is(.dark, :root[data-skin="lounge"], :root[data-skin="pulse"]) .settings-view {
+:root:is(.dark, [data-skin="lounge"], [data-skin="pulse"]) {
   --st-card: rgb(255 255 255 / 0.03);
   --st-card-edge: rgb(255 255 255 / 0.08);
   --st-edge-hover: rgb(255 255 255 / 0.16);
@@ -43,7 +48,7 @@
   --st-accent-soft: color-mix(in srgb, var(--accent-400) 10%, transparent);
 }
 
-:root[data-layout="fluid"] .settings-view {
+:root[data-layout="fluid"] {
   --st-card: var(--fe-surface);
   --st-card-edge: var(--fe-hairline);
   --st-edge-hover: var(--fe-hairline-strong);
@@ -60,7 +65,7 @@
 }
 
 /* High contrast: edges and dividers that read without hunting. */
-:root[data-contrast="high"] .settings-view {
+:root[data-contrast="high"] {
   --st-card-edge: var(--color-zinc-500);
   --st-edge-hover: var(--color-zinc-400);
   --st-divider: var(--color-zinc-400);
