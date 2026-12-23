@@ -51,10 +51,11 @@ export function UploadToServerCard() {
   const [picked, setPicked] = useState<string | null>(
     libraries[0]?.library_id ?? null,
   );
-  // The libraries come from a read of this mount: those kept from an
-  // earlier one can be another server's, if the profile signed in to it
-  // since, and nothing is sent on them.
+  // The libraries come from the last read asked for: those shown meanwhile
+  // can be another server's, if the profile signed in to it since, and
+  // nothing is sent on them.
   const [listed, setListed] = useState(false);
+  const readSeqRef = useRef(0);
   const [plan, setPlan] = useState<UploadPlan | null>(null);
   const [outcome, setOutcome] = useState<UploadOutcome | null>(null);
   const [surveyProgress, setSurveyProgress] =
@@ -84,14 +85,19 @@ export function UploadToServerCard() {
   /// guard covers the mount read and every later refresh.
   const loadDestinations = useCallback(
     async (current: () => boolean) => {
+      if (!current()) return;
+      const seq = ++readSeqRef.current;
+      // A newer read has the say, whichever answers first.
+      const latest = () => current() && readSeqRef.current === seq;
+      setListed(false);
       try {
         const status = await remoteGetStatus();
-        if (!current()) return;
+        if (!latest()) return;
         const nextVisible = status.signed_in && status.bootstrapped;
         setVisible(nextVisible);
         if (!nextVisible) return;
         const list = await remoteUploadLibraries();
-        if (!current()) return;
+        if (!latest()) return;
         setLibraries(list);
         setListed(true);
         setPicked((previous) =>
@@ -100,7 +106,7 @@ export function UploadToServerCard() {
             : (list[0]?.library_id ?? null),
         );
       } catch {
-        if (current()) setVisible(false);
+        if (latest()) setVisible(false);
       }
     },
     [setVisible, setLibraries],

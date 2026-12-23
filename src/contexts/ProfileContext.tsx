@@ -31,14 +31,19 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Bumped as a switch starts and ends: an answer asked for before does
+  // not say where the last one left things.
+  const switchSeq = useRef(0);
+
   const refresh = useCallback(async () => {
+    const seq = switchSeq.current;
     try {
       const [list, active] = await Promise.all([
         listProfiles(),
         getActiveProfile(),
       ]);
       setProfiles(list);
-      setActiveProfile(active);
+      if (seq === switchSeq.current) setActiveProfile(active);
       setError(null);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -75,10 +80,6 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, []);
-
-  // Bumped as a switch starts and ends: an answer asked for before does
-  // not say where the last one left things.
-  const switchSeq = useRef(0);
 
   // A switch to `target` failed. The backend can fail after the new profile
   // is up (recording it as the last one used comes last), so it says which

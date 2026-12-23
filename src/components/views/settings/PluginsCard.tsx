@@ -120,6 +120,23 @@ export function PluginsCard({
     else setError(errorText(outcome.error));
   };
 
+  // The list is read again before the question is asked: the one on screen
+  // can be from an earlier opening of the page, and a version the user has
+  // not seen is not theirs to remove. A read that fails says so, and the
+  // same button asks again.
+  const onAskUninstall = async (pluginId: string) => {
+    setBusyId(pluginId);
+    setError(null);
+    try {
+      put(await listInstalledPlugins());
+      setConfirmingUninstall(pluginId);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const onUninstall = async (pluginId: string) => {
     setBusyId(pluginId);
     // Sent at once rather than behind the switches: held up, it could
@@ -351,7 +368,9 @@ export function PluginsCard({
                     ) : (
                       <button
                         type="button"
-                        onClick={() => setConfirmingUninstall(plugin.id)}
+                        onClick={() => {
+                          void onAskUninstall(plugin.id);
+                        }}
                         disabled={isBusy}
                         className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                         aria-label={t("settings.plugins.uninstallAria", {
