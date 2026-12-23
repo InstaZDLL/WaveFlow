@@ -12,7 +12,7 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
  */
 export function HiResBadgeCard() {
   const { t } = useTranslation();
-  const { visible, setVisible } = useHiResBadgeVisibility();
+  const { visible, ready, setVisible } = useHiResBadgeVisibility();
 
   return (
     <section aria-label={t("settings.hiResBadge.title")} className="px-4 py-3">
@@ -33,7 +33,7 @@ export function HiResBadgeCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={visible}
+          enabled={ready ? visible : null}
           onToggle={() => {
             void setVisible(!visible);
           }}

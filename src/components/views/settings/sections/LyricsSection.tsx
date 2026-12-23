@@ -16,7 +16,7 @@ import { Globe, Mic2 } from "lucide-react";
 
 interface LyricsSectionProps {
   handleCancelPrefetchLyrics: () => Promise<void>;
-  handlePreferLrclibToggle: () => Promise<void>;
+  handlePreferLrclibToggle: () => void;
   handlePrefetchLyrics: () => Promise<void>;
   handleTranslationLangChange: (next: string) => Promise<void>;
   isPrefetchingLyrics: boolean;
@@ -29,9 +29,9 @@ interface LyricsSectionProps {
     currentTitle: string | null;
   } | null;
   lyricsResultMsg: string | null;
-  preferLrclib: boolean;
-  preferLrclibBusy: boolean;
+  preferLrclib: boolean | null;
   targetGroup: string | null;
+  /** `""` is off, `null` not known yet. */
   translationLang: string | null;
   translationLangBusy: boolean;
 }
@@ -45,7 +45,6 @@ export function LyricsSection({
   lyricsPrefetchProgress,
   lyricsResultMsg,
   preferLrclib,
-  preferLrclibBusy,
   targetGroup,
   translationLang,
   translationLangBusy,
@@ -135,10 +134,11 @@ export function LyricsSection({
           <select
             id="lyrics-translation-lang-select"
             value={translationLang ?? ""}
-            disabled={translationLangBusy}
+            disabled={translationLang === null || translationLangBusy}
             onChange={(e) => void handleTranslationLangChange(e.target.value)}
             className="shrink-0 px-3 py-2 rounded-xl border border-zinc-200 bg-white text-sm text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed"
           >
+            {translationLang === null && <option value="" hidden />}
             {TRANSLATION_LANG_OPTIONS.map((opt) =>
               opt.value === "" ? (
                 <option key="off" value="">
@@ -166,8 +166,7 @@ export function LyricsSection({
           </div>
           <ToggleSwitch
             enabled={preferLrclib}
-            onToggle={() => void handlePreferLrclibToggle()}
-            disabled={preferLrclibBusy}
+            onToggle={handlePreferLrclibToggle}
             label={t("settings.lyricsPreferLrclib.title")}
           />
         </div>

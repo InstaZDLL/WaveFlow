@@ -4,14 +4,13 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Database, HardDriveDownload, Trash2, Loader2 } from "lucide-react";
 
 import {
-  radioCatalogueStatus,
   downloadRadioCatalogue,
   clearRadioCatalogue,
   setRadioCatalogueLocalFirst,
-  type RadioCatalogueStatus,
   type RadioCatalogueProgress,
 } from "../../../lib/tauri/webRadioCatalogue";
-import { getOfflineMode } from "../../../lib/tauri/offline";
+import { useKeptSetting, useKeptToggle } from "../../../hooks/useKeptSetting";
+import { OFFLINE_MODE, RADIO_CATALOGUE } from "../../../lib/settingSources";
 import { ToggleSwitch } from "../../common/ToggleSwitch";
 import { backendErrorText } from "../../../lib/backendError";
 
@@ -27,40 +26,24 @@ interface RadioCatalogueCardProps {
  */
 export function RadioCatalogueCard({ language }: RadioCatalogueCardProps) {
   const { t } = useTranslation();
-  const [status, setStatus] = useState<RadioCatalogueStatus | null>(null);
-  const [offline, setOffline] = useState(false);
+  const {
+    value: status,
+    error: loadError,
+    change,
+    reread,
+  } = useKeptSetting(RADIO_CATALOGUE);
+  const offline = useKeptToggle(OFFLINE_MODE).on ?? false;
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<RadioCatalogueProgress | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setError] = useState<string | null>(null);
+  const error =
+    actionError ??
+    (loadError === null
+      ? null
+      : t("settings.radioCatalogue.errors.loadFailed"));
   // Drop a stale download's late progress event after another action reset
   // the row (clear / a second download).
   const downloadSeqRef = useRef(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const [s, o] = await Promise.all([
-          radioCatalogueStatus(),
-          getOfflineMode(),
-        ]);
-        if (cancelled) return;
-        setStatus(s);
-        setOffline(o);
-      } catch (err) {
-        if (cancelled) return;
-        console.error("[RadioCatalogueCard] load failed", err);
-        // Fall back to an empty status so the card still renders (with the
-        // error) instead of vanishing on the `if (!status) return null`
-        // guard — the user can then read the message and retry.
-        setStatus({ count: 0, lastSyncedAt: null, localFirst: false });
-        setError(t("settings.radioCatalogue.errors.loadFailed"));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [t]);
 
   // Progress events fire on the backend's emit channel — subscribe once.
   useEffect(() => {
@@ -88,10 +71,8 @@ export function RadioCatalogueCard({ language }: RadioCatalogueCardProps) {
     setError(null);
     setProgress(null);
     try {
-      const count = await downloadRadioCatalogue();
-      if (downloadSeqRef.current !== seq) return;
-      const fresh = await radioCatalogueStatus();
-      setStatus({ ...fresh, count });
+      await downloadRadioCatalogue();
+      await reread();
     } catch (err) {
       if (downloadSeqRef.current !== seq) return;
       console.error("[RadioCatalogueCard] download failed", err);
@@ -115,8 +96,7 @@ export function RadioCatalogueCard({ language }: RadioCatalogueCardProps) {
     downloadSeqRef.current++;
     try {
       await clearRadioCatalogue();
-      const fresh = await radioCatalogueStatus();
-      setStatus(fresh);
+      await reread();
       setError(null);
     } catch (err) {
       console.error("[RadioCatalogueCard] clear failed", err);
@@ -124,23 +104,17 @@ export function RadioCatalogueCard({ language }: RadioCatalogueCardProps) {
     }
   };
 
-  const handleToggleLocalFirst = async () => {
-    if (!status) return;
-    const next = !status.localFirst;
-    setStatus({ ...status, localFirst: next }); // optimistic
-    try {
-      await setRadioCatalogueLocalFirst(next);
-    } catch (err) {
-      console.error("[RadioCatalogueCard] set local-first failed", err);
-      setStatus({ ...status, localFirst: !next }); // rollback
-    }
+  const handleToggleLocalFirst = () => {
+    const next = !status?.localFirst;
+    void change({
+      apply: (held) => ({ ...held, localFirst: next }),
+      write: () => setRadioCatalogueLocalFirst(next),
+    });
   };
 
-  if (!status) return null;
-
-  const hasCatalogue = status.count > 0;
+  const hasCatalogue = status !== null && status.count > 0;
   const lastSync =
-    status.lastSyncedAt && status.lastSyncedAt > 0
+    status?.lastSyncedAt && status.lastSyncedAt > 0
       ? new Date(status.lastSyncedAt).toLocaleString(language)
       : t("settings.radioCatalogue.neverSynced");
 
@@ -188,7 +162,7 @@ export function RadioCatalogueCard({ language }: RadioCatalogueCardProps) {
           <button
             type="button"
             onClick={handleDownload}
-            disabled={downloading || offline}
+            disabled={status === null || downloading || offline}
             title={
               offline ? t("settings.radioCatalogue.offlineHint") : undefined
             }

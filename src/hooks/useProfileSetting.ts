@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getProfileSetting, setProfileSetting } from "../lib/tauri/profile";
+import { readProfileRow, setProfileSetting } from "../lib/tauri/profile";
+import {
+  confirmedProfileRow,
+  holdProfileRow,
+  keptProfileRow,
+} from "../lib/profileRows";
 import { useProfile } from "./useProfile";
 import {
   PROFILE_SETTING_CHANGED,
@@ -31,9 +36,14 @@ import {
  *   value, which may itself never have been persisted after a run of
  *   failures. It only reverts when nothing newer replaced the value it
  *   installed (identity comparison).
- * - **Profile isolation.** A switch resets the value to the default and
- *   drops `ready` before reading the new profile, so the outgoing
- *   profile's preference never paints — even if that read then fails.
+ * - **Last known first.** A mount starts from what the row last held in
+ *   this window ([`profileRows`](../lib/profileRows.ts)), a write still on
+ *   its way included, and reads it again behind that. Only a row never
+ *   seen starts from the default, with `ready` still false.
+ * - **Profile isolation.** The value is tagged with the profile it was
+ *   read for, so the render that follows a switch already shows the new
+ *   profile's last known value, or the default with `ready` false — never
+ *   the outgoing profile's, even if the read then fails.
  *   Both IPC calls carry the captured profile id, so the backend
  *   refuses a queued write whose profile changed under it instead of
  *   writing it into the new one (a JS-side check can't cover that gap;
@@ -65,13 +75,14 @@ export interface ProfileSettingOptions<T> {
 export interface ProfileSetting<T> {
   value: T;
   /**
-   * `false` until the active profile's value has been read. Consumers
-   * whose default would paint something (a backdrop, a hidden card)
+   * `false` until the active profile's value is known: read by this
+   * mount, or by an earlier one. Consumers whose default would paint
+   * something (a backdrop, a hidden card, a switch in its off position)
    * gate on this so nothing flashes before the preference loads.
    */
   ready: boolean;
   /**
-   * `true` once a read of the active profile's value succeeded. `ready`
+   * `true` once this mount's read of the value succeeded. `ready`
    * also flips on a failed read, which leaves the default in place: a
    * consumer that writes the value somewhere else (to every row of a
    * table, say) waits for this instead, so a default the profile may not
@@ -128,6 +139,28 @@ export function useProfileBooleanSetting(options: {
   });
 }
 
+/** The value on screen, and the profile it belongs to. */
+interface Held<T> {
+  profileId: number | null;
+  value: T;
+  ready: boolean;
+  loaded: boolean;
+}
+
+/** What `profileId`'s value is shown as before this mount has read it. */
+function startingFrom<T>(
+  options: ProfileSettingOptions<T>,
+  profileId: number | null,
+): Held<T> {
+  const kept = keptProfileRow(profileId, options.key);
+  return {
+    profileId,
+    value: kept ? options.parse(kept.raw) : options.defaultValue,
+    ready: kept !== undefined,
+    loaded: false,
+  };
+}
+
 export function useProfileSetting<T>(
   options: ProfileSettingOptions<T>,
 ): ProfileSetting<T> {
@@ -149,18 +182,42 @@ export function useProfileSetting<T>(
     optionsRef.current = options;
   });
 
-  const [value, setValueState] = useState<T>(options.defaultValue);
-  const [ready, setReady] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [state, setState] = useState<Held<T>>(() =>
+    startingFrom(options, activeProfileId),
+  );
+  // The render that follows a switch, before the effect below has run: the
+  // state is the previous profile's, so start over without waiting for it.
+  // Kept in state as well (set during render, as React has it), so what is
+  // returned keeps its identity from one render to the next.
+  let held = state;
+  if (state.profileId !== activeProfileId) {
+    held = startingFrom(options, activeProfileId);
+    setState(held);
+  }
+  const { value, ready, loaded } = held;
 
   // Authoritative copy read synchronously by `setValue` — React state
   // lags a render behind, so two rapid updates would otherwise both
   // branch off the same stale snapshot.
-  const valueRef = useRef<T>(options.defaultValue);
-  const commit = useCallback((next: T) => {
-    valueRef.current = next;
-    setValueState(next);
-  }, []);
+  const valueRef = useRef<T>(value);
+  // A write that settles after a switch must not land on the new
+  // profile's state, hence the tag comparison in the updater.
+  const commit = useCallback(
+    (profileId: number | null, next: T, read = false) => {
+      valueRef.current = next;
+      setState((prev) =>
+        prev.profileId === profileId
+          ? {
+              ...prev,
+              value: next,
+              ready: prev.ready || read,
+              loaded: prev.loaded || read,
+            }
+          : prev,
+      );
+    },
+    [],
+  );
 
   // See `revision` on the returned shape: a counter, not a value, so
   // that a read landing on an unchanged value still wakes the consumers
@@ -168,7 +225,7 @@ export function useProfileSetting<T>(
   const [revision, setRevision] = useState(0);
 
   // Last value the backend acknowledged — the rollback target.
-  const confirmedRef = useRef<T>(options.defaultValue);
+  const confirmedRef = useRef<T>(value);
   const writeChainRef = useRef<Promise<unknown>>(Promise.resolve());
   // Who owns the value: bumped by every read AND every write, so
   // whoever acted last wins and stale results drop themselves.
@@ -186,15 +243,18 @@ export function useProfileSetting<T>(
   useEffect(() => {
     let cancelled = false;
     const { defaultValue, parse } = optionsRef.current;
-    // Start each profile from a clean slate so the outgoing profile's
-    // value can't paint while the new read is in flight — nor stay if
-    // that read fails.
-    /* eslint-disable react-hooks/set-state-in-effect */
-    setReady(false);
-    setLoaded(false);
-    commit(defaultValue);
-    /* eslint-enable react-hooks/set-state-in-effect */
-    confirmedRef.current = defaultValue;
+    // The refs follow the state onto this profile: the rollback target
+    // and the value an updater builds on are never the previous one's.
+    const start = startingFrom(optionsRef.current, activeProfileId).value;
+    valueRef.current = start;
+    // The row can be shown on a write another mount still has on its way:
+    // that one is not confirmed, and may be refused. With no row confirmed
+    // yet, what it goes back to is the default.
+    const confirm = (otherwise: T) => {
+      const row = confirmedProfileRow(activeProfileId, key);
+      confirmedRef.current = row ? parse(row.raw) : otherwise;
+    };
+    confirm(defaultValue);
 
     const refresh = async () => {
       // A read does NOT take the token on the way in; it notes what the
@@ -214,16 +274,15 @@ export function useProfileSetting<T>(
       const startedAt = ownerSeqRef.current;
       let relevant = false;
       try {
-        const raw = await getProfileSetting(key, activeProfileId);
+        const raw = await readProfileRow(key, activeProfileId);
         // Stale: a write (or a newer read) took the token while we
         // awaited and owns the value now.
         if (cancelled || ownerSeqRef.current !== startedAt) return;
         relevant = true;
         ownerSeqRef.current += 1;
         const parsed = parse(raw);
-        commit(parsed);
-        confirmedRef.current = parsed;
-        setLoaded(true);
+        commit(activeProfileId, parsed, true);
+        confirm(parsed);
       } catch (err) {
         console.error(`[${optionsRef.current.label}] read failed`, err);
         // Nothing to hand back -- this read never took the token. It
@@ -234,6 +293,16 @@ export function useProfileSetting<T>(
         // wanted rather than skipped over an optimistic value the
         // database had refused.
         relevant = ownerSeqRef.current === startedAt;
+        // What is shown may be a write another mount had on its way, and
+        // refused since, which is then why this read was asked for: what
+        // is known of the row without it is put back.
+        const kept = keptProfileRow(activeProfileId, key);
+        if (!cancelled && relevant) {
+          commit(
+            activeProfileId,
+            kept ? parse(kept.raw) : confirmedRef.current,
+          );
+        }
       } finally {
         // Ready on any OUTCOME -- a read that failed leaves the
         // default in place, and never flipping this would gate the
@@ -241,13 +310,13 @@ export function useProfileSetting<T>(
         // the value.
         //
         // Owning is not the same as having committed, which is what an
-        // earlier version of this comment got wrong. Between the
-        // effect's `commit(defaultValue)` and the newest read landing,
-        // `value` is the default; a stale read announcing ready in that
-        // window hands the consumer the default as though it were the
-        // stored answer. For `useContrastMode` that is the flash of
-        // ordinary contrast the gate exists to prevent, written over
-        // what the bootstrap had already stamped correctly.
+        // earlier version of this comment got wrong. For a row never
+        // seen before, `value` is the default until the newest read
+        // lands; a stale read announcing ready in that window hands the
+        // consumer the default as though it were the stored answer. For
+        // `useContrastMode` that is the flash of ordinary contrast the
+        // gate exists to prevent, written over what the bootstrap had
+        // already stamped correctly.
         //
         // Nothing is gated forever by this: whatever took ownership
         // either lands its own read, or is a write, and every write
@@ -263,7 +332,11 @@ export function useProfileSetting<T>(
         // the consumer re-applies its last confirmed value, which is
         // the right one to put back.
         if (!cancelled && relevant) {
-          setReady(true);
+          setState((prev) =>
+            prev.profileId === activeProfileId && !prev.ready
+              ? { ...prev, ready: true }
+              : prev,
+          );
           setRevision((r) => r + 1);
         }
       }
@@ -302,10 +375,14 @@ export function useProfileSetting<T>(
         typeof next === "function"
           ? (next as (previous: T) => T)(valueRef.current)
           : next;
-      commit(resolved);
       const profileAtWrite = activeProfileIdRef.current;
+      commit(profileAtWrite, resolved);
       const ownerSeq = ++ownerSeqRef.current;
       const writeSeq = ++writeSeqRef.current;
+      const raw = optionsRef.current.serialize(resolved);
+      // Kept from now on, not from the acknowledgement: the page can be
+      // left and opened again while the write is on its way.
+      const release = holdProfileRow(profileAtWrite, key, raw);
       const write = writeChainRef.current
         // Leading no-op catch: a prior failure must not break the chain
         // for later writes.
@@ -313,12 +390,13 @@ export function useProfileSetting<T>(
         .then(async () => {
           await setProfileSetting(
             key,
-            optionsRef.current.serialize(resolved),
+            raw,
             valueType,
             // The backend re-checks this under the switch lock; the JS
             // guard below is only an early out that saves an IPC hop.
             profileAtWrite,
           );
+          release(true);
           if (activeProfileIdRef.current !== profileAtWrite) return;
           confirmedRef.current = resolved;
           // Only the newest write broadcasts — an older one completing
@@ -331,26 +409,29 @@ export function useProfileSetting<T>(
       try {
         await write;
       } catch (err) {
+        release(false);
         console.error(`[${optionsRef.current.label}] write failed`, err);
         if (activeProfileIdRef.current !== profileAtWrite) return;
         // Roll back only when nothing newer took ownership. Comparing
         // the token rather than the value itself is what makes this work
         // for primitives, where two writes of `true` are indistinguishable.
         if (ownerSeq === ownerSeqRef.current) {
-          commit(confirmedRef.current);
-          // Broadcast the rollback too, not just the success. Other
-          // mounted consumers of this key were never told about the
-          // optimistic value, so they cannot undo it on their own --
-          // and the instance that *can* may be gone: a settings card
-          // that started a write and was unmounted when its panel
-          // closed never runs its own rollback, leaving whatever side
-          // effect it painted (a document attribute, a cached choice)
-          // describing a value the database refused. Guarded like the
-          // success path, so a stale failure cannot pull everyone back
-          // over a newer write.
-          if (writeSeq === writeSeqRef.current) {
-            window.dispatchEvent(new CustomEvent(event));
-          }
+          commit(profileAtWrite, confirmedRef.current);
+        }
+        // Broadcast the rollback too, not just the success. Other
+        // mounted consumers of this key were never told about the
+        // optimistic value, so they cannot undo it on their own --
+        // and the instance that *can* may be gone: a settings card
+        // that started a write and was unmounted when its panel
+        // closed never runs its own rollback, leaving whatever side
+        // effect it painted (a document attribute, a cached choice)
+        // describing a value the database refused. Nor does this
+        // instance once a read answered in between: it was given the
+        // value being written, and took the token with it. Guarded like
+        // the success path, so a stale failure cannot pull everyone
+        // back over a newer write.
+        if (writeSeq === writeSeqRef.current) {
+          window.dispatchEvent(new CustomEvent(event));
         }
       }
     },

@@ -11,6 +11,8 @@ const DEFAULT_ENABLED = SETTINGS[KEY].defaultValue;
 
 export interface CoverSlideshow {
   enabled: boolean;
+  /** `false` until the active profile's choice is known. */
+  ready: boolean;
   setEnabled: (next: boolean) => Promise<void>;
 }
 
@@ -24,11 +26,11 @@ export interface CoverSlideshow {
  * [`useProfileSetting`](./useProfileSetting.ts).
  */
 export function useCoverSlideshow(): CoverSlideshow {
-  const { value, setValue } = useProfileBooleanSetting({
+  const { value, ready, setValue } = useProfileBooleanSetting({
     key: KEY,
     defaultValue: DEFAULT_ENABLED,
     event: COVER_SLIDESHOW_EVENT,
     label: "useCoverSlideshow",
   });
-  return { enabled: value, setEnabled: setValue };
+  return { enabled: value, ready, setEnabled: setValue };
 }

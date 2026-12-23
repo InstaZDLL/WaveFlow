@@ -16,10 +16,11 @@ import {
   COVER_ACTION_KEY,
   PLAYER_BAR_LAYOUT_EVENT,
   PLAYER_BAR_LAYOUT_KEYS,
-  usePlayerBarLayout,
+  usePlayerBarLayoutState,
   type CoverAction,
   type PlayerBarLayout,
 } from "../../../hooks/usePlayerBarLayout";
+import { useProfile } from "../../../hooks/useProfile";
 import { setProfileSetting } from "../../../lib/tauri/profile";
 import { ToggleSwitch } from "../../common/ToggleSwitch";
 
@@ -43,36 +44,48 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
  */
 export function PlayerBarLayoutCard() {
   const { t } = useTranslation();
-  const layout = usePlayerBarLayout();
+  const { layout, ready } = usePlayerBarLayoutState();
+  const profileId = useProfile().activeProfile?.id ?? null;
   // Track whether any write is in-flight so we can dim the panel
   // briefly. Optimistic state lives in the hook (event-driven), not
   // here, so the visible toggles update before the round-trip
   // resolves.
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const writeBool = useCallback(async (key: string, value: boolean) => {
-    setBusyKey(key);
-    try {
-      await setProfileSetting(key, value ? "true" : "false", "bool");
-      window.dispatchEvent(new CustomEvent(PLAYER_BAR_LAYOUT_EVENT));
-    } catch (err) {
-      console.error(`[PlayerBarLayoutCard] set ${key} failed`, err);
-    } finally {
-      setBusyKey(null);
-    }
-  }, []);
+  const writeBool = useCallback(
+    async (key: string, value: boolean) => {
+      setBusyKey(key);
+      try {
+        await setProfileSetting(
+          key,
+          value ? "true" : "false",
+          "bool",
+          profileId,
+        );
+        window.dispatchEvent(new CustomEvent(PLAYER_BAR_LAYOUT_EVENT));
+      } catch (err) {
+        console.error(`[PlayerBarLayoutCard] set ${key} failed`, err);
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [profileId],
+  );
 
-  const writeCoverAction = useCallback(async (value: CoverAction) => {
-    setBusyKey(COVER_ACTION_KEY);
-    try {
-      await setProfileSetting(COVER_ACTION_KEY, value, "string");
-      window.dispatchEvent(new CustomEvent(PLAYER_BAR_LAYOUT_EVENT));
-    } catch (err) {
-      console.error("[PlayerBarLayoutCard] set cover action failed", err);
-    } finally {
-      setBusyKey(null);
-    }
-  }, []);
+  const writeCoverAction = useCallback(
+    async (value: CoverAction) => {
+      setBusyKey(COVER_ACTION_KEY);
+      try {
+        await setProfileSetting(COVER_ACTION_KEY, value, "string", profileId);
+        window.dispatchEvent(new CustomEvent(PLAYER_BAR_LAYOUT_EVENT));
+      } catch (err) {
+        console.error("[PlayerBarLayoutCard] set cover action failed", err);
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [profileId],
+  );
 
   // Button definitions — kept in render order so the preview grid
   // mirrors the actual bar layout left-to-right.
@@ -193,7 +206,10 @@ export function PlayerBarLayoutCard() {
             {t("settings.playerBarLayout.previewEmpty")}
           </p>
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
+          // Kept in place, unseen, until the layout is known.
+          <div
+            className={`flex flex-wrap items-center gap-2 ${ready ? "" : "invisible"}`}
+          >
             {visibleButtons
               .filter((b) => b.prop !== "showAudioQualityFooter")
               .map(({ prop, icon: Icon, labelKey }) => (
@@ -233,7 +249,7 @@ export function PlayerBarLayoutCard() {
                   </span>
                 </span>
                 <ToggleSwitch
-                  enabled={checked}
+                  enabled={ready ? checked : null}
                   onToggle={() => writeBool(settingKey, !checked)}
                   label={t(labelKey)}
                   disabled={isBusy}
@@ -251,7 +267,7 @@ export function PlayerBarLayoutCard() {
         </legend>
         <div className="space-y-1">
           {coverOptions.map(({ value, labelKey, descriptionKey }) => {
-            const checked = layout.coverAction === value;
+            const checked = ready && layout.coverAction === value;
             const isBusy = busyKey === COVER_ACTION_KEY;
             return (
               <label
@@ -265,7 +281,7 @@ export function PlayerBarLayoutCard() {
                   name="cover-action"
                   value={value}
                   checked={checked}
-                  disabled={isBusy}
+                  disabled={!ready || isBusy}
                   onChange={() => writeCoverAction(value)}
                   className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-pointer disabled:cursor-not-allowed"
                 />

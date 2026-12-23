@@ -10,18 +10,16 @@ import {
 } from "lucide-react";
 import { openUrl } from "../../../lib/tauri/external";
 import {
-  getDiscordRpcEnabled,
   getLastfmApiKey,
   getLastfmApiSecret,
   lastfmGetStatus,
   lastfmLogin,
-  setDiscordRpcEnabled,
   setLastfmApiKey,
   setLastfmApiSecret,
   type LastfmStatus,
 } from "../../../lib/tauri/integration";
-import { SETTINGS } from "../../../lib/settingsRegistry";
-import { getOfflineMode } from "../../../lib/tauri/offline";
+import { useKeptToggle } from "../../../hooks/useKeptSetting";
+import { DISCORD_RPC, OFFLINE_MODE } from "../../../lib/settingSources";
 import { useEnrichmentSwitch } from "../../../hooks/useEnrichmentSettings";
 import { openView } from "../../../lib/discovery";
 import { FeatureCard } from "../../discovery/FeatureCard";
@@ -47,33 +45,7 @@ export function ConnectionsStep({
 }) {
   const { t } = useTranslation();
 
-  const [discord, setDiscord] = useState<boolean | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    getDiscordRpcEnabled()
-      .then((on) => {
-        if (!cancelled) setDiscord(on);
-      })
-      .catch((err) => {
-        console.error("[Onboarding] read discord rpc failed", err);
-        if (!cancelled) {
-          setDiscord(SETTINGS["integrations.discord_rpc"].defaultValue);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  const toggleDiscord = () => {
-    if (discord == null) return;
-    onTouch();
-    const next = !discord;
-    setDiscord(next);
-    setDiscordRpcEnabled(next).catch((err) => {
-      console.error("[Onboarding] set discord rpc failed", err);
-      setDiscord(!next);
-    });
-  };
+  const discord = useKeptToggle(DISCORD_RPC);
 
   return (
     <div>
@@ -94,9 +66,11 @@ export function ConnectionsStep({
             art="discord"
             title={t("onboarding.connections.discord.title")}
             benefit={t("onboarding.connections.discord.benefit")}
-            checked={discord ?? false}
-            disabled={discord == null}
-            onToggle={toggleDiscord}
+            checked={discord.on}
+            onToggle={() => {
+              onTouch();
+              void discord.toggle();
+            }}
           />
           <FeatureCard
             art="server"
@@ -141,18 +115,7 @@ function EnrichmentCard({
 }) {
   const { t } = useTranslation();
   const engine = useEnrichmentSwitch();
-  const [offlineMode, setOfflineMode] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    getOfflineMode()
-      .then((on) => {
-        if (!cancelled) setOfflineMode(on);
-      })
-      .catch((err) => console.error("[Onboarding] read offline failed", err));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const offlineMode = useKeptToggle(OFFLINE_MODE).on;
 
   const title = t("settings.enrichment.title");
   const benefit = t("settings.enrichment.subtitle");
@@ -171,8 +134,7 @@ function EnrichmentCard({
       art="enrichment"
       title={title}
       benefit={benefit}
-      checked={engine.enabled}
-      disabled={!engine.ready}
+      checked={engine.ready ? engine.enabled : null}
       onToggle={() => {
         onTouch();
         void engine.toggle();

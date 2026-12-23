@@ -10,6 +10,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { useAnyModalOpen } from "./useModalA11y";
 import { useLibrary } from "./useLibrary";
 import { useProfile } from "./useProfile";
+import { useKeptState, type KeptMemory } from "./useKeptSetting";
 import { useProfileBooleanSetting } from "./useProfileSetting";
 import { OPEN_WHATS_NEW_EVENT } from "../lib/discovery";
 import { SETTINGS } from "../lib/settingsRegistry";
@@ -51,10 +52,16 @@ export function useWhatsNewButton() {
   });
 }
 
+const RELEASE: KeptMemory<WhatsNewRelease | null> = {
+  name: "what's new release",
+  scope: "app",
+  initial: null,
+};
+
 /** The release this version can show on demand: `null` hides what would
  *  open an empty panel (Settings' row, About's link). */
 export function useWhatsNewRelease(): WhatsNewRelease | null {
-  const [release, setRelease] = useState<WhatsNewRelease | null>(null);
+  const [release, setRelease] = useKeptState(RELEASE);
   useEffect(() => {
     let cancelled = false;
     getVersion()
@@ -65,7 +72,7 @@ export function useWhatsNewRelease(): WhatsNewRelease | null {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setRelease]);
   return release;
 }
 
@@ -141,7 +148,8 @@ export function useWhatsNew(blocked: boolean): WhatsNewState {
   const anyModalOpen = useAnyModalOpen();
   const focused = useWindowFocused();
 
-  const [release, setRelease] = useState<WhatsNewRelease | null>(null);
+  // The same one Settings and About show, known to them from the launch on.
+  const [release, setRelease] = useKeptState(RELEASE);
   const [pending, setPending] = useState<WhatsNewRelease | null>(null);
   const [shown, setShown] = useState<WhatsNewRelease | null>(null);
   const [open, setOpen] = useState(false);
@@ -186,6 +194,7 @@ export function useWhatsNew(blocked: boolean): WhatsNewState {
     isProfileLoading,
     isLibraryLoading,
     loadedProfileId,
+    setRelease,
   ]);
 
   const showPanel = useCallback((next: WhatsNewRelease, unseen: boolean) => {

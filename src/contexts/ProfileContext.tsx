@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ProfileContext } from "../hooks/useProfile";
 import {
   createProfile as apiCreateProfile,
@@ -12,6 +18,12 @@ import {
   type CreateProfileInput,
   type Profile,
 } from "../lib/tauri/profile";
+import {
+  keptProfileSwitchEnded,
+  keptProfileSwitchStarted,
+} from "../lib/keptSettings";
+import { refreshHiResBadgeVisibility } from "../hooks/useHiResBadgeVisibility";
+import { forgetProfileRows } from "../lib/profileRows";
 
 export function ProfileProvider({ children }: { children: ReactNode }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -19,14 +31,19 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Bumped as a switch starts and ends: an answer asked for before does
+  // not say where the last one left things.
+  const switchSeq = useRef(0);
+
   const refresh = useCallback(async () => {
+    const seq = switchSeq.current;
     try {
       const [list, active] = await Promise.all([
         listProfiles(),
         getActiveProfile(),
       ]);
       setProfiles(list);
-      setActiveProfile(active);
+      if (seq === switchSeq.current) setActiveProfile(active);
       setError(null);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -64,10 +81,47 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // A switch to `target` failed. The backend can fail after the new profile
+  // is up (recording it as the last one used comes last), so it says which
+  // one it answers for, and what is shown follows. Asked until it does:
+  // the settings of the page stay as they are meanwhile, neither read nor
+  // changed, since they could be the other profile's.
+  const settleFailedSwitch = useCallback(async (target: number) => {
+    for (;;) {
+      const seq = switchSeq.current;
+      const active = await getActiveProfile().catch(() => null);
+      if (active && seq === switchSeq.current) {
+        if (active.id === target) {
+          forgetProfileRows();
+          refreshHiResBadgeVisibility();
+          setActiveProfile(active);
+        }
+        keptProfileSwitchEnded(active.id);
+        return;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 1000));
+    }
+  }, []);
+
   const switchProfile = useCallback(
     async (profileId: number) => {
       try {
-        const updated = await apiSwitchProfile(profileId);
+        // The settings kept from one page to the next are the profile's:
+        // told around the switch, so nothing read across it is kept.
+        keptProfileSwitchStarted();
+        switchSeq.current += 1;
+        let updated: Profile;
+        try {
+          updated = await apiSwitchProfile(profileId);
+        } catch (err) {
+          switchSeq.current += 1;
+          void settleFailedSwitch(profileId);
+          throw err;
+        }
+        switchSeq.current += 1;
+        forgetProfileRows();
+        refreshHiResBadgeVisibility();
+        keptProfileSwitchEnded(updated.id);
         setActiveProfile(updated);
         // `last_used_at` changed, so the ordering of `profiles` may differ.
         await refresh();
@@ -77,7 +131,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [refresh],
+    [refresh, settleFailedSwitch],
   );
 
   const createProfile = useCallback(

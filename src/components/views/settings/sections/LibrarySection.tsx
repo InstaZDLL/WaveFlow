@@ -28,7 +28,7 @@ interface LibrarySectionProps {
     total: number;
     artistName: string;
   } | null;
-  autoAnalyze: boolean;
+  autoAnalyze: boolean | null;
   coverProgress: { current: number; total: number; albumTitle: string } | null;
   coverResultMsg: string | null;
   handleAnalyzeLibrary: () => Promise<void>;
@@ -40,7 +40,7 @@ interface LibrarySectionProps {
   handleToggleAutoAnalyze: () => void;
   handleToggleIgnoreArticles: () => void;
   handleToggleScanOnStart: () => void;
-  ignoreArticles: boolean;
+  ignoreArticles: boolean | null;
   isAnalyzingLib: boolean;
   isFetchingArtists: boolean;
   isFetchingCovers: boolean;
@@ -49,7 +49,7 @@ interface LibrarySectionProps {
   libraries: Library[];
   localArtistRescanStatus: string | null;
   savingIgnoreArticles: boolean;
-  scanOnStart: boolean;
+  scanOnStart: boolean | null;
   setIsDuplicatesOpen: Dispatch<SetStateAction<boolean>>;
   targetGroup: string | null;
 }

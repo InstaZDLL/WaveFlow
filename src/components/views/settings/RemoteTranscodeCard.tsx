@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { AudioLines } from "lucide-react";
 
@@ -12,6 +12,24 @@ import {
   useRemoteTranscode,
   type RemoteTranscodeFormat,
 } from "../../../hooks/useRemoteTranscode";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+/** The address of the server signed in to, `null` when there is none. */
+const SIGNED_IN_TO: KeptMemory<string | null> = {
+  name: "remote transcode signed in to",
+  scope: "profile",
+  initial: null,
+};
+/** What a server said it can do, with the address it was asked at: the
+ *  profile can be bound to another one since. */
+const SERVER: KeptMemory<{
+  url: string;
+  answer: RemoteTranscodeStatus;
+} | null> = {
+  name: "remote transcode server",
+  scope: "profile",
+  initial: null,
+};
 
 const FORMATS: ReadonlyArray<{
   id: RemoteTranscodeFormat;
@@ -56,42 +74,45 @@ export function RemoteTranscodeCard() {
   const { t } = useTranslation();
   const { format, bitrate, ready, setFormat, setBitrate } =
     useRemoteTranscode();
-  const [visible, setVisible] = useState(false);
-  const [server, setServer] = useState<RemoteTranscodeStatus | null>(null);
+  const [signedInTo, , askSignedInTo] = useKeptState(SIGNED_IN_TO);
+  const [asked, , askServer] = useKeptState(SERVER);
+  const server = asked?.url === signedInTo ? asked?.answer : null;
   const mountedRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
     void (async () => {
+      let url: string | null = null;
+      const signedInAnswered = askSignedInTo();
       try {
         const status = await remoteGetStatus();
-        if (!mountedRef.current) return;
-        const nextVisible = status.signed_in;
-        setVisible(nextVisible);
-        if (!nextVisible) return;
+        if (status.signed_in) url = status.server_url;
       } catch {
-        if (mountedRef.current) setVisible(false);
-        return;
+        // No such command, or no answer: the card hides.
       }
+      if (!mountedRef.current || !signedInAnswered(url)) return;
+      if (url === null) return;
       // Its own catch, deliberately. This one is a network call to a server
       // that may be asleep, off the LAN, or simply behind an offline switch —
       // none of which is a reason to take the preference away. Sharing the
       // block above would have hidden the whole card exactly when someone is
       // most likely to be setting it: before leaving the network.
+      const serverAnswered = askServer();
       try {
-        const transcode = await remoteTranscodeStatus();
-        if (mountedRef.current) setServer(transcode);
+        const answer = await remoteTranscodeStatus();
+        if (mountedRef.current) serverAnswered({ url, answer });
       } catch {
-        // Leave `server` null: the ceilings are informational, and the
-        // backend falls back to the original bytes on its own.
+        // Leave what this server last said, or nothing: the ceilings are
+        // informational, and the backend falls back to the original bytes
+        // on its own.
       }
     })();
     return () => {
       mountedRef.current = false;
     };
-  }, []);
+  }, [askSignedInTo, askServer]);
 
-  if (!visible || !ready) return null;
+  if (signedInTo === null || !ready) return null;
 
   const isOn = format !== "off";
   // A server built without FFmpeg cannot honour the preference however it is

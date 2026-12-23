@@ -3,8 +3,10 @@ import {
   DSD_PRECISION_TAPS,
   REPLAYGAIN_ADJUST_LIMIT_DB,
   REPLAYGAIN_MODES,
-  type ReplayGainMode,
+  type AudioSettingsSnapshot,
 } from "../../../../lib/tauri/player";
+import type { KeptSetting } from "../../../../hooks/useKeptSetting";
+import { audioChange, type AudioSwitch } from "../../../../lib/settingSources";
 import { EqualizerCard } from "../EqualizerCard";
 import { ExclusiveModeCard } from "../ExclusiveModeCard";
 import { SettingsCategoryHeader } from "../SettingsCategoryHeader";
@@ -31,86 +33,39 @@ import {
   Volume2,
 } from "lucide-react";
 
+/** The settings are `null` until they are known. */
 interface AudioSectionProps {
-  autoMix: boolean;
-  autoMixHydrated: boolean;
-  crossfadeSec: number;
+  audio: AudioSettingsSnapshot | null;
+  autoMix: boolean | null;
+  changeAudio: KeptSetting<AudioSettingsSnapshot>["change"];
   dopPlatformSupported: boolean;
-  dsdDop: boolean;
-  dsdTaps: 256 | 1024 | 2048;
-  dynamicCrossfade: boolean;
-  dynamicCrossfadeHydrated: boolean;
-  gapless: boolean;
-  handleCrossfadeChange: (sec: number) => void;
-  handleReplayGainFallbackChange: (value: number) => void;
-  handleReplayGainModeChange: (next: ReplayGainMode) => void;
-  handleReplayGainPreampChange: (value: number) => void;
-  handleSetDsdPrecision: (next: 256 | 1024 | 2048) => void;
+  dynamicCrossfade: boolean | null;
   handleToggleAutoMix: () => void;
-  handleToggleDsdDop: () => void;
   handleToggleDynamicCrossfade: () => void;
-  handleToggleGapless: () => void;
-  handleToggleMatchSourceRate: () => void;
-  handleToggleMono: () => void;
-  handleToggleNormalize: () => void;
-  handleTogglePauseOnDeviceLoss: () => void;
-  handleToggleReplayGain: () => void;
-  handleToggleReplayGainPreventClipping: () => void;
   handleToggleSmartCrossfade: () => void;
-  matchSourceRate: boolean;
-  mono: boolean;
-  normalize: boolean;
-  pauseOnDeviceLoss: boolean;
-  replayGain: boolean;
-  replayGainFallback: number;
-  replayGainMode: ReplayGainMode;
-  replayGainPreamp: number;
-  replayGainPreventClipping: boolean;
-  smartCrossfade: boolean;
-  smartCrossfadeHydrated: boolean;
+  smartCrossfade: boolean | null;
   targetGroup: string | null;
 }
 
 export function AudioSection({
+  audio,
   autoMix,
-  autoMixHydrated,
-  crossfadeSec,
+  changeAudio,
   dopPlatformSupported,
-  dsdDop,
-  dsdTaps,
   dynamicCrossfade,
-  dynamicCrossfadeHydrated,
-  gapless,
-  handleCrossfadeChange,
-  handleReplayGainFallbackChange,
-  handleReplayGainModeChange,
-  handleReplayGainPreampChange,
-  handleSetDsdPrecision,
   handleToggleAutoMix,
-  handleToggleDsdDop,
   handleToggleDynamicCrossfade,
-  handleToggleGapless,
-  handleToggleMatchSourceRate,
-  handleToggleMono,
-  handleToggleNormalize,
-  handleTogglePauseOnDeviceLoss,
-  handleToggleReplayGain,
-  handleToggleReplayGainPreventClipping,
   handleToggleSmartCrossfade,
-  matchSourceRate,
-  mono,
-  normalize,
-  pauseOnDeviceLoss,
-  replayGain,
-  replayGainFallback,
-  replayGainMode,
-  replayGainPreamp,
-  replayGainPreventClipping,
   smartCrossfade,
-  smartCrossfadeHydrated,
   targetGroup,
 }: AudioSectionProps) {
   const { t } = useTranslation();
+  const crossfadeSec = audio && Math.round(audio.crossfade_ms / 1000);
+  const switchProps = (field: AudioSwitch) => ({
+    enabled: audio?.[field] ?? null,
+    onToggle: () =>
+      void changeAudio(audioChange.toggle(field, !audio?.[field])),
+  });
   return (
     <section
       aria-labelledby="settings-heading-playback"
@@ -143,8 +98,7 @@ export function AudioSection({
               </div>
             </div>
             <ToggleSwitch
-              enabled={dsdDop}
-              onToggle={handleToggleDsdDop}
+              {...switchProps("dsd_dop")}
               label={t("settings.dsdDop.title")}
             />
           </div>
@@ -173,8 +127,14 @@ export function AudioSection({
               compact
               minWidth={8}
               labelledBy="settings-dsd-precision-label"
-              value={dsdTaps}
-              onChange={(taps) => handleSetDsdPrecision(taps)}
+              value={
+                DSD_PRECISION_TAPS.find((taps) => taps === audio?.dsd_taps) ??
+                null
+              }
+              disabled={audio === null}
+              onChange={(taps) =>
+                void changeAudio(audioChange.dsdPrecision(taps))
+              }
               choices={DSD_PRECISION_TAPS.map((taps, index) => ({
                 value: taps,
                 label:
@@ -214,8 +174,7 @@ export function AudioSection({
             </div>
           </div>
           <ToggleSwitch
-            enabled={pauseOnDeviceLoss}
-            onToggle={handleTogglePauseOnDeviceLoss}
+            {...switchProps("pause_on_device_loss")}
             label={t("settings.pauseOnDeviceLoss.title")}
           />
         </div>
@@ -239,8 +198,7 @@ export function AudioSection({
             </div>
           </div>
           <ToggleSwitch
-            enabled={gapless}
-            onToggle={handleToggleGapless}
+            {...switchProps("gapless")}
             label={t("settings.gapless.title")}
           />
         </div>
@@ -261,7 +219,9 @@ export function AudioSection({
             </div>
           </div>
           <div className="flex items-center space-x-3">
-            <CrossfadePreview seconds={crossfadeSec} max={12} />
+            <span className={crossfadeSec === null ? "invisible" : "contents"}>
+              <CrossfadePreview seconds={crossfadeSec ?? 0} max={12} />
+            </span>
             <input
               type="range"
               // An audio slider, like the volume: left to right in every
@@ -270,13 +230,16 @@ export function AudioSection({
               min={0}
               max={12}
               step={1}
-              value={crossfadeSec}
-              onChange={(e) => handleCrossfadeChange(Number(e.target.value))}
-              className="w-32 h-1.5 rounded-full appearance-none bg-zinc-200 dark:bg-zinc-700 accent-emerald-500 cursor-pointer"
+              value={crossfadeSec ?? 0}
+              disabled={crossfadeSec === null}
+              onChange={(e) =>
+                void changeAudio(audioChange.crossfade(Number(e.target.value)))
+              }
+              className="w-32 h-1.5 rounded-full appearance-none bg-zinc-200 dark:bg-zinc-700 accent-emerald-500 cursor-pointer disabled:opacity-40 disabled:cursor-default"
               aria-label={t("settings.crossfade.title")}
             />
             <span className="text-sm font-medium text-zinc-500 w-10 text-end tabular-nums">
-              {crossfadeSec} s
+              {crossfadeSec === null ? "" : `${crossfadeSec} s`}
             </span>
           </div>
         </div>
@@ -300,7 +263,6 @@ export function AudioSection({
             <ToggleSwitch
               enabled={smartCrossfade}
               onToggle={handleToggleSmartCrossfade}
-              disabled={!smartCrossfadeHydrated}
               label={t("settings.smartCrossfade.title")}
             />
           </div>
@@ -323,7 +285,6 @@ export function AudioSection({
             <ToggleSwitch
               enabled={dynamicCrossfade}
               onToggle={handleToggleDynamicCrossfade}
-              disabled={!dynamicCrossfadeHydrated}
               label={t("settings.dynamicCrossfade.title")}
             />
           </div>
@@ -346,7 +307,6 @@ export function AudioSection({
             <ToggleSwitch
               enabled={autoMix}
               onToggle={handleToggleAutoMix}
-              disabled={!autoMixHydrated}
               label={t("settings.autoMix.title")}
             />
           </div>
@@ -370,8 +330,7 @@ export function AudioSection({
             </div>
           </div>
           <ToggleSwitch
-            enabled={normalize}
-            onToggle={handleToggleNormalize}
+            {...switchProps("normalize")}
             label={t("settings.normalize.title")}
           />
         </div>
@@ -392,12 +351,11 @@ export function AudioSection({
             </div>
           </div>
           <ToggleSwitch
-            enabled={replayGain}
-            onToggle={handleToggleReplayGain}
+            {...switchProps("replaygain")}
             label={t("settings.replayGain.title")}
           />
         </div>
-        {replayGain && (
+        {audio?.replaygain && (
           <div className="settings-dependent">
             {/* Pre-amp */}
             <div className="settings-row flex items-center justify-between">
@@ -418,16 +376,20 @@ export function AudioSection({
                   min={-REPLAYGAIN_ADJUST_LIMIT_DB}
                   max={REPLAYGAIN_ADJUST_LIMIT_DB}
                   step={0.5}
-                  value={replayGainPreamp}
+                  value={audio.replaygain_preamp_db}
                   onChange={(e) =>
-                    handleReplayGainPreampChange(Number(e.target.value))
+                    void changeAudio(
+                      audioChange.replayGainOptions({
+                        replaygain_preamp_db: Number(e.target.value),
+                      }),
+                    )
                   }
                   className="w-32 h-1.5 rounded-full appearance-none bg-zinc-200 dark:bg-zinc-700 accent-emerald-500 cursor-pointer"
                   aria-label={t("settings.replayGain.preamp.title")}
                 />
                 <span className="text-sm font-medium text-zinc-500 w-16 text-end tabular-nums">
                   {t("settings.replayGain.decibels", {
-                    value: replayGainPreamp.toFixed(1),
+                    value: audio.replaygain_preamp_db.toFixed(1),
                   })}
                 </span>
               </div>
@@ -452,16 +414,20 @@ export function AudioSection({
                   min={-REPLAYGAIN_ADJUST_LIMIT_DB}
                   max={REPLAYGAIN_ADJUST_LIMIT_DB}
                   step={0.5}
-                  value={replayGainFallback}
+                  value={audio.replaygain_fallback_db}
                   onChange={(e) =>
-                    handleReplayGainFallbackChange(Number(e.target.value))
+                    void changeAudio(
+                      audioChange.replayGainOptions({
+                        replaygain_fallback_db: Number(e.target.value),
+                      }),
+                    )
                   }
                   className="w-32 h-1.5 rounded-full appearance-none bg-zinc-200 dark:bg-zinc-700 accent-emerald-500 cursor-pointer"
                   aria-label={t("settings.replayGain.fallback.title")}
                 />
                 <span className="text-sm font-medium text-zinc-500 w-16 text-end tabular-nums">
                   {t("settings.replayGain.decibels", {
-                    value: replayGainFallback.toFixed(1),
+                    value: audio.replaygain_fallback_db.toFixed(1),
                   })}
                 </span>
               </div>
@@ -480,8 +446,10 @@ export function AudioSection({
                   compact
                   minWidth={9}
                   labelledBy="settings-replaygain-mode-label"
-                  value={replayGainMode}
-                  onChange={(mode) => handleReplayGainModeChange(mode)}
+                  value={audio.replaygain_mode}
+                  onChange={(mode) =>
+                    void changeAudio(audioChange.replayGainMode(mode))
+                  }
                   choices={REPLAYGAIN_MODES.map((mode) => ({
                     value: mode,
                     label: t(`settings.replayGain.mode.${mode}`),
@@ -503,8 +471,15 @@ export function AudioSection({
                 </div>
               </div>
               <ToggleSwitch
-                enabled={replayGainPreventClipping}
-                onToggle={handleToggleReplayGainPreventClipping}
+                enabled={audio.replaygain_prevent_clipping}
+                onToggle={() =>
+                  void changeAudio(
+                    audioChange.replayGainOptions({
+                      replaygain_prevent_clipping:
+                        !audio.replaygain_prevent_clipping,
+                    }),
+                  )
+                }
                 label={t("settings.replayGain.preventClipping.title")}
               />
             </div>
@@ -535,8 +510,7 @@ export function AudioSection({
             </div>
           </div>
           <ToggleSwitch
-            enabled={matchSourceRate}
-            onToggle={handleToggleMatchSourceRate}
+            {...switchProps("match_source_rate")}
             label={t("settings.matchSourceRate.title")}
           />
         </div>
@@ -557,8 +531,7 @@ export function AudioSection({
             </div>
           </div>
           <ToggleSwitch
-            enabled={mono}
-            onToggle={handleToggleMono}
+            {...switchProps("mono")}
             label={t("settings.mono.title")}
           />
         </div>

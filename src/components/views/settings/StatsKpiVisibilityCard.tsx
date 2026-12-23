@@ -61,11 +61,7 @@ export function StatsKpiVisibilityCard() {
                   {t(KPI_LABEL_KEYS[id])}
                 </span>
                 <ToggleSwitch
-                  enabled={checked}
-                  // Block toggles until the per-profile preference has
-                  // loaded — `hidden` is momentarily empty during the
-                  // read, so a click here would persist a wrong state.
-                  disabled={!ready}
+                  enabled={ready ? checked : null}
                   onToggle={() => {
                     toggle(id);
                   }}

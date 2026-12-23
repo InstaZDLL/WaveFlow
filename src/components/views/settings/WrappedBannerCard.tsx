@@ -19,7 +19,7 @@ import {
  */
 export function WrappedBannerCard() {
   const { t } = useTranslation();
-  const { mode, setMode, inSeason, dismissedYear, undismiss } =
+  const { mode, modeReady, setMode, inSeason, dismissedYear, undismiss } =
     useWrappedBannerVisibility();
 
   const options: Array<{
@@ -96,7 +96,7 @@ export function WrappedBannerCard() {
         </legend>
         <div className="space-y-1">
           {options.map(({ value, labelKey, descriptionKey }) => {
-            const checked = mode === value;
+            const checked = modeReady && mode === value;
             return (
               <label
                 key={value}
@@ -107,10 +107,11 @@ export function WrappedBannerCard() {
                   name="wrapped-banner-mode"
                   value={value}
                   checked={checked}
+                  disabled={!modeReady}
                   onChange={() => {
                     void setMode(value);
                   }}
-                  className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-pointer"
+                  className="mt-0.5 w-4 h-4 accent-emerald-500 cursor-pointer disabled:cursor-default"
                 />
                 <span className="min-w-0">
                   <span className="block text-sm text-zinc-800 dark:text-zinc-200">

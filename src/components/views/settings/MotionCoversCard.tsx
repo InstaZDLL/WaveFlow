@@ -31,10 +31,9 @@ export function MotionCoversCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={enabled}
+          enabled={ready ? enabled : null}
           // Until the profile's value is read the switch shows the default;
           // a click then would flip that, not what is stored.
-          disabled={!ready}
           onToggle={() => {
             void setEnabled(!enabled);
           }}

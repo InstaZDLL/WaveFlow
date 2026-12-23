@@ -81,10 +81,7 @@ export function LyricsProvidersCard() {
                   the flip is easy to get backwards: switching on means
                   removing from that list. */}
               <ToggleSwitch
-                enabled={!disabled.includes(provider)}
-                // Until the profile's value lands, `disabled` is the
-                // default, and a click would persist the wrong list.
-                disabled={!ready}
+                enabled={ready ? !disabled.includes(provider) : null}
                 onToggle={() => {
                   setEnabled(provider, disabled.includes(provider));
                 }}

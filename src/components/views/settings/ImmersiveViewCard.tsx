@@ -12,6 +12,7 @@ import {
   IMMERSIVE_PREFS_EVENT,
   useImmersivePrefs,
 } from "../../../hooks/useImmersivePrefs";
+import { useProfile } from "../../../hooks/useProfile";
 import { setProfileSetting } from "../../../lib/tauri/profile";
 import { ToggleSwitch } from "../../common/ToggleSwitch";
 
@@ -36,6 +37,7 @@ type ImmersiveToggleKey = keyof typeof IMMERSIVE_PREF_KEYS;
 export function ImmersiveViewCard() {
   const { t } = useTranslation();
   const prefs = useImmersivePrefs();
+  const profileId = useProfile().activeProfile?.id ?? null;
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const writeBool = useCallback(
@@ -43,7 +45,12 @@ export function ImmersiveViewCard() {
       const key = IMMERSIVE_PREF_KEYS[prop];
       setBusyKey(key);
       try {
-        await setProfileSetting(key, value ? "true" : "false", "bool");
+        await setProfileSetting(
+          key,
+          value ? "true" : "false",
+          "bool",
+          profileId,
+        );
         window.dispatchEvent(new CustomEvent(IMMERSIVE_PREFS_EVENT));
       } catch (err) {
         console.error(`[ImmersiveViewCard] set ${key} failed`, err);
@@ -51,7 +58,7 @@ export function ImmersiveViewCard() {
         setBusyKey(null);
       }
     },
-    [],
+    [profileId],
   );
 
   const rows: Array<{
@@ -118,7 +125,7 @@ export function ImmersiveViewCard() {
                 </span>
               </span>
               <ToggleSwitch
-                enabled={prefs[prop]}
+                enabled={prefs.loaded ? prefs[prop] : null}
                 onToggle={() => void writeBool(prop, !prefs[prop])}
                 label={title}
                 disabled={busyKey === key}

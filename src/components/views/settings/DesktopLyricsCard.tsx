@@ -23,7 +23,7 @@ import {
  */
 export function DesktopLyricsCard() {
   const { t } = useTranslation();
-  const { status, toggleOpen, setLocked } = useDesktopLyricsStatus();
+  const { status, known, toggleOpen, setLocked } = useDesktopLyricsStatus();
   const { style, ready, update, reset } = useDesktopLyricsStyle();
 
   return (
@@ -48,7 +48,7 @@ export function DesktopLyricsCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={status.open}
+          enabled={known ? status.open : null}
           onToggle={toggleOpen}
           label={t("desktopLyrics.title")}
         />
@@ -67,7 +67,7 @@ export function DesktopLyricsCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={status.locked}
+          enabled={known ? status.locked : null}
           onToggle={() => setLocked(!status.locked)}
           label={t("desktopLyrics.lock")}
           disabled={!status.open}
@@ -207,40 +207,36 @@ export function DesktopLyricsCard() {
         <div className="flex items-center justify-between gap-3 text-sm text-zinc-700 dark:text-zinc-200">
           <span>{t("settings.desktopLyrics.showTranslation")}</span>
           <ToggleSwitch
-            enabled={style.showTranslation}
+            enabled={ready ? style.showTranslation : null}
             onToggle={() => update({ showTranslation: !style.showTranslation })}
             label={t("settings.desktopLyrics.showTranslation")}
-            disabled={!ready}
           />
         </div>
 
         <div className="flex items-center justify-between gap-3 text-sm text-zinc-700 dark:text-zinc-200">
           <span>{t("settings.desktopLyrics.showNextLine")}</span>
           <ToggleSwitch
-            enabled={style.showNextLine}
+            enabled={ready ? style.showNextLine : null}
             onToggle={() => update({ showNextLine: !style.showNextLine })}
             label={t("settings.desktopLyrics.showNextLine")}
-            disabled={!ready}
           />
         </div>
 
         <div className="flex items-center justify-between gap-3 text-sm text-zinc-700 dark:text-zinc-200">
           <span>{t("settings.desktopLyrics.showProgress")}</span>
           <ToggleSwitch
-            enabled={style.showProgress}
+            enabled={ready ? style.showProgress : null}
             onToggle={() => update({ showProgress: !style.showProgress })}
             label={t("settings.desktopLyrics.showProgress")}
-            disabled={!ready}
           />
         </div>
 
         <div className="flex items-center justify-between gap-3 text-sm text-zinc-700 dark:text-zinc-200">
           <span>{t("settings.desktopLyrics.hideOnPause")}</span>
           <ToggleSwitch
-            enabled={style.hideOnPause}
+            enabled={ready ? style.hideOnPause : null}
             onToggle={() => update({ hideOnPause: !style.hideOnPause })}
             label={t("settings.desktopLyrics.hideOnPause")}
-            disabled={!ready}
           />
         </div>
       </fieldset>

@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileText, FileDown, Database } from "lucide-react";
 
 import {
-  getLyricsDefaultDestination,
   setLyricsDefaultDestination,
   type LyricsDestination,
 } from "../../../lib/tauri/lyrics";
-import { SETTINGS } from "../../../lib/settingsRegistry";
+import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import { LYRICS_DESTINATION } from "../../../lib/settingSources";
 
 const OPTIONS: ReadonlyArray<{
   id: LyricsDestination;
@@ -30,51 +30,20 @@ const OPTIONS: ReadonlyArray<{
  */
 export function LyricsDestinationCard() {
   const { t } = useTranslation();
-  const [value, setValue] = useState<LyricsDestination>(
-    SETTINGS["lyrics.default_destination"].defaultValue,
-  );
-  const [busy, setBusy] = useState(false);
+  const { value, pending, change } = useKeptSetting(LYRICS_DESTINATION);
   const [error, setError] = useState<string | null>(null);
-  // True once the user clicked a tile. Lets the initial fetch's
-  // then-handler defer to the manual pick if the user managed to
-  // click before the SQLite read resolves (sub-10 ms window — rare,
-  // not impossible).
-  const userTouchedRef = useRef(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    getLyricsDefaultDestination().then(
-      (v) => {
-        if (cancelled || userTouchedRef.current) return;
-        setValue(v);
-      },
-      (err) => {
-        if (cancelled || userTouchedRef.current) return;
-        console.warn(
-          "[LyricsDestinationCard] read failed; keeping current default",
-          err,
-        );
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const inert = value === null || pending;
 
   const onPick = async (next: LyricsDestination) => {
-    if (next === value || busy) return;
-    userTouchedRef.current = true;
-    setBusy(true);
+    if (next === value || inert) return;
     setError(null);
-    const previous = value;
-    setValue(next);
-    try {
-      await setLyricsDefaultDestination(next);
-    } catch (err) {
+    const outcome = await change({
+      apply: () => next,
+      write: setLyricsDefaultDestination,
+    });
+    if (!outcome.saved) {
+      const { error: err } = outcome;
       setError(err instanceof Error ? err.message : String(err));
-      setValue(previous);
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -111,7 +80,7 @@ export function LyricsDestinationCard() {
               type="button"
               role="radio"
               aria-checked={selected}
-              disabled={busy}
+              disabled={inert}
               onClick={() => void onPick(id)}
               className={[
                 "flex flex-col items-start gap-2 rounded-xl border p-3 text-start transition-all disabled:opacity-50",

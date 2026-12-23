@@ -143,6 +143,7 @@ import {
 import { applyUiZoom } from "../../../hooks/useUiZoom";
 import { setSortIgnoreArticles } from "../../../hooks/useSortIgnoreArticles";
 import { applyWindowChrome } from "../../../hooks/useWindowChrome";
+import { SCAN_ON_START_EVENT } from "../../../hooks/useScanOnStart";
 import { SINGLE_CLICK_PLAY_EVENT } from "../../../hooks/useSingleClickPlay";
 import { AUTOPLAY_EVENT } from "../../../hooks/useAutoplay";
 import { WAVESYNC_VPN_EVENT } from "../../../hooks/useWaveSyncVpn";
@@ -663,9 +664,10 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
   ),
 
   // ---- Library ---------------------------------------------------------
-  // Read at boot only, and written by the Settings switch without an
-  // event: the remount after a reset is what refreshes the switch.
-  "library.scan_on_start": profileBool("library.scan_on_start"),
+  "library.scan_on_start": profileBool(
+    "library.scan_on_start",
+    SCAN_ON_START_EVENT,
+  ),
   "library.sort_ignore_articles": command(
     "library.sort_ignore_articles",
     getSortIgnoreArticles,

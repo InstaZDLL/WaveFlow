@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 
 import {
@@ -9,11 +9,19 @@ import {
   setDesktopLyricsLocked,
   type DesktopLyricsStatus,
 } from "../lib/tauri/desktopLyrics";
+import { useKeptState, type KeptMemory } from "./useKeptSetting";
 
 const CLOSED: DesktopLyricsStatus = {
   open: false,
   locked: false,
   wayland: false,
+};
+
+/** `null` until the backend has answered once. */
+const STATUS: KeptMemory<DesktopLyricsStatus | null> = {
+  name: "desktop lyrics status",
+  scope: "app",
+  initial: null,
 };
 
 /**
@@ -26,7 +34,8 @@ const CLOSED: DesktopLyricsStatus = {
  * "locked" after the tray had unlocked it.
  */
 export function useDesktopLyricsStatus() {
-  const [status, setStatus] = useState<DesktopLyricsStatus>(CLOSED);
+  const [held, setStatus] = useKeptState(STATUS);
+  const status = held ?? CLOSED;
 
   useEffect(() => {
     let cancelled = false;
@@ -50,12 +59,14 @@ export function useDesktopLyricsStatus() {
       })
       .catch((err) => {
         console.warn("[useDesktopLyricsStatus] status unavailable", err);
+        // Usable rather than waiting forever: the first broadcast corrects it.
+        if (!cancelled) setStatus((known) => known ?? CLOSED);
       });
     return () => {
       cancelled = true;
       unlisten?.();
     };
-  }, []);
+  }, [setStatus]);
 
   const toggleOpen = useCallback(() => {
     const action = status.open ? closeDesktopLyrics() : openDesktopLyrics();
@@ -70,5 +81,5 @@ export function useDesktopLyricsStatus() {
     });
   }, []);
 
-  return { status, toggleOpen, setLocked };
+  return { status, known: held !== null, toggleOpen, setLocked };
 }

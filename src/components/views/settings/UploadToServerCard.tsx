@@ -16,6 +16,18 @@ import {
   type UploadSurveyProgress,
 } from "../../../lib/tauri/remoteServer";
 import { backendErrorText } from "../../../lib/backendError";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const VISIBLE: KeptMemory<boolean> = {
+  name: "upload visible",
+  scope: "profile",
+  initial: false,
+};
+const LIBRARIES: KeptMemory<UploadLibrary[]> = {
+  name: "upload libraries",
+  scope: "profile",
+  initial: [],
+};
 
 /**
  * Settings → sending the server what it does not have.
@@ -34,9 +46,16 @@ import { backendErrorText } from "../../../lib/backendError";
  */
 export function UploadToServerCard() {
   const { t } = useTranslation();
-  const [visible, setVisible] = useState(false);
-  const [libraries, setLibraries] = useState<UploadLibrary[]>([]);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [visible, setVisible] = useKeptState(VISIBLE);
+  const [libraries, setLibraries] = useKeptState(LIBRARIES);
+  const [picked, setPicked] = useState<string | null>(
+    libraries[0]?.library_id ?? null,
+  );
+  // The libraries come from the last read asked for: those shown meanwhile
+  // can be another server's, if the profile signed in to it since, and
+  // nothing is sent on them.
+  const [listed, setListed] = useState(false);
+  const readSeqRef = useRef(0);
   const [plan, setPlan] = useState<UploadPlan | null>(null);
   const [outcome, setOutcome] = useState<UploadOutcome | null>(null);
   const [surveyProgress, setSurveyProgress] =
@@ -64,25 +83,47 @@ export function UploadToServerCard() {
   ///
   /// Takes the caller's `current()` rather than closing over one, so the same
   /// guard covers the mount read and every later refresh.
-  const loadDestinations = useCallback(async (current: () => boolean) => {
-    try {
-      const status = await remoteGetStatus();
+  const loadDestinations = useCallback(
+    async (current: () => boolean) => {
       if (!current()) return;
-      const nextVisible = status.signed_in && status.bootstrapped;
-      setVisible(nextVisible);
-      if (!nextVisible) return;
-      const list = await remoteUploadLibraries();
-      if (!current()) return;
-      setLibraries(list);
-      setPicked((previous) =>
-        previous && list.some((library) => library.library_id === previous)
-          ? previous
-          : (list[0]?.library_id ?? null),
-      );
-    } catch {
-      if (current()) setVisible(false);
-    }
-  }, []);
+      const seq = ++readSeqRef.current;
+      // A newer read has the say, whichever answers first.
+      const latest = () => current() && readSeqRef.current === seq;
+      setListed(false);
+      try {
+        const status = await remoteGetStatus();
+        if (!latest()) return;
+        const nextVisible = status.signed_in && status.bootstrapped;
+        setVisible(nextVisible);
+        if (!nextVisible) return;
+        const list = await remoteUploadLibraries();
+        if (!latest()) return;
+        setLibraries(list);
+        setListed(true);
+        setPicked((previous) =>
+          previous && list.some((library) => library.library_id === previous)
+            ? previous
+            : (list[0]?.library_id ?? null),
+        );
+      } catch {
+        if (latest()) setVisible(false);
+      }
+    },
+    [setVisible, setLibraries],
+  );
+
+  // A profile switch that ends on this same profile changes the function:
+  // read again, and only that. A pass that is running stays on the card,
+  // where the reset below would drop its bar and its result.
+  const loadRef = useRef(loadDestinations);
+  useEffect(() => {
+    if (loadRef.current === loadDestinations) return;
+    loadRef.current = loadDestinations;
+    const generation = generationRef.current;
+    void loadDestinations(
+      () => mountedRef.current && generationRef.current === generation,
+    );
+  }, [loadDestinations]);
 
   // Subscribe before the first read, for the reason the mirror card gives: an
   // event emitted while `listen()` is still resolving is lost for good.
@@ -121,10 +162,11 @@ export function UploadToServerCard() {
     // Nothing from the outgoing profile may paint: reset first, then read.
     // Synchronous on purpose — deferring it would let one paint show the
     // previous profile's destinations, which is the whole failure this guards
-    // against. Same exception the other profile-scoped surfaces take.
+    // against. Same exception the other profile-scoped surfaces take. The
+    // libraries themselves are kept per profile.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLibraries([]);
     setPicked(null);
+    setListed(false);
     setPlan(null);
     setOutcome(null);
     // Including the busy flag: the in-flight call's `finally` now belongs to
@@ -151,7 +193,7 @@ export function UploadToServerCard() {
       } catch {
         // Progress is decoration; the card works without it.
       }
-      await loadDestinations(current);
+      await loadRef.current(current);
     })();
     // The destinations come from the mirror (`remote_library`), not from a
     // server call, so they only exist once the catalogue has been walked.
@@ -160,7 +202,7 @@ export function UploadToServerCard() {
     // even after a walk had just supplied what it was missing. The mirror
     // announces itself on `waveflow:remote-changed`; re-read on it.
     const onRemoteChanged = () => {
-      void loadDestinations(current);
+      void loadRef.current(current);
     };
     window.addEventListener("waveflow:remote-changed", onRemoteChanged);
     return () => {
@@ -168,7 +210,7 @@ export function UploadToServerCard() {
       window.removeEventListener("waveflow:remote-changed", onRemoteChanged);
       for (const off of offs) off();
     };
-  }, [activeProfileId, loadDestinations]);
+  }, [activeProfileId]);
 
   const survey = useCallback(async () => {
     const generation = generationRef.current;
@@ -354,7 +396,7 @@ export function UploadToServerCard() {
                   <select
                     id="remote-upload-library"
                     value={picked ?? ""}
-                    disabled={running}
+                    disabled={running || !listed}
                     onChange={(event) => setPicked(event.target.value)}
                     className="px-2 py-1.5 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 disabled:opacity-50"
                   >
@@ -370,7 +412,7 @@ export function UploadToServerCard() {
                   <button
                     type="button"
                     onClick={() => void upload()}
-                    disabled={running || !picked}
+                    disabled={running || !listed || !picked}
                     className="px-3 py-1.5 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 inline-flex items-center gap-1.5 disabled:opacity-50"
                   >
                     {busy === "upload" ? (

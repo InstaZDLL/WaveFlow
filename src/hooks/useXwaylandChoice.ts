@@ -1,9 +1,18 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   displayBackendSetXwayland,
   displayBackendStatus,
   type DisplayBackendStatus,
 } from "../lib/tauri/displayBackend";
+import type { KeptSource } from "../lib/keptSettings";
+import { useKeptSetting } from "./useKeptSetting";
+
+/** Read by the store, so a reset of the page reads it again too. */
+const STATUS: KeptSource<DisplayBackendStatus> = {
+  name: "display backend status",
+  scope: "app",
+  read: displayBackendStatus,
+};
 
 export interface XwaylandChoice {
   /** `null` until read, and off a Linux Wayland session (`available`
@@ -23,19 +32,13 @@ export interface XwaylandChoice {
 /**
  * Running through XWayland on a Linux Wayland session (#894), for every
  * place that offers it (Settings → Appearance, the onboarding): the status
- * read once, the choice stored for the next start. Nothing to choose when
- * `GDK_BACKEND` is set by the user's environment.
+ * read at each mount, the choice stored for the next start. Nothing to
+ * choose when `GDK_BACKEND` is set by the user's environment.
  */
 export function useXwaylandChoice(): XwaylandChoice {
-  const [status, setStatus] = useState<DisplayBackendStatus | null>(null);
+  const { value: status, put: setStatus } = useKeptSetting(STATUS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    displayBackendStatus()
-      .then(setStatus)
-      .catch((err) => console.error("[useXwaylandChoice] status failed", err));
-  }, []);
 
   const available = status?.available ? status : null;
   const toggle = () => {

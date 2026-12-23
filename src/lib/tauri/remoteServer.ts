@@ -31,6 +31,11 @@ export interface RemoteStatus {
    * render identically.
    */
   bootstrapped: boolean;
+  /**
+   * The server account the profile is bound to, as one opaque string, to
+   * hand back to {@link remoteForgetServer}. `null` when unbound.
+   */
+  binding: string | null;
 }
 
 export interface RemoteProbeResult {
@@ -94,9 +99,12 @@ export function remoteSignOut(): Promise<RemoteStatus> {
  * change made offline that never reached the server**. Destructive —
  * present it as such, and prefer {@link remoteSignOut} whenever the
  * intent is merely to stop being signed in.
+ *
+ * `binding` is the one the user was shown ({@link RemoteStatus.binding}):
+ * refused, with nothing dropped, when the profile is bound to another one.
  */
-export function remoteForgetServer(): Promise<RemoteStatus> {
-  return invoke<RemoteStatus>("remote_forget_server");
+export function remoteForgetServer(binding: string): Promise<RemoteStatus> {
+  return invoke<RemoteStatus>("remote_forget_server", { binding });
 }
 
 export interface RemoteSyncReport {

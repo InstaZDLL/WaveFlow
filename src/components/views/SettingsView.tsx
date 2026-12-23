@@ -31,52 +31,48 @@ import {
   SettingsResetScope,
   type CompletedReset,
 } from "./settings/settingsReset";
-import { SETTINGS } from "../../lib/settingsRegistry";
+import {
+  AUDIO_SETTINGS,
+  audioChange,
+  AUTO_ANALYZE,
+  AUTO_START,
+  AUTOMIX,
+  DISCORD_RPC,
+  DLNA_CONFIG,
+  DLNA_STATUS,
+  DYNAMIC_CROSSFADE,
+  LASTFM_CREDENTIALS,
+  LASTFM_STATUS,
+  LYRICS_TRANSLATION,
+  MINIMIZE_TO_TRAY,
+  MPD_CONFIG,
+  MPD_STATUS,
+  OFFLINE_MODE,
+  PREFER_LRCLIB,
+  SMART_CROSSFADE,
+  TRACK_CHANGE_NOTIFICATION,
+  UI_ZOOM,
+  VISUALIZER,
+} from "../../lib/settingSources";
+import { useKeptSetting, useKeptToggle } from "../../hooks/useKeptSetting";
 import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useSortIgnoreArticles } from "../../hooks/useSortIgnoreArticles";
 import { ArrowLeft } from "lucide-react";
-import { getProfileSetting, setProfileSetting } from "../../lib/tauri/profile";
+import { useScanOnStart } from "../../hooks/useScanOnStart";
 import { useSingleClickPlay } from "../../hooks/useSingleClickPlay";
 import type { ViewId } from "../../types";
 import {
-  playerGetAudioSettings,
-  playerSetNormalize,
-  playerSetMono,
-  playerSetPauseOnDeviceLoss,
-  playerSetKeepAwake,
-  playerSetMatchSourceRate,
-  playerSetCrossfade,
-  playerSetGapless,
-  playerSetReplayGain,
-  playerSetReplayGainOptions,
-  playerSetReplayGainMode,
-  playerSetDsdPrecision,
-  playerSetDsdDop,
-  DSD_PRECISION_TAPS,
-  type DsdPrecisionTaps,
-  type ReplayGainMode,
-} from "../../lib/tauri/player";
-import {
-  getDiscordRpcEnabled,
-  getLastfmApiKey,
-  getLastfmApiSecret,
-  getNotificationsTrackChange,
-  lastfmGetStatus,
   lastfmLogin,
   lastfmLogout,
-  setDiscordRpcEnabled,
   setLastfmApiKey,
   setLastfmApiSecret,
-  setNotificationsTrackChange,
-  type LastfmStatus,
 } from "../../lib/tauri/integration";
 import {
   batchFetchMissingAlbumCovers,
   batchFetchMissingArtistPictures,
 } from "../../lib/tauri/deezer";
 import { openLogFolder, readRecentLogs } from "../../lib/tauri/diagnostics";
-import { getOfflineMode, setOfflineMode } from "../../lib/tauri/offline";
 import {
   ARCHIVE_UNREADABLE,
   exportProfile,
@@ -84,39 +80,14 @@ import {
   previewProfileArchive,
 } from "../../lib/tauri/profile_io";
 import { pickFile, pickSaveFile } from "../../lib/tauri/dialog";
-import {
-  getVisualizerEnabled,
-  setVisualizerEnabled,
-} from "../../lib/tauri/visualizer";
-import {
-  getSmartCrossfade,
-  setSmartCrossfade,
-  getDynamicCrossfade,
-  setDynamicCrossfade,
-  getAutoMix,
-  setAutoMix,
-} from "../../lib/tauri/smartCrossfade";
-import {
-  dlnaGetConfig,
-  dlnaGetStatus,
-  dlnaSetConfig,
-  type DlnaConfig,
-  type DlnaStatus,
-} from "../../lib/tauri/dlna";
-import {
-  mpdGetConfig,
-  mpdGetStatus,
-  mpdSetConfig,
-  type MpdConfig,
-  type MpdStatus,
-} from "../../lib/tauri/mpd";
+import { dlnaSetConfig, type DlnaConfig } from "../../lib/tauri/dlna";
+import { mpdSetConfig, type MpdConfig } from "../../lib/tauri/mpd";
 import { generatePassword } from "../../lib/password";
 import { listen } from "@tauri-apps/api/event";
 import { useLibrary } from "../../hooks/useLibrary";
 import { useTasks } from "../../hooks/useTasks";
 import { useProfile } from "../../hooks/useProfile";
 import { usePageScroll } from "../../hooks/usePageScroll";
-import { useProfileScopedToggle } from "../../hooks/useProfileScopedToggle";
 import { useAutoplay } from "../../hooks/useAutoplay";
 import { useGeneratorAlbumMode } from "../../hooks/useGeneratorAlbumMode";
 import { invoke } from "../../lib/tauri/invoke";
@@ -125,16 +96,7 @@ import {
   pruneCachedAlbumCovers,
   rescanLocalArtistImages,
 } from "../../lib/tauri/library";
-import {
-  getAutoStart,
-  getMinimizeToTray,
-  getUiZoom,
-  setAutoStart as persistAutoStart,
-  setMinimizeToTray as persistMinimizeToTray,
-  UI_ZOOM_CHANGED_EVENT,
-  UI_ZOOM_MAX,
-  UI_ZOOM_MIN,
-} from "../../lib/tauri/preferences";
+import { UI_ZOOM_MAX, UI_ZOOM_MIN } from "../../lib/tauri/preferences";
 import { applyUiZoom } from "../../hooks/useUiZoom";
 import { DuplicatesModal } from "../common/DuplicatesModal";
 import { ResetAppModal } from "../common/ResetAppModal";
@@ -355,61 +317,28 @@ function SettingsViewContent({
   const isAnalyzingLib = isStartingAnalysis || analysisTask != null;
   // Failures are not in the registry; the sweep's own event carries them.
   const [analyzeFailed, setAnalyzeFailed] = useState(0);
-  const [autoAnalyze, setAutoAnalyzeState] = useState<boolean>(
-    SETTINGS["audio.auto_analyze"].defaultValue,
-  );
-
-  // Hydrate the auto-analyze flag once at mount. The setter below
-  // handles flips optimistically + rollback on failure so the toggle
-  // never feels laggy.
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const { getAutoAnalyze } = await import("../../lib/tauri/analysis");
-        const v = await getAutoAnalyze();
-        if (!cancelled) setAutoAnalyzeState(v);
-      } catch (err) {
-        console.error("[SettingsView] get auto_analyze failed", err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const handleToggleAutoAnalyze = useCallback(() => {
-    const next = !autoAnalyze;
-    setAutoAnalyzeState(next);
-    void (async () => {
-      try {
-        const { setAutoAnalyze } = await import("../../lib/tauri/analysis");
-        await setAutoAnalyze(next);
-      } catch (err) {
-        console.error("[SettingsView] set auto_analyze failed", err);
-        setAutoAnalyzeState(!next);
-      }
-    })();
-  }, [autoAnalyze]);
+  const { on: autoAnalyze, toggle: handleToggleAutoAnalyze } =
+    useKeptToggle(AUTO_ANALYZE);
   const { activeProfile, refresh: refreshProfiles } = useProfile();
   const [isRescanning, setIsRescanning] = useState(false);
-  const [autoStart, setAutoStart] = useState<boolean>(
-    SETTINGS["app.auto_start"].defaultValue,
-  );
-  const [minimizeToTray, setMinimizeToTray] = useState<boolean>(
-    SETTINGS["app.minimize_to_tray"].defaultValue,
-  );
-  // UI zoom slider value. Hydrated from `app_setting` and kept in
-  // sync with the `Ctrl+=` / `Ctrl+-` / `Ctrl+0` shortcuts via the
-  // window-level event the `useUiZoom` hook broadcasts.
-  const [uiZoom, setUiZoom] = useState<number>(
-    SETTINGS["ui.zoom_level"].defaultValue,
-  );
-  const [scanOnStart, setScanOnStart] = useState<boolean>(
-    SETTINGS["library.scan_on_start"].defaultValue,
-  );
-  const { value: singleClickPlay, setValue: setSingleClickPlay } =
-    useSingleClickPlay();
+  const { on: autoStart, toggle: handleToggleAutoStart } =
+    useKeptToggle(AUTO_START);
+  const { on: minimizeToTray, toggle: handleToggleMinimizeToTray } =
+    useKeptToggle(MINIMIZE_TO_TRAY);
+  const {
+    value: scanOnStart,
+    ready: scanOnStartReady,
+    setValue: setScanOnStart,
+  } = useScanOnStart();
+  const handleToggleScanOnStart = useCallback(() => {
+    void setScanOnStart((previous) => !previous);
+  }, [setScanOnStart]);
+  const { value: uiZoom, change: changeUiZoom } = useKeptSetting(UI_ZOOM);
+  const {
+    value: singleClickPlay,
+    ready: singleClickPlayReady,
+    setValue: setSingleClickPlay,
+  } = useSingleClickPlay();
   const [isDuplicatesOpen, setIsDuplicatesOpen] = useState(false);
   const [isResetOpen, setIsResetOpen] = useState(false);
   // Status of the last "Copy logs" click — null when idle, "ok" or
@@ -418,91 +347,21 @@ function SettingsViewContent({
     null,
   );
 
-  useEffect(() => {
-    let cancelled = false;
-    getMinimizeToTray()
-      .then((v) => {
-        if (cancelled) return;
-        setMinimizeToTray(v);
-      })
-      .catch((err) => console.error("[Settings] load minimize_to_tray", err));
-    getAutoStart()
-      .then((v) => {
-        if (cancelled) return;
-        setAutoStart(v);
-      })
-      .catch((err) => console.error("[Settings] load auto_start", err));
-    getUiZoom()
-      .then((v) => {
-        if (cancelled) return;
-        setUiZoom(v);
-      })
-      .catch((err) => console.error("[Settings] load ui_zoom", err));
-    getProfileSetting("library.scan_on_start")
-      .then((v) => {
-        if (cancelled) return;
-        if (v != null) setScanOnStart(v === "true" || v === "1");
-      })
-      .catch(() => {});
-    // Sleep timer / A-B loop / audio-quality-footer visibility now
-    // live inside `PlayerBarLayoutCard` and are read through the
-    // shared `usePlayerBarLayout` hook — no need to hydrate them
-    // here anymore.
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Keep the slider in sync when the user nudges zoom from the
-  // keyboard shortcuts (`Ctrl+=` / `Ctrl+-` / `Ctrl+0`) — those land
-  // in `useUiZoom` which broadcasts the new level via the window
-  // event. Same defensive bounds check as the hook: the event is
-  // public on `window` so we don't trust arbitrary numbers.
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent<number>).detail;
-      if (
-        typeof detail === "number" &&
-        Number.isFinite(detail) &&
-        detail >= UI_ZOOM_MIN &&
-        detail <= UI_ZOOM_MAX
-      ) {
-        setUiZoom(detail);
-      }
-    };
-    window.addEventListener(UI_ZOOM_CHANGED_EVENT, handler);
-    return () => window.removeEventListener(UI_ZOOM_CHANGED_EVENT, handler);
-  }, []);
-
-  // Functional setter so rapid clicks accumulate from the latest
-  // committed value (and not from the value React captured at the
-  // click that triggered the handler). The fire-and-forget
-  // `applyUiZoom` runs on the side; its broadcast event reconciles
-  // the local state once it lands, so any clamping the backend does
-  // is reflected here without a second `setUiZoom` call racing the
-  // optimistic one we return.
-  const handleZoomDelta = useCallback((delta: number) => {
-    setUiZoom((prev) => {
+  // `applyUiZoom` clamps, zooms the webview and saves; what it settled on
+  // is what is shown, and the keyboard shortcuts end up there too.
+  const handleZoom = useCallback(
+    (asked: number) => {
       const next = Math.min(
         UI_ZOOM_MAX,
-        Math.max(UI_ZOOM_MIN, Math.round((prev + delta) * 10) / 10),
+        Math.max(UI_ZOOM_MIN, Math.round(asked * 10) / 10),
       );
-      if (next === prev) return prev;
-      applyUiZoom(next).catch((err) =>
-        console.error("[Settings] applyUiZoom failed", err),
-      );
-      return next;
-    });
-  }, []);
-  const handleZoomReset = useCallback(() => {
-    setUiZoom((prev) => {
-      if (prev === 1) return prev;
-      applyUiZoom(1).catch((err) =>
-        console.error("[Settings] applyUiZoom failed", err),
-      );
-      return 1;
-    });
-  }, []);
+      if (uiZoom === null || next === uiZoom) return;
+      void changeUiZoom({ apply: () => next, write: applyUiZoom });
+    },
+    [uiZoom, changeUiZoom],
+  );
+  const handleZoomDelta = (delta: number) => handleZoom((uiZoom ?? 1) + delta);
+  const handleZoomReset = () => handleZoom(1);
 
   // Through the shared hook, which broadcasts the write: the lists already
   // on screen pick it up without being remounted.
@@ -510,25 +369,11 @@ function SettingsViewContent({
     void setSingleClickPlay((previous) => !previous);
   }, [setSingleClickPlay]);
 
-  const handleToggleAutoStart = useCallback(() => {
-    const next = !autoStart;
-    setAutoStart(next);
-    persistAutoStart(next).catch((err) => {
-      console.error("[Settings] set auto_start failed", err);
-      setAutoStart(!next);
-    });
-  }, [autoStart]);
-
-  const handleToggleMinimizeToTray = useCallback(() => {
-    const next = !minimizeToTray;
-    setMinimizeToTray(next);
-    persistMinimizeToTray(next).catch((err) => {
-      console.error("[Settings] set minimize_to_tray failed", err);
-      setMinimizeToTray(!next);
-    });
-  }, [minimizeToTray]);
-
-  const { ignoreArticles, setIgnoreArticles } = useSortIgnoreArticles();
+  const {
+    ignoreArticles,
+    ready: ignoreArticlesReady,
+    setIgnoreArticles,
+  } = useSortIgnoreArticles();
   // The switch moves once the choice is saved, so a second click before
   // then would flip from the same value; it waits instead.
   const [savingIgnoreArticles, setSavingIgnoreArticles] = useState(false);
@@ -540,19 +385,6 @@ function SettingsViewContent({
       )
       .finally(() => setSavingIgnoreArticles(false));
   }, [ignoreArticles, setIgnoreArticles]);
-
-  const handleToggleScanOnStart = useCallback(() => {
-    const next = !scanOnStart;
-    setScanOnStart(next);
-    setProfileSetting(
-      "library.scan_on_start",
-      next ? "true" : "false",
-      "bool",
-    ).catch((err) => {
-      console.error("[Settings] set scan_on_start failed", err);
-      setScanOnStart(!next);
-    });
-  }, [scanOnStart]);
 
   const handleCopyLogs = useCallback(async () => {
     try {
@@ -771,95 +603,31 @@ function SettingsViewContent({
   };
 
   // Lyrics translation language (Musixmatch) — issue #208.
-  // `null` = no translation (default). The backend whitelist must
+  // `""` = no translation (default). The backend whitelist must
   // stay in sync with `SUPPORTED_TRANSLATION_LANGS` in
   // `commands/lyrics/settings.rs`; we propagate the same set + an "off"
   // sentinel here.
-  const [translationLang, setTranslationLang] = useState<string | null>(
-    SETTINGS["lyrics.translation_lang"].defaultValue,
-  );
-  const [translationLangBusy, setTranslationLangBusy] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const { getLyricsTranslationLang } =
-          await import("../../lib/tauri/lyrics");
-        const stored = await getLyricsTranslationLang();
-        if (!cancelled) setTranslationLang(stored);
-      } catch (err) {
-        console.error("[SettingsView] getLyricsTranslationLang failed", err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const {
+    value: translationLang,
+    pending: translationLangPending,
+    change: changeTranslationLang,
+  } = useKeptSetting(LYRICS_TRANSLATION);
 
   const handleTranslationLangChange = async (next: string) => {
-    setTranslationLangBusy(true);
-    try {
-      const { setLyricsTranslationLang } =
-        await import("../../lib/tauri/lyrics");
-      const stored = await setLyricsTranslationLang(next === "" ? null : next);
-      setTranslationLang(stored);
-    } catch (err) {
-      console.error("[SettingsView] setLyricsTranslationLang failed", err);
-    } finally {
-      setTranslationLangBusy(false);
-    }
+    await changeTranslationLang({
+      apply: () => next,
+      write: async (lang) => {
+        const { setLyricsTranslationLang } =
+          await import("../../lib/tauri/lyrics");
+        return (await setLyricsTranslationLang(lang || null)) ?? "";
+      },
+    });
   };
 
   // Prefer LRCLIB / online providers over the track's embedded + sidecar
-  // lyrics — issue #378. `false` = local-first (default). The flag is
-  // per-profile, so the loader re-runs on profile switch and the toggle
-  // stays busy (disabled) until the new profile's value has hydrated.
-  const [preferLrclib, setPreferLrclib] = useState<boolean>(
-    SETTINGS["lyrics.prefer_lrclib"].defaultValue,
-  );
-  const [preferLrclibBusy, setPreferLrclibBusy] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      // Reset to a neutral, disabled state while the new profile's flag
-      // loads so a stale value never shows and can't be toggled
-      // mid-hydration. Inside the async IIFE (not the effect body) to
-      // satisfy `react-hooks/set-state-in-effect`.
-      setPreferLrclib(SETTINGS["lyrics.prefer_lrclib"].defaultValue);
-      setPreferLrclibBusy(true);
-      try {
-        const { getPreferLrclib } = await import("../../lib/tauri/lyrics");
-        const stored = await getPreferLrclib();
-        if (!cancelled) setPreferLrclib(stored);
-      } catch (err) {
-        console.error("[SettingsView] getPreferLrclib failed", err);
-      } finally {
-        if (!cancelled) setPreferLrclibBusy(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProfile?.id]);
-
-  const handlePreferLrclibToggle = async () => {
-    if (preferLrclibBusy) return; // guard re-entrancy (pointer + keyboard)
-    const next = !preferLrclib;
-    setPreferLrclib(next); // optimistic
-    setPreferLrclibBusy(true);
-    try {
-      const { setPreferLrclib: persist } =
-        await import("../../lib/tauri/lyrics");
-      await persist(next);
-    } catch (err) {
-      console.error("[SettingsView] setPreferLrclib failed", err);
-      setPreferLrclib(!next); // revert on failure
-    } finally {
-      setPreferLrclibBusy(false);
-    }
-  };
+  // lyrics — issue #378. `false` = local-first (default).
+  const { on: preferLrclib, toggle: handlePreferLrclibToggle } =
+    useKeptToggle(PREFER_LRCLIB);
 
   // Lyrics library prefetch
   const [isPrefetchingLyrics, setIsPrefetchingLyrics] = useState(false);
@@ -1017,51 +785,10 @@ function SettingsViewContent({
     }
   }, [isPruningCovers, t, i18n.language, i18n.resolvedLanguage]);
 
-  // Audio settings — hydrated from backend at mount.
-  const [normalize, setNormalize] = useState<boolean>(
-    SETTINGS["audio.normalize"].defaultValue,
-  );
-  const [mono, setMono] = useState<boolean>(
-    SETTINGS["audio.mono"].defaultValue,
-  );
-  // #617. Mirrors the engine's own default, so the row does not flip
-  // under the user between the first paint and the read below.
-  const [pauseOnDeviceLoss, setPauseOnDeviceLoss] = useState<boolean>(
-    SETTINGS["audio.pause_on_device_loss"].defaultValue,
-  );
-  // Keep the machine awake while playing; the backend's default too.
-  const [keepAwake, setKeepAwake] = useState<boolean>(
-    SETTINGS["playback.keep_awake"].defaultValue,
-  );
-  // Which of these two the user has touched since the audio-settings
-  // read in flight started. That read is an IPC round trip, and a toggle
-  // during it would otherwise be painted over by the value it just
-  // replaced — the write still lands, so the UI would then disagree with
-  // the database until the next hydration. Cleared when a read starts,
-  // and consulted when it resolves.
-  const audioSettingsTouched = useRef<Set<string>>(new Set());
-  // Bumped when one of those writes fails, to re-run the read below. The
-  // optimistic rollback restores the value the click replaced, and after
-  // a failed write that value may itself never have been persisted — so
-  // the panel is refilled from the backend rather than from a guess.
-  const [audioSettingsNonce, setAudioSettingsNonce] = useState(0);
-  // #600. Off, like the engine: a reopen costs an audible gap, so this
-  // is a trade rather than an improvement.
-  const [matchSourceRate, setMatchSourceRate] = useState<boolean>(
-    SETTINGS["audio.match_source_rate"].defaultValue,
-  );
-  const [crossfadeSec, setCrossfadeSec] = useState<number>(
-    SETTINGS["audio.crossfade_ms"].defaultValue / 1000,
-  );
-  const [replayGain, setReplayGain] = useState<boolean>(
-    SETTINGS["audio.replaygain"].defaultValue,
-  );
-  const [replayGainPreamp, setReplayGainPreamp] = useState<number>(
-    SETTINGS["audio.replaygain_preamp"].defaultValue,
-  );
-  const [replayGainFallback, setReplayGainFallback] = useState<number>(
-    SETTINGS["audio.replaygain_fallback"].defaultValue,
-  );
+  // The engine's settings, one kept value for the lot (`AUDIO_SETTINGS`).
+  // Shown from the first frame of every visit once read, never another
+  // profile's, and a switch or a slider left mid-write is still saved.
+  const { value: audio, change: changeAudio } = useKeptSetting(AUDIO_SETTINGS);
   const {
     enabled: generatorAlbumMode,
     resolved: generatorAlbumModeResolved,
@@ -1072,23 +799,6 @@ function SettingsViewContent({
     resolved: autoplayResolved,
     setEnabled: setAutoplay,
   } = useAutoplay();
-  const [replayGainMode, setReplayGainMode] = useState<ReplayGainMode>(
-    SETTINGS["audio.replaygain_mode"].defaultValue,
-  );
-  const [replayGainPreventClipping, setReplayGainPreventClipping] =
-    useState<boolean>(
-      SETTINGS["audio.replaygain_prevent_clipping"].defaultValue,
-    );
-  const replayGainOptionsDebounce = useRef<number | null>(null);
-  const [gapless, setGapless] = useState<boolean>(
-    SETTINGS["audio.gapless"].defaultValue,
-  );
-  const [dsdTaps, setDsdTaps] = useState<DsdPrecisionTaps>(
-    SETTINGS["audio.dsd_precision"].defaultValue,
-  );
-  const [dsdDop, setDsdDop] = useState<boolean>(
-    SETTINGS["audio.dsd_dop"].defaultValue,
-  );
   // DoP needs exclusive device access, which WaveFlow has on every
   // desktop OS: WASAPI Exclusive (Windows), raw ALSA `hw:` (Linux),
   // CoreAudio hog mode (macOS). Hidden on mobile (#495 / #497). UA sniff
@@ -1097,51 +807,39 @@ function SettingsViewContent({
   const dopPlatformSupported = isDopPlatform();
 
   // Integrations
-  const [lastfmKey, setLastfmKey] = useState("");
+  // What is typed and not saved yet stands over the kept credentials.
+  const { value: lastfmCredentials, put: putLastfmCredentials } =
+    useKeptSetting(LASTFM_CREDENTIALS);
+  const [lastfmKeyDraft, setLastfmKey] = useState<string | null>(null);
+  const lastfmKey = lastfmKeyDraft ?? lastfmCredentials?.key ?? "";
   const [lastfmKeyVisible, setLastfmKeyVisible] = useState(false);
-  const [lastfmSecret, setLastfmSecret] = useState("");
+  const [lastfmSecretDraft, setLastfmSecret] = useState<string | null>(null);
+  const lastfmSecret = lastfmSecretDraft ?? lastfmCredentials?.secret ?? "";
   const [lastfmSecretVisible, setLastfmSecretVisible] = useState(false);
   const [lastfmSaving, setLastfmSaving] = useState(false);
   const [lastfmSaved, setLastfmSaved] = useState(false);
   // Login form state — only shown when keys are set + user not yet
   // connected. Cleared aggressively so the password never lingers.
-  const [lastfmStatus, setLastfmStatus] = useState<LastfmStatus | null>(null);
+  const {
+    value: lastfmStatus,
+    put: setLastfmStatus,
+    reread: refreshLastfmStatus,
+  } = useKeptSetting(LASTFM_STATUS);
   const [lastfmUsername, setLastfmUsername] = useState("");
   const [lastfmPassword, setLastfmPassword] = useState("");
   const [lastfmLoggingIn, setLastfmLoggingIn] = useState(false);
   const [lastfmLoginError, setLastfmLoginError] = useState<string | null>(null);
 
-  // Discord Rich Presence. Hydrated once at mount, flipped
-  // optimistically with rollback on failure.
-  const [discordRpc, setDiscordRpc] = useState<boolean>(
-    SETTINGS["integrations.discord_rpc"].defaultValue,
-  );
+  const { on: discordRpc, toggle: handleToggleDiscordRpc } =
+    useKeptToggle(DISCORD_RPC);
   // Native OS track-change toast — opt-in (default OFF). Persisted
   // app-wide in `app_setting['notifications.track_change']`.
-  const [trackChangeNotif, setTrackChangeNotif] = useState<boolean>(
-    SETTINGS["notifications.track_change"].defaultValue,
-  );
-
+  const { on: trackChangeNotif, toggle: handleToggleTrackChangeNotif } =
+    useKeptToggle(TRACK_CHANGE_NOTIFICATION);
   // Global offline-mode flag. Persisted in app_setting (process-wide,
-  // not per-profile), hydrated at mount.
-  const [offlineMode, setOfflineModeState] = useState<boolean>(
-    SETTINGS["network.offline_mode"].defaultValue,
-  );
-
-  useEffect(() => {
-    getOfflineMode()
-      .then(setOfflineModeState)
-      .catch((err) => console.error("[SettingsView] get offline mode", err));
-  }, []);
-
-  const handleToggleOfflineMode = useCallback(() => {
-    const next = !offlineMode;
-    setOfflineModeState(next);
-    setOfflineMode(next).catch((err) => {
-      console.error("[SettingsView] set offline mode failed", err);
-      setOfflineModeState(!next);
-    });
-  }, [offlineMode]);
+  // not per-profile).
+  const { on: offlineMode, toggle: handleToggleOfflineMode } =
+    useKeptToggle(OFFLINE_MODE);
 
   // Profile export / import — both are async operations that show a
   // transient status string under the row so the user gets feedback
@@ -1268,31 +966,24 @@ function SettingsViewContent({
   }, [clearProfileIoStatus, flashStatus, profileIoBusy, refreshProfiles, t]);
 
   // DLNA / UPnP MediaServer. `dlnaConfig` carries the persisted
-  // settings (name, port, enabled flag); `dlnaStatus` is the live
-  // worker-thread snapshot (running, bound URL, last error).
-  const [dlnaConfig, setDlnaConfig] = useState<DlnaConfig>({
-    enabled: SETTINGS["dlna.enabled"].defaultValue,
-    server_name: SETTINGS["dlna.server_name"].defaultValue,
-    port: SETTINGS["dlna.port"].defaultValue,
-  });
-  const [dlnaStatus, setDlnaStatus] = useState<DlnaStatus | null>(null);
+  // settings (name, port, enabled flag), under what is typed and not saved
+  // yet; `dlnaStatus` is the live worker-thread snapshot (running, bound
+  // URL, last error).
+  const { value: dlnaSaved, change: changeDlna } = useKeptSetting(DLNA_CONFIG);
+  const [dlnaDraft, setDlnaConfig] = useState<DlnaConfig | null>(null);
+  const dlnaConfig = dlnaDraft ?? dlnaSaved;
+  const { value: dlnaStatus, put: setDlnaStatus } = useKeptSetting(DLNA_STATUS);
   const [dlnaUrlCopied, setDlnaUrlCopied] = useState(false);
 
   // MPD protocol server (issue #471). Same config/status split as DLNA:
   // `mpdConfig` is what the user set, `mpdStatus` is what the worker
   // actually bound — they differ when the configured port was taken and
-  // the server scanned forward.
-  const [mpdConfig, setMpdConfig] = useState<MpdConfig>({
-    enabled: SETTINGS["mpd.enabled"].defaultValue,
-    port: SETTINGS["mpd.port"].defaultValue,
-    password: "",
-  });
-  const [mpdStatus, setMpdStatus] = useState<MpdStatus | null>(null);
+  // the server scanned forward. `mpdSaved` is without what is being typed.
+  const { value: mpdSaved, change: changeMpd } = useKeptSetting(MPD_CONFIG);
+  const [mpdDraft, setMpdConfig] = useState<MpdConfig | null>(null);
+  const mpdConfig = mpdDraft ?? mpdSaved;
+  const { value: mpdStatus, put: setMpdStatus } = useKeptSetting(MPD_STATUS);
   const [mpdAddressCopied, setMpdAddressCopied] = useState(false);
-  // False until the initial `mpdGetConfig` settles, so the controls stay
-  // disabled and the user can't edit placeholder defaults before the real
-  // config arrives (a failed load still unlocks them, on the defaults).
-  const [mpdHydrated, setMpdHydrated] = useState(false);
   // The password field shows its text once asked to, or once a generated
   // password was put in it: the user has to read it to type it into their
   // client.
@@ -1312,143 +1003,53 @@ function SettingsViewContent({
   // overwrite it. The card's controls wait for the generation instead.
   const [mpdGenerating, setMpdGenerating] = useState(false);
 
-  useEffect(() => {
-    getDiscordRpcEnabled()
-      .then(setDiscordRpc)
-      .catch((err) =>
-        console.error("[SettingsView] get discord rpc failed", err),
-      );
-    getNotificationsTrackChange()
-      .then(setTrackChangeNotif)
-      .catch((err) =>
-        console.error("[SettingsView] get track-change notif failed", err),
-      );
-  }, []);
-
-  const handleToggleDiscordRpc = useCallback(() => {
-    const next = !discordRpc;
-    setDiscordRpc(next);
-    setDiscordRpcEnabled(next).catch((err) => {
-      console.error("[SettingsView] set discord rpc failed", err);
-      setDiscordRpc(!next);
-    });
-  }, [discordRpc]);
-
-  const handleToggleTrackChangeNotif = useCallback(() => {
-    const next = !trackChangeNotif;
-    setTrackChangeNotif(next);
-    setNotificationsTrackChange(next).catch((err) => {
-      console.error("[SettingsView] set track-change notif failed", err);
-      setTrackChangeNotif(!next);
-    });
-  }, [trackChangeNotif]);
-
-  // Last MPD config the backend confirmed — the rollback target when a
-  // `mpdSetConfig` fails, so a failed write doesn't leave the optimistic value
-  // on screen. `mpdTouchedRef` flips once the user issues a set, so a slow
-  // initial hydration response can't clobber an action sent in the meantime.
-  const mpdConfirmedRef = useRef<MpdConfig | null>(null);
-  const mpdTouchedRef = useRef(false);
-  // Serialize MPD saves + gate side effects on the latest revision, so a
-  // toggle and an onBlur firing together can't apply out of order or let a
-  // stale response clobber newer state.
-  const mpdWriteChainRef = useRef<Promise<void>>(Promise.resolve());
-  const mpdWriteSeqRef = useRef(0);
-
-  // DLNA — load persisted config + live status at mount.
-  useEffect(() => {
-    dlnaGetConfig()
-      .then(setDlnaConfig)
-      .catch((err) => console.error("[SettingsView] dlna config", err));
-    dlnaGetStatus()
-      .then(setDlnaStatus)
-      .catch((err) => console.error("[SettingsView] dlna status", err));
-    // Drop a late hydration response if the user already acted on MPD — its
-    // config would be stale relative to the set they just issued.
-    mpdGetConfig()
-      .then((cfg) => {
-        if (mpdTouchedRef.current) return;
-        mpdConfirmedRef.current = cfg;
-        setMpdConfig(cfg);
-      })
-      .catch((err) => console.error("[SettingsView] mpd config", err))
-      // Unlock the controls once the config settles — even on failure, where
-      // the user then edits the defaults.
-      .finally(() => setMpdHydrated(true));
-    mpdGetStatus()
-      .then((st) => {
-        if (mpdTouchedRef.current) return;
-        setMpdStatus(st);
-      })
-      .catch((err) => console.error("[SettingsView] mpd status", err));
-  }, []);
-
-  // Push a config change to the backend and immediately refresh the
-  // status so the UI reflects whether the bind succeeded. Optimistic
-  // — the local state already shows the requested value; the status
-  // refresh just confirms.
-  const persistDlna = useCallback(async (next: DlnaConfig) => {
-    setDlnaConfig(next);
-    try {
-      const status = await dlnaSetConfig(next);
-      setDlnaStatus(status);
-    } catch (err) {
-      console.error("[SettingsView] dlna set", err);
-    }
-  }, []);
+  // Push a config change to the backend and take the status it answers,
+  // which says whether the bind succeeded.
+  const persistDlna = useCallback(
+    async (next: DlnaConfig) => {
+      setDlnaConfig(null);
+      await changeDlna({
+        apply: () => next,
+        write: async () => setDlnaStatus(await dlnaSetConfig(next)),
+      });
+    },
+    [changeDlna, setDlnaStatus],
+  );
 
   const handleToggleDlna = useCallback(() => {
-    persistDlna({ ...dlnaConfig, enabled: !dlnaConfig.enabled });
+    if (!dlnaConfig) return;
+    void persistDlna({ ...dlnaConfig, enabled: !dlnaConfig.enabled });
   }, [dlnaConfig, persistDlna]);
 
   // `optimistic: false` shows `next` only once the backend took it — for a
   // generated password, which must never be on screen unless it is the one
-  // the server now asks for.
+  // the server now asks for. Saves go one at a time and a refused one
+  // leaves the last config the backend took.
   const persistMpd = useCallback(
     async (next: MpdConfig, { optimistic = true } = {}) => {
-      mpdTouchedRef.current = true;
-      const seq = ++mpdWriteSeqRef.current;
       setMpdSaveFailed(false);
-      if (optimistic) setMpdConfig(next);
-      // Chain each save so concurrent toggle/onBlur writes reach the backend
-      // in order; only the latest revision commits its side effects.
-      const run = mpdWriteChainRef.current.then(async () => {
-        try {
-          const status = await mpdSetConfig(next);
-          // The writes are serialized, so every success — the latest or
-          // not — is what the backend now holds, and what a later failure
-          // has to roll back to.
-          mpdConfirmedRef.current = next;
-          if (seq !== mpdWriteSeqRef.current) return false;
-          if (!optimistic) setMpdConfig(next);
-          setMpdStatus(status);
-          return true;
-        } catch (err) {
-          // The error is the backend's; the config — password included — is
-          // never logged.
-          console.error("[SettingsView] mpd set", err);
-          if (seq !== mpdWriteSeqRef.current) return false;
-          // Restore the last backend-confirmed config so a failed set doesn't
-          // leave the optimistic value displayed as if it took.
-          if (mpdConfirmedRef.current) setMpdConfig(mpdConfirmedRef.current);
-          setMpdSaveFailed(true);
-          return false;
-        }
+      if (optimistic) setMpdConfig(null);
+      const outcome = await changeMpd({
+        lane: optimistic ? "config" : "generated password",
+        apply: (held) => (optimistic ? next : held),
+        write: async () => {
+          setMpdStatus(await mpdSetConfig(next));
+          return next;
+        },
       });
-      mpdWriteChainRef.current = run.then(
-        () => undefined,
-        () => undefined,
-      );
-      return run;
+      if (!optimistic && outcome.saved) setMpdConfig(null);
+      setMpdSaveFailed(!outcome.saved);
+      return outcome.saved;
     },
-    [],
+    [changeMpd, setMpdStatus],
   );
 
   const handleToggleMpd = useCallback(() => {
     // Switching on is when the server starts answering the whole network,
     // so that is when a missing password is pointed out again.
+    if (!mpdConfig) return;
     if (!mpdConfig.enabled) setMpdSuggestDismissed(false);
-    persistMpd({ ...mpdConfig, enabled: !mpdConfig.enabled });
+    void persistMpd({ ...mpdConfig, enabled: !mpdConfig.enabled });
   }, [mpdConfig, persistMpd]);
 
   // Saved first, through the same path as a typed password, and put in the
@@ -1456,6 +1057,7 @@ function SettingsViewContent({
   // unmounts with the password set, so focus moves to the field that now
   // holds it.
   const handleGenerateMpdPassword = useCallback(async () => {
+    if (!mpdConfig) return;
     setMpdGenerating(true);
     let saved: boolean;
     try {
@@ -1496,42 +1098,23 @@ function SettingsViewContent({
       .catch(() => {});
   }, [dlnaStatus]);
 
-  useEffect(() => {
-    getLastfmApiKey()
-      .then((v) => {
-        if (v) setLastfmKey(v);
-      })
-      .catch(() => {});
-    getLastfmApiSecret()
-      .then((v) => {
-        if (v) setLastfmSecret(v);
-      })
-      .catch(() => {});
-    lastfmGetStatus()
-      .then(setLastfmStatus)
-      .catch((err) =>
-        console.error("[SettingsView] Last.fm status failed", err),
-      );
-  }, []);
-
-  const refreshLastfmStatus = useCallback(() => {
-    lastfmGetStatus()
-      .then(setLastfmStatus)
-      .catch((err) =>
-        console.error("[SettingsView] Last.fm status failed", err),
-      );
-  }, []);
-
   const handleSaveLastfmKey = async () => {
     if (lastfmSaving) return;
     setLastfmSaving(true);
     setLastfmSaved(false);
     try {
-      await setLastfmApiKey(lastfmKey);
-      await setLastfmApiSecret(lastfmSecret);
+      // Only what was typed: a field left alone may not have been read.
+      if (lastfmKeyDraft !== null) await setLastfmApiKey(lastfmKeyDraft);
+      if (lastfmSecretDraft !== null) {
+        await setLastfmApiSecret(lastfmSecretDraft);
+      }
+      putLastfmCredentials({ key: lastfmKey, secret: lastfmSecret });
+      // The fields stay editable meanwhile: what was typed since is kept.
+      setLastfmKey((typed) => (typed === lastfmKeyDraft ? null : typed));
+      setLastfmSecret((typed) => (typed === lastfmSecretDraft ? null : typed));
       setLastfmSaved(true);
       window.setTimeout(() => setLastfmSaved(false), 2000);
-      refreshLastfmStatus();
+      void refreshLastfmStatus();
     } catch (err) {
       console.error("[SettingsView] save Last.fm credentials failed", err);
     } finally {
@@ -1561,402 +1144,25 @@ function SettingsViewContent({
   const handleLastfmLogout = async () => {
     try {
       await lastfmLogout();
-      refreshLastfmStatus();
+      void refreshLastfmStatus();
     } catch (err) {
       console.error("[SettingsView] Last.fm logout failed", err);
     }
   };
 
-  // Audio settings live in `profile_setting`, so they have to be
-  // re-read when the active profile changes — otherwise the panel keeps
-  // showing the previous profile's values and the next toggle writes
-  // them into the new one. The `stale` latch drops an in-flight answer
-  // that belongs to the profile we just left.
-  useEffect(() => {
-    let stale = false;
-    audioSettingsTouched.current = new Set();
-    playerGetAudioSettings()
-      .then((s) => {
-        if (stale) return;
-        setNormalize(s.normalize);
-        setMono(s.mono);
-        if (!audioSettingsTouched.current.has("pauseOnDeviceLoss")) {
-          setPauseOnDeviceLoss(s.pause_on_device_loss);
-        }
-        if (!audioSettingsTouched.current.has("keepAwake")) {
-          setKeepAwake(s.keep_awake);
-        }
-        if (!audioSettingsTouched.current.has("matchSourceRate")) {
-          setMatchSourceRate(s.match_source_rate);
-        }
-        setCrossfadeSec(Math.round(s.crossfade_ms / 1000));
-        setReplayGain(s.replaygain);
-        setReplayGainPreamp(s.replaygain_preamp_db);
-        setReplayGainFallback(s.replaygain_fallback_db);
-        setReplayGainPreventClipping(s.replaygain_prevent_clipping);
-        if (!audioSettingsTouched.current.has("replayGainMode")) {
-          setReplayGainMode(s.replaygain_mode);
-        }
-        setGapless(s.gapless);
-        // Guard against a stale / out-of-set value from the backend.
-        setDsdTaps(
-          (DSD_PRECISION_TAPS as readonly number[]).includes(s.dsd_taps)
-            ? (s.dsd_taps as DsdPrecisionTaps)
-            : SETTINGS["audio.dsd_precision"].defaultValue,
-        );
-        setDsdDop(s.dsd_dop);
-      })
-      .catch((err) =>
-        console.error("[Settings] audio settings load failed", err),
-      );
-    return () => {
-      stale = true;
-    };
-  }, [activeProfile?.id, audioSettingsNonce]);
-
-  // Which profile is live, readable from inside a callback that was
-  // scheduled under a different one. Declared here rather than beside
-  // its first user further down: every handler below captures the id
-  // at click time and compares against this, and `react-hooks`
-  // reasons about the whole component — a ref first referenced above
-  // its own declaration makes the rule treat it as frozen.
-  //
-  // Each handler also hands that id to its command, which refuses the
-  // write once another profile is active (#996): the comparison here
-  // runs before the IPC hop, so only the backend can close the window
-  // after it. A refused write then fails, and its rollback must not
-  // land on the profile the user switched to — hence the same
-  // comparison before every rollback. Kept in sync from a layout effect,
-  // so a callback that resolves between the commit and the passive
-  // effects already sees the profile on screen.
-  const activeProfileIdRef = useRef(activeProfile?.id);
-  useLayoutEffect(() => {
-    activeProfileIdRef.current = activeProfile?.id;
-  }, [activeProfile?.id]);
-
-  const handleToggleNormalize = useCallback(() => {
-    const next = !normalize;
-    const profileId = activeProfile?.id;
-    setNormalize(next);
-    playerSetNormalize(next, profileId ?? null).catch((err) => {
-      console.error("[Settings] set normalize failed", err);
-      if (activeProfileIdRef.current !== profileId) return;
-      setNormalize(!next); // rollback
-    });
-  }, [normalize, activeProfile?.id]);
-
-  const handleToggleReplayGain = useCallback(() => {
-    const next = !replayGain;
-    const profileId = activeProfile?.id;
-    setReplayGain(next);
-    playerSetReplayGain(next, profileId ?? null).catch((err) => {
-      console.error("[Settings] set replaygain failed", err);
-      if (activeProfileIdRef.current !== profileId) return;
-      setReplayGain(!next); // rollback
-    });
-  }, [replayGain, activeProfile?.id]);
-
-  // The sliders fire on every pixel of drag. The audio side is a pair
-  // of atomics and would happily take all of them, but each push also
-  // writes three rows to SQLite — so the round trip is debounced and
-  // local state drives the UI in the meantime. The profile is the one
-  // the slider moved in, not the one active when the timer fires.
-  const pushReplayGainOptions = useCallback(
-    (preampDb: number, fallbackDb: number, preventClipping: boolean) => {
-      if (replayGainOptionsDebounce.current != null) {
-        window.clearTimeout(replayGainOptionsDebounce.current);
-      }
-      const profileId = activeProfileIdRef.current;
-      replayGainOptionsDebounce.current = window.setTimeout(() => {
-        if (activeProfileIdRef.current !== profileId) return;
-        playerSetReplayGainOptions(
-          {
-            preampDb,
-            fallbackDb,
-            preventClipping,
-          },
-          profileId ?? null,
-        ).catch((err) => {
-          console.error("[Settings] set replaygain options failed", err);
-          // Not saved, so not applied either: show what the engine
-          // still holds instead of the slider's position.
-          setAudioSettingsNonce((n) => n + 1);
-        });
-      }, 250);
-    },
-    [],
-  );
-
-  useEffect(
-    () => () => {
-      if (replayGainOptionsDebounce.current != null) {
-        window.clearTimeout(replayGainOptionsDebounce.current);
-      }
-    },
-    [],
-  );
-
-  const handleReplayGainPreampChange = useCallback(
-    (value: number) => {
-      setReplayGainPreamp(value);
-      pushReplayGainOptions(
-        value,
-        replayGainFallback,
-        replayGainPreventClipping,
-      );
-    },
-    [pushReplayGainOptions, replayGainFallback, replayGainPreventClipping],
-  );
-
-  const handleReplayGainFallbackChange = useCallback(
-    (value: number) => {
-      setReplayGainFallback(value);
-      pushReplayGainOptions(replayGainPreamp, value, replayGainPreventClipping);
-    },
-    [pushReplayGainOptions, replayGainPreamp, replayGainPreventClipping],
-  );
-
-  const handleReplayGainModeChange = useCallback(
-    (next: ReplayGainMode) => {
-      const previous = replayGainMode;
-      // Captured at click time: a profile switch while the write is in
-      // flight must not let this land on, or roll back into, someone
-      // else's settings. Same guard as the toggles below.
-      const profileId = activeProfile?.id;
-      // Before the write, so a hydration response still in flight
-      // cannot land on top of a choice the user has already made.
-      audioSettingsTouched.current.add("replayGainMode");
-      setReplayGainMode(next);
-      playerSetReplayGainMode(next, profileId ?? null).catch((err) => {
-        console.error("[Settings] set replaygain mode failed", err);
-        if (activeProfileIdRef.current !== profileId) return;
-        // Only roll back if no newer selection superseded this one —
-        // a stale failure must not clobber a later successful click.
-        // Same rule as `handleSetDsdPrecision`.
-        setReplayGainMode((cur) => (cur === next ? previous : cur));
-      });
-    },
-    [replayGainMode, activeProfile?.id],
-  );
-
-  const handleToggleReplayGainPreventClipping = useCallback(() => {
-    const next = !replayGainPreventClipping;
-    setReplayGainPreventClipping(next);
-    pushReplayGainOptions(replayGainPreamp, replayGainFallback, next);
-  }, [
-    pushReplayGainOptions,
-    replayGainPreamp,
-    replayGainFallback,
-    replayGainPreventClipping,
-  ]);
-
-  const handleSetDsdPrecision = useCallback(
-    (next: DsdPrecisionTaps) => {
-      const prev = dsdTaps;
-      if (prev === next) return;
-      const profileId = activeProfile?.id;
-      setDsdTaps(next); // optimistic
-      playerSetDsdPrecision(next, profileId ?? null).catch((err) => {
-        console.error("[Settings] set DSD precision failed", err);
-        if (activeProfileIdRef.current !== profileId) return;
-        // Only roll back if no newer selection superseded this one —
-        // a stale failure must not clobber a later successful click.
-        setDsdTaps((cur) => (cur === next ? prev : cur));
-      });
-    },
-    [dsdTaps, activeProfile?.id],
-  );
-
-  // Writes are chained rather than fired in parallel: two fast clicks
-  // would otherwise race in the backend and could leave the persisted
-  // setting on the *first* value. The rollback is likewise conditional,
-  // so a stale failure can't clobber a newer click.
-  //
-  // The queue outlives a profile switch, so each entry also carries the
-  // profile it was scheduled under: `audio.dsd_dop` is profile-scoped,
-  // and a queued write landing after the switch would put profile A's
-  // value into profile B — as would its rollback.
-  const dsdDopWrite = useRef<Promise<void>>(Promise.resolve());
-  const handleToggleDsdDop = useCallback(() => {
-    const prev = dsdDop;
-    const next = !prev;
-    const profileId = activeProfile?.id;
-    setDsdDop(next); // optimistic
-    dsdDopWrite.current = dsdDopWrite.current
-      .catch(() => {})
-      .then(() => {
-        if (activeProfileIdRef.current !== profileId) return;
-        return playerSetDsdDop(next, profileId ?? null);
-      })
-      .catch((err) => {
-        console.error("[Settings] set DSD DoP failed", err);
-        if (activeProfileIdRef.current !== profileId) return;
-        setDsdDop((cur) => (cur === next ? prev : cur));
-      });
-  }, [dsdDop, activeProfile?.id]);
-
   // Smart crossfade — skip the fade between two tracks of the same
   // album so concept records / live sets hand off naturally. Persisted
   // backend-side; default OFF (opinionated behaviour, opt-in).
-  // Three engine toggles with the same per-profile lifecycle — read on
-  // the active profile, disabled until it has answered, rolled back
-  // only while it is still active (#698).
-  const {
-    enabled: smartCrossfade,
-    hydrated: smartCrossfadeHydrated,
-    toggle: handleToggleSmartCrossfade,
-  } = useProfileScopedToggle(getSmartCrossfade, setSmartCrossfade, {
-    label: "SettingsView smart crossfade",
-    fallback: SETTINGS["audio.smart_crossfade"].defaultValue,
-  });
-
-  const {
-    enabled: dynamicCrossfade,
-    hydrated: dynamicCrossfadeHydrated,
-    toggle: handleToggleDynamicCrossfade,
-  } = useProfileScopedToggle(getDynamicCrossfade, setDynamicCrossfade, {
-    label: "SettingsView dynamic crossfade",
-    fallback: SETTINGS["audio.dynamic_crossfade"].defaultValue,
-  });
-
-  // AutoMix — the crossfade placed on both tracks' beats. Same engine
-  // toggle lifecycle as the two above.
-  const {
-    enabled: autoMix,
-    hydrated: autoMixHydrated,
-    toggle: handleToggleAutoMix,
-  } = useProfileScopedToggle(getAutoMix, setAutoMix, {
-    label: "SettingsView automix",
-    fallback: SETTINGS["audio.automix"].defaultValue,
-  });
-
+  const { on: smartCrossfade, toggle: handleToggleSmartCrossfade } =
+    useKeptToggle(SMART_CROSSFADE);
+  const { on: dynamicCrossfade, toggle: handleToggleDynamicCrossfade } =
+    useKeptToggle(DYNAMIC_CROSSFADE);
+  // AutoMix — the crossfade placed on both tracks' beats.
+  const { on: autoMix, toggle: handleToggleAutoMix } = useKeptToggle(AUTOMIX);
   // Persisted backend-side and pushed live to the decoder thread, so
   // flipping it shows / hides the bars on the next emitted frame.
-  const {
-    enabled: visualizer,
-    hydrated: visualizerHydrated,
-    toggle: handleToggleVisualizer,
-  } = useProfileScopedToggle(getVisualizerEnabled, setVisualizerEnabled, {
-    label: "SettingsView visualizer",
-    fallback: SETTINGS["ui.visualizer"].defaultValue,
-  });
-
-  const handleToggleGapless = useCallback(() => {
-    const next = !gapless;
-    const profileId = activeProfile?.id;
-    setGapless(next);
-    playerSetGapless(next, profileId ?? null).catch((err) => {
-      console.error("[Settings] set gapless failed", err);
-      if (activeProfileIdRef.current !== profileId) return;
-      setGapless(!next); // rollback
-    });
-  }, [gapless, activeProfile?.id]);
-
-  const handleToggleMono = useCallback(() => {
-    const next = !mono;
-    const profileId = activeProfile?.id;
-    setMono(next);
-    playerSetMono(next, profileId ?? null).catch((err) => {
-      console.error("[Settings] set mono failed", err);
-      if (activeProfileIdRef.current !== profileId) return;
-      setMono(!next);
-    });
-  }, [mono, activeProfile?.id]);
-
-  // Both of these are profile-scoped settings written by a backend
-  // command, so they take the same discipline `handleToggleDsdDop`
-  // established below: writes chained rather than fired in parallel, so
-  // two fast clicks cannot leave the persisted value on the *first* one,
-  // and a conditional rollback so a stale failure cannot clobber a newer
-  // click. Each entry carries the profile it was scheduled under — the
-  // queue outlives a switch, and a late write (or its rollback) would
-  // otherwise put profile A's value into profile B.
-  const matchSourceRateWrite = useRef<Promise<void>>(Promise.resolve());
-  const handleToggleMatchSourceRate = useCallback(() => {
-    const prev = matchSourceRate;
-    const next = !prev;
-    const profileId = activeProfile?.id;
-    audioSettingsTouched.current.add("matchSourceRate");
-    setMatchSourceRate(next);
-    matchSourceRateWrite.current = matchSourceRateWrite.current
-      .catch(() => {})
-      .then(() => {
-        if (activeProfileIdRef.current !== profileId) return;
-        return playerSetMatchSourceRate(next, profileId ?? null);
-      })
-      .catch((err) => {
-        console.error("[Settings] set match source rate failed", err);
-        if (activeProfileIdRef.current !== profileId) return;
-        setMatchSourceRate((cur) => (cur === next ? prev : cur));
-        // …and then ask the backend what it really holds: `prev` is the
-        // value this click replaced, which after a failed write may
-        // never have been persisted either.
-        setAudioSettingsNonce((n) => n + 1);
-      });
-  }, [matchSourceRate, activeProfile?.id]);
-
-  const pauseOnDeviceLossWrite = useRef<Promise<void>>(Promise.resolve());
-  const handleTogglePauseOnDeviceLoss = useCallback(() => {
-    const prev = pauseOnDeviceLoss;
-    const next = !prev;
-    const profileId = activeProfile?.id;
-    audioSettingsTouched.current.add("pauseOnDeviceLoss");
-    setPauseOnDeviceLoss(next);
-    pauseOnDeviceLossWrite.current = pauseOnDeviceLossWrite.current
-      .catch(() => {})
-      .then(() => {
-        if (activeProfileIdRef.current !== profileId) return;
-        return playerSetPauseOnDeviceLoss(next, profileId ?? null);
-      })
-      .catch((err) => {
-        console.error("[Settings] set pause on device loss failed", err);
-        if (activeProfileIdRef.current !== profileId) return;
-        setPauseOnDeviceLoss((cur) => (cur === next ? prev : cur));
-        setAudioSettingsNonce((n) => n + 1);
-      });
-  }, [pauseOnDeviceLoss, activeProfile?.id]);
-
-  // Same write discipline as the toggle above: serialized, dropped on a
-  // profile switch, rolled back on failure.
-  const keepAwakeWrite = useRef<Promise<void>>(Promise.resolve());
-  const handleToggleKeepAwake = useCallback(() => {
-    const prev = keepAwake;
-    const next = !prev;
-    const profileId = activeProfile?.id;
-    audioSettingsTouched.current.add("keepAwake");
-    setKeepAwake(next);
-    keepAwakeWrite.current = keepAwakeWrite.current
-      .catch(() => {})
-      .then(() => {
-        if (activeProfileIdRef.current !== profileId) return;
-        return playerSetKeepAwake(next, profileId ?? null);
-      })
-      .catch((err) => {
-        console.error("[Settings] set keep awake failed", err);
-        if (activeProfileIdRef.current !== profileId) return;
-        setKeepAwake((cur) => (cur === next ? prev : cur));
-        setAudioSettingsNonce((n) => n + 1);
-      });
-  }, [keepAwake, activeProfile?.id]);
-
-  // Debounce crossfade slider changes to avoid spamming the backend.
-  // Saved into the profile the slider moved in, like the ReplayGain ones.
-  const crossfadeTimerRef = useRef<number | null>(null);
-  const handleCrossfadeChange = useCallback((sec: number) => {
-    setCrossfadeSec(sec);
-    if (crossfadeTimerRef.current != null) {
-      window.clearTimeout(crossfadeTimerRef.current);
-    }
-    const profileId = activeProfileIdRef.current;
-    crossfadeTimerRef.current = window.setTimeout(() => {
-      if (activeProfileIdRef.current !== profileId) return;
-      playerSetCrossfade(sec, profileId ?? null).catch((err) => {
-        console.error("[Settings] set crossfade failed", err);
-        // Same as the ReplayGain sliders: re-read what is in force.
-        setAudioSettingsNonce((n) => n + 1);
-      });
-    }, 300);
-  }, []);
+  const { on: visualizer, toggle: handleToggleVisualizer } =
+    useKeptToggle(VISUALIZER);
 
   const handleLanguageChange = (code: string) => {
     i18n.changeLanguage(code).catch((err) => {
@@ -2061,21 +1267,27 @@ function SettingsViewContent({
               {activeCategory === "general" && (
                 <GeneralSection
                   autoStart={autoStart}
-                  autoplay={autoplay}
-                  autoplayResolved={autoplayResolved}
-                  generatorAlbumMode={generatorAlbumMode}
-                  generatorAlbumModeResolved={generatorAlbumModeResolved}
+                  autoplay={autoplayResolved ? autoplay : null}
+                  generatorAlbumMode={
+                    generatorAlbumModeResolved ? generatorAlbumMode : null
+                  }
                   handleLanguageChange={handleLanguageChange}
                   handleToggleAutoStart={handleToggleAutoStart}
-                  handleToggleKeepAwake={handleToggleKeepAwake}
+                  handleToggleKeepAwake={() =>
+                    void changeAudio(
+                      audioChange.toggle("keep_awake", !audio?.keep_awake),
+                    )
+                  }
                   handleToggleMinimizeToTray={handleToggleMinimizeToTray}
                   handleToggleSingleClickPlay={handleToggleSingleClickPlay}
                   handleToggleTrackChangeNotif={handleToggleTrackChangeNotif}
-                  keepAwake={keepAwake}
+                  keepAwake={audio?.keep_awake ?? null}
                   minimizeToTray={minimizeToTray}
                   setAutoplay={setAutoplay}
                   setGeneratorAlbumMode={setGeneratorAlbumMode}
-                  singleClickPlay={singleClickPlay}
+                  singleClickPlay={
+                    singleClickPlayReady ? singleClickPlay : null
+                  }
                   targetGroup={targetGroup}
                   trackChangeNotif={trackChangeNotif}
                 />
@@ -2088,51 +1300,19 @@ function SettingsViewContent({
                   targetGroup={targetGroup}
                   uiZoom={uiZoom}
                   visualizer={visualizer}
-                  visualizerHydrated={visualizerHydrated}
                 />
               )}
               {activeCategory === "playback" && (
                 <AudioSection
+                  audio={audio}
                   autoMix={autoMix}
-                  autoMixHydrated={autoMixHydrated}
-                  crossfadeSec={crossfadeSec}
+                  changeAudio={changeAudio}
                   dopPlatformSupported={dopPlatformSupported}
-                  dsdDop={dsdDop}
-                  dsdTaps={dsdTaps}
                   dynamicCrossfade={dynamicCrossfade}
-                  dynamicCrossfadeHydrated={dynamicCrossfadeHydrated}
-                  gapless={gapless}
-                  handleCrossfadeChange={handleCrossfadeChange}
-                  handleReplayGainFallbackChange={
-                    handleReplayGainFallbackChange
-                  }
-                  handleReplayGainModeChange={handleReplayGainModeChange}
-                  handleReplayGainPreampChange={handleReplayGainPreampChange}
-                  handleSetDsdPrecision={handleSetDsdPrecision}
                   handleToggleAutoMix={handleToggleAutoMix}
-                  handleToggleDsdDop={handleToggleDsdDop}
                   handleToggleDynamicCrossfade={handleToggleDynamicCrossfade}
-                  handleToggleGapless={handleToggleGapless}
-                  handleToggleMatchSourceRate={handleToggleMatchSourceRate}
-                  handleToggleMono={handleToggleMono}
-                  handleToggleNormalize={handleToggleNormalize}
-                  handleTogglePauseOnDeviceLoss={handleTogglePauseOnDeviceLoss}
-                  handleToggleReplayGain={handleToggleReplayGain}
-                  handleToggleReplayGainPreventClipping={
-                    handleToggleReplayGainPreventClipping
-                  }
                   handleToggleSmartCrossfade={handleToggleSmartCrossfade}
-                  matchSourceRate={matchSourceRate}
-                  mono={mono}
-                  normalize={normalize}
-                  pauseOnDeviceLoss={pauseOnDeviceLoss}
-                  replayGain={replayGain}
-                  replayGainFallback={replayGainFallback}
-                  replayGainMode={replayGainMode}
-                  replayGainPreamp={replayGainPreamp}
-                  replayGainPreventClipping={replayGainPreventClipping}
                   smartCrossfade={smartCrossfade}
-                  smartCrossfadeHydrated={smartCrossfadeHydrated}
                   targetGroup={targetGroup}
                 />
               )}
@@ -2146,10 +1326,9 @@ function SettingsViewContent({
                   lyricsPrefetchProgress={lyricsPrefetchProgress}
                   lyricsResultMsg={lyricsResultMsg}
                   preferLrclib={preferLrclib}
-                  preferLrclibBusy={preferLrclibBusy}
                   targetGroup={targetGroup}
                   translationLang={translationLang}
-                  translationLangBusy={translationLangBusy}
+                  translationLangBusy={translationLangPending}
                 />
               )}
               {activeCategory === "library" && (
@@ -2171,7 +1350,7 @@ function SettingsViewContent({
                   handleToggleAutoAnalyze={handleToggleAutoAnalyze}
                   handleToggleIgnoreArticles={handleToggleIgnoreArticles}
                   handleToggleScanOnStart={handleToggleScanOnStart}
-                  ignoreArticles={ignoreArticles}
+                  ignoreArticles={ignoreArticlesReady ? ignoreArticles : null}
                   isAnalyzingLib={isAnalyzingLib}
                   isFetchingArtists={isFetchingArtists}
                   isFetchingCovers={isFetchingCovers}
@@ -2180,7 +1359,7 @@ function SettingsViewContent({
                   libraries={libraries}
                   localArtistRescanStatus={localArtistRescanStatus}
                   savingIgnoreArticles={savingIgnoreArticles}
-                  scanOnStart={scanOnStart}
+                  scanOnStart={scanOnStartReady ? scanOnStart : null}
                   setIsDuplicatesOpen={setIsDuplicatesOpen}
                   targetGroup={targetGroup}
                 />
@@ -2203,6 +1382,7 @@ function SettingsViewContent({
                   handleToggleMpd={handleToggleMpd}
                   handleToggleOfflineMode={handleToggleOfflineMode}
                   lastfmKey={lastfmKey}
+                  lastfmKnown={lastfmCredentials !== null}
                   lastfmKeyVisible={lastfmKeyVisible}
                   lastfmLoggingIn={lastfmLoggingIn}
                   lastfmLoginError={lastfmLoginError}
@@ -2215,9 +1395,8 @@ function SettingsViewContent({
                   lastfmUsername={lastfmUsername}
                   mpdAddressCopied={mpdAddressCopied}
                   mpdConfig={mpdConfig}
-                  mpdConfirmedRef={mpdConfirmedRef}
                   mpdGenerating={mpdGenerating}
-                  mpdHydrated={mpdHydrated}
+                  mpdSaved={mpdSaved}
                   mpdPasswordGenerated={mpdPasswordGenerated}
                   mpdPasswordInputRef={mpdPasswordInputRef}
                   mpdPasswordVisible={mpdPasswordVisible}

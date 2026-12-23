@@ -33,9 +33,9 @@ interface AppearanceSectionProps {
   handleZoomDelta: (delta: number) => void;
   handleZoomReset: () => void;
   targetGroup: string | null;
-  uiZoom: number;
-  visualizer: boolean;
-  visualizerHydrated: boolean;
+  /** `null` until it is known, like the switch. */
+  uiZoom: number | null;
+  visualizer: boolean | null;
 }
 
 export function AppearanceSection({
@@ -45,7 +45,6 @@ export function AppearanceSection({
   targetGroup,
   uiZoom,
   visualizer,
-  visualizerHydrated,
 }: AppearanceSectionProps) {
   const { t } = useTranslation();
   return (
@@ -84,7 +83,7 @@ export function AppearanceSection({
             <button
               type="button"
               onClick={() => handleZoomDelta(-UI_ZOOM_STEP)}
-              disabled={uiZoom <= UI_ZOOM_MIN + 1e-3}
+              disabled={uiZoom === null || uiZoom <= UI_ZOOM_MIN + 1e-3}
               aria-label={t("settings.uiZoom.decreaseAria")}
               className="w-8 h-8 flex items-center justify-center rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800/50 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed text-lg leading-none"
             >
@@ -93,16 +92,17 @@ export function AppearanceSection({
             <button
               type="button"
               onClick={handleZoomReset}
+              disabled={uiZoom === null}
               aria-label={t("settings.uiZoom.resetAria")}
               title={t("settings.uiZoom.resetAria")}
               className="min-w-14 px-2 h-8 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800/50 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-sm font-mono tabular-nums"
             >
-              {Math.round(uiZoom * 100)} %
+              {uiZoom === null ? "" : `${Math.round(uiZoom * 100)} %`}
             </button>
             <button
               type="button"
               onClick={() => handleZoomDelta(UI_ZOOM_STEP)}
-              disabled={uiZoom >= UI_ZOOM_MAX - 1e-3}
+              disabled={uiZoom === null || uiZoom >= UI_ZOOM_MAX - 1e-3}
               aria-label={t("settings.uiZoom.increaseAria")}
               className="w-8 h-8 flex items-center justify-center rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800/50 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed text-lg leading-none"
             >
@@ -145,7 +145,6 @@ export function AppearanceSection({
           <ToggleSwitch
             enabled={visualizer}
             onToggle={handleToggleVisualizer}
-            disabled={!visualizerHydrated}
             label={t("settings.visualizer.title")}
           />
         </div>

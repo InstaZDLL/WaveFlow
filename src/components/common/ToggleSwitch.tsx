@@ -1,5 +1,7 @@
 interface ToggleSwitchProps {
-  enabled: boolean;
+  /** `null` while the setting is not known: neither on nor off, and
+   *  inert, so the default never passes for the user's choice. */
+  enabled: boolean | null;
   onToggle: () => void;
   label: string;
   /** Greyed out and inert, e.g. a lock for a window that is not open. */
@@ -7,10 +9,8 @@ interface ToggleSwitchProps {
 }
 
 /**
- * Plain switch — emerald when on, grey when off. Matches the copies in
- * `views/settings/ToggleSwitch.tsx` (the Settings pages') and
- * `EqualizerCard`; new cards should prefer this shared export and the
- * older copies can be collapsed in a follow-up.
+ * Plain switch — emerald when on, grey when off, an empty track while the
+ * setting it shows has not been read.
  *
  * `shrink-0` because a flex item shrinks past an explicit width: every
  * row here is a flex line whose other half is a label, so a long enough
@@ -28,18 +28,21 @@ export function ToggleSwitch({
       type="button"
       onClick={onToggle}
       role="switch"
-      aria-checked={enabled}
+      aria-checked={enabled ?? false}
+      aria-busy={enabled === null || undefined}
       aria-label={label}
-      disabled={disabled}
+      disabled={disabled || enabled === null}
       className={`relative w-12 h-7 shrink-0 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-900 ${
         enabled ? "bg-emerald-500" : "bg-zinc-300 dark:bg-zinc-600"
       }`}
     >
-      <div
-        className={`absolute top-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
-          enabled ? "start-[calc(100%-1.625rem)]" : "start-0.5"
-        }`}
-      />
+      {enabled !== null && (
+        <div
+          className={`absolute top-0.5 w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+            enabled ? "start-[calc(100%-1.625rem)]" : "start-0.5"
+          }`}
+        />
+      )}
     </button>
   );
 }

@@ -1,14 +1,15 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, FolderOpen, Play } from "lucide-react";
 
 import {
-  getBackupConfig,
   runBackupNow,
   setBackupConfig,
   type BackupConfig,
 } from "../../../lib/tauri/backup";
 import { pickFolder } from "../../../lib/tauri/dialog";
+import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import { BACKUP_CONFIG } from "../../../lib/settingSources";
 import { ToggleSwitch } from "../../common/ToggleSwitch";
 
 /// Day presets the user can pick from. Matches what backup tools like
@@ -26,58 +27,44 @@ interface BackupCardProps {
  * after the manual profile export/import row so the two related
  * features cluster together.
  *
- * State management is intentionally local — the backup config is
- * single-card and never read elsewhere in the UI, so a global context
- * would just be ceremony.
+ * The config is kept outside the card, so the page opens again on it.
  */
 export function BackupCard({ language }: BackupCardProps) {
   const { t } = useTranslation();
-  const [config, setConfig] = useState<BackupConfig | null>(null);
-  const [saving, setSaving] = useState(false);
+  const {
+    value: config,
+    pending: saving,
+    error: loadError,
+    change,
+    reread,
+  } = useKeptSetting(BACKUP_CONFIG);
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState<{
     kind: "ok" | "error";
     message: string;
   } | null>(null);
 
-  useEffect(() => {
-    getBackupConfig()
-      .then(setConfig)
-      .catch((err) => {
-        console.error("[BackupCard] get_backup_config failed", err);
-        setStatus({
-          kind: "error",
-          message: t("settings.backup.errors.loadFailed"),
-        });
-      });
-  }, [t]);
-
   // Single source of truth for "user changed X → push the whole
   // config down to the backend". Without this the toggle + interval +
   // folder + retention would each need their own debounced setter.
   const persist = async (patch: Partial<BackupConfig>) => {
-    if (!config) return;
-    const next: BackupConfig = { ...config, ...patch };
-    setConfig(next);
-    setSaving(true);
-    try {
-      await setBackupConfig({
-        enabled: next.enabled,
-        interval_days: next.interval_days,
-        folder: next.folder,
-        retention: next.retention,
-        include_metadata_artwork: next.include_metadata_artwork,
-      });
-      setStatus(null);
-    } catch (err) {
-      console.error("[BackupCard] set_backup_config failed", err);
-      setStatus({
-        kind: "error",
-        message: t("settings.backup.errors.saveFailed"),
-      });
-    } finally {
-      setSaving(false);
-    }
+    const outcome = await change({
+      part: Object.keys(patch).sort().join(),
+      apply: (held) => ({ ...held, ...patch }),
+      write: (next) =>
+        setBackupConfig({
+          enabled: next.enabled,
+          interval_days: next.interval_days,
+          folder: next.folder,
+          retention: next.retention,
+          include_metadata_artwork: next.include_metadata_artwork,
+        }),
+    });
+    setStatus(
+      outcome.saved
+        ? null
+        : { kind: "error", message: t("settings.backup.errors.saveFailed") },
+    );
   };
 
   const handlePickFolder = async () => {
@@ -123,16 +110,10 @@ export function BackupCard({ language }: BackupCardProps) {
       // them, through the branch above: each one is complete, and "2
       // archives written" after stopping at the third profile is the
       // useful half of the answer, not a claim the pass finished.
-      // Its own try: this refresh is a courtesy -- it repaints
-      // `last_run_at` -- and letting it fall into the catch below would
-      // replace everything decided above with "the backup failed", for
-      // a run that had just succeeded.
-      try {
-        const fresh = await getBackupConfig();
-        setConfig(fresh);
-      } catch (err) {
-        console.error("[BackupCard] config refresh after run failed", err);
-      }
+      //
+      // Then `last_run_at` is read. A read that fails keeps what is shown,
+      // and says nothing of the run.
+      await reread();
     } catch (err) {
       console.error("[BackupCard] run_backup_now failed", err);
       setStatus({
@@ -144,13 +125,17 @@ export function BackupCard({ language }: BackupCardProps) {
     }
   };
 
-  if (!config) {
-    return null;
+  if (!config && loadError !== null) {
+    return (
+      <p role="alert" className="py-5 px-4 text-xs text-rose-500">
+        {t("settings.backup.errors.loadFailed")}
+      </p>
+    );
   }
 
-  const effectiveFolder = config.folder || config.default_folder;
+  const effectiveFolder = config?.folder || config?.default_folder;
   const lastRun =
-    config.last_run_at > 0
+    config && config.last_run_at > 0
       ? new Date(config.last_run_at).toLocaleString(language)
       : t("settings.backup.neverRun");
 
@@ -169,13 +154,13 @@ export function BackupCard({ language }: BackupCardProps) {
           </div>
         </div>
         <ToggleSwitch
-          enabled={config.enabled}
-          onToggle={() => persist({ enabled: !config.enabled })}
+          enabled={config ? config.enabled : null}
+          onToggle={() => persist({ enabled: !config?.enabled })}
           label={t("settings.backup.title")}
         />
       </div>
 
-      {config.enabled && (
+      {config?.enabled && (
         <div className="mt-4 ms-9 space-y-3">
           {/* Interval picker */}
           <div className="flex items-center justify-between gap-4">

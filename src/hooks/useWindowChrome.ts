@@ -91,6 +91,10 @@ function writeCached(state: WindowChromeState) {
   }
 }
 
+/** What the backend last answered, which a page opened again starts from.
+ *  Not the cache, whose write may have failed. */
+let answered: WindowChromeState | null = null;
+
 /**
  * Apply and store a frame, then tell every consumer (the layout draws the
  * bar). Module-level so the reset of a Settings page takes the same path
@@ -100,6 +104,7 @@ export async function applyWindowChrome(
   next: WindowChrome,
 ): Promise<WindowChromeState> {
   const applied = await setWindowChrome(next);
+  answered = applied;
   writeCached(applied);
   window.dispatchEvent(
     new CustomEvent<WindowChromeState>(WINDOW_CHROME_EVENT, {
@@ -134,8 +139,10 @@ export interface WindowChromePreference extends WindowChromeState {
  * top bar, `"none"` means the desktop already drew it -- restyled or not.
  */
 export function useWindowChrome(): WindowChromePreference {
-  const [state, setState] = useState<WindowChromeState>(readCached);
-  const [ready, setReady] = useState(false);
+  const [state, setState] = useState<WindowChromeState>(
+    () => answered ?? readCached(),
+  );
+  const [ready, setReady] = useState(answered !== null);
   // One write at a time. Two fast clicks would otherwise race, and the
   // answer that lands last decides the state and the broadcast -- which
   // need not be the one the user clicked last. A ref, not state: the guard
@@ -152,10 +159,8 @@ export function useWindowChrome(): WindowChromePreference {
   // our own, or one another instance broadcast. Two instances are mounted
   // (the layout draws the bar, the Settings card offers the choice), so a
   // read still in flight when a choice lands would otherwise put the old
-  // frame back on screen and write it to the cache. Same shape as the
-  // revision counter in `useProfileScopedToggle` (#698), for the same
-  // reason: comparing the VALUE is not enough, only "is my answer still
-  // the current one" is.
+  // frame back on screen and write it to the cache. Comparing the VALUE
+  // is not enough, only "is my answer still the current one" is.
   const revision = useRef(0);
 
   useEffect(() => {
@@ -170,6 +175,7 @@ export function useWindowChrome(): WindowChromePreference {
           setReady(true);
           return;
         }
+        answered = next;
         setState(next);
         writeCached(next);
         setReady(true);
@@ -177,6 +183,7 @@ export function useWindowChrome(): WindowChromePreference {
       .catch((err) => {
         console.error("[useWindowChrome] read failed", err);
         // Stay on the system frame: it is what the window already has.
+        // Not an answer: the next mount waits for its own.
         if (!cancelled) setReady(true);
       });
     return () => {

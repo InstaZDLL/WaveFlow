@@ -13,6 +13,15 @@ import {
   type GlobalShortcutState,
   type GlobalShortcutsSnapshot,
 } from "../../../lib/tauri/globalShortcuts";
+import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import type { KeptSource } from "../../../lib/keptSettings";
+
+/** Read by the store, so a reset of the page reads it again too. */
+const SNAPSHOT: KeptSource<GlobalShortcutsSnapshot> = {
+  name: "global shortcuts",
+  scope: "app",
+  read: globalShortcutsStatus,
+};
 
 /** A combination tried and not kept, or a key that cannot be used. */
 interface Refusal {
@@ -32,19 +41,11 @@ interface Refusal {
  */
 export function GlobalShortcutsCard() {
   const { t } = useTranslation();
-  const [snapshot, setSnapshot] = useState<GlobalShortcutsSnapshot | null>(
-    null,
-  );
+  const { value: snapshot, put: setSnapshot } = useKeptSetting(SNAPSHOT);
   const [capturing, setCapturing] = useState<GlobalShortcutAction | null>(null);
   const [pending, setPending] = useState<GlobalShortcutAction | null>(null);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const capturingRef = useRef<GlobalShortcutAction | null>(null);
-
-  useEffect(() => {
-    globalShortcutsStatus()
-      .then(setSnapshot)
-      .catch((err) => console.error("[GlobalShortcutsCard] load failed", err));
-  }, []);
 
   const apply = useCallback(
     async (action: GlobalShortcutAction, combo: string | null) => {
@@ -59,34 +60,40 @@ export function GlobalShortcutsCard() {
         setPending(null);
       }
     },
-    [],
+    [setSnapshot],
   );
 
-  const stopCapture = useCallback((resume: boolean) => {
-    capturingRef.current = null;
-    setCapturing(null);
-    if (resume) {
-      suspendGlobalShortcuts(false)
-        .then(setSnapshot)
-        .catch((err) =>
-          console.error("[GlobalShortcutsCard] resume failed", err),
-        );
-    }
-  }, []);
+  const stopCapture = useCallback(
+    (resume: boolean) => {
+      capturingRef.current = null;
+      setCapturing(null);
+      if (resume) {
+        suspendGlobalShortcuts(false)
+          .then(setSnapshot)
+          .catch((err) =>
+            console.error("[GlobalShortcutsCard] resume failed", err),
+          );
+      }
+    },
+    [setSnapshot],
+  );
 
-  const startCapture = useCallback((action: GlobalShortcutAction) => {
-    setRefusal(null);
-    capturingRef.current = action;
-    setCapturing(action);
-    suspendGlobalShortcuts(true)
-      .then((next) => {
-        // A capture that ended in the meantime has resumed already.
-        if (capturingRef.current) setSnapshot(next);
-      })
-      .catch((err) =>
-        console.error("[GlobalShortcutsCard] suspend failed", err),
-      );
-  }, []);
+  const startCapture = useCallback(
+    (action: GlobalShortcutAction) => {
+      setRefusal(null);
+      capturingRef.current = action;
+      setCapturing(action);
+      suspendGlobalShortcuts(true)
+        .then((next) => {
+          // A capture that ended in the meantime has resumed already.
+          if (capturingRef.current) setSnapshot(next);
+        })
+        .catch((err) =>
+          console.error("[GlobalShortcutsCard] suspend failed", err),
+        );
+    },
+    [setSnapshot],
+  );
 
   useEffect(() => {
     if (!capturing) return;
@@ -134,7 +141,10 @@ export function GlobalShortcutsCard() {
   // Leaving the page mid-recording puts the shortcuts back too.
   useEffect(
     () => () => {
-      if (capturingRef.current) void suspendGlobalShortcuts(false);
+      if (!capturingRef.current) return;
+      // Over for a suspend still on its way, which would show as current.
+      capturingRef.current = null;
+      void suspendGlobalShortcuts(false);
     },
     [],
   );
@@ -144,7 +154,7 @@ export function GlobalShortcutsCard() {
     clearGlobalShortcuts()
       .then(setSnapshot)
       .catch((err) => console.error("[GlobalShortcutsCard] clear failed", err));
-  }, []);
+  }, [setSnapshot]);
 
   const stateMessage = (state: GlobalShortcutState): string | null => {
     switch (state.kind) {

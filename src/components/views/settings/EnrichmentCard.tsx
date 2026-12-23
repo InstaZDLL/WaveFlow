@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { ListChecks, Play, Square, Wand2 } from "lucide-react";
@@ -19,6 +19,13 @@ import { useProfile } from "../../../hooks/useProfile";
 import { useTasks } from "../../../hooks/useTasks";
 import { EnrichmentReviewModal } from "../../common/EnrichmentReviewModal";
 import { ToggleSwitch } from "./ToggleSwitch";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const STATS: KeptMemory<EnrichmentStats | null> = {
+  name: "enrichment stats",
+  scope: "profile",
+  initial: null,
+};
 
 const FIELDS: ReadonlyArray<{ key: EnrichmentSettingKey; labelKey: string }> = [
   {
@@ -56,10 +63,10 @@ function FieldToggle({
         {t(labelKey)}
       </span>
       <ToggleSwitch
-        enabled={toggle.value}
+        enabled={toggle.ready ? toggle.value : null}
         onToggle={() => void toggle.setValue(!toggle.value)}
         label={t(labelKey)}
-        disabled={disabled || !toggle.ready}
+        disabled={disabled}
       />
     </div>
   );
@@ -77,26 +84,18 @@ export function EnrichmentCard() {
   const activeProfileId = activeProfile?.id ?? null;
   const tasks = useTasks();
   const task = tasks.find((entry) => entry.kind === "enrichment");
-  const [stats, setStats] = useState<EnrichmentStats | null>(null);
+  const [stats, , askStats] = useKeptState(STATS);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [runError, setError] = useState<string | null>(null);
   const error = runError ?? engine.error;
 
-  // Which read is current: a profile switch keeps the card mounted, and
-  // an answer about the previous profile must not land after the new one.
-  const readSeq = useRef(0);
+  // A read that fails leaves the last counts, which are this profile's.
   const refresh = useCallback(() => {
-    const seq = ++readSeq.current;
+    const answered = askStats();
     getEnrichmentStatus()
-      .then((status) => {
-        if (seq === readSeq.current) setStats(status.stats);
-      })
-      .catch((err) => {
-        console.warn("[EnrichmentCard] status failed", err);
-        // No counts rather than the previous profile's.
-        if (seq === readSeq.current) setStats(null);
-      });
-  }, []);
+      .then((status) => answered(status.stats))
+      .catch((err) => console.warn("[EnrichmentCard] status failed", err));
+  }, [askStats]);
 
   useEffect(() => {
     // Subscribe first, then read: the first read starts once the
@@ -153,10 +152,9 @@ export function EnrichmentCard() {
           </div>
         </div>
         <ToggleSwitch
-          enabled={engine.enabled}
+          enabled={engine.ready ? engine.enabled : null}
           onToggle={onToggleEnabled}
           label={t("settings.enrichment.title")}
-          disabled={!engine.ready}
         />
       </div>
 

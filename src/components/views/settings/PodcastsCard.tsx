@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { Podcast } from "lucide-react";
@@ -11,6 +11,13 @@ import {
   podcastListChannels,
 } from "../../../lib/tauri/podcast";
 import { ToggleSwitch } from "./ToggleSwitch";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const CHANNELS: KeptMemory<number> = {
+  name: "podcast channels",
+  scope: "profile",
+  initial: 0,
+};
 
 /**
  * Settings → Library → Podcasts: the switch. Turning on goes through the warning,
@@ -21,7 +28,7 @@ export function PodcastsCard() {
   const { enabled, ready, turnOff } = usePodcastsEnabled();
   const { activeProfile } = useProfile();
   const activeProfileId = activeProfile?.id ?? null;
-  const [channels, setChannels] = useState(0);
+  const [channels, setChannels] = useKeptState(CHANNELS);
 
   // Which read is current: a profile switch keeps the card mounted.
   const readSeq = useRef(0);
@@ -35,7 +42,7 @@ export function PodcastsCard() {
         console.warn("[PodcastsCard] listing the channels failed", err);
         if (seq === readSeq.current) setChannels(0);
       });
-  }, []);
+  }, [setChannels]);
 
   useEffect(() => {
     let off: (() => void) | undefined;
@@ -104,7 +111,7 @@ export function PodcastsCard() {
           </div>
         </div>
         <ToggleSwitch
-          enabled={enabled}
+          enabled={ready ? enabled : null}
           onToggle={() => {
             if (enabled) void turnOff();
             else openPodcastWarning();

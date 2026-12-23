@@ -10,7 +10,7 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
  */
 export function ScrollTitlesCard() {
   const { t } = useTranslation();
-  const { enabled, setEnabled } = useScrollLongTitles();
+  const { enabled, ready, setEnabled } = useScrollLongTitles();
 
   return (
     <section
@@ -34,7 +34,7 @@ export function ScrollTitlesCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={enabled}
+          enabled={ready ? enabled : null}
           onToggle={() => {
             void setEnabled(!enabled);
           }}

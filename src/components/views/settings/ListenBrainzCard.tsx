@@ -10,6 +10,13 @@ import {
   type ListenBrainzStatus,
 } from "../../../lib/tauri/integration";
 import { backendErrorText } from "../../../lib/backendError";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const STATUS: KeptMemory<ListenBrainzStatus | null> = {
+  name: "listenbrainz status",
+  scope: "profile",
+  initial: null,
+};
 
 /** Where a ListenBrainz user finds their token. */
 const TOKEN_PAGE = "https://listenbrainz.org/settings/";
@@ -23,7 +30,7 @@ const TOKEN_PAGE = "https://listenbrainz.org/settings/";
  */
 export function ListenBrainzCard() {
   const { t } = useTranslation();
-  const [status, setStatus] = useState<ListenBrainzStatus | null>(null);
+  const [status, setStatus, askStatus] = useKeptState(STATUS);
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -31,15 +38,22 @@ export function ListenBrainzCard() {
 
   useEffect(() => {
     let cancelled = false;
+    const answered = askStatus();
     listenbrainzGetStatus()
       .then((s) => {
-        if (!cancelled) setStatus(s);
+        if (!cancelled) answered(s);
       })
-      .catch((err) => console.error("[ListenBrainzCard] status failed", err));
+      .catch((err) => {
+        console.error("[ListenBrainzCard] status failed", err);
+        // The form is the way out: connecting says what is wrong.
+        if (!cancelled) {
+          setStatus((held) => held ?? { connected: false, username: null });
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [setStatus, askStatus]);
 
   const connect = async () => {
     if (busy || !token.trim()) return;
@@ -108,7 +122,8 @@ export function ListenBrainzCard() {
               {error && <div className="text-xs text-rose-500">{error}</div>}
             </div>
           ) : (
-            <div className="space-y-2">
+            // Kept in place, unseen, until it is known not to be connected.
+            <div className={`space-y-2 ${status === null ? "invisible" : ""}`}>
               <div className="text-xs text-zinc-500">
                 {t("settings.integrations.listenbrainz.tokenPrompt")}{" "}
                 <button

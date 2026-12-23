@@ -32,6 +32,9 @@ pub struct RemoteStatus {
     /// Whether a first snapshot has ever been applied. Distinguishes an
     /// empty account from a bootstrap that never ran.
     pub bootstrapped: bool,
+    /// [`binding::binding_identity`], which [`remote_forget_server`] is
+    /// handed back. `None` when unbound.
+    pub binding: Option<String>,
 }
 
 /// What a probe found, before any credential is asked for.
@@ -101,10 +104,14 @@ pub async fn remote_sign_out(state: tauri::State<'_, AppState>) -> AppResult<Rem
 }
 
 /// Drop the credentials, the binding, the projection and every write
-/// that never reached the server.
+/// that never reached the server. `binding` is the one the user was shown
+/// ([`RemoteStatus::binding`]): another one signed in to since is kept.
 #[tauri::command]
-pub async fn remote_forget_server(state: tauri::State<'_, AppState>) -> AppResult<RemoteStatus> {
-    auth::forget_server(&state).await?;
+pub async fn remote_forget_server(
+    state: tauri::State<'_, AppState>,
+    binding: String,
+) -> AppResult<RemoteStatus> {
+    auth::forget_server(&state, &binding).await?;
     status(&state).await
 }
 
@@ -121,14 +128,19 @@ async fn status(state: &AppState) -> AppResult<RemoteStatus> {
                 username: None,
                 signed_in: false,
                 bootstrapped: false,
+                binding: None,
             })
         }
         Err(err) => return Err(err),
     };
+    // One snapshot: the identity must be that of the binding shown.
     let mut conn = pool.acquire().await?;
+    let mut read = sqlx::Connection::begin(&mut *conn).await?;
 
-    let binding = binding::read(&mut conn).await?;
-    let credentials = tokens::read(&mut conn).await?;
+    let identity = binding::binding_identity(&mut read).await?;
+    let binding = binding::read(&mut read).await?;
+    let credentials = tokens::read(&mut read).await?;
+    read.rollback().await?;
 
     Ok(RemoteStatus {
         server_url: binding.as_ref().map(|b| b.server_url.clone()),
@@ -144,5 +156,6 @@ async fn status(state: &AppState) -> AppResult<RemoteStatus> {
         bootstrapped: binding
             .as_ref()
             .is_some_and(|b| b.bootstrapped_at.is_some()),
+        binding: identity,
     })
 }

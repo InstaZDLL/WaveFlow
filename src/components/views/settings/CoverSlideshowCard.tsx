@@ -11,7 +11,7 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
  */
 export function CoverSlideshowCard() {
   const { t } = useTranslation();
-  const { enabled, setEnabled } = useCoverSlideshow();
+  const { enabled, ready, setEnabled } = useCoverSlideshow();
 
   return (
     <section
@@ -31,7 +31,7 @@ export function CoverSlideshowCard() {
           </span>
         </span>
         <ToggleSwitch
-          enabled={enabled}
+          enabled={ready ? enabled : null}
           onToggle={() => {
             void setEnabled(!enabled);
           }}

@@ -16,6 +16,23 @@ import {
 } from "../../../lib/tauri/remoteServer";
 import { notifyRemoteChanged } from "../../../hooks/useRemoteSource";
 import { backendErrorText } from "../../../lib/backendError";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const AVAILABLE: KeptMemory<boolean | null> = {
+  name: "remote server available",
+  scope: "app",
+  initial: null,
+};
+const STATUS: KeptMemory<RemoteStatus | null> = {
+  name: "remote server status",
+  scope: "profile",
+  initial: null,
+};
+const OVERVIEW: KeptMemory<RemoteOverview | null> = {
+  name: "remote server overview",
+  scope: "profile",
+  initial: null,
+};
 
 /**
  * Settings → remote server binding (RFC-005).
@@ -41,45 +58,54 @@ import { backendErrorText } from "../../../lib/backendError";
  *
  * TypeScript cannot see a Cargo feature, so the card probes for its own
  * backend: if `remote_get_status` is not a registered command, the whole
- * thing renders nothing rather than showing a broken panel.
+ * thing renders nothing rather than showing a broken panel. Until the
+ * probe answers, its room is kept and nothing is shown in it.
  */
 export function RemoteServerCard() {
   const { t } = useTranslation();
-  const [available, setAvailable] = useState<boolean | null>(null);
-  const [status, setStatus] = useState<RemoteStatus | null>(null);
-  const [overview, setOverview] = useState<RemoteOverview | null>(null);
-  const [urlDraft, setUrlDraft] = useState("");
+  const [available, setAvailable] = useKeptState(AVAILABLE);
+  const [status, , askStatus] = useKeptState(STATUS);
+  const [overview, , askOverview] = useKeptState(OVERVIEW);
+  const [urlDraft, setUrlDraft] = useState(status?.server_url ?? "");
   const [probe, setProbe] = useState<RemoteProbeResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<
     null | "probe" | "login" | "signout" | "sync" | "forget" | "dismiss"
   >(null);
+  // The binding a read of this mount answered with. What is kept from an
+  // earlier visit is enough to show, not to forget: a sign-in finished
+  // since would have the button drop another server than the one on screen.
+  const [confirmed, setConfirmed] = useState<string | null>(null);
   const mountedRef = useRef(false);
 
   const refresh = useCallback(async () => {
     // Status is availability-critical; the overview is only counts. Read
     // them independently so a transient overview failure never blanks the
     // card, and neither call clobbers state after unmount.
+    const statusAnswered = askStatus();
     const next = await remoteGetStatus();
-    if (!mountedRef.current) return;
-    setStatus(next);
+    if (!mountedRef.current || !statusAnswered(next)) return;
+    setConfirmed(next.binding);
     if (next.server_url) setUrlDraft(next.server_url);
+    const overviewAnswered = askOverview();
     try {
       const counts = await remoteGetOverview();
-      if (mountedRef.current) setOverview(counts);
+      if (mountedRef.current) overviewAnswered(counts);
     } catch {
       // Informational only — keep the last counts.
     }
-  }, []);
+  }, [askStatus, askOverview]);
 
   useEffect(() => {
     mountedRef.current = true;
     void (async () => {
+      const answered = askStatus();
       try {
         // Availability hinges on this one call alone: if it rejects, the
         // command is not registered (sync_v2 off) and the card hides.
-        await remoteGetStatus();
+        const first = await remoteGetStatus();
         if (!mountedRef.current) return;
+        if (answered(first)) setConfirmed(first.binding);
         setAvailable(true);
         try {
           await refresh();
@@ -94,6 +120,19 @@ export function RemoteServerCard() {
     return () => {
       mountedRef.current = false;
     };
+  }, [refresh, setAvailable, askStatus]);
+
+  // A sign-in takes as long as the browser does: one started from a page
+  // that was left since announces itself, and this card reads it.
+  useEffect(() => {
+    const onRemoteChanged = () => {
+      refresh().catch(() => {
+        // Keep what is shown.
+      });
+    };
+    window.addEventListener("waveflow:remote-changed", onRemoteChanged);
+    return () =>
+      window.removeEventListener("waveflow:remote-changed", onRemoteChanged);
   }, [refresh]);
 
   const run = useCallback(
@@ -126,15 +165,32 @@ export function RemoteServerCard() {
     [run],
   );
 
-  if (available !== true) return null;
+  if (available === false) return null;
 
   const signedIn = status?.signed_in ?? false;
+  const binding = status?.binding ?? null;
+
+  const forget = () => {
+    if (binding === null || binding !== confirmed) return;
+    void run("forget", async () => {
+      try {
+        await remoteForgetServer(binding);
+      } catch (err) {
+        // Refused because the profile is bound to another one by now: show
+        // which. A failure of this read leaves the refusal to be told.
+        await refresh().catch(() => {});
+        throw err;
+      }
+    });
+  };
 
   return (
     <div className="settings-block">
       <div className="flex items-start space-x-4">
         <Server size={16} className="settings-row-icon" aria-hidden="true" />
-        <div className="flex-1 min-w-0 space-y-4">
+        <div
+          className={`flex-1 min-w-0 space-y-4 ${available === null || status === null ? "invisible" : ""}`}
+        >
           <div>
             <h3 className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
               {t("remote.server.title")}
@@ -235,9 +291,11 @@ export function RemoteServerCard() {
             {status?.server_url && (
               <button
                 type="button"
-                onClick={() => void run("forget", remoteForgetServer)}
-                disabled={busy !== null}
-                className="px-3 py-1.5 text-sm rounded-lg text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 inline-flex items-center gap-1.5 disabled:opacity-50"
+                onClick={forget}
+                // Dimmed for an action under way only: the read it waits
+                // for otherwise takes a few milliseconds of each visit.
+                disabled={busy !== null || binding !== confirmed}
+                className={`px-3 py-1.5 text-sm rounded-lg text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 inline-flex items-center gap-1.5 ${busy !== null ? "opacity-50" : ""}`}
                 // Destructive in a way signing out is not: this one
                 // discards changes that never reached the server.
                 title={t("remote.server.forgetTitle")}

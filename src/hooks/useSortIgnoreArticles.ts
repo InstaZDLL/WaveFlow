@@ -17,6 +17,8 @@ import { SETTINGS } from "../lib/settingsRegistry";
  */
 let value = SETTINGS["library.sort_ignore_articles"].defaultValue;
 let loaded = false;
+/** Whether `value` is the stored one rather than the default. */
+let ready = false;
 /** Bumped by every toggle. A load or a failed save that started before
  *  the latest toggle must not overwrite what the user chose since. */
 let revision = 0;
@@ -26,7 +28,8 @@ let saving: Promise<void> = Promise.resolve();
 const listeners = new Set<() => void>();
 
 function publish(next: boolean) {
-  if (next === value) return;
+  if (ready && next === value) return;
+  ready = true;
   value = next;
   for (const listener of listeners) listener();
 }
@@ -55,22 +58,43 @@ export async function setSortIgnoreArticles(next: boolean): Promise<void> {
   if (mine === revision) publish(next);
 }
 
+/**
+ * Read the stored value once. An answer the user has chosen over is not
+ * taken, but the choice may then have failed to save: nothing would be
+ * known at all, so it is read again once the saves are through.
+ */
+function load() {
+  if (loaded) return;
+  loaded = true;
+  const started = revision;
+  const settle = (next: boolean) => {
+    if (started === revision) publish(next);
+    else {
+      void saving.then(() => {
+        if (ready) return;
+        loaded = false;
+        load();
+      });
+    }
+  };
+  getSortIgnoreArticles()
+    .then(settle)
+    .catch((err) => {
+      loaded = false;
+      console.error("[useSortIgnoreArticles] load failed", err);
+      settle(value);
+    });
+}
+
 export function useSortIgnoreArticles() {
   const current = useSyncExternalStore(subscribe, () => value);
+  const isReady = useSyncExternalStore(subscribe, () => ready);
 
-  useEffect(() => {
-    if (loaded) return;
-    loaded = true;
-    const started = revision;
-    getSortIgnoreArticles()
-      .then((stored) => {
-        if (started === revision) publish(stored);
-      })
-      .catch((err) => {
-        loaded = false;
-        console.error("[useSortIgnoreArticles] load failed", err);
-      });
-  }, []);
+  useEffect(load, []);
 
-  return { ignoreArticles: current, setIgnoreArticles: setSortIgnoreArticles };
+  return {
+    ignoreArticles: current,
+    ready: isReady,
+    setIgnoreArticles: setSortIgnoreArticles,
+  };
 }

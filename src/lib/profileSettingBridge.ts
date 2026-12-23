@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { forgetProfileRow } from "./profileRows";
 
 /**
  * Window event carrying a `profile_setting` key that another **webview**
@@ -70,6 +71,7 @@ export function startProfileSettingBridge(): Promise<void> {
     "profile-setting:changed",
     (event) => {
       if (event.payload.source === self) return;
+      forgetProfileRow(event.payload.key);
       window.dispatchEvent(
         new CustomEvent(PROFILE_SETTING_CHANGED, {
           detail: { key: event.payload.key },

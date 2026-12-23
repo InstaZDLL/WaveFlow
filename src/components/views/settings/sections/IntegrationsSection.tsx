@@ -26,10 +26,11 @@ import {
   WifiOff,
 } from "lucide-react";
 
+/** What a setting holds is `null` until it is known. */
 interface IntegrationsSectionProps {
   activeProfile: Profile | null;
-  discordRpc: boolean;
-  dlnaConfig: DlnaConfig;
+  discordRpc: boolean | null;
+  dlnaConfig: DlnaConfig | null;
   dlnaStatus: DlnaStatus | null;
   dlnaUrlCopied: boolean;
   handleDlnaCopyUrl: () => void;
@@ -43,6 +44,7 @@ interface IntegrationsSectionProps {
   handleToggleMpd: () => void;
   handleToggleOfflineMode: () => void;
   lastfmKey: string;
+  lastfmKnown: boolean;
   lastfmKeyVisible: boolean;
   lastfmLoggingIn: boolean;
   lastfmLoginError: string | null;
@@ -54,32 +56,32 @@ interface IntegrationsSectionProps {
   lastfmStatus: LastfmStatus | null;
   lastfmUsername: string;
   mpdAddressCopied: boolean;
-  mpdConfig: MpdConfig;
-  mpdConfirmedRef: RefObject<MpdConfig | null>;
+  mpdConfig: MpdConfig | null;
   mpdGenerating: boolean;
-  mpdHydrated: boolean;
   mpdPasswordGenerated: boolean;
   mpdPasswordInputRef: RefObject<HTMLInputElement | null>;
   mpdPasswordVisible: boolean;
   mpdSaveFailed: boolean;
+  /** `mpdConfig` without what is being typed. */
+  mpdSaved: MpdConfig | null;
   mpdStatus: MpdStatus | null;
   mpdSuggestDismissed: boolean;
-  offlineMode: boolean;
+  offlineMode: boolean | null;
   persistDlna: (next: DlnaConfig) => Promise<void>;
   persistMpd: (
     next: MpdConfig,
     options?: { optimistic?: boolean },
   ) => Promise<boolean>;
-  setDlnaConfig: Dispatch<SetStateAction<DlnaConfig>>;
-  setLastfmKey: Dispatch<SetStateAction<string>>;
+  setDlnaConfig: Dispatch<SetStateAction<DlnaConfig | null>>;
+  setLastfmKey: Dispatch<SetStateAction<string | null>>;
   setLastfmKeyVisible: Dispatch<SetStateAction<boolean>>;
   setLastfmLoginError: Dispatch<SetStateAction<string | null>>;
   setLastfmPassword: Dispatch<SetStateAction<string>>;
   setLastfmSaved: Dispatch<SetStateAction<boolean>>;
-  setLastfmSecret: Dispatch<SetStateAction<string>>;
+  setLastfmSecret: Dispatch<SetStateAction<string | null>>;
   setLastfmSecretVisible: Dispatch<SetStateAction<boolean>>;
   setLastfmUsername: Dispatch<SetStateAction<string>>;
-  setMpdConfig: Dispatch<SetStateAction<MpdConfig>>;
+  setMpdConfig: Dispatch<SetStateAction<MpdConfig | null>>;
   setMpdPasswordGenerated: Dispatch<SetStateAction<boolean>>;
   setMpdPasswordVisible: Dispatch<SetStateAction<boolean>>;
   setMpdSuggestDismissed: Dispatch<SetStateAction<boolean>>;
@@ -103,6 +105,7 @@ export function IntegrationsSection({
   handleToggleMpd,
   handleToggleOfflineMode,
   lastfmKey,
+  lastfmKnown,
   lastfmKeyVisible,
   lastfmLoggingIn,
   lastfmLoginError,
@@ -115,13 +118,12 @@ export function IntegrationsSection({
   lastfmUsername,
   mpdAddressCopied,
   mpdConfig,
-  mpdConfirmedRef,
   mpdGenerating,
-  mpdHydrated,
   mpdPasswordGenerated,
   mpdPasswordInputRef,
   mpdPasswordVisible,
   mpdSaveFailed,
+  mpdSaved,
   mpdStatus,
   mpdSuggestDismissed,
   offlineMode,
@@ -192,6 +194,7 @@ export function IntegrationsSection({
                   <input
                     type={lastfmKeyVisible ? "text" : "password"}
                     value={lastfmKey}
+                    disabled={!lastfmKnown}
                     onChange={(e) => {
                       setLastfmKey(e.target.value);
                       setLastfmSaved(false);
@@ -226,6 +229,7 @@ export function IntegrationsSection({
                   <input
                     type={lastfmSecretVisible ? "text" : "password"}
                     value={lastfmSecret}
+                    disabled={!lastfmKnown}
                     onChange={(e) => {
                       setLastfmSecret(e.target.value);
                       setLastfmSaved(false);
@@ -257,7 +261,7 @@ export function IntegrationsSection({
                 <button
                   type="button"
                   onClick={handleSaveLastfmKey}
-                  disabled={lastfmSaving}
+                  disabled={!lastfmKnown || lastfmSaving}
                   className={`px-4 py-2 rounded-xl text-sm font-medium transition-colors disabled:opacity-50 ${
                     lastfmSaved
                       ? "bg-emerald-500 text-white"
@@ -407,13 +411,13 @@ export function IntegrationsSection({
                   </div>
                 </div>
                 <ToggleSwitch
-                  enabled={dlnaConfig.enabled}
+                  enabled={dlnaConfig?.enabled ?? null}
                   onToggle={handleToggleDlna}
                   label={t("settings.integrations.dlna.title")}
                 />
               </div>
 
-              {dlnaConfig.enabled && (
+              {dlnaConfig?.enabled && (
                 <div className="mt-3 space-y-3">
                   {/* Server name */}
                   <div className="flex items-center space-x-2">
@@ -428,10 +432,10 @@ export function IntegrationsSection({
                       type="text"
                       value={dlnaConfig.server_name}
                       onChange={(e) =>
-                        setDlnaConfig((c) => ({
-                          ...c,
+                        setDlnaConfig({
+                          ...dlnaConfig,
                           server_name: e.target.value,
-                        }))
+                        })
                       }
                       onBlur={() => persistDlna(dlnaConfig)}
                       spellCheck={false}
@@ -455,8 +459,8 @@ export function IntegrationsSection({
                       step={1}
                       value={dlnaConfig.port}
                       onChange={(e) =>
-                        setDlnaConfig((c) => ({
-                          ...c,
+                        setDlnaConfig({
+                          ...dlnaConfig,
                           // A whole number in 0–65535 (0 lets the OS pick):
                           // the backend reads the port as a u16 and refuses
                           // the whole save over "12.5".
@@ -467,7 +471,7 @@ export function IntegrationsSection({
                               Math.trunc(Number(e.target.value)) || 0,
                             ),
                           ),
-                        }))
+                        })
                       }
                       onBlur={() => persistDlna(dlnaConfig)}
                       className="w-32 px-3 py-2 rounded-xl text-sm bg-white border border-zinc-200 text-zinc-800 focus:outline-none focus:border-emerald-500 dark:bg-zinc-800 dark:border-zinc-700 dark:text-zinc-100"
@@ -539,9 +543,9 @@ export function IntegrationsSection({
                   </div>
                 </div>
                 <ToggleSwitch
-                  enabled={mpdConfig.enabled}
+                  enabled={mpdConfig?.enabled ?? null}
                   onToggle={handleToggleMpd}
-                  disabled={!mpdHydrated || mpdGenerating}
+                  disabled={mpdGenerating}
                   label={t("settings.integrations.mpd.title")}
                 />
               </div>
@@ -558,7 +562,7 @@ export function IntegrationsSection({
                 </div>
               )}
 
-              {mpdConfig.enabled && (
+              {mpdConfig?.enabled && (
                 <div className="mt-3 space-y-3">
                   {/* The LAN exposure is stated plainly rather than
                           buried in docs — it is the whole point of the
@@ -575,54 +579,51 @@ export function IntegrationsSection({
 
                   {/* No password on a server that answers the whole
                           network: offer one right where it is turned on,
-                          generated or typed. Gated on the hydrated config so
-                          it never flashes over a password still loading. */}
-                  {mpdHydrated &&
-                    !mpdConfig.password &&
-                    !mpdSuggestDismissed && (
+                          generated or typed. */}
+                  {!mpdConfig.password && !mpdSuggestDismissed && (
+                    <div
+                      role="group"
+                      aria-labelledby="mpd-suggest-title"
+                      className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2"
+                    >
                       <div
-                        role="group"
-                        aria-labelledby="mpd-suggest-title"
-                        className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2"
+                        id="mpd-suggest-title"
+                        className="text-xs font-medium text-zinc-900 dark:text-white"
                       >
-                        <div
-                          id="mpd-suggest-title"
-                          className="text-xs font-medium text-zinc-900 dark:text-white"
-                        >
-                          {t("settings.integrations.mpd.suggestTitle")}
-                        </div>
-                        <div className="text-xs settings-description">
-                          {t("settings.integrations.mpd.suggestBody")}
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={mpdGenerating}
-                            onClick={() => void handleGenerateMpdPassword()}
-                            className="px-3 py-1 text-xs rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed"
-                          >
-                            {t("settings.integrations.mpd.suggestGenerate")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => mpdPasswordInputRef.current?.focus()}
-                            className="px-3 py-1 text-xs rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
-                          >
-                            {t("settings.integrations.mpd.suggestChoose")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMpdSuggestDismissed(true);
-                              mpdPasswordInputRef.current?.focus();
-                            }}
-                            className="px-3 py-1 text-xs rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
-                          >
-                            {t("settings.integrations.mpd.suggestDismiss")}
-                          </button>
-                        </div>
+                        {t("settings.integrations.mpd.suggestTitle")}
                       </div>
-                    )}
+                      <div className="text-xs settings-description">
+                        {t("settings.integrations.mpd.suggestBody")}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={mpdGenerating}
+                          onClick={() => void handleGenerateMpdPassword()}
+                          className="px-3 py-1 text-xs rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {t("settings.integrations.mpd.suggestGenerate")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => mpdPasswordInputRef.current?.focus()}
+                          className="px-3 py-1 text-xs rounded-lg bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                        >
+                          {t("settings.integrations.mpd.suggestChoose")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMpdSuggestDismissed(true);
+                            mpdPasswordInputRef.current?.focus();
+                          }}
+                          className="px-3 py-1 text-xs rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200"
+                        >
+                          {t("settings.integrations.mpd.suggestDismiss")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="flex items-center space-x-2">
                     <label
@@ -637,7 +638,7 @@ export function IntegrationsSection({
                       min={1}
                       max={65535}
                       step={1}
-                      disabled={!mpdHydrated || mpdGenerating}
+                      disabled={mpdGenerating}
                       value={mpdConfig.port}
                       onChange={(e) =>
                         setMpdConfig({
@@ -661,9 +662,8 @@ export function IntegrationsSection({
                         const valid =
                           Number.isInteger(p) && p >= 1 && p <= 65535
                             ? p
-                            : (mpdConfirmedRef.current?.port ?? 6600);
+                            : (mpdSaved?.port ?? 6600);
                         const next = { ...mpdConfig, port: valid };
-                        setMpdConfig(next);
                         void persistMpd(next);
                       }}
                       className="w-28 px-2 py-1 text-xs rounded-lg bg-zinc-100 dark:bg-zinc-800 border border-transparent focus:border-emerald-500 focus:outline-none text-zinc-900 dark:text-white"
@@ -687,7 +687,7 @@ export function IntegrationsSection({
                         type={mpdPasswordVisible ? "text" : "password"}
                         autoComplete="new-password"
                         spellCheck={false}
-                        disabled={!mpdHydrated || mpdGenerating}
+                        disabled={mpdGenerating}
                         value={mpdConfig.password}
                         placeholder={t(
                           "settings.integrations.mpd.passwordPlaceholder",
@@ -800,8 +800,7 @@ function WaveSyncVpnRow() {
         </div>
       </div>
       <ToggleSwitch
-        enabled={enabled}
-        disabled={!resolved}
+        enabled={resolved ? enabled : null}
         onToggle={() => void setEnabled(!enabled)}
         label={t("settings.wavesyncVpn.title")}
       />

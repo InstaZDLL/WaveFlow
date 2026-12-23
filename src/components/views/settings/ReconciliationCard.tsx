@@ -61,6 +61,23 @@ import {
   REMOTE_PLAYBACK_PREFERENCE_EVENT,
   useRemotePlaybackPreference,
 } from "../../../hooks/useRemotePlaybackPreference";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const VISIBLE: KeptMemory<boolean> = {
+  name: "reconciliation visible",
+  scope: "profile",
+  initial: false,
+};
+const MIRROR_IS_EMPTY: KeptMemory<boolean> = {
+  name: "reconciliation mirror is empty",
+  scope: "profile",
+  initial: false,
+};
+const SUMMARY: KeptMemory<ReconciliationSummary | null> = {
+  name: "reconciliation summary",
+  scope: "profile",
+  initial: null,
+};
 
 /** Maps a playlist-conversion item status (a backend enum) to its i18n key. */
 const REMOTE_ITEM_STATUS_KEYS: Record<string, string> = {
@@ -102,12 +119,12 @@ type RunPair = (
  */
 export function ReconciliationCard() {
   const { t } = useTranslation();
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useKeptState(VISIBLE);
   // Whether the local mirror holds anything to compare against. A scan
   // against an empty one can only report zero matches, which reads as a
   // verdict on the files rather than on the mirror.
-  const [mirrorIsEmpty, setMirrorIsEmpty] = useState(false);
-  const [summary, setSummary] = useState<ReconciliationSummary | null>(null);
+  const [mirrorIsEmpty, setMirrorIsEmpty] = useKeptState(MIRROR_IS_EMPTY);
+  const [summary, setSummary, askSummary] = useKeptState(SUMMARY);
   // Bumped whenever the links may have changed, so the details list
   // reads its first page again.
   const [revision, setRevision] = useState(0);
@@ -130,14 +147,10 @@ export function ReconciliationCard() {
   // Several reads of the counters can be in flight (a preference written,
   // an action on a row, a copy ending): only the last one asked is shown,
   // so an older answer landing late cannot put back what it described.
-  const summaryRequest = useRef(0);
   const readSummary = useCallback(async () => {
-    const id = ++summaryRequest.current;
-    const next = await remoteReconciliationSummary();
-    if (id !== summaryRequest.current) return false;
-    setSummary(next);
-    return true;
-  }, []);
+    const answered = askSummary();
+    return answered(await remoteReconciliationSummary());
+  }, [askSummary]);
 
   // The links changed whatever the counters answer: the details read their
   // first page again even when the summary fails or a newer read owns it.
@@ -233,7 +246,6 @@ export function ReconciliationCard() {
             // leaving it would offer links to a server this profile no longer
             // has — so it goes with the card rather than waiting to reappear
             // behind a different one.
-            summaryRequest.current += 1;
             setSummary(null);
             setReport(null);
             return;
@@ -255,7 +267,7 @@ export function ReconciliationCard() {
       cancelled = true;
       window.removeEventListener("waveflow:remote-changed", onRemoteChanged);
     };
-  }, [refreshLinks]);
+  }, [refreshLinks, setVisible, setMirrorIsEmpty, setSummary]);
 
   const scan = useCallback(async () => {
     setBusy("scan");

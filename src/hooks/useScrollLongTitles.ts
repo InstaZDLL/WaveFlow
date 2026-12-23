@@ -11,6 +11,8 @@ const DEFAULT_ENABLED = SETTINGS[KEY].defaultValue;
 
 export interface ScrollLongTitles {
   enabled: boolean;
+  /** `false` until the active profile's choice is known. */
+  ready: boolean;
   setEnabled: (next: boolean) => Promise<void>;
 }
 
@@ -24,11 +26,11 @@ export interface ScrollLongTitles {
  * [`useProfileSetting`](./useProfileSetting.ts).
  */
 export function useScrollLongTitles(): ScrollLongTitles {
-  const { value, setValue } = useProfileBooleanSetting({
+  const { value, ready, setValue } = useProfileBooleanSetting({
     key: KEY,
     defaultValue: DEFAULT_ENABLED,
     event: SCROLL_LONG_TITLES_EVENT,
     label: "useScrollLongTitles",
   });
-  return { enabled: value, setEnabled: setValue };
+  return { enabled: value, ready, setEnabled: setValue };
 }

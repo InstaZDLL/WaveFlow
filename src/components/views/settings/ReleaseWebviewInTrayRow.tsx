@@ -16,7 +16,7 @@ import { useReleaseWebviewInTrayState } from "../../../hooks/useReleaseWebviewIn
 export function ReleaseWebviewInTrayRow({
   minimizeToTray,
 }: {
-  minimizeToTray: boolean;
+  minimizeToTray: boolean | null;
 }) {
   const { t } = useTranslation();
   // The backend's value, read again after every write this window makes:
@@ -70,9 +70,9 @@ export function ReleaseWebviewInTrayRow({
         </div>
       </div>
       <ToggleSwitch
-        enabled={enabled}
+        enabled={loaded ? enabled : null}
         onToggle={toggle}
-        disabled={!minimizeToTray || !loaded}
+        disabled={!minimizeToTray}
         label={t("settings.releaseWebviewInTray.title")}
       />
     </div>

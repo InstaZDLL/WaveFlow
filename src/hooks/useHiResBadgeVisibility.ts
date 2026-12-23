@@ -33,6 +33,9 @@ function parseVisible(raw: string | null): boolean {
 
 let currentVisible: boolean = DEFAULT_VISIBLE;
 let hydrated = false;
+/** Whether `currentVisible` is what the active profile stored, rather than
+ *  the default or the previous profile's. */
+let ready = false;
 let windowListenerAttached = false;
 // Monotonic token for in-flight backend reads. Bumped before each
 // fetch; the resolver only commits if its captured token still
@@ -47,18 +50,25 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
+function settle(next: boolean): void {
+  if (ready && next === currentVisible) return;
+  ready = true;
+  currentVisible = next;
+  notify();
+}
+
 async function hydrateFromBackend(): Promise<void> {
   const token = ++hydrateToken;
   try {
     const raw = await getProfileSetting(KEY);
     if (token !== hydrateToken) return; // a newer read superseded us
-    const next = parseVisible(raw);
-    if (next !== currentVisible) {
-      currentVisible = next;
-      notify();
-    }
+    settle(parseVisible(raw));
   } catch (err) {
     console.error("[useHiResBadgeVisibility] read failed", err);
+    // Not known for this profile: the default, not the previous one's.
+    if (token === hydrateToken) {
+      settle(ready ? currentVisible : DEFAULT_VISIBLE);
+    }
   }
 }
 
@@ -90,21 +100,28 @@ function getSnapshot(): boolean {
   return currentVisible;
 }
 
-// ─── Test / profile-switch hook ───────────────────────────────────────
+function getReady(): boolean {
+  return ready;
+}
+
+// ─── Profile switch ───────────────────────────────────────────────────
 //
-// Exported so that `ProfileContext` (or unit tests) can force a re-
-// hydrate when the active profile changes — `profile_setting` is
-// scoped per profile, so the cached `currentVisible` becomes stale
-// the moment the user switches.
+// Called by `ProfileContext` once another profile is active —
+// `profile_setting` is scoped per profile, so the cached
+// `currentVisible` becomes stale the moment the user switches.
 
 /** Force the module-level store to re-read from the backend. */
 export function refreshHiResBadgeVisibility(): void {
   hydrated = true;
+  ready = false;
+  notify();
   void hydrateFromBackend();
 }
 
 export interface HiResBadgeVisibility {
   visible: boolean;
+  /** `false` until the active profile's choice has been read. */
+  ready: boolean;
   setVisible: (next: boolean) => Promise<void>;
 }
 
@@ -122,6 +139,7 @@ export interface HiResBadgeVisibility {
  */
 export function useHiResBadgeVisibility(): HiResBadgeVisibility {
   const visible = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const isReady = useSyncExternalStore(subscribe, getReady, getReady);
 
   const setVisible = useCallback(async (next: boolean) => {
     const previous = currentVisible;
@@ -148,5 +166,5 @@ export function useHiResBadgeVisibility(): HiResBadgeVisibility {
     }
   }, []);
 
-  return { visible, setVisible };
+  return { visible, ready: isReady, setVisible };
 }

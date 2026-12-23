@@ -9,6 +9,13 @@ import {
   type CacheLocation,
 } from "../../../lib/tauri/storage";
 import { formatBytes } from "../../../lib/format";
+import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
+
+const LOCATION: KeptMemory<CacheLocation | null> = {
+  name: "cache location",
+  scope: "app",
+  initial: null,
+};
 
 /**
  * Settings → Data row choosing where artwork and the other rebuildable
@@ -32,7 +39,7 @@ import { formatBytes } from "../../../lib/format";
  */
 export function CacheLocationCard({ language }: { language: string }) {
   const { t } = useTranslation();
-  const [location, setLocation] = useState<CacheLocation | null>(null);
+  const [location, setLocation, askLocation] = useKeptState(LOCATION);
   const [busy, setBusy] = useState(false);
   /** The native folder dialog is up. See `onChoose`. */
   const [picking, setPicking] = useState(false);
@@ -46,9 +53,10 @@ export function CacheLocationCard({ language }: { language: string }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      const answered = askLocation();
       try {
         const next = await getCacheLocation();
-        if (!cancelled) setLocation(next);
+        if (!cancelled) answered(next);
       } catch (err) {
         console.warn("[CacheLocationCard] read failed", err);
         // Kept in state, not only in the console: `if (!location)
@@ -62,19 +70,22 @@ export function CacheLocationCard({ language }: { language: string }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [askLocation]);
 
-  const move = useCallback(async (root: string | null) => {
-    setBusy(true);
-    setError(null);
-    try {
-      setLocation(await setCacheLocation(root));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const move = useCallback(
+    async (root: string | null) => {
+      setBusy(true);
+      setError(null);
+      try {
+        setLocation(await setCacheLocation(root));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [setLocation],
+  );
 
   const onChoose = useCallback(async () => {
     // Separate from `busy`, which means "a copy is running" and drives

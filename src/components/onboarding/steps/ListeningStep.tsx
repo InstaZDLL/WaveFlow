@@ -1,13 +1,11 @@
 import { useTranslation } from "react-i18next";
-import { useProfileScopedToggle } from "../../../hooks/useProfileScopedToggle";
-import { SETTINGS } from "../../../lib/settingsRegistry";
+import { useKeptSetting, useKeptToggle } from "../../../hooks/useKeptSetting";
 import {
-  playerGetAudioSettings,
-  playerSetCrossfade,
-  playerSetReplayGain,
-} from "../../../lib/tauri/player";
-import { getAutoMix, setAutoMix } from "../../../lib/tauri/smartCrossfade";
-import { getAutoAnalyze, setAutoAnalyze } from "../../../lib/tauri/analysis";
+  AUDIO_SETTINGS,
+  audioChange,
+  AUTO_ANALYZE,
+  AUTOMIX,
+} from "../../../lib/settingSources";
 import { FeatureCard } from "../../discovery/FeatureCard";
 import { StepHeading } from "./StepHeading";
 
@@ -17,45 +15,21 @@ import { StepHeading } from "./StepHeading";
  */
 const CROSSFADE_ON_SECONDS = 6;
 
-// The reads and writes, at module level so their identity is stable.
-const readCrossfade = () =>
-  playerGetAudioSettings().then((s) => s.crossfade_ms > 0);
-const writeCrossfade = (on: boolean, profileId: number | null) =>
-  playerSetCrossfade(on ? CROSSFADE_ON_SECONDS : 0, profileId);
-const readReplayGain = () => playerGetAudioSettings().then((s) => s.replaygain);
-// `set_auto_analyze` has no expected-profile check: the profile the
-// hook hands over cannot be passed on.
-const writeAutoAnalyze = (on: boolean) => setAutoAnalyze(on);
-
 /**
  * Listening: the transitions, the loudness and the analysis that feeds
- * the radios and AutoMix. Each card is the switch Settings has for it,
- * through the same command. The engine ones carry the profile they were
- * clicked in; the analysis command takes no profile, as in Settings, and
- * writes into the active one.
+ * the radios and AutoMix. Each card is the switch Settings has for it, the
+ * same kept setting (`settingSources`): both show one value.
  */
 export function ListeningStep({ onTouch }: { onTouch: () => void }) {
   const { t } = useTranslation();
-  const crossfade = useProfileScopedToggle(readCrossfade, writeCrossfade, {
-    label: "Onboarding crossfade",
-    fallback: SETTINGS["audio.crossfade_ms"].defaultValue > 0,
-  });
-  const autoMix = useProfileScopedToggle(getAutoMix, setAutoMix, {
-    label: "Onboarding automix",
-    fallback: SETTINGS["audio.automix"].defaultValue,
-  });
-  const replayGain = useProfileScopedToggle(
-    readReplayGain,
-    playerSetReplayGain,
-    {
-      label: "Onboarding replaygain",
-      fallback: SETTINGS["audio.replaygain"].defaultValue,
-    },
-  );
-  const analysis = useProfileScopedToggle(getAutoAnalyze, writeAutoAnalyze, {
-    label: "Onboarding auto analyze",
-    fallback: SETTINGS["audio.auto_analyze"].defaultValue,
-  });
+  const { value: audio, change } = useKeptSetting(AUDIO_SETTINGS);
+  const crossfadeOn = audio && audio.crossfade_ms > 0;
+  const toggleCrossfade = () =>
+    void change(
+      audioChange.crossfade(crossfadeOn ? 0 : CROSSFADE_ON_SECONDS, true),
+    );
+  const autoMix = useKeptToggle(AUTOMIX);
+  const analysis = useKeptToggle(AUTO_ANALYZE);
 
   return (
     <div>
@@ -70,47 +44,44 @@ export function ListeningStep({ onTouch }: { onTouch: () => void }) {
           benefit={t("onboarding.listening.crossfade.benefit", {
             seconds: CROSSFADE_ON_SECONDS,
           })}
-          checked={crossfade.enabled}
-          disabled={!crossfade.hydrated}
+          checked={crossfadeOn}
           onToggle={() => {
             onTouch();
-            crossfade.toggle();
+            toggleCrossfade();
           }}
         />
         <FeatureCard
           art="automix"
           title={t("onboarding.listening.automix.title")}
           benefit={t("onboarding.listening.automix.benefit")}
-          checked={autoMix.enabled}
-          disabled={!autoMix.hydrated || !crossfade.hydrated}
+          checked={autoMix.on}
+          disabled={crossfadeOn === null}
           onToggle={() => {
             onTouch();
             // AutoMix places the crossfade; with no crossfade length set
             // it has nothing to place, so turning it on turns that on.
-            if (!autoMix.enabled && !crossfade.enabled) crossfade.toggle();
-            autoMix.toggle();
+            if (!autoMix.on && !crossfadeOn) toggleCrossfade();
+            void autoMix.toggle();
           }}
         />
         <FeatureCard
           art="replaygain"
           title={t("onboarding.listening.replaygain.title")}
           benefit={t("onboarding.listening.replaygain.benefit")}
-          checked={replayGain.enabled}
-          disabled={!replayGain.hydrated}
+          checked={audio?.replaygain ?? null}
           onToggle={() => {
             onTouch();
-            replayGain.toggle();
+            void change(audioChange.toggle("replaygain", !audio?.replaygain));
           }}
         />
         <FeatureCard
           art="analysis"
           title={t("onboarding.listening.analysis.title")}
           benefit={t("onboarding.listening.analysis.benefit")}
-          checked={analysis.enabled}
-          disabled={!analysis.hydrated}
+          checked={analysis.on}
           onToggle={() => {
             onTouch();
-            analysis.toggle();
+            void analysis.toggle();
           }}
         />
       </div>

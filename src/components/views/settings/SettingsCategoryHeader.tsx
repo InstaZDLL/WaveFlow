@@ -9,6 +9,7 @@ import {
   useCategoryModifications,
   useSettingsResetContext,
 } from "./settingsReset";
+import { flushKept, readAllKept } from "../../../lib/keptSettings";
 import { SettingsResetModal } from "./SettingsResetModal";
 
 /**
@@ -56,8 +57,13 @@ export function SettingsCategoryHeader({
   }, [completed, category, consume]);
 
   const handleConfirm = useCallback(async () => {
+    // A slider's last position can still be waiting to be saved: it goes
+    // first, or it would undo the reset once its turn came.
+    await flushKept();
     const { attempted, failed } = await resetCategory(category, ctx);
     if (failed.length < attempted) {
+      // Read again first: the page shows what it knew until then.
+      await readAllKept();
       // At least one setting moved: remount, so every control the view
       // read once shows what the database now holds. The failures, if
       // any, travel above the remount and reopen the dialog.

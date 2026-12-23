@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Puzzle,
@@ -22,15 +22,25 @@ import {
   type PluginFailure,
 } from "../../../lib/tauri/plugins";
 import { PLUGIN_AVAILABILITY_EVENT } from "../../../hooks/usePluginAvailability";
+import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import { askKept, type KeptSource } from "../../../lib/keptSettings";
 import { useLocalizedText } from "../../../hooks/useLocalizedText";
 import { PluginOptions } from "./PluginOptions";
 import { ToggleSwitch } from "../../common/ToggleSwitch";
 import { PluginWorldBadge } from "./PluginWorldBadge";
 
+const PLUGINS: KeptSource<PluginInfo[]> = {
+  name: "installed plugins",
+  scope: "app",
+  read: listInstalledPlugins,
+};
+const NO_PLUGINS: PluginInfo[] = [];
+
+const errorText = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+
 /// Fire the cross-component "plugin availability changed" bus so
 /// Sidebar + WebRadioView refresh their conditional rendering.
-/// Standalone fn (not a useCallback closure) because the call sites
-/// already capture stable state via the optimistic setPlugins above.
 function notifyAvailabilityChanged() {
   window.dispatchEvent(new CustomEvent(PLUGIN_AVAILABILITY_EVENT));
 }
@@ -63,9 +73,18 @@ export function PluginsCard({
   // Plugin descriptions are authored in each plugin's manifest, not in
   // our i18next files — they carry their own language map.
   const localized = useLocalizedText();
-  const [plugins, setPlugins] = useState<PluginInfo[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    value: installed,
+    error: loadError,
+    change,
+    put,
+    reread,
+  } = useKeptSetting(PLUGINS);
+  const plugins = installed ?? NO_PLUGINS;
+  const loading = installed === null && loadError === null;
+  const [actionError, setError] = useState<string | null>(null);
+  const error =
+    actionError ?? (loadError === null ? null : errorText(loadError));
   const [confirmingUninstall, setConfirmingUninstall] = useState<string | null>(
     null,
   );
@@ -74,79 +93,70 @@ export function PluginsCard({
   // list short no matter how many plugins are installed).
   const [optionsFor, setOptionsFor] = useState<string | null>(null);
 
+  // The store beside this list dispatches the same event after an install
+  // (and this list after a toggle or an uninstall): read again on it, so
+  // the two never show different sets of plugins.
   useEffect(() => {
-    // `.then`-style instead of an `await` inside an IIFE because
-    // `react-hooks/set-state-in-effect` traces synchronous
-    // setState calls through awaits + IIFEs, and reads `.then`
-    // callbacks as the external-subscription shape the rule
-    // accepts. `cancelled` guards against a stale callback
-    // landing setState after the component unmounted.
-    let cancelled = false;
-    // The event can fire twice in a row and the two reads answer in
-    // any order: only the latest one may write, or an older snapshot
-    // would land over a newer state.
-    let seq = 0;
-    const load = () => {
-      const mine = ++seq;
-      listInstalledPlugins().then(
-        (list) => {
-          if (cancelled || mine !== seq) return;
-          setPlugins(list);
-          setError(null);
-          setLoading(false);
-        },
-        (e: unknown) => {
-          if (cancelled || mine !== seq) return;
-          setError(e instanceof Error ? e.message : String(e));
-          setLoading(false);
-        },
-      );
+    const onChanged = () => {
+      setError(null);
+      void reread();
     };
-    load();
-    // The store beside this list dispatches the same event after an
-    // install (and this list after a toggle or an uninstall): re-read
-    // on it, so the two never show different sets of plugins.
-    window.addEventListener(PLUGIN_AVAILABILITY_EVENT, load);
-    return () => {
-      cancelled = true;
-      window.removeEventListener(PLUGIN_AVAILABILITY_EVENT, load);
-    };
-  }, []);
+    window.addEventListener(PLUGIN_AVAILABILITY_EVENT, onChanged);
+    return () =>
+      window.removeEventListener(PLUGIN_AVAILABILITY_EVENT, onChanged);
+  }, [reread]);
 
-  const onToggle = useCallback(async (plugin: PluginInfo) => {
+  const onToggle = async (plugin: PluginInfo) => {
+    const enabled = !plugin.enabled;
     setBusyId(plugin.id);
-    // Optimistic flip — revert on backend error.
-    setPlugins((prev) =>
-      prev.map((p) => (p.id === plugin.id ? { ...p, enabled: !p.enabled } : p)),
-    );
+    const outcome = await change({
+      lane: plugin.id,
+      apply: (held) =>
+        held.map((p) => (p.id === plugin.id ? { ...p, enabled } : p)),
+      write: () => setPluginEnabled(plugin.id, enabled),
+    });
+    setBusyId(null);
+    if (outcome.saved) notifyAvailabilityChanged();
+    else setError(errorText(outcome.error));
+  };
+
+  // The list is read again before the question is asked: the one on screen
+  // can be from an earlier opening of the page, and a version the user has
+  // not seen is not theirs to remove. A read that fails says so, and the
+  // same button asks again. An answer that comes after a newer one is
+  // dropped, and the question asked over that one.
+  const onAskUninstall = async (pluginId: string) => {
+    setBusyId(pluginId);
+    setError(null);
     try {
-      await setPluginEnabled(plugin.id, !plugin.enabled);
-      notifyAvailabilityChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPlugins((prev) =>
-        prev.map((p) =>
-          p.id === plugin.id ? { ...p, enabled: plugin.enabled } : p,
-        ),
-      );
+      const answered = askKept(PLUGINS, null);
+      answered(await listInstalledPlugins());
+      setConfirmingUninstall(pluginId);
+    } catch (err) {
+      setError(errorText(err));
     } finally {
       setBusyId(null);
     }
-  }, []);
+  };
 
-  const onUninstall = useCallback(async (pluginId: string) => {
+  const onUninstall = async (pluginId: string) => {
     setBusyId(pluginId);
+    // Sent at once rather than behind the switches: held up, it could
+    // remove another version installed from the catalogue meanwhile.
     try {
       await uninstallPlugin(pluginId);
-      setPlugins((prev) => prev.filter((p) => p.id !== pluginId));
+      // Off the list, whatever the read that follows says.
+      put((confirmed) => confirmed.filter((p) => p.id !== pluginId));
       setConfirmingUninstall(null);
       notifyAvailabilityChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch (err) {
+      setError(errorText(err));
+      // It can fail once the plugin is gone, on the data it left.
+      void reread();
     } finally {
       setBusyId(null);
     }
-  }, []);
+  };
 
   return (
     <section
@@ -360,7 +370,9 @@ export function PluginsCard({
                     ) : (
                       <button
                         type="button"
-                        onClick={() => setConfirmingUninstall(plugin.id)}
+                        onClick={() => {
+                          void onAskUninstall(plugin.id);
+                        }}
                         disabled={isBusy}
                         className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
                         aria-label={t("settings.plugins.uninstallAria", {

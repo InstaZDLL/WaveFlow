@@ -63,7 +63,7 @@ export function LyricsHighlightColorCard() {
           >
             {CHOICES.map((choice) => {
               const label = t(`settings.lyricsHighlightColor.colors.${choice}`);
-              const checked = current === choice;
+              const checked = ready && current === choice;
               return (
                 <label
                   key={choice}

@@ -9,6 +9,8 @@ import {
   UI_ZOOM_STEP,
   UI_ZOOM_CHANGED_EVENT,
 } from "../lib/tauri/preferences";
+import { putKept } from "../lib/keptSettings";
+import { UI_ZOOM } from "../lib/settingSources";
 
 /**
  * Hydrate the persisted UI zoom level on mount, apply it through
@@ -17,10 +19,10 @@ import {
  * keyboard shortcuts `Ctrl+=` / `Ctrl+-` / `Ctrl+0` so power users can
  * tune density without opening Settings.
  *
- * Mounted once at the AppLayout level. The Settings card reads its
- * own state independently and rebroadcasts via
- * [`UI_ZOOM_CHANGED_EVENT`] whenever the user nudges the slider, so
- * the two surfaces stay in sync.
+ * Mounted once at the AppLayout level. The Settings card goes through
+ * [`applyUiZoom`], which rebroadcasts via [`UI_ZOOM_CHANGED_EVENT`], and
+ * shows the kept `UI_ZOOM` setting every change ends up in, so the two
+ * surfaces stay in sync.
  */
 export function useUiZoom() {
   const [zoom, setZoomState] = useState(1);
@@ -160,6 +162,9 @@ async function apply(zoom: number): Promise<number> {
   } catch (err) {
     console.error("[useUiZoom] persist failed (visual zoom applied)", err);
   }
+  // What the Settings card shows, open or not: the shortcuts end up here
+  // too.
+  putKept(UI_ZOOM, null, zoom);
   window.dispatchEvent(
     new CustomEvent<number>(UI_ZOOM_CHANGED_EVENT, { detail: zoom }),
   );

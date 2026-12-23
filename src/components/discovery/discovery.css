@@ -63,6 +63,10 @@
   background-color: #fff;
   transition: transform 320ms var(--disc-ease);
 }
+/* Not read yet: neither on nor off. */
+.feature-switch[data-on="unknown"]::after {
+  opacity: 0;
+}
 .feature-switch[data-on="true"] {
   background-color: var(--disc-accent);
 }
