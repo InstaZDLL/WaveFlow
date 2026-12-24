@@ -220,27 +220,31 @@ async fn bytes_that_moved_unlink_the_pair() {
 
 /// The track is read again only after, and that read may fail: until one
 /// succeeds the old digest would say the server still holds the link's proof.
+/// An event read late, whose digest is that proof, brings nothing back.
 #[tokio::test]
-async fn the_new_digest_is_kept_with_the_mark() {
-    let pool = pool().await;
-    link(&pool, OLD, "confirmed").await;
-    sqlx::query(
-        "INSERT INTO remote_track (remote_id, title, full_hash, cached_at)
-             VALUES ('rt', 'T', ?, 0)",
-    )
-    .bind(OLD)
-    .execute(&pool)
-    .await
-    .unwrap();
+async fn a_digest_that_breaks_the_link_is_kept_and_one_that_proves_it_is_not() {
+    for status in ["confirmed", "stale"] {
+        let pool = pool().await;
+        link(&pool, OLD, status).await;
+        sqlx::query(
+            "INSERT INTO remote_track (remote_id, title, full_hash, cached_at)
+                 VALUES ('rt', 'T', ?, 0)",
+        )
+        .bind(OLD)
+        .execute(&pool)
+        .await
+        .unwrap();
 
-    mark_link_stale(&pool, "rt", Some(NEW)).await.unwrap();
-
-    let kept: String =
-        sqlx::query_scalar("SELECT full_hash FROM remote_track WHERE remote_id = 'rt'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(kept, NEW);
+        for late in [NEW, OLD] {
+            mark_link_stale(&pool, "rt", Some(late)).await.unwrap();
+            let kept: String =
+                sqlx::query_scalar("SELECT full_hash FROM remote_track WHERE remote_id = 'rt'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(kept, NEW);
+        }
+    }
 }
 
 #[tokio::test]

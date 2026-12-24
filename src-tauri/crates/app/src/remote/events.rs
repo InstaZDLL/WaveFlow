@@ -438,7 +438,9 @@ fn hash_of(payload: &serde_json::Value) -> Option<&str> {
 /// The digest is kept in the same transaction. The track is read again only
 /// after, and that read may fail: until one succeeds, the row would hold the
 /// old digest, which is the link's proof, and a copy would take the server for
-/// still holding the bytes it has just said it replaced.
+/// still holding the bytes it has just said it replaced. Only a digest that is
+/// not the proof is kept so: a feed is read from the past, and an old event
+/// must not bring back a proof the track read since has contradicted.
 ///
 /// Only ever downgrades. A hash that matches proves the link is still good,
 /// but a link marked stale for some other reason is not re-confirmed here:
@@ -465,11 +467,18 @@ async fn mark_link_stale(
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    sqlx::query("UPDATE remote_track SET full_hash = ? WHERE remote_id = ?")
-        .bind(full_hash)
-        .bind(remote_track_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE remote_track
+            SET full_hash = ?1
+          WHERE remote_id = ?2
+            AND EXISTS (SELECT 1 FROM remote_track_link l
+                         WHERE l.remote_track_id = ?2
+                           AND lower(l.verified_full_hash) != lower(?1))",
+    )
+    .bind(full_hash)
+    .bind(remote_track_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(affected > 0)
 }
