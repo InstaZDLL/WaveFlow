@@ -300,7 +300,11 @@
       "playlistSubtextPending_zero": "0 faixas · ainda não enviada",
       "playlistSubtextPending_one": "{{count}} faixa · ainda não enviada",
       "playlistSubtextPending_other": "{{count}} faixas · ainda não enviada",
-      "playlistSubtextPending_many": "{{count}} faixas · ainda não enviada"
+      "playlistSubtextPending_many": "{{count}} faixas · ainda não enviada",
+      "playlistSubtextRefused_zero": "0 faixas · recusada",
+      "playlistSubtextRefused_one": "{{count}} faixa · recusada",
+      "playlistSubtextRefused_other": "{{count}} faixas · recusada",
+      "playlistSubtextRefused_many": "{{count}} faixas · recusada"
     },
     "pins": {
       "title": "Afixados",
@@ -3946,7 +3950,11 @@
       "keptOffline_one": "{{count}} disponível offline",
       "keptOffline_other": "{{count}} disponíveis offline",
       "keptOffline_many": "{{count}} disponíveis offline",
-      "keptOffline_zero": "nenhuma disponível offline"
+      "keptOffline_zero": "nenhuma disponível offline",
+      "refused": {
+        "creation": "recusada pelo servidor: só existe aqui",
+        "change": "o servidor recusou uma das suas alterações"
+      }
     },
     "reconciliation": {
       "title": "Correspondência local ↔ servidor",
@@ -4181,7 +4189,8 @@
       "closedDocker": "Se o servidor funcionar com Docker, a pasta de música também tem de permitir escrita (sem :ro).",
       "failedHelp": "A causa das falhas está no registo do WaveFlow.",
       "nothingSent": "Nada foi enviado",
-      "interrupted": "O envio foi interrompido"
+      "interrupted": "O envio foi interrompido",
+      "unlisted": "Enviadas, mas ainda não estão na cópia do catálogo: {{count}}. Clica em «Copiar» em «Catálogo do servidor», logo acima."
     },
     "tags": {
       "action": "Corrigir os metadados",
@@ -5230,7 +5239,8 @@
     "reconciliation_binding_changed": "Iniciou sessão outra conta do servidor: a cópia parou e o que já foi copiado mantém-se.",
     "reconciliation_link_profile_changed": "Outro perfil ficou ativo: nada foi alterado.",
     "remote_account_changed": "Entretanto, iniciou sessão outra conta do servidor: a operação parou.",
-    "upload_running": "Já está em curso uma análise ou um envio para o servidor."
+    "upload_running": "Já está em curso uma análise ou um envio para o servidor.",
+    "server_playlist_too_long_to_reorder": "Esta playlist é demasiado longa para mudar a ordem das faixas no servidor."
   },
   "wavesync": {
     "menu": {

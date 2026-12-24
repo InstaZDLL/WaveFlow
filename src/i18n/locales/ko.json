@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}}곡",
       "playlistSubtextPending_zero": "0곡 · 아직 보내지 않음",
       "playlistSubtextPending_one": "{{count}}곡 · 아직 보내지 않음",
-      "playlistSubtextPending_other": "{{count}}곡 · 아직 보내지 않음"
+      "playlistSubtextPending_other": "{{count}}곡 · 아직 보내지 않음",
+      "playlistSubtextRefused_zero": "0곡 · 거부됨",
+      "playlistSubtextRefused_one": "{{count}}곡 · 거부됨",
+      "playlistSubtextRefused_other": "{{count}}곡 · 거부됨"
     },
     "pins": {
       "title": "고정됨",
@@ -3854,7 +3857,11 @@
       "keepingProgress": "오프라인용으로 다운로드 중… {{done}}/{{total}}",
       "keptOffline_one": "{{count}}곡 오프라인 재생 가능",
       "keptOffline_other": "{{count}}곡 오프라인 재생 가능",
-      "keptOffline_zero": "오프라인 재생 가능한 곡 없음"
+      "keptOffline_zero": "오프라인 재생 가능한 곡 없음",
+      "refused": {
+        "creation": "서버가 거부함: 여기에만 있습니다",
+        "change": "서버가 변경 사항 하나를 거부했습니다"
+      }
     },
     "reconciliation": {
       "title": "로컬 ↔ 서버 일치 확인",
@@ -4063,7 +4070,8 @@
       "closedDocker": "서버를 Docker로 실행한다면 음악 폴더도 쓰기가 가능해야 합니다(:ro 없이).",
       "failedHelp": "실패 원인은 WaveFlow 로그에 있습니다.",
       "nothingSent": "아무것도 보내지 않았습니다",
-      "interrupted": "업로드가 중단되었습니다"
+      "interrupted": "업로드가 중단되었습니다",
+      "unlisted": "보냈지만 아직 카탈로그 복사본에 없음: {{count}}. 바로 위 ‘서버 카탈로그’에서 ‘복사’을(를) 누르세요."
     },
     "tags": {
       "action": "메타데이터 수정",
@@ -5070,7 +5078,8 @@
     "reconciliation_binding_changed": "다른 서버 계정으로 로그인되어 복사가 중지되었습니다. 이미 복사된 항목은 유지됩니다.",
     "reconciliation_link_profile_changed": "다른 프로필이 활성화되어 아무것도 변경되지 않았습니다.",
     "remote_account_changed": "그사이 다른 서버 계정으로 로그인되어 작업이 중지되었습니다.",
-    "upload_running": "서버 확인 또는 업로드가 이미 진행 중입니다."
+    "upload_running": "서버 확인 또는 업로드가 이미 진행 중입니다.",
+    "server_playlist_too_long_to_reorder": "이 재생목록은 너무 길어서 서버에서 순서를 바꿀 수 없습니다."
   },
   "wavesync": {
     "menu": {

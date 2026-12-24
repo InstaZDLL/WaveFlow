@@ -300,7 +300,11 @@
       "playlistSubtextPending_zero": "0 titres · pas encore envoyée",
       "playlistSubtextPending_one": "{{count}} titre · pas encore envoyée",
       "playlistSubtextPending_other": "{{count}} titres · pas encore envoyée",
-      "playlistSubtextPending_many": "{{count}} titres · pas encore envoyée"
+      "playlistSubtextPending_many": "{{count}} titres · pas encore envoyée",
+      "playlistSubtextRefused_zero": "0 titres · refusée",
+      "playlistSubtextRefused_one": "{{count}} titre · refusée",
+      "playlistSubtextRefused_other": "{{count}} titres · refusée",
+      "playlistSubtextRefused_many": "{{count}} titres · refusée"
     },
     "pins": {
       "title": "Épinglés",
@@ -3945,7 +3949,11 @@
       "keptOffline_one": "{{count}} titre disponible hors ligne",
       "keptOffline_other": "{{count}} titres disponibles hors ligne",
       "keptOffline_many": "{{count}} titres disponibles hors ligne",
-      "keptOffline_zero": "aucun titre hors ligne"
+      "keptOffline_zero": "aucun titre hors ligne",
+      "refused": {
+        "creation": "refusée par le serveur : elle n'existe qu'ici",
+        "change": "le serveur a refusé une de ses modifications"
+      }
     },
     "reconciliation": {
       "title": "Correspondance local ↔ serveur",
@@ -4180,7 +4188,8 @@
       "closedDocker": "Si le serveur tourne avec Docker, son dossier de musique doit aussi être accessible en écriture (sans :ro).",
       "failedHelp": "La cause des échecs est dans le journal de WaveFlow.",
       "nothingSent": "Rien n'a été envoyé",
-      "interrupted": "L'envoi s'est interrompu"
+      "interrupted": "L'envoi s'est interrompu",
+      "unlisted": "Envoyés, mais pas encore visibles dans la copie du catalogue : {{count}}. Lancez « Recopier » dans « Catalogue du serveur », juste au-dessus."
     },
     "tags": {
       "action": "Corriger les métadonnées",
@@ -5229,7 +5238,8 @@
     "reconciliation_binding_changed": "Un autre compte serveur s'est connecté : la copie s'est arrêtée, ce qui était déjà copié reste.",
     "reconciliation_link_profile_changed": "Un autre profil est devenu actif : rien n'a été modifié.",
     "remote_account_changed": "Un autre compte serveur s'est connecté entre-temps : l'opération s'est arrêtée.",
-    "upload_running": "Une analyse ou un envoi vers le serveur est déjà en cours."
+    "upload_running": "Une analyse ou un envoi vers le serveur est déjà en cours.",
+    "server_playlist_too_long_to_reorder": "Cette playlist est trop longue pour changer l'ordre de ses titres sur le serveur."
   },
   "wavesync": {
     "menu": {

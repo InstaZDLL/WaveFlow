@@ -312,7 +312,13 @@
       "playlistSubtextPending_other": "{{count}} مقطع · لم تُرسل بعد",
       "playlistSubtextPending_two": "مقطعان · لم تُرسل بعد",
       "playlistSubtextPending_few": "{{count}} مقاطع · لم تُرسل بعد",
-      "playlistSubtextPending_many": "{{count}} مقطعًا · لم تُرسل بعد"
+      "playlistSubtextPending_many": "{{count}} مقطعًا · لم تُرسل بعد",
+      "playlistSubtextRefused_zero": "0 مقطع · رُفضت",
+      "playlistSubtextRefused_one": "مقطع واحد · رُفضت",
+      "playlistSubtextRefused_other": "{{count}} مقطع · رُفضت",
+      "playlistSubtextRefused_two": "مقطعان · رُفضت",
+      "playlistSubtextRefused_few": "{{count}} مقاطع · رُفضت",
+      "playlistSubtextRefused_many": "{{count}} مقطعًا · رُفضت"
     },
     "pins": {
       "title": "المثبّتة",
@@ -4166,7 +4172,11 @@
       "keptOffline_one": "المقاطع المتاحة دون اتصال: {{count}}",
       "keptOffline_other": "المقاطع المتاحة دون اتصال: {{count}}",
       "keptOffline_two": "المقاطع المتاحة دون اتصال: {{count}}",
-      "keptOffline_zero": "لا مقاطع متاحة دون اتصال"
+      "keptOffline_zero": "لا مقاطع متاحة دون اتصال",
+      "refused": {
+        "creation": "رفضها الخادم: لا توجد إلا هنا",
+        "change": "رفض الخادم أحد تعديلاتها"
+      }
     },
     "reconciliation": {
       "title": "المطابقة بين المحلي ↔ الخادم",
@@ -4476,7 +4486,8 @@
       "closedDocker": "إذا كان الخادم يعمل عبر Docker، فيجب أن يكون مجلد الموسيقى قابلًا للكتابة أيضًا (من دون ‎:ro).",
       "failedHelp": "سبب الإخفاقات مدوَّن في سجل WaveFlow.",
       "nothingSent": "لم يُرفع أي شيء",
-      "interrupted": "انقطع الرفع"
+      "interrupted": "انقطع الرفع",
+      "unlisted": "رُفعت لكنها ليست في نسخة الفهرس بعد: {{count}}. اضغط «نسخ» في «فهرس الخادم» أعلاه مباشرة."
     },
     "tags": {
       "action": "تصحيح البيانات الوصفية",
@@ -5641,7 +5652,8 @@
     "reconciliation_binding_changed": "سُجّل الدخول بحساب خادم آخر: توقّف النسخ، ويبقى ما نُسخ بالفعل.",
     "reconciliation_link_profile_changed": "أصبح ملف شخصي آخر نشطًا: لم يُغيَّر أي شيء.",
     "remote_account_changed": "سُجّل الدخول بحساب خادم آخر في الأثناء: توقّفت العملية.",
-    "upload_running": "هناك فحص أو رفع إلى الخادم جارٍ بالفعل."
+    "upload_running": "هناك فحص أو رفع إلى الخادم جارٍ بالفعل.",
+    "server_playlist_too_long_to_reorder": "قائمة التشغيل هذه أطول من أن يُغيَّر ترتيبها على الخادم."
   },
   "wavesync": {
     "menu": {

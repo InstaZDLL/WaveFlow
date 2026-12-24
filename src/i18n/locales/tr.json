@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} parça",
       "playlistSubtextPending_zero": "0 parça · henüz gönderilmedi",
       "playlistSubtextPending_one": "{{count}} parça · henüz gönderilmedi",
-      "playlistSubtextPending_other": "{{count}} parça · henüz gönderilmedi"
+      "playlistSubtextPending_other": "{{count}} parça · henüz gönderilmedi",
+      "playlistSubtextRefused_zero": "0 parça · reddedildi",
+      "playlistSubtextRefused_one": "{{count}} parça · reddedildi",
+      "playlistSubtextRefused_other": "{{count}} parça · reddedildi"
     },
     "pins": {
       "title": "Sabitlenenler",
@@ -3857,7 +3860,11 @@
       "keepingProgress": "Çevrimdışı için indiriliyor… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} parça çevrimdışı kullanılabilir",
       "keptOffline_other": "{{count}} parça çevrimdışı kullanılabilir",
-      "keptOffline_zero": "çevrimdışı kullanılabilir parça yok"
+      "keptOffline_zero": "çevrimdışı kullanılabilir parça yok",
+      "refused": {
+        "creation": "sunucu reddetti: yalnızca burada var",
+        "change": "sunucu değişikliklerinden birini reddetti"
+      }
     },
     "reconciliation": {
       "title": "Yerel ↔ sunucu eşleştirmesi",
@@ -4066,7 +4073,8 @@
       "closedDocker": "Sunucu Docker ile çalışıyorsa müzik klasörü de yazılabilir olmalı (:ro olmadan).",
       "failedHelp": "Hataların nedeni WaveFlow günlüğünde.",
       "nothingSent": "Hiçbir şey yüklenmedi",
-      "interrupted": "Yükleme yarıda kesildi"
+      "interrupted": "Yükleme yarıda kesildi",
+      "unlisted": "Yüklendi ama henüz katalog kopyasında değil: {{count}}. Hemen yukarıdaki “Sunucu kataloğu” bölümünde “Kopyala” düğmesine tıkla."
     },
     "tags": {
       "action": "Üst verileri düzelt",
@@ -5076,7 +5084,8 @@
     "reconciliation_binding_changed": "Başka bir sunucu hesabıyla oturum açıldı: kopyalama durdu, zaten kopyalananlar korunuyor.",
     "reconciliation_link_profile_changed": "Başka bir profil etkin hâle geldi: hiçbir şey değiştirilmedi.",
     "remote_account_changed": "Bu sırada başka bir sunucu hesabıyla oturum açıldı: işlem durdu.",
-    "upload_running": "Sunucu için bir tarama veya yükleme zaten sürüyor."
+    "upload_running": "Sunucu için bir tarama veya yükleme zaten sürüyor.",
+    "server_playlist_too_long_to_reorder": "Bu çalma listesi, sırası sunucuda değiştirilemeyecek kadar uzun."
   },
   "wavesync": {
     "menu": {

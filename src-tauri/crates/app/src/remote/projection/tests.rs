@@ -493,6 +493,30 @@ async fn a_snapshot_does_not_destroy_a_playlist_created_offline() {
     assert_eq!(tracks, 1, "its tracks went with it");
 }
 
+/// A snapshot is what the server holds, and an append still queued is not in
+/// it yet.
+#[tokio::test]
+async fn a_snapshot_keeps_the_edits_still_queued_on_screen() {
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let snapshot: SyncSnapshot = serde_json::from_value(serde_json::json!({
+        "cursor": 1,
+        "playlists": [{ "id": "p1", "name": "Mix", "songs": [{ "id": "a" }, { "id": "b" }] }],
+    }))
+    .unwrap();
+    apply_snapshot(&mut conn, &snapshot).await.unwrap();
+    crate::remote::write::remove_playlist_tracks_in_tx(&mut conn, "p1", &[0])
+        .await
+        .unwrap();
+    crate::remote::write::add_playlist_tracks_in_tx(&mut conn, "p1", &["c".into()])
+        .await
+        .unwrap();
+
+    apply_snapshot(&mut conn, &snapshot).await.unwrap();
+
+    assert_eq!(listed_tracks(&mut conn, "p1").await.unwrap(), ["b", "c"]);
+}
+
 #[tokio::test]
 async fn identifiers_from_a_change_event_show_up_as_missing_metadata() {
     // A change carries bare identifiers, so this is the gap the

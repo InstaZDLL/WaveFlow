@@ -176,6 +176,12 @@ export interface RemotePlaylistSummary {
    * forgets this server.
    */
   pending_creation: boolean;
+  /**
+   * What the server refused for good. `creation`: it exists on this device
+   * only and will not be sent again. `change`: it is on the server, without
+   * one of the changes made here.
+   */
+  refusal: "creation" | "change" | null;
 }
 
 export interface RemoteTrack {
@@ -466,16 +472,19 @@ export function remoteUpdateTrackTags(
   return invoke<void>("remote_update_track_tags", { trackId, edit });
 }
 
+/** Where a playlist created on the server stands. `sent`: the server has it.
+ *  `waiting`: queued, it goes later (offline, or the server does not answer).
+ *  `refused`: the server said no. `partial`: created, but it refused some of
+ *  the tracks. */
+export type PlaylistPush = "sent" | "waiting" | "refused" | "partial";
+
 /** What "Also create on <server>" did, as `ServerPlaylistReport`. */
 export interface ServerPlaylistReport {
   /** Tracks of the local playlist the server's one names. */
   added: number;
   /** Tracks of the local playlist with no link to a track the server has. */
   missing: number;
-  /** `sent`: the server has it. `waiting`: queued, it goes later (offline,
-   *  or the server does not answer). `refused`: the server said no.
-   *  `partial`: created, but it refused some of the tracks. */
-  push: "sent" | "waiting" | "refused" | "partial";
+  push: PlaylistPush;
 }
 
 /**
@@ -780,6 +789,9 @@ export interface UploadOutcome {
   skipped: SkippedUpload[];
   /** Tracks never offered: the library takes no uploads, whatever the file. */
   unasked: number;
+  /** Tracks on the server the copy of its catalogue does not list yet: they
+   *  could not be read back, so the catalogue has to be copied again. */
+  unlisted: number;
   cancelled: boolean;
 }
 
@@ -1086,6 +1098,8 @@ export interface PlaylistConversionResult {
   direction: PlaylistConversionDirection;
   destination_id: string;
   converted_tracks: number;
+  /** Where the server's playlist stands, `null` for one made here. */
+  push: PlaylistPush | null;
 }
 
 /** What the remote cover cache holds on disk. */

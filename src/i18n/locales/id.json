@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} lagu",
       "playlistSubtextPending_zero": "0 lagu · belum dikirim",
       "playlistSubtextPending_one": "{{count}} lagu · belum dikirim",
-      "playlistSubtextPending_other": "{{count}} lagu · belum dikirim"
+      "playlistSubtextPending_other": "{{count}} lagu · belum dikirim",
+      "playlistSubtextRefused_zero": "0 lagu · ditolak",
+      "playlistSubtextRefused_one": "{{count}} lagu · ditolak",
+      "playlistSubtextRefused_other": "{{count}} lagu · ditolak"
     },
     "pins": {
       "title": "Disematkan",
@@ -3854,7 +3857,11 @@
       "keepingProgress": "Mengunduh untuk diputar luring… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} tersedia luring",
       "keptOffline_other": "{{count}} tersedia luring",
-      "keptOffline_zero": "tidak ada yang tersedia luring"
+      "keptOffline_zero": "tidak ada yang tersedia luring",
+      "refused": {
+        "creation": "ditolak server: hanya ada di sini",
+        "change": "server menolak salah satu perubahannya"
+      }
     },
     "reconciliation": {
       "title": "Pencocokan lokal ↔ server",
@@ -4063,7 +4070,8 @@
       "closedDocker": "Jika server berjalan dengan Docker, folder musiknya juga harus bisa ditulisi (tanpa :ro).",
       "failedHelp": "Penyebab kegagalan ada di log WaveFlow.",
       "nothingSent": "Tidak ada yang terunggah",
-      "interrupted": "Unggahan terputus"
+      "interrupted": "Unggahan terputus",
+      "unlisted": "Terunggah, tetapi belum ada di salinan katalog: {{count}}. Klik “Salin” di “Katalog server”, tepat di atas."
     },
     "tags": {
       "action": "Perbaiki metadata",
@@ -5070,7 +5078,8 @@
     "reconciliation_binding_changed": "Akun server lain telah masuk: penyalinan berhenti, yang sudah disalin tetap ada.",
     "reconciliation_link_profile_changed": "Profil lain menjadi aktif: tidak ada yang diubah.",
     "remote_account_changed": "Sementara itu akun server lain telah masuk: operasi berhenti.",
-    "upload_running": "Pemindaian atau unggahan ke server sedang berjalan."
+    "upload_running": "Pemindaian atau unggahan ke server sedang berjalan.",
+    "server_playlist_too_long_to_reorder": "Playlist ini terlalu panjang untuk diubah urutannya di server."
   },
   "wavesync": {
     "menu": {

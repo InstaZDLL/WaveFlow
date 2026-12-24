@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} tracks",
       "playlistSubtextPending_zero": "0 tracks · not sent yet",
       "playlistSubtextPending_one": "{{count}} track · not sent yet",
-      "playlistSubtextPending_other": "{{count}} tracks · not sent yet"
+      "playlistSubtextPending_other": "{{count}} tracks · not sent yet",
+      "playlistSubtextRefused_zero": "0 tracks · refused",
+      "playlistSubtextRefused_one": "{{count}} track · refused",
+      "playlistSubtextRefused_other": "{{count}} tracks · refused"
     },
     "pins": {
       "title": "Pinned",
@@ -3857,7 +3860,11 @@
       "keepingProgress": "Downloading for offline… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} available offline",
       "keptOffline_other": "{{count}} available offline",
-      "keptOffline_zero": "none kept offline"
+      "keptOffline_zero": "none kept offline",
+      "refused": {
+        "creation": "refused by the server: it only exists here",
+        "change": "the server refused one of its changes"
+      }
     },
     "reconciliation": {
       "title": "Local ↔ server matching",
@@ -4066,7 +4073,8 @@
       "closedDocker": "If the server runs in Docker, its music folder must be writable too (without :ro).",
       "failedHelp": "The cause of the failures is in WaveFlow's log.",
       "nothingSent": "Nothing was sent",
-      "interrupted": "The upload was interrupted"
+      "interrupted": "The upload was interrupted",
+      "unlisted": "Sent, but not in the copy of the catalogue yet: {{count}}. Run “Copy” under “Server catalogue”, just above."
     },
     "tags": {
       "action": "Correct metadata",
@@ -5076,7 +5084,8 @@
     "reconciliation_binding_changed": "Another server account signed in: the copy stopped, and what was already copied stays.",
     "reconciliation_link_profile_changed": "Another profile became active: nothing was changed.",
     "remote_account_changed": "Another server account signed in meanwhile: the operation stopped.",
-    "upload_running": "A survey or an upload to the server is already running."
+    "upload_running": "A survey or an upload to the server is already running.",
+    "server_playlist_too_long_to_reorder": "This playlist is too long for its order to be changed on the server."
   },
   "wavesync": {
     "menu": {

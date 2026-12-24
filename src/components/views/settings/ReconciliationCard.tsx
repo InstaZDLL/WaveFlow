@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { interfaceIsRtl } from "../../../lib/direction";
 import { backendErrorText } from "../../../lib/backendError";
+import { notifyRemoteChanged } from "../../../hooks/useRemoteSource";
 import { listPlaylists, type Playlist } from "../../../lib/tauri/playlist";
 import {
   remoteApplyReconciliationBulk,
@@ -1558,15 +1559,22 @@ function PlaylistConversion() {
         selectedSourceId,
         previewProfileId,
       );
-      setSuccess(
-        direction === "local_to_server"
-          ? t("remote.reconciliation.conversionSuccessServer", {
-              count: result.converted_tracks,
-            })
-          : t("remote.reconciliation.conversionSuccessLocal", {
-              count: result.converted_tracks,
-            }),
-      );
+      // Before the message, which this clears: the sidebar has a playlist more.
+      notifyRemoteChanged();
+      if (result.push === "refused" || result.push === "partial") {
+        setError(t(`serverPlaylist.${result.push}`));
+      } else if (result.push === "waiting") {
+        setSuccess(t("serverPlaylist.waiting"));
+      } else {
+        setSuccess(
+          t(
+            direction === "local_to_server"
+              ? "remote.reconciliation.conversionSuccessServer"
+              : "remote.reconciliation.conversionSuccessLocal",
+            { count: result.converted_tracks },
+          ),
+        );
+      }
       setPreview(null);
       await loadPlaylists();
     } catch (err) {

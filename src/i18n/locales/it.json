@@ -300,7 +300,11 @@
       "playlistSubtextPending_zero": "0 brani · non ancora inviata",
       "playlistSubtextPending_one": "{{count}} brano · non ancora inviata",
       "playlistSubtextPending_other": "{{count}} brani · non ancora inviata",
-      "playlistSubtextPending_many": "{{count}} brani · non ancora inviata"
+      "playlistSubtextPending_many": "{{count}} brani · non ancora inviata",
+      "playlistSubtextRefused_zero": "0 brani · rifiutata",
+      "playlistSubtextRefused_one": "{{count}} brano · rifiutata",
+      "playlistSubtextRefused_other": "{{count}} brani · rifiutata",
+      "playlistSubtextRefused_many": "{{count}} brani · rifiutata"
     },
     "pins": {
       "title": "Fissati",
@@ -3948,7 +3952,11 @@
       "keptOffline_one": "{{count}} disponibile offline",
       "keptOffline_other": "{{count}} disponibili offline",
       "keptOffline_many": "{{count}} disponibili offline",
-      "keptOffline_zero": "nessuno disponibile offline"
+      "keptOffline_zero": "nessuno disponibile offline",
+      "refused": {
+        "creation": "rifiutata dal server: esiste solo qui",
+        "change": "il server ha rifiutato una delle sue modifiche"
+      }
     },
     "reconciliation": {
       "title": "Corrispondenza locale ↔ server",
@@ -4183,7 +4191,8 @@
       "closedDocker": "Se il server usa Docker, anche la sua cartella della musica deve essere scrivibile (senza :ro).",
       "failedHelp": "La causa degli errori è nel registro di WaveFlow.",
       "nothingSent": "Non è stato caricato nulla",
-      "interrupted": "Il caricamento si è interrotto"
+      "interrupted": "Il caricamento si è interrotto",
+      "unlisted": "Caricati, ma non ancora nella copia del catalogo: {{count}}. Premi «Copia» in «Catalogo del server», qui sopra."
     },
     "tags": {
       "action": "Correggi i metadati",
@@ -5232,7 +5241,8 @@
     "reconciliation_binding_changed": "Si è connesso un altro account del server: la copia si è interrotta, ciò che era già stato copiato resta.",
     "reconciliation_link_profile_changed": "Un altro profilo è diventato attivo: non è stato modificato nulla.",
     "remote_account_changed": "Nel frattempo si è connesso un altro account del server: l'operazione si è interrotta.",
-    "upload_running": "Un'analisi o un caricamento sul server è già in corso."
+    "upload_running": "Un'analisi o un caricamento sul server è già in corso.",
+    "server_playlist_too_long_to_reorder": "Questa playlist è troppo lunga per cambiarne l'ordine sul server."
   },
   "wavesync": {
     "menu": {

@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} ट्रैक",
       "playlistSubtextPending_zero": "0 ट्रैक · अभी नहीं भेजी गई",
       "playlistSubtextPending_one": "{{count}} ट्रैक · अभी नहीं भेजी गई",
-      "playlistSubtextPending_other": "{{count}} ट्रैक · अभी नहीं भेजी गई"
+      "playlistSubtextPending_other": "{{count}} ट्रैक · अभी नहीं भेजी गई",
+      "playlistSubtextRefused_zero": "0 ट्रैक · अस्वीकृत",
+      "playlistSubtextRefused_one": "{{count}} ट्रैक · अस्वीकृत",
+      "playlistSubtextRefused_other": "{{count}} ट्रैक · अस्वीकृत"
     },
     "pins": {
       "title": "पिन किए गए",
@@ -3857,7 +3860,11 @@
       "keepingProgress": "ऑफ़लाइन के लिए डाउनलोड हो रहा है… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} ऑफ़लाइन उपलब्ध",
       "keptOffline_other": "{{count}} ऑफ़लाइन उपलब्ध",
-      "keptOffline_zero": "कुछ भी ऑफ़लाइन उपलब्ध नहीं"
+      "keptOffline_zero": "कुछ भी ऑफ़लाइन उपलब्ध नहीं",
+      "refused": {
+        "creation": "सर्वर ने अस्वीकार की: यह केवल यहीं है",
+        "change": "सर्वर ने इसका एक बदलाव अस्वीकार किया"
+      }
     },
     "reconciliation": {
       "title": "स्थानीय ↔ सर्वर मिलान",
@@ -4066,7 +4073,8 @@
       "closedDocker": "अगर सर्वर Docker में चलता है, तो उसके संगीत फ़ोल्डर में लिखने की अनुमति भी होनी चाहिए (:ro के बिना)।",
       "failedHelp": "विफलता का कारण WaveFlow के लॉग में है।",
       "nothingSent": "कुछ भी अपलोड नहीं हुआ",
-      "interrupted": "अपलोड बीच में रुक गया"
+      "interrupted": "अपलोड बीच में रुक गया",
+      "unlisted": "अपलोड हो गए, पर अभी कैटलॉग की प्रतिलिपि में नहीं हैं: {{count}}। ठीक ऊपर “सर्वर कैटलॉग” में “कॉपी करें” दबाएँ।"
     },
     "tags": {
       "action": "मेटाडेटा ठीक करें",
@@ -5076,7 +5084,8 @@
     "reconciliation_binding_changed": "किसी दूसरे सर्वर खाते से साइन इन हुआ: कॉपी रुक गई, जो पहले से कॉपी हो चुका है वह बना रहता है।",
     "reconciliation_link_profile_changed": "कोई दूसरी प्रोफ़ाइल सक्रिय हो गई: कुछ भी नहीं बदला।",
     "remote_account_changed": "इस बीच किसी दूसरे सर्वर खाते से साइन इन हुआ: कार्रवाई रुक गई।",
-    "upload_running": "सर्वर के लिए विश्लेषण या अपलोड पहले से चल रहा है।"
+    "upload_running": "सर्वर के लिए विश्लेषण या अपलोड पहले से चल रहा है।",
+    "server_playlist_too_long_to_reorder": "यह प्लेलिस्ट इतनी लंबी है कि सर्वर पर इसका क्रम नहीं बदला जा सकता।"
   },
   "wavesync": {
     "menu": {

@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} 首曲目",
       "playlistSubtextPending_zero": "0 首曲目 · 尚未傳送",
       "playlistSubtextPending_one": "{{count}} 首曲目 · 尚未傳送",
-      "playlistSubtextPending_other": "{{count}} 首曲目 · 尚未傳送"
+      "playlistSubtextPending_other": "{{count}} 首曲目 · 尚未傳送",
+      "playlistSubtextRefused_zero": "0 首曲目 · 已被拒絕",
+      "playlistSubtextRefused_one": "{{count}} 首曲目 · 已被拒絕",
+      "playlistSubtextRefused_other": "{{count}} 首曲目 · 已被拒絕"
     },
     "pins": {
       "title": "已釘選",
@@ -3854,7 +3857,11 @@
       "keepingProgress": "正在下載以供離線播放… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} 首可離線播放",
       "keptOffline_other": "{{count}} 首可離線播放",
-      "keptOffline_zero": "沒有可離線播放的曲目"
+      "keptOffline_zero": "沒有可離線播放的曲目",
+      "refused": {
+        "creation": "被伺服器拒絕：僅存在於本機",
+        "change": "伺服器拒絕了它的一項變更"
+      }
     },
     "reconciliation": {
       "title": "本機 ↔ 伺服器比對",
@@ -4063,7 +4070,8 @@
       "closedDocker": "如果伺服器使用 Docker 執行，其音樂資料夾也必須可寫入（不加 :ro）。",
       "failedHelp": "失敗原因記錄在 WaveFlow 的記錄檔中。",
       "nothingSent": "沒有上傳任何內容",
-      "interrupted": "上傳已中斷"
+      "interrupted": "上傳已中斷",
+      "unlisted": "已上傳，但尚未出現在目錄副本中：{{count}}。請在上方的「伺服器目錄」中點擊「複製」。"
     },
     "tags": {
       "action": "修正中繼資料",
@@ -5070,7 +5078,8 @@
     "reconciliation_binding_changed": "已登入另一個伺服器帳號：複製已停止，已複製的內容保持不變。",
     "reconciliation_link_profile_changed": "另一個設定檔已啟用：未變更任何內容。",
     "remote_account_changed": "其間已登入另一個伺服器帳號：作業已停止。",
-    "upload_running": "已有一次檢查或上傳正在進行。"
+    "upload_running": "已有一次檢查或上傳正在進行。",
+    "server_playlist_too_long_to_reorder": "這個播放清單太長，無法在伺服器上變更順序。"
   },
   "wavesync": {
     "menu": {

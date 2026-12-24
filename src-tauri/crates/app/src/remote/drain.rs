@@ -59,7 +59,7 @@ static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// hears that nothing happened instead of being told all is well. That
 /// makes these three strings load-bearing, and worth having in exactly
 /// one place rather than inline at each call site.
-const FIELD_COMMENT: &str = "comment";
+pub(super) const FIELD_COMMENT: &str = "comment";
 const FIELD_DESCRIPTION: &str = "description";
 const FIELD_EXPIRES_AT: &str = "expires_at";
 
@@ -73,6 +73,18 @@ pub struct DrainReport {
     /// `true` when the queue read stopped at a row this build cannot read
     /// (set aside as failed): entries may still wait behind it.
     pub interrupted: bool,
+    /// `true` when a playlist reached the server or was refused something
+    /// there: what the interface says of it is out of date.
+    pub playlists_settled: bool,
+}
+
+/// Tells the interface that [`DrainReport::playlists_settled`]. The server
+/// says nothing of a change it refused, so no sync would.
+pub(super) const PLAYLISTS_SETTLED_EVENT: &str = "remote:playlists-settled";
+
+fn tell_playlists(handle: &tauri::AppHandle) {
+    use tauri::Emitter;
+    let _ = handle.emit(PLAYLISTS_SETTLED_EVENT, ());
 }
 
 /// What a creation's reply carries that we must keep.
@@ -115,8 +127,12 @@ pub fn spawn(handle: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
         let state = handle.state::<AppState>();
-        if let Err(error) = drain(state.inner()).await {
-            tracing::debug!(%error, "could not push the queue after a local change");
+        match drain(state.inner()).await {
+            Ok(report) if report.playlists_settled => tell_playlists(&handle),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::debug!(%error, "could not push the queue after a local change");
+            }
         }
     });
 }
@@ -156,7 +172,11 @@ pub fn spawn_until_settled(
             if task.as_ref().is_some_and(|task| task.is_cancelling()) {
                 return;
             }
-            match drain_profile(state.inner(), Some(profile_id)).await {
+            let pass = drain_profile(state.inner(), Some(profile_id)).await;
+            if pass.as_ref().is_ok_and(|report| report.playlists_settled) {
+                tell_playlists(&handle);
+            }
+            match pass {
                 // A full batch, or a read that stopped at an unreadable
                 // row it set aside: more may wait. Never after a stop on
                 // something retryable, which the next trigger retries.
@@ -322,6 +342,8 @@ async fn pass(
                     }
                 }
                 report.sent += 1;
+                report.playlists_settled |=
+                    matches!(entry.mutation, Mutation::CreatePlaylist { .. });
             }
             Err(failure) => match failure.kind {
                 FailureKind::Permanent => {
@@ -342,6 +364,7 @@ async fn pass(
                     mutation::mark_failed(&mut tx, entry.id, &failure.to_string()).await?;
                     tx.commit().await?;
                     report.failed += 1;
+                    report.playlists_settled |= entry.mutation.playlist_body().is_some();
                 }
                 FailureKind::Transient | FailureKind::Unauthorized => {
                     let mut conn = pool.acquire().await?;
@@ -465,28 +488,18 @@ async fn send(
             Ok(None)
         }
 
-        Mutation::CreatePlaylist {
-            name, track_ids, ..
-        } => {
+        Mutation::CreatePlaylist { .. } => {
             let created: Created = client
                 .send_json(
                     client
                         .mutate(reqwest::Method::POST, "/api/v2/playlists", op)
-                        .json(&serde_json::json!({ "name": name, "track_ids": track_ids })),
+                        .json(&entry.mutation.playlist_body()),
                 )
                 .await?;
             created_outside_placeholders(created)
         }
 
-        Mutation::UpdatePlaylist {
-            playlist_id,
-            name,
-            comment,
-            public,
-            add,
-            remove_indexes,
-            clear_comment,
-        } => {
+        Mutation::UpdatePlaylist { playlist_id, .. } => {
             if mutation::is_placeholder(playlist_id) {
                 // The creation this depends on never landed, so the
                 // server has no such playlist and never will under this
@@ -501,33 +514,11 @@ async fn send(
                 });
             }
             let path = format!("/api/v2/playlists/{}", super::client::segment(playlist_id)?);
-            let mut body = serde_json::Map::new();
-            // Only the keys that carry an intent. Sending `null` would
-            // mean the same thing to this server — it coalesces — but
-            // omitting them keeps the request honest about what changed.
-            if let Some(name) = name {
-                body.insert("name".into(), serde_json::json!(name));
-            }
-            if let Some(comment) = comment {
-                body.insert("comment".into(), serde_json::json!(comment));
-            }
-            if let Some(public) = public {
-                body.insert("public".into(), serde_json::json!(public));
-            }
-            if !add.is_empty() {
-                body.insert("add".into(), serde_json::json!(add));
-            }
-            if !remove_indexes.is_empty() {
-                body.insert("remove_indexes".into(), serde_json::json!(remove_indexes));
-            }
-            if *clear_comment {
-                body.insert("clear".into(), serde_json::json!([FIELD_COMMENT]));
-            }
             client
                 .send_ok(
                     client
                         .mutate(reqwest::Method::PATCH, &path, op)
-                        .json(&serde_json::Value::Object(body)),
+                        .json(&entry.mutation.playlist_body()),
                 )
                 .await?;
             Ok(None)

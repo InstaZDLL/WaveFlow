@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 
+use super::{drain::FIELD_COMMENT, projection};
 use crate::error::AppResult;
 
 /// Prefix marking an identifier this device invented while offline.
@@ -245,6 +246,51 @@ impl Mutation {
             Mutation::UpdateShare { .. } => "update_share",
             Mutation::DeleteShare { .. } => "delete_share",
             Mutation::UpdateTrackMetadata { .. } => "update_track_metadata",
+        }
+    }
+
+    /// The body a playlist's creation or edit travels in, `None` for anything
+    /// else. Built here rather than where it is sent so that what cuts a long
+    /// list into requests measures the very body that will leave.
+    pub fn playlist_body(&self) -> Option<serde_json::Value> {
+        match self {
+            Mutation::CreatePlaylist {
+                name, track_ids, ..
+            } => Some(serde_json::json!({ "name": name, "track_ids": track_ids })),
+            Mutation::UpdatePlaylist {
+                name,
+                comment,
+                public,
+                add,
+                remove_indexes,
+                clear_comment,
+                ..
+            } => {
+                let mut body = serde_json::Map::new();
+                // Only the keys that carry an intent. Sending `null` would
+                // mean the same thing to this server — it coalesces — but
+                // omitting them keeps the request honest about what changed.
+                if let Some(name) = name {
+                    body.insert("name".into(), serde_json::json!(name));
+                }
+                if let Some(comment) = comment {
+                    body.insert("comment".into(), serde_json::json!(comment));
+                }
+                if let Some(public) = public {
+                    body.insert("public".into(), serde_json::json!(public));
+                }
+                if !add.is_empty() {
+                    body.insert("add".into(), serde_json::json!(add));
+                }
+                if !remove_indexes.is_empty() {
+                    body.insert("remove_indexes".into(), serde_json::json!(remove_indexes));
+                }
+                if *clear_comment {
+                    body.insert("clear".into(), serde_json::json!([FIELD_COMMENT]));
+                }
+                Some(serde_json::Value::Object(body))
+            }
+            _ => None,
         }
     }
 
@@ -465,6 +511,92 @@ pub async fn group_state(
     Ok(state)
 }
 
+/// A change to what a playlist holds, as the server applies it: the
+/// positions removed first, then the tracks appended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackEdit {
+    pub add: Vec<String>,
+    pub remove_indexes: Vec<usize>,
+}
+
+/// The changes to what `playlist_id` holds that are still owed to the server,
+/// in the order they go out.
+pub async fn owed_track_edits(
+    conn: &mut SqliteConnection,
+    playlist_id: &str,
+) -> AppResult<Vec<TrackEdit>> {
+    let payloads: Vec<String> = sqlx::query_scalar(
+        "SELECT payload FROM remote_mutation
+          WHERE failed_at IS NULL AND kind = 'update_playlist'
+            AND json_extract(payload, '$.playlist_id') = ?
+          ORDER BY id",
+    )
+    .bind(playlist_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(payloads
+        .iter()
+        .filter_map(|payload| match serde_json::from_str(payload) {
+            Ok(Mutation::UpdatePlaylist {
+                add,
+                remove_indexes,
+                ..
+            }) if !(add.is_empty() && remove_indexes.is_empty()) => Some(TrackEdit {
+                add,
+                remove_indexes,
+            }),
+            _ => None,
+        })
+        .collect())
+}
+
+/// What the server said no to about a playlist, for good.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistRefusal {
+    /// To create it: it exists on this device only, and nothing queued will
+    /// change that.
+    Creation,
+    /// To one of its changes: it is there, without that change.
+    Change,
+}
+
+/// Every playlist the server refused something about.
+///
+/// A placeholder counts once no creation is queued for it, whether the
+/// refusal is still in the queue or was dismissed: dismissing it does not
+/// send the playlist.
+pub async fn refused_playlists(
+    conn: &mut SqliteConnection,
+) -> AppResult<std::collections::HashMap<String, PlaylistRefusal>> {
+    let mut refused: std::collections::HashMap<String, PlaylistRefusal> =
+        sqlx::query_scalar::<_, String>(
+            "SELECT json_extract(payload, '$.playlist_id') FROM remote_mutation
+              WHERE failed_at IS NOT NULL AND kind = 'update_playlist'",
+        )
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .map(|id| (id, PlaylistRefusal::Change))
+        .collect();
+    let stranded: Vec<String> = sqlx::query_scalar(
+        "SELECT remote_id FROM remote_playlist
+          WHERE remote_id GLOB ?
+            AND remote_id NOT IN (
+                SELECT json_extract(payload, '$.local_id') FROM remote_mutation
+                 WHERE failed_at IS NULL AND kind = 'create_playlist')",
+    )
+    .bind(PLACEHOLDER_GLOB)
+    .fetch_all(&mut *conn)
+    .await?;
+    refused.extend(
+        stranded
+            .into_iter()
+            .map(|id| (id, PlaylistRefusal::Creation)),
+    );
+    Ok(refused)
+}
+
 /// Record an attempt that failed but may still succeed later.
 pub async fn record_attempt(conn: &mut SqliteConnection, id: i64, error: &str) -> AppResult<()> {
     sqlx::query(
@@ -551,7 +683,8 @@ pub async fn resolve_placeholder(
             .fetch_one(&mut *conn)
             .await?;
 
-    if already_projected != 0 {
+    let shown = if already_projected != 0 {
+        let shown = projection::listed_tracks(conn, placeholder).await?;
         sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
             .bind(placeholder)
             .execute(&mut *conn)
@@ -560,6 +693,7 @@ pub async fn resolve_placeholder(
             .bind(placeholder)
             .execute(&mut *conn)
             .await?;
+        Some(shown)
     } else {
         sqlx::query(
             "INSERT INTO remote_playlist
@@ -582,9 +716,18 @@ pub async fn resolve_placeholder(
             .bind(placeholder)
             .execute(&mut *conn)
             .await?;
-    }
+        None
+    };
 
-    rewrite_queued_references(conn, placeholder, remote_id).await
+    rewrite_queued_references(conn, placeholder, remote_id).await?;
+    // The echo named what the creation carried. The appends queued behind it
+    // bear the playlist's real name only from here on, so only now can they
+    // be put back on top of it.
+    if let Some(shown) = shown {
+        let server = projection::listed_tracks(conn, remote_id).await?;
+        projection::list_playlist(conn, remote_id, server, &shown).await?;
+    }
+    Ok(())
 }
 
 /// The share equivalent, plus the one thing only the creator ever learns.
@@ -662,12 +805,14 @@ pub async fn resolve_share_placeholder(
 ///
 /// Safe for the same reason [`resolve_placeholder`] is: FIFO guarantees
 /// that entries behind an unlanded creation have never been presented,
-/// so the server holds no fingerprint for them.
+/// so the server holds no fingerprint for them. What it refused about the
+/// placeholder goes too: once the playlist is deleted, a count of refused
+/// changes would be about nothing the user can still see.
 pub async fn discard_for_placeholder(
     conn: &mut SqliteConnection,
     placeholder: &str,
 ) -> AppResult<()> {
-    let rows = sqlx::query("SELECT id, payload FROM remote_mutation WHERE failed_at IS NULL")
+    let rows = sqlx::query("SELECT id, payload FROM remote_mutation")
         .fetch_all(&mut *conn)
         .await?;
     for row in rows {

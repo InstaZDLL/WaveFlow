@@ -56,6 +56,9 @@ pub struct RemotePlaylistSummary {
     /// `true` while this playlist exists only here — created offline,
     /// its creation still queued. It has no server identifier yet.
     pub pending_creation: bool,
+    /// What the server refused about it for good, if anything. With
+    /// `pending_creation`, a playlist that will never be sent as it is.
+    pub refusal: Option<super::mutation::PlaylistRefusal>,
 }
 
 /// One entry of a playlist, in position order.
@@ -127,11 +130,13 @@ pub async fn playlists(conn: &mut SqliteConnection) -> AppResult<Vec<RemotePlayl
     )
     .fetch_all(&mut *conn)
     .await?;
+    let refused = super::mutation::refused_playlists(conn).await?;
 
     rows.into_iter()
         .map(|row| {
             let id: String = row.try_get("remote_id")?;
             Ok(RemotePlaylistSummary {
+                refusal: refused.get(&id).copied(),
                 pending_creation: super::mutation::is_placeholder(&id),
                 id,
                 name: row.try_get("name")?,

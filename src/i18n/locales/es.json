@@ -300,7 +300,11 @@
       "playlistSubtextPending_zero": "0 pistas · aún sin enviar",
       "playlistSubtextPending_one": "{{count}} pista · aún sin enviar",
       "playlistSubtextPending_other": "{{count}} pistas · aún sin enviar",
-      "playlistSubtextPending_many": "{{count}} pistas · aún sin enviar"
+      "playlistSubtextPending_many": "{{count}} pistas · aún sin enviar",
+      "playlistSubtextRefused_zero": "0 pistas · rechazada",
+      "playlistSubtextRefused_one": "{{count}} pista · rechazada",
+      "playlistSubtextRefused_other": "{{count}} pistas · rechazada",
+      "playlistSubtextRefused_many": "{{count}} pistas · rechazada"
     },
     "pins": {
       "title": "Fijados",
@@ -3945,7 +3949,11 @@
       "keptOffline_one": "{{count}} disponible sin conexión",
       "keptOffline_other": "{{count}} disponibles sin conexión",
       "keptOffline_many": "{{count}} disponibles sin conexión",
-      "keptOffline_zero": "ninguna disponible sin conexión"
+      "keptOffline_zero": "ninguna disponible sin conexión",
+      "refused": {
+        "creation": "rechazada por el servidor: solo existe aquí",
+        "change": "el servidor ha rechazado uno de sus cambios"
+      }
     },
     "reconciliation": {
       "title": "Correspondencia local ↔ servidor",
@@ -4180,7 +4188,8 @@
       "closedDocker": "Si el servidor funciona con Docker, su carpeta de música también debe admitir escritura (sin :ro).",
       "failedHelp": "La causa de los fallos está en el registro de WaveFlow.",
       "nothingSent": "No se ha subido nada",
-      "interrupted": "La subida se ha interrumpido"
+      "interrupted": "La subida se ha interrumpido",
+      "unlisted": "Subidas, pero aún no están en la copia del catálogo: {{count}}. Pulsa «Copiar» en «Catálogo del servidor», justo arriba."
     },
     "tags": {
       "action": "Corregir los metadatos",
@@ -5229,7 +5238,8 @@
     "reconciliation_binding_changed": "Se ha conectado otra cuenta del servidor: la copia se ha detenido y lo ya copiado se mantiene.",
     "reconciliation_link_profile_changed": "Otro perfil pasó a estar activo: no se ha cambiado nada.",
     "remote_account_changed": "Mientras tanto se ha conectado otra cuenta del servidor: la operación se ha detenido.",
-    "upload_running": "Ya hay un análisis o una subida al servidor en curso."
+    "upload_running": "Ya hay un análisis o una subida al servidor en curso.",
+    "server_playlist_too_long_to_reorder": "Esta lista es demasiado larga para cambiar el orden de sus pistas en el servidor."
   },
   "wavesync": {
     "menu": {

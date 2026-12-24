@@ -238,6 +238,10 @@ pub struct UploadOutcome {
     /// Tracks never offered because the library takes no uploads at all: the
     /// sweep ended on that answer, whose track is in `skipped`.
     pub unasked: usize,
+    /// Tracks the server has whose entry could not be read back from it: they
+    /// are linked, but the copy of its catalogue does not list them yet, and
+    /// nothing that asks the copy (a playlist's preview) sees them.
+    pub unlisted: usize,
     pub cancelled: bool,
 }
 
@@ -490,6 +494,8 @@ struct Swept {
     outcome: UploadOutcome,
     /// Why a track failed, or the verdict that was not recognised, by track.
     causes: HashMap<i64, String>,
+    /// Why the first of [`UploadOutcome::unlisted`] could not be read back.
+    unlisted_cause: Option<String>,
 }
 
 /// The sweep itself, telling `report` where it stands after each fragment and
@@ -507,7 +513,11 @@ async fn sweep(
         tracks: track_ids.len(),
         ..Default::default()
     };
-    let Swept { outcome, causes } = swept;
+    let Swept {
+        outcome,
+        causes,
+        unlisted_cause,
+    } = swept;
     for (index, track_id) in track_ids.iter().enumerate() {
         if cancelled() {
             outcome.cancelled = true;
@@ -520,6 +530,20 @@ async fn sweep(
             });
         };
         let sent = upload_one(state, pool, profile_id, library_id, *track_id, &sending).await;
+        let on_server = match &sent {
+            Ok(Sent::Uploaded(entry)) => Some(entry.remote_track_id.as_str()),
+            Ok(Sent::Present(remote_track_id)) => remote_track_id.as_deref(),
+            _ => None,
+        };
+        // The server leaves this device's own uploads out of what it tells it
+        // about, so without this only a new copy of the catalogue would bring
+        // them. The upload stands whatever this answers.
+        if let Some(remote_track_id) = on_server {
+            if let Err(error) = list_in_copy(state, pool, profile_id, remote_track_id).await {
+                outcome.unlisted += 1;
+                unlisted_cause.get_or_insert_with(|| error.to_string());
+            }
+        }
         let reason = match sent {
             Ok(Sent::Uploaded(entry)) => {
                 outcome.uploaded.push(entry);
@@ -533,6 +557,7 @@ async fn sweep(
                 outcome.cancelled = true;
                 break;
             }
+            Ok(Sent::Present(_)) => Some(UploadRefusal::Present),
             Ok(Sent::Refused(reason)) => Some(reason),
             Ok(Sent::Unrecognised(verdict)) => {
                 causes.insert(*track_id, verdict);
@@ -585,6 +610,13 @@ fn log_sweep(swept: &Swept) {
         cancelled = outcome.cancelled,
         "upload finished"
     );
+    if let Some(cause) = &swept.unlisted_cause {
+        tracing::warn!(
+            tracks = outcome.unlisted,
+            cause,
+            "upload: sent, but not in the copy of the catalogue yet"
+        );
+    }
     for line in refusal_lines(swept) {
         tracing::warn!("{line}");
     }
@@ -626,8 +658,33 @@ fn refusal_lines(swept: &Swept) -> Vec<String> {
     lines
 }
 
+/// Put a track the server has just taken, or already had, in the copy of its
+/// catalogue, unless the copy lists it.
+async fn list_in_copy(
+    state: &AppState,
+    pool: &SqlitePool,
+    profile_id: i64,
+    remote_track_id: &str,
+) -> AppResult<()> {
+    let listed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM remote_track WHERE remote_id = ? AND in_catalogue = 1)",
+    )
+    .bind(remote_track_id)
+    .fetch_one(pool)
+    .await?;
+    if listed {
+        return Ok(());
+    }
+    let client = super::client::RemoteClient::try_build_for(state, profile_id)
+        .await?
+        .ok_or_else(|| AppError::Other("not signed in to a remote server".into()))?;
+    super::mirror::mirror_track(&client, pool, remote_track_id).await
+}
+
 enum Sent {
     Uploaded(UploadedTrack),
+    /// The server already had these bytes, under the identifier it gave.
+    Present(Option<String>),
     Refused(UploadRefusal),
     /// A verdict this build does not know, as the server spelled it.
     Unrecognised(String),
@@ -712,7 +769,7 @@ async fn upload_one(
                     );
                 }
             }
-            return Ok(Sent::Refused(UploadRefusal::Present));
+            return Ok(Sent::Present(verdict.track_id));
         }
         "unsupported_format" => return Ok(Sent::Refused(UploadRefusal::UnsupportedFormat)),
         "too_large" => return Ok(Sent::Refused(UploadRefusal::TooLarge)),

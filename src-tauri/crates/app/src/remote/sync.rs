@@ -69,6 +69,9 @@ pub struct SyncReport {
     pub cursor: i64,
     /// Whether the pass had to fall back to a fresh snapshot.
     pub resnapshotted: bool,
+    /// [`super::drain::DrainReport::playlists_settled`] of the push the pass
+    /// starts with.
+    pub playlists_settled: bool,
 }
 
 /// Bring the projection up to date, bootstrapping first if it has never
@@ -93,20 +96,24 @@ pub async fn sync_now(state: &AppState) -> AppResult<SyncReport> {
     // anything still queued should have had its chance to become server
     // state first. A failure here is not fatal: the queue keeps its
     // entries and the read half still runs.
-    if let Err(error) = crate::remote::drain::drain(state).await {
-        tracing::debug!(%error, "could not push the outbound queue before syncing");
-    }
+    let playlists_settled = match crate::remote::drain::drain(state).await {
+        Ok(pushed) => pushed.playlists_settled,
+        Err(error) => {
+            tracing::debug!(%error, "could not push the outbound queue before syncing");
+            false
+        }
+    };
 
     let binding = read_binding(state, profile_id).await?;
 
-    match binding.bootstrapped_at {
+    let report = match binding.bootstrapped_at {
         None => {
             let cursor = bootstrap(state, profile_id, &client).await?;
-            Ok(SyncReport {
+            SyncReport {
                 cursor,
                 resnapshotted: true,
                 ..Default::default()
-            })
+            }
         }
         Some(_) => {
             catch_up(
@@ -115,9 +122,13 @@ pub async fn sync_now(state: &AppState) -> AppResult<SyncReport> {
                 &client,
                 binding.identity.cursor().unwrap_or(0),
             )
-            .await
+            .await?
         }
-    }
+    };
+    Ok(SyncReport {
+        playlists_settled,
+        ..report
+    })
 }
 
 async fn read_binding(state: &AppState, profile_id: i64) -> AppResult<RemoteBinding> {

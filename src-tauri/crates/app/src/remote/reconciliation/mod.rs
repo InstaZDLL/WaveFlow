@@ -221,6 +221,17 @@ pub struct PlaylistConversionResult {
     pub direction: String,
     pub destination_id: String,
     pub converted_tracks: usize,
+    /// What carries the server's playlist to it, `None` for a local one.
+    #[serde(skip)]
+    pub queued: Option<QueuedConversion>,
+}
+
+/// The queue entries of a conversion to the server, and the account whose
+/// queue they are in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedConversion {
+    pub binding: Option<String>,
+    pub operations: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

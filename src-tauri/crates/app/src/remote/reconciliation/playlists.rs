@@ -17,7 +17,7 @@ use crate::remote::{
 
 use super::{
     now_ms, playlist_link_freshness, PlaylistConversionItem, PlaylistConversionPreview,
-    PlaylistConversionResult, PlaylistLinkProof, STATUS_CONFIRMED, STATUS_STALE,
+    PlaylistConversionResult, PlaylistLinkProof, QueuedConversion, STATUS_CONFIRMED, STATUS_STALE,
 };
 
 /// Preview an explicit playlist conversion without mutating either source.
@@ -248,6 +248,7 @@ where
     }
     post_validation();
 
+    let mut queued = None;
     let destination_id = match direction {
         "local_to_server" => {
             let track_ids = preview
@@ -255,9 +256,12 @@ where
                 .iter()
                 .filter_map(|item| item.remote_track_id.clone())
                 .collect::<Vec<_>>();
-            create_playlist_in_tx(&mut tx, &preview.source_name, &track_ids)
-                .await?
-                .local_id
+            let playlist = create_playlist_in_tx(&mut tx, &preview.source_name, &track_ids).await?;
+            queued = Some(QueuedConversion {
+                binding: binding_identity(&mut tx).await?,
+                operations: playlist.operations,
+            });
+            playlist.local_id
         }
         "server_to_local" => {
             let now = now_ms();
@@ -292,6 +296,7 @@ where
         direction: direction.to_string(),
         destination_id,
         converted_tracks: preview.total_tracks,
+        queued,
     })
 }
 

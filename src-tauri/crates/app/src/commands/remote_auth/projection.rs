@@ -207,7 +207,7 @@ pub async fn remote_discard_failed_changes(state: tauri::State<'_, AppState>) ->
     crate::remote::mutation::discard_failed(&mut conn).await
 }
 
-/// How long [`remote_create_playlist_from_local`] waits for the server
+/// How long a command that creates a playlist on the server waits for it
 /// before it answers that the playlist is on its way. The push goes on.
 const PLAYLIST_PUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -258,10 +258,14 @@ pub async fn remote_create_playlist_from_local(
         .inspect_err(|error| {
             tracing::warn!(playlist = playlist_id, %error, "no playlist created on the server");
         })?;
-    let push = crate::remote::drain::spawn_until_settled(app, expected_profile_id);
-    // Bounded, and only the wait: dropping the handle leaves the push going.
-    let _ = tokio::time::timeout(PLAYLIST_PUSH_WAIT, push).await;
-    let push = playlist_push(&pool, &binding, &twin.queued.operations).await?;
+    let push = push_playlist(
+        app,
+        &pool,
+        expected_profile_id,
+        &binding,
+        &twin.queued.operations,
+    )
+    .await?;
     tracing::info!(
         playlist = playlist_id,
         added = twin.added,
@@ -291,6 +295,21 @@ async fn pinned_twin(
     let twin =
         crate::remote::reconciliation::create_server_twin(&pool, playlist_id, binding).await?;
     Ok((pool, twin))
+}
+
+/// Push a playlist just queued as `operations`, and say what became of it
+/// within [`PLAYLIST_PUSH_WAIT`].
+pub(super) async fn push_playlist(
+    app: tauri::AppHandle,
+    pool: &sqlx::SqlitePool,
+    profile_id: i64,
+    binding: &str,
+    operations: &[String],
+) -> AppResult<PlaylistPush> {
+    let push = crate::remote::drain::spawn_until_settled(app, profile_id);
+    // Bounded, and only the wait: dropping the handle leaves the push going.
+    let _ = tokio::time::timeout(PLAYLIST_PUSH_WAIT, push).await;
+    playlist_push(pool, binding, operations).await
 }
 
 /// Read what became of `operations` off the queue. On another account by

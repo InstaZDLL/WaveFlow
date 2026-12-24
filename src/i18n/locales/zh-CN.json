@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} 首曲目",
       "playlistSubtextPending_zero": "0 首曲目 · 尚未发送",
       "playlistSubtextPending_one": "{{count}} 首曲目 · 尚未发送",
-      "playlistSubtextPending_other": "{{count}} 首曲目 · 尚未发送"
+      "playlistSubtextPending_other": "{{count}} 首曲目 · 尚未发送",
+      "playlistSubtextRefused_zero": "0 首曲目 · 已被拒绝",
+      "playlistSubtextRefused_one": "{{count}} 首曲目 · 已被拒绝",
+      "playlistSubtextRefused_other": "{{count}} 首曲目 · 已被拒绝"
     },
     "pins": {
       "title": "已固定",
@@ -3854,7 +3857,11 @@
       "keepingProgress": "正在保存 {{done}}/{{total}}",
       "keptOffline_one": "已离线保存 {{count}} 首",
       "keptOffline_other": "已离线保存 {{count}} 首",
-      "keptOffline_zero": "无离线曲目"
+      "keptOffline_zero": "无离线曲目",
+      "refused": {
+        "creation": "被服务器拒绝：仅存在于本机",
+        "change": "服务器拒绝了它的一项更改"
+      }
     },
     "reconciliation": {
       "title": "本地 ↔ 服务器匹配",
@@ -4063,7 +4070,8 @@
       "closedDocker": "如果服务器使用 Docker 运行，其音乐文件夹也必须可写（不加 :ro）。",
       "failedHelp": "失败原因记录在 WaveFlow 的日志中。",
       "nothingSent": "没有上传任何内容",
-      "interrupted": "上传已中断"
+      "interrupted": "上传已中断",
+      "unlisted": "已上传，但尚未出现在曲库副本中：{{count}}。请在上方的“服务器曲库”中点击“复制”。"
     },
     "tags": {
       "action": "修正元数据",
@@ -5070,7 +5078,8 @@
     "reconciliation_binding_changed": "已登录另一个服务器账户：复制已停止，已复制的内容保持不变。",
     "reconciliation_link_profile_changed": "另一个配置文件已激活：未更改任何内容。",
     "remote_account_changed": "其间已登录另一个服务器账户：操作已停止。",
-    "upload_running": "已有一次检查或上传正在进行。"
+    "upload_running": "已有一次检查或上传正在进行。",
+    "server_playlist_too_long_to_reorder": "此播放列表太长，无法在服务器上更改顺序。"
   },
   "wavesync": {
     "menu": {

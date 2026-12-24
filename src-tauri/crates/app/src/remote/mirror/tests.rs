@@ -183,7 +183,9 @@ async fn a_vanished_track_is_unflagged_before_it_is_deleted() {
 
     // Both left the catalogue, but only the unreferenced one was deleted —
     // `removed` counts deletions, not visits.
-    let removed = drop_vanished(&pool, &HashSet::new()).await.unwrap();
+    let removed = drop_vanished(&pool, &HashSet::new(), i64::MAX)
+        .await
+        .unwrap();
     assert_eq!(removed, 1);
 
     let rows: Vec<(String, i64)> =
@@ -194,13 +196,32 @@ async fn a_vanished_track_is_unflagged_before_it_is_deleted() {
     assert_eq!(rows, vec![("t-liked".to_string(), 0)]);
 }
 
+/// Uploaded while the sweep was listing: on none of its pages, and not gone.
+#[tokio::test]
+async fn a_track_copied_during_the_sweep_is_not_taken_for_vanished() {
+    let pool = pool().await;
+    mirrored_track(&pool, "t-old").await;
+    mirrored_track(&pool, "t-new").await;
+    sqlx::query("UPDATE remote_track SET cached_at = 500 WHERE remote_id = 't-new'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(drop_vanished(&pool, &HashSet::new(), 500).await.unwrap(), 1);
+    let left: Vec<String> = sqlx::query_scalar("SELECT remote_id FROM remote_track")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, ["t-new"]);
+}
+
 #[tokio::test]
 async fn a_still_listed_track_survives_the_sweep() {
     let pool = pool().await;
     mirrored_track(&pool, "t-1").await;
     let seen: HashSet<String> = ["t-1".to_string()].into_iter().collect();
 
-    assert_eq!(drop_vanished(&pool, &seen).await.unwrap(), 0);
+    assert_eq!(drop_vanished(&pool, &seen, i64::MAX).await.unwrap(), 0);
     let flag: i64 =
         sqlx::query_scalar("SELECT in_catalogue FROM remote_track WHERE remote_id = 't-1'")
             .fetch_one(&pool)

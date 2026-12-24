@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}}曲",
       "playlistSubtextPending_zero": "0曲・未送信",
       "playlistSubtextPending_one": "{{count}}曲・未送信",
-      "playlistSubtextPending_other": "{{count}}曲・未送信"
+      "playlistSubtextPending_other": "{{count}}曲・未送信",
+      "playlistSubtextRefused_zero": "0曲・拒否されました",
+      "playlistSubtextRefused_one": "{{count}}曲・拒否されました",
+      "playlistSubtextRefused_other": "{{count}}曲・拒否されました"
     },
     "pins": {
       "title": "ピン留め",
@@ -3854,7 +3857,11 @@
       "keepingProgress": "オフライン用にダウンロード中… {{done}}/{{total}}曲",
       "keptOffline_one": "{{count}}曲をオフライン保存",
       "keptOffline_other": "{{count}}曲をオフライン保存",
-      "keptOffline_zero": "オフライン保存なし"
+      "keptOffline_zero": "オフライン保存なし",
+      "refused": {
+        "creation": "サーバーに拒否されました（この端末にのみあります）",
+        "change": "サーバーが変更の1つを拒否しました"
+      }
     },
     "reconciliation": {
       "title": "ローカル ↔ サーバーの照合",
@@ -4063,7 +4070,8 @@
       "closedDocker": "サーバーを Docker で動かしている場合は、音楽フォルダーも書き込み可能にする必要があります（:ro なし）。",
       "failedHelp": "失敗の原因は WaveFlow のログにあります。",
       "nothingSent": "何も送信されませんでした",
-      "interrupted": "アップロードが中断されました"
+      "interrupted": "アップロードが中断されました",
+      "unlisted": "送信済みですが、カタログのコピーにはまだありません：{{count}}。すぐ上の「サーバーのカタログ」で「コピー」を押してください。"
     },
     "tags": {
       "action": "メタデータを修正",
@@ -5070,7 +5078,8 @@
     "reconciliation_binding_changed": "別のサーバーアカウントでサインインしたため、コピーを停止しました。コピー済みの分はそのまま残ります。",
     "reconciliation_link_profile_changed": "別のプロフィールが有効になったため、何も変更されませんでした。",
     "remote_account_changed": "その間に別のサーバーアカウントでサインインしたため、処理を停止しました。",
-    "upload_running": "サーバーへのスキャンまたはアップロードはすでに実行中です。"
+    "upload_running": "サーバーへのスキャンまたはアップロードはすでに実行中です。",
+    "server_playlist_too_long_to_reorder": "このプレイリストは長すぎるため、サーバー上で曲順を変更できません。"
   },
   "wavesync": {
     "menu": {

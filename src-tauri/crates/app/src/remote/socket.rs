@@ -243,6 +243,9 @@ async fn catch_up_and_notify(
     if report.applied > 0 || report.resnapshotted {
         let _ = handle.emit(SYNCED_EVENT, report.cursor);
     }
+    if report.playlists_settled {
+        let _ = handle.emit(super::drain::PLAYLISTS_SETTLED_EVENT, ());
+    }
     Ok(true)
 }
 

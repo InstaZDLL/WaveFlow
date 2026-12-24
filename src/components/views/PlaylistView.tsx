@@ -71,7 +71,10 @@ import { PlaylistIcon } from "../../lib/PlaylistIcon";
 import { RemoteArtwork } from "../common/RemoteArtwork";
 import { resolveArtwork, resolveRemoteImage } from "../../lib/tauri/artwork";
 import { isRemoteTrack } from "../../lib/playerSources";
-import { notifyRemoteChanged } from "../../hooks/useRemoteSource";
+import {
+  notifyRemoteChanged,
+  useRemoteSource,
+} from "../../hooks/useRemoteSource";
 import { useSortMemory } from "../../hooks/useSortMemory";
 import { useCreatePlaylistFromModal } from "../../hooks/useCreatePlaylistFromModal";
 import { useRemoteArtworkSrc } from "../../hooks/useRemoteArtworkSrc";
@@ -280,7 +283,13 @@ export function PlaylistView({
   // in their place, never played, never counted as tracks.
   const [placeholders, setPlaceholders] = useState<PlaylistPlaceholder[]>([]);
   /** Remote only: created here and never sent to the server yet. */
-  const [remotePending, setRemotePending] = useState(false);
+  // From the sidebar's list, which is read again when a push ends: a page
+  // left open must not go on saying "not sent yet" of a playlist the server
+  // has just taken or refused.
+  const { playlists: remotePlaylists } = useRemoteSource();
+  const remoteSummary = remotePlaylists.find(
+    (entry) => entry.id === remotePlaylistId,
+  );
   // Init `true` so the skeleton paints on first render — the
   // not-found EmptyState (`playlist == null && !isLoading` early return
   // a few lines down) is also predicated on this flag, so leaving it
@@ -593,6 +602,7 @@ export function PlaylistView({
       setTracks((prev) => arrayMove(prev, fromIdx, toIdx));
       const rollback = (err: unknown) => {
         console.error("[PlaylistView] reorder failed", err);
+        if (remotePlaylistId != null) setRemoteError(backendErrorText(err, t));
         setTracks((prev) => arrayMove(prev, toIdx, fromIdx));
       };
       if (remotePlaylistId != null) {
@@ -611,7 +621,7 @@ export function PlaylistView({
         .then(() => reloadPlaceholders(playlistId))
         .catch(rollback);
     },
-    [playlistId, remotePlaylistId, reloadPlaceholders],
+    [playlistId, remotePlaylistId, reloadPlaceholders, t],
   );
 
   const isCustomOrder = sortMode === "custom";
@@ -815,7 +825,6 @@ export function PlaylistView({
           );
           setTracks(summary ? toPlaylistTracks(rows) : []);
           setPlaceholders([]);
-          setRemotePending(summary?.pending_creation ?? false);
         } else if (playlistId != null) {
           const [pl, items, waiting] = await Promise.all([
             getPlaylist(playlistId),
@@ -831,7 +840,6 @@ export function PlaylistView({
           setPlaylist(pl);
           setTracks(items);
           setPlaceholders(waiting);
-          setRemotePending(false);
         }
         if (!cancelled) setLoadedKey(playlistKey);
       } catch (err) {
@@ -1369,12 +1377,24 @@ export function PlaylistView({
                         </span>
                       </>
                     )}
-                    {remote && remotePending && (
+                    {remote && remoteSummary?.refusal && (
                       <>
                         <span>·</span>
-                        <span>{t("remote.playlist.notSent")}</span>
+                        <span className="text-amber-600 dark:text-amber-400">
+                          {t(
+                            `remote.playlist.refused.${remoteSummary.refusal}`,
+                          )}
+                        </span>
                       </>
                     )}
+                    {remote &&
+                      remoteSummary?.pending_creation &&
+                      !remoteSummary.refusal && (
+                        <>
+                          <span>·</span>
+                          <span>{t("remote.playlist.notSent")}</span>
+                        </>
+                      )}
                   </div>
                 </div>
               </div>

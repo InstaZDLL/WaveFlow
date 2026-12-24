@@ -632,11 +632,27 @@ async fn forgetting_a_server_replaced_since_drops_nothing_of_the_new_one() {
     assert!(binding::read(&mut conn).await.unwrap().is_none());
 }
 
-/// A server that creates playlists: every request it took, body included.
+/// A server that keeps one playlist the way the real one does: it reads
+/// [`PLAYLIST_BODY_LIMIT`] of a request, removes before it appends, and
+/// answers a replayed operation without doing it again.
 #[derive(Default)]
 struct Playlists {
-    seen: Mutex<Vec<(String, serde_json::Value, usize)>>,
+    /// Every request it took, by method and path, with its size.
+    seen: Mutex<Vec<(String, usize)>>,
+    held: Mutex<Vec<String>>,
+    /// The operations it carried out.
+    done: Mutex<std::collections::HashSet<String>>,
+    /// What goes wrong with the requests to come, in their order.
+    hiccups: Mutex<std::collections::VecDeque<Option<Hiccup>>>,
     refuse_adds: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hiccup {
+    /// Nothing is done.
+    Down,
+    /// All is done, and the answer never comes back.
+    AnswerLost,
 }
 
 /// What the server reads of a playlist request's body, at most.
@@ -648,22 +664,52 @@ async fn playlists(
 ) -> axum::response::Response {
     use axum::{http::StatusCode, response::IntoResponse};
     let called = format!("{} {}", request.method(), request.uri().path());
+    let operation = request.headers()["x-waveflow-operation-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
     let body = axum::body::to_bytes(request.into_body(), usize::MAX)
         .await
         .unwrap();
-    server.seen.lock().unwrap().push((
-        called.clone(),
-        serde_json::from_slice(&body).unwrap_or_default(),
-        body.len(),
-    ));
+    server
+        .seen
+        .lock()
+        .unwrap()
+        .push((called.clone(), body.len()));
+    let hiccup = server.hiccups.lock().unwrap().pop_front().flatten();
+    if hiccup == Some(Hiccup::Down) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     if body.len() > PLAYLIST_BODY_LIMIT {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
-    if called == "POST /api/v2/playlists" {
-        return axum::Json(serde_json::json!({ "id": "server-playlist" })).into_response();
-    }
-    if server.refuse_adds {
+    let creation = called == "POST /api/v2/playlists";
+    if !creation && server.refuse_adds {
         return StatusCode::NOT_FOUND.into_response();
+    }
+    if server.done.lock().unwrap().insert(operation) {
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let named = |key: &str| -> Vec<String> {
+            serde_json::from_value(body.get(key).cloned().unwrap_or(serde_json::json!([]))).unwrap()
+        };
+        let mut removed: Vec<usize> = serde_json::from_value(
+            body.get("remove_indexes")
+                .cloned()
+                .unwrap_or(serde_json::json!([])),
+        )
+        .unwrap();
+        removed.sort_unstable();
+        let mut held = server.held.lock().unwrap();
+        for position in removed.into_iter().rev() {
+            held.remove(position);
+        }
+        held.extend(named(if creation { "track_ids" } else { "add" }));
+    }
+    if hiccup == Some(Hiccup::AnswerLost) {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+    if creation {
+        return axum::Json(serde_json::json!({ "id": "server-playlist" })).into_response();
     }
     StatusCode::NO_CONTENT.into_response()
 }
@@ -679,6 +725,12 @@ async fn playlist_bench(refuse_adds: bool) -> (Bench, Arc<Playlists>) {
     (Bench::on(router).await, server)
 }
 
+fn some_tracks(count: usize) -> Vec<String> {
+    (0..count)
+        .map(|_| uuid::Uuid::new_v4().to_string())
+        .collect()
+}
+
 async fn queue_playlist(bench: &Bench, tracks: &[String]) -> crate::remote::write::QueuedPlaylist {
     let mut tx = bench.pool.begin().await.unwrap();
     let queued = crate::remote::write::create_playlist_in_tx(&mut tx, "Mix", tracks)
@@ -688,80 +740,259 @@ async fn queue_playlist(bench: &Bench, tracks: &[String]) -> crate::remote::writ
     queued
 }
 
+/// A playlist of `tracks` the server holds and the profile lists, with
+/// nothing queued.
+async fn settled_playlist(bench: &Bench, tracks: &[String]) {
+    queue_playlist(bench, tracks).await;
+    let report = push(bench).await;
+    assert!(!report.stopped_early && report.failed == 0);
+}
+
+async fn push(bench: &Bench) -> DrainReport {
+    pass(bench.state, PROFILE, &bench.client().await)
+        .await
+        .unwrap()
+}
+
 async fn state_of(bench: &Bench, operations: &[String]) -> mutation::GroupState {
     let mut conn = bench.pool.acquire().await.unwrap();
     mutation::group_state(&mut conn, operations).await.unwrap()
 }
 
+async fn shown(bench: &Bench, playlist: &str) -> Vec<String> {
+    let mut conn = bench.pool.acquire().await.unwrap();
+    projection::listed_tracks(&mut conn, playlist)
+        .await
+        .unwrap()
+}
+
+/// The server's journal says what it holds now.
+async fn echo(bench: &Bench, server: &Playlists) {
+    let held = server.held.lock().unwrap().clone();
+    let mut conn = bench.pool.acquire().await.unwrap();
+    projection::apply_change(
+        &mut conn,
+        &crate::remote::dto::SyncChange {
+            cursor: 1,
+            entity_type: "playlist".into(),
+            entity_id: "server-playlist".into(),
+            action: "upsert".into(),
+            payload: serde_json::json!({
+                "id": "server-playlist", "name": "Mix", "track_ids": held,
+            }),
+            origin_device_id: None,
+            changed_at: 1,
+        },
+    )
+    .await
+    .unwrap();
+}
+
 /// A playlist too long for one request goes as a creation and appends, all in
 /// the pass that reads them together. The appends were read under the
 /// placeholder, and have to leave under the identifier the creation brought.
+/// Ten thousand is the most the server keeps in one.
 #[tokio::test]
 async fn a_long_playlist_reaches_the_server_whole_in_one_pass() {
-    let (bench, server) = playlist_bench(false).await;
-    let tracks: Vec<String> = (0..980).map(|_| uuid::Uuid::new_v4().to_string()).collect();
-    let queued = queue_playlist(&bench, &tracks).await;
-    assert_eq!(
-        state_of(&bench, &queued.operations).await,
-        mutation::GroupState::Waiting
-    );
+    for count in [980, 10_000] {
+        let (bench, server) = playlist_bench(false).await;
+        let tracks = some_tracks(count);
+        let queued = queue_playlist(&bench, &tracks).await;
+        assert_eq!(
+            state_of(&bench, &queued.operations).await,
+            mutation::GroupState::Waiting
+        );
 
-    let report = pass(bench.state, PROFILE, &bench.client().await)
-        .await
-        .unwrap();
+        let report = push(&bench).await;
 
-    assert_eq!((report.sent, report.failed), (4, 0));
-    let seen = server.seen.lock().unwrap().clone();
-    let called: Vec<&str> = seen.iter().map(|(called, ..)| called.as_str()).collect();
-    assert_eq!(
-        called,
-        [
-            "POST /api/v2/playlists",
-            "PATCH /api/v2/playlists/server-playlist",
-            "PATCH /api/v2/playlists/server-playlist",
-            "PATCH /api/v2/playlists/server-playlist",
-        ]
-    );
-    let received: Vec<String> = seen
-        .iter()
-        .flat_map(|(_, body, _)| {
-            let ids = body.get("track_ids").or(body.get("add")).unwrap();
-            serde_json::from_value::<Vec<String>>(ids.clone()).unwrap()
-        })
-        .collect();
-    assert_eq!(received, tracks, "every track, in the playlist's order");
-    assert_eq!(
-        state_of(&bench, &queued.operations).await,
-        mutation::GroupState::Sent
-    );
-    let shown: Vec<String> = sqlx::query_scalar(
-        "SELECT track_remote_id FROM remote_playlist_track
-          WHERE playlist_remote_id = 'server-playlist' ORDER BY position",
-    )
-    .fetch_all(&bench.pool)
-    .await
-    .unwrap();
-    assert_eq!(shown, tracks);
+        assert_eq!((report.sent, report.failed), (queued.operations.len(), 0));
+        assert!(report.playlists_settled);
+        assert_eq!(
+            *server.held.lock().unwrap(),
+            tracks,
+            "every track, in order"
+        );
+        let seen = server.seen.lock().unwrap().clone();
+        assert_eq!(seen[0].0, "POST /api/v2/playlists");
+        assert!(seen[1..]
+            .iter()
+            .all(|(called, _)| called == "PATCH /api/v2/playlists/server-playlist"));
+        // As few requests as the limit allows: each full but the last.
+        assert_eq!(seen.len(), (count * 39).div_ceil(PLAYLIST_BODY_LIMIT));
+        assert_eq!(
+            state_of(&bench, &queued.operations).await,
+            mutation::GroupState::Sent
+        );
+        assert_eq!(shown(&bench, "server-playlist").await, tracks);
+    }
 }
 
-/// The longest name the server takes, on top of a full request.
+/// The body is measured, name included: the longest name the server takes
+/// leaves less room for the tracks beside it.
 #[tokio::test]
-async fn a_full_request_fits_what_the_server_reads() {
+async fn a_long_name_leaves_room_for_fewer_tracks() {
     let (bench, server) = playlist_bench(false).await;
-    let tracks: Vec<String> = (0..300).map(|_| uuid::Uuid::new_v4().to_string()).collect();
+    let tracks = some_tracks(415);
+    let name = "\u{1F3B5}".repeat(200);
     let mut tx = bench.pool.begin().await.unwrap();
-    crate::remote::write::create_playlist_in_tx(&mut tx, &"\u{1F3B5}".repeat(200), &tracks)
+    crate::remote::write::create_playlist_in_tx(&mut tx, &name, &tracks)
         .await
         .unwrap();
     tx.commit().await.unwrap();
 
-    pass(bench.state, PROFILE, &bench.client().await)
+    let report = push(&bench).await;
+
+    assert_eq!((report.sent, report.failed), (2, 0));
+    assert_eq!(*server.held.lock().unwrap(), tracks);
+}
+
+/// The server goes away before the first append, then takes the second and its
+/// answer is lost. Each time the journal tells what it holds so far, and each
+/// time the next pass goes on from there.
+#[tokio::test]
+async fn a_push_cut_short_resumes_without_a_double_or_a_shorter_playlist() {
+    let (bench, server) = playlist_bench(false).await;
+    server.hiccups.lock().unwrap().extend([
+        None,
+        Some(Hiccup::Down),
+        None,
+        Some(Hiccup::AnswerLost),
+    ]);
+    let tracks = some_tracks(1_600);
+    let queued = queue_playlist(&bench, &tracks).await;
+    assert_eq!(queued.operations.len(), 4);
+
+    assert!(push(&bench).await.stopped_early);
+    assert!(server.held.lock().unwrap().len() < 500);
+    echo(&bench, &server).await;
+    assert_eq!(shown(&bench, "server-playlist").await, tracks);
+
+    // The second append is on the server and still queued here.
+    assert!(push(&bench).await.stopped_early);
+    echo(&bench, &server).await;
+    assert_eq!(shown(&bench, "server-playlist").await, tracks);
+
+    let report = push(&bench).await;
+    assert_eq!((report.failed, report.stopped_early), (0, false));
+    assert_eq!(*server.held.lock().unwrap(), tracks);
+    echo(&bench, &server).await;
+    assert_eq!(shown(&bench, "server-playlist").await, tracks);
+}
+
+/// The creation's answer is lost and the journal brings the playlist first,
+/// with the tracks the creation carried: the rest is queued under the
+/// placeholder, and must not be lost with it.
+#[tokio::test]
+async fn an_echo_ahead_of_the_creations_answer_does_not_shorten_the_playlist() {
+    let (bench, server) = playlist_bench(false).await;
+    server
+        .hiccups
+        .lock()
+        .unwrap()
+        .extend([Some(Hiccup::AnswerLost), None, Some(Hiccup::Down)]);
+    let tracks = some_tracks(980);
+    let queued = queue_playlist(&bench, &tracks).await;
+
+    assert!(push(&bench).await.stopped_early);
+    echo(&bench, &server).await;
+    assert!(push(&bench).await.stopped_early);
+
+    assert_eq!(shown(&bench, "server-playlist").await, tracks);
+    assert!(shown(&bench, &queued.local_id).await.is_empty());
+    push(&bench).await;
+    assert_eq!(*server.held.lock().unwrap(), tracks);
+}
+
+/// The answer to a removal is lost too, and nothing in the list says so: the
+/// tracks are gone from it either way.
+#[tokio::test]
+async fn a_removal_the_server_took_is_not_removed_twice_on_screen() {
+    let (bench, server) = playlist_bench(false).await;
+    let tracks = some_tracks(6);
+    settled_playlist(&bench, &tracks).await;
+    server
+        .hiccups
+        .lock()
+        .unwrap()
+        .push_back(Some(Hiccup::AnswerLost));
+    let mut tx = bench.pool.begin().await.unwrap();
+    crate::remote::write::remove_playlist_tracks_in_tx(&mut tx, "server-playlist", &[1])
         .await
         .unwrap();
+    tx.commit().await.unwrap();
+    let left = [&tracks[..1], &tracks[2..]].concat();
 
-    let seen = server.seen.lock().unwrap().clone();
-    assert_eq!(seen.len(), 1);
-    assert!(seen[0].2 <= PLAYLIST_BODY_LIMIT, "{} bytes", seen[0].2);
+    assert!(push(&bench).await.stopped_early);
+    echo(&bench, &server).await;
+    assert_eq!(shown(&bench, "server-playlist").await, left);
+    push(&bench).await;
+    assert_eq!(*server.held.lock().unwrap(), left);
+}
+
+/// The positions do not fit in one request either, and those of the second
+/// name the list the first has shortened.
+#[tokio::test]
+async fn removing_thousands_of_tracks_removes_those_and_no_other() {
+    let (bench, server) = playlist_bench(false).await;
+    let tracks = some_tracks(10_000);
+    settled_playlist(&bench, &tracks).await;
+    let before = server.seen.lock().unwrap().len();
+    let odd: Vec<usize> = (0..tracks.len()).filter(|index| index % 2 == 1).collect();
+    let even: Vec<String> = tracks.iter().step_by(2).cloned().collect();
+
+    let mut tx = bench.pool.begin().await.unwrap();
+    crate::remote::write::remove_playlist_tracks_in_tx(&mut tx, "server-playlist", &odd)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let report = push(&bench).await;
+
+    assert_eq!(report.failed, 0);
+    assert_eq!(server.seen.lock().unwrap().len() - before, 2);
+    assert_eq!(*server.held.lock().unwrap(), even);
+    assert_eq!(shown(&bench, "server-playlist").await, even);
+}
+
+/// A move sends the whole order at once. Where that fits it goes, and where it
+/// does not it is refused here, with nothing changed and nothing queued.
+#[tokio::test]
+async fn a_playlist_too_long_to_reorder_is_left_as_it_is() {
+    for (count, fits) in [(300, true), (980, false)] {
+        let (bench, server) = playlist_bench(false).await;
+        let tracks = some_tracks(count);
+        settled_playlist(&bench, &tracks).await;
+
+        let mut tx = bench.pool.begin().await.unwrap();
+        let moved =
+            crate::remote::write::reorder_playlist_in_tx(&mut tx, "server-playlist", 0, 5).await;
+        tx.commit().await.unwrap();
+
+        let mut order = tracks.clone();
+        if fits {
+            moved.unwrap();
+            let first = order.remove(0);
+            order.insert(5, first);
+            assert_eq!(push(&bench).await.sent, 1);
+        } else {
+            assert!(matches!(
+                moved,
+                Err(AppError::Shown {
+                    kind: crate::error::ShownKind::ServerPlaylistTooLongToReorder,
+                    ..
+                })
+            ));
+            assert!(bench.queued().await.is_empty());
+        }
+        assert_eq!(*server.held.lock().unwrap(), order);
+        assert_eq!(shown(&bench, "server-playlist").await, order);
+    }
+}
+
+async fn refusal_of(bench: &Bench) -> Option<mutation::PlaylistRefusal> {
+    let mut conn = bench.pool.acquire().await.unwrap();
+    let playlists = crate::remote::read::playlists(&mut conn).await.unwrap();
+    assert_eq!(playlists.len(), 1);
+    playlists[0].refusal
 }
 
 /// A part the server refuses is not a playlist that arrived, nor one it
@@ -769,32 +1000,61 @@ async fn a_full_request_fits_what_the_server_reads() {
 #[tokio::test]
 async fn a_playlist_refused_in_part_reads_as_such() {
     let (bench, _server) = playlist_bench(true).await;
-    let tracks: Vec<String> = (0..301).map(|_| uuid::Uuid::new_v4().to_string()).collect();
-    let queued = queue_playlist(&bench, &tracks).await;
+    let queued = queue_playlist(&bench, &some_tracks(500)).await;
+    assert_eq!(refusal_of(&bench).await, None);
 
-    let report = pass(bench.state, PROFILE, &bench.client().await)
-        .await
-        .unwrap();
+    let report = push(&bench).await;
 
     assert_eq!((report.sent, report.failed), (1, 1));
     assert_eq!(
         state_of(&bench, &queued.operations).await,
         mutation::GroupState::PartlyRefused
     );
+    assert_eq!(
+        refusal_of(&bench).await,
+        Some(mutation::PlaylistRefusal::Change)
+    );
 }
 
+/// It will never be sent, so it must not read as waiting, even once the
+/// refusal was dismissed. Deleting it leaves no refusal behind to count.
 #[tokio::test]
 async fn a_playlist_the_server_refuses_to_create_reads_as_refused() {
     let refuse = axum::Router::new().fallback(|| async { axum::http::StatusCode::NOT_FOUND });
     let bench = Bench::on(refuse).await;
     let queued = queue_playlist(&bench, &["gone".to_owned()]).await;
+    assert_eq!(refusal_of(&bench).await, None);
 
-    pass(bench.state, PROFILE, &bench.client().await)
-        .await
-        .unwrap();
+    assert!(push(&bench).await.playlists_settled);
 
     assert_eq!(
         state_of(&bench, &queued.operations).await,
         mutation::GroupState::Refused
     );
+    let creation = Some(mutation::PlaylistRefusal::Creation);
+    assert_eq!(refusal_of(&bench).await, creation);
+
+    let mut conn = bench.pool.acquire().await.unwrap();
+    let failed = "SELECT count(*) FROM remote_mutation WHERE failed_at IS NOT NULL";
+    let failed_now: i64 = sqlx::query_scalar(failed)
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(failed_now, 1);
+    crate::remote::write::delete_playlist_in_tx(&mut conn, &queued.local_id)
+        .await
+        .unwrap();
+    let failed_now: i64 = sqlx::query_scalar(failed)
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(failed_now, 0);
+    drop(conn);
+
+    queue_playlist(&bench, &["gone".to_owned()]).await;
+    push(&bench).await;
+    let mut conn = bench.pool.acquire().await.unwrap();
+    mutation::discard_failed(&mut conn).await.unwrap();
+    drop(conn);
+    assert_eq!(refusal_of(&bench).await, creation);
 }

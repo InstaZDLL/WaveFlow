@@ -22,6 +22,7 @@ import {
   type UploadSurveyProgress,
 } from "../../../lib/tauri/remoteServer";
 import { backendErrorText } from "../../../lib/backendError";
+import { notifyRemoteChanged } from "../../../hooks/useRemoteSource";
 import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
 
 const VISIBLE: KeptMemory<boolean> = {
@@ -280,6 +281,9 @@ export function UploadToServerCard() {
       // Not behind `current()`: the outcome is this profile's whether or not
       // the page is still open, and the kept state drops it on a switch.
       setLast({ ...target, outcome, error: null });
+      // The copy of the catalogue lists what was sent: what was read from it
+      // before (a playlist's preview) is out of date.
+      notifyRemoteChanged();
       if (current()) {
         // Whatever was sent is linked now, so the plan on screen describes a
         // library that no longer exists. Re-surveying is cheap after the
@@ -558,6 +562,9 @@ function LastUploadReport({ last }: { last: LastUpload }) {
         </>
       )}
       {reasons.has("failed") && <p>{t("remote.upload.failedHelp")}</p>}
+      {outcome.unlisted > 0 && (
+        <p>{t("remote.upload.unlisted", { count: outcome.unlisted })}</p>
+      )}
     </>
   );
   const sent =
@@ -565,7 +572,8 @@ function LastUploadReport({ last }: { last: LastUpload }) {
       ? t("remote.upload.nothingSent")
       : t("remote.upload.sent", { count: outcome.uploaded.length })) +
     (outcome.cancelled ? ` · ${t("remote.upload.stopped")}` : "");
-  if (notSent > 0) return <Notice title={sent}>{lines}</Notice>;
+  if (notSent > 0 || outcome.unlisted > 0)
+    return <Notice title={sent}>{lines}</Notice>;
   return (
     <div className="space-y-1 text-xs text-zinc-500 dark:text-zinc-400">
       <p className="text-zinc-600 dark:text-zinc-300">{sent}</p>

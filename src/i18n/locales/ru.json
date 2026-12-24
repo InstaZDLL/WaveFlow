@@ -306,7 +306,12 @@
       "playlistSubtextPending_one": "{{count}} трек · плейлист ещё не отправлен",
       "playlistSubtextPending_few": "{{count}} трека · плейлист ещё не отправлен",
       "playlistSubtextPending_other": "{{count}} треков · плейлист ещё не отправлен",
-      "playlistSubtextPending_many": "{{count}} треков · плейлист ещё не отправлен"
+      "playlistSubtextPending_many": "{{count}} треков · плейлист ещё не отправлен",
+      "playlistSubtextRefused_zero": "0 треков · плейлист отклонён",
+      "playlistSubtextRefused_one": "{{count}} трек · плейлист отклонён",
+      "playlistSubtextRefused_few": "{{count}} трека · плейлист отклонён",
+      "playlistSubtextRefused_other": "{{count}} треков · плейлист отклонён",
+      "playlistSubtextRefused_many": "{{count}} треков · плейлист отклонён"
     },
     "pins": {
       "title": "Закреплённые",
@@ -4033,7 +4038,11 @@
       "keptOffline_many": "Доступно офлайн: {{count}}",
       "keptOffline_one": "Доступно офлайн: {{count}}",
       "keptOffline_other": "Доступно офлайн: {{count}}",
-      "keptOffline_zero": "Офлайн ничего не доступно"
+      "keptOffline_zero": "Офлайн ничего не доступно",
+      "refused": {
+        "creation": "отклонён сервером: он есть только здесь",
+        "change": "сервер отклонил одно из его изменений"
+      }
     },
     "reconciliation": {
       "title": "Локальная библиотека ↔ сервер",
@@ -4294,7 +4303,8 @@
       "closedDocker": "Если сервер работает в Docker, его папка с музыкой тоже должна быть доступна для записи (без :ro).",
       "failedHelp": "Причина ошибок записана в журнале WaveFlow.",
       "nothingSent": "Ничего не отправлено",
-      "interrupted": "Отправка прервана"
+      "interrupted": "Отправка прервана",
+      "unlisted": "Отправлены, но ещё не попали в копию каталога: {{count}}. Нажмите «Скопировать» в разделе «Каталог сервера» выше."
     },
     "tags": {
       "action": "Исправить метаданные",
@@ -5382,7 +5392,8 @@
     "reconciliation_binding_changed": "Выполнен вход в другую учётную запись сервера: копирование остановлено, уже скопированное сохранено.",
     "reconciliation_link_profile_changed": "Активным стал другой профиль: ничего не изменено.",
     "remote_account_changed": "Тем временем выполнен вход в другую учётную запись сервера: операция остановлена.",
-    "upload_running": "Анализ или отправка на сервер уже выполняется."
+    "upload_running": "Анализ или отправка на сервер уже выполняется.",
+    "server_playlist_too_long_to_reorder": "Этот плейлист слишком длинный, чтобы менять порядок треков на сервере."
   },
   "wavesync": {
     "menu": {

@@ -322,6 +322,15 @@ pub async fn remote_preview_playlist_conversion(
     crate::remote::reconciliation::preview_playlist_conversion(&pool, &direction, &source_id).await
 }
 
+/// What a conversion wrote, and where it stands on the server when that is
+/// where it goes.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ConvertedPlaylist {
+    #[serde(flatten)]
+    result: crate::remote::reconciliation::PlaylistConversionResult,
+    push: Option<super::projection::PlaylistPush>,
+}
+
 /// Convert a playlist only when every source row still has a confirmed link.
 /// The backend rebuilds the preview inside the write transaction so a stale
 /// browser confirmation cannot silently omit tracks. `expected_profile_id` is
@@ -334,12 +343,22 @@ pub async fn remote_convert_playlist(
     direction: String,
     source_id: String,
     expected_profile_id: i64,
-) -> AppResult<crate::remote::reconciliation::PlaylistConversionResult> {
+) -> AppResult<ConvertedPlaylist> {
     let pool = copy_pool(&state, expected_profile_id).await?;
     let result =
         crate::remote::reconciliation::convert_playlist(&pool, &direction, &source_id).await?;
-    if direction == "local_to_server" {
-        crate::remote::drain::spawn(app);
+    let mut push = None;
+    if let Some(queued) = &result.queued {
+        push = Some(
+            super::projection::push_playlist(
+                app,
+                &pool,
+                expected_profile_id,
+                queued.binding.as_deref().unwrap_or_default(),
+                &queued.operations,
+            )
+            .await?,
+        );
     } else if let Ok(playlist_id) = result.destination_id.parse::<i64>() {
         crate::commands::playlist_cover::maybe_regen_auto_cover(
             &pool,
@@ -349,5 +368,5 @@ pub async fn remote_convert_playlist(
         )
         .await;
     }
-    Ok(result)
+    Ok(ConvertedPlaylist { result, push })
 }

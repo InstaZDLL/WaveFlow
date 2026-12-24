@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} Titel",
       "playlistSubtextPending_zero": "0 Titel · noch nicht gesendet",
       "playlistSubtextPending_one": "{{count}} Titel · noch nicht gesendet",
-      "playlistSubtextPending_other": "{{count}} Titel · noch nicht gesendet"
+      "playlistSubtextPending_other": "{{count}} Titel · noch nicht gesendet",
+      "playlistSubtextRefused_zero": "0 Titel · abgelehnt",
+      "playlistSubtextRefused_one": "{{count}} Titel · abgelehnt",
+      "playlistSubtextRefused_other": "{{count}} Titel · abgelehnt"
     },
     "pins": {
       "title": "Angeheftet",
@@ -3857,7 +3860,11 @@
       "keepingProgress": "Wird für Offline-Nutzung geladen… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} offline verfügbar",
       "keptOffline_other": "{{count}} offline verfügbar",
-      "keptOffline_zero": "nichts offline verfügbar"
+      "keptOffline_zero": "nichts offline verfügbar",
+      "refused": {
+        "creation": "vom Server abgelehnt: Sie existiert nur hier",
+        "change": "der Server hat eine ihrer Änderungen abgelehnt"
+      }
     },
     "reconciliation": {
       "title": "Abgleich lokal ↔ Server",
@@ -4066,7 +4073,8 @@
       "closedDocker": "Läuft der Server mit Docker, muss auch sein Musikordner beschreibbar sein (ohne :ro).",
       "failedHelp": "Die Ursache der Fehler steht im Protokoll von WaveFlow.",
       "nothingSent": "Es wurde nichts hochgeladen",
-      "interrupted": "Der Upload wurde unterbrochen"
+      "interrupted": "Der Upload wurde unterbrochen",
+      "unlisted": "Hochgeladen, aber noch nicht in der Kopie des Katalogs: {{count}}. Klicke oben unter „Server-Katalog“ auf „Kopieren“."
     },
     "tags": {
       "action": "Metadaten korrigieren",
@@ -5076,7 +5084,8 @@
     "reconciliation_binding_changed": "Ein anderes Serverkonto hat sich angemeldet: Die Übertragung wurde angehalten, bereits Übertragenes bleibt erhalten.",
     "reconciliation_link_profile_changed": "Ein anderes Profil wurde aktiv: Es wurde nichts geändert.",
     "remote_account_changed": "Inzwischen hat sich ein anderes Serverkonto angemeldet: Der Vorgang wurde angehalten.",
-    "upload_running": "Eine Prüfung oder ein Upload zum Server läuft bereits."
+    "upload_running": "Eine Prüfung oder ein Upload zum Server läuft bereits.",
+    "server_playlist_too_long_to_reorder": "Diese Playlist ist zu lang, um ihre Reihenfolge auf dem Server zu ändern."
   },
   "wavesync": {
     "menu": {

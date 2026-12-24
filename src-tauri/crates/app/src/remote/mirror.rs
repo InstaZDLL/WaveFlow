@@ -791,6 +791,7 @@ async fn sweep_libraries(
     report: &mut MirrorReport,
 ) -> AppResult<()> {
     let mut seen: HashSet<String> = HashSet::new();
+    let sweep_started = now_ms();
     for library in libraries {
         // When the listing started, not ended: a track uploaded while it runs
         // may be on none of its pages, and must read as newer than the copy.
@@ -842,7 +843,7 @@ async fn sweep_libraries(
     }
 
     report.orphans_mirrored += fetch_missing(client, pool, &seen).await?;
-    report.removed += drop_vanished(pool, &seen).await?;
+    report.removed += drop_vanished(pool, &seen, sweep_started).await?;
     Ok(())
 }
 
@@ -860,17 +861,39 @@ async fn fetch_missing(
         if cancelled() {
             break;
         }
-        let song: SongItem = client
-            .send_json(client.get(&format!("/api/v2/tracks/{}", super::client::segment(&id)?)))
-            .await
-            .map_err(|err| AppError::Other(format!("track fetch failed: {err}")))?;
-        let mut tx = pool.begin().await?;
-        crate::remote::projection::cache_song(&mut tx, &song).await?;
-        mark_in_catalogue(&mut tx, &song.id).await?;
-        tx.commit().await?;
+        mirror_track(client, pool, &id).await?;
         fetched += 1;
     }
     Ok(fetched)
+}
+
+/// Read one track from the server and write it into the copy.
+///
+/// Written only while the profile is still bound to the account the track was
+/// read for: once another signed in, the copy is that one's.
+pub(super) async fn mirror_track(
+    client: &RemoteClient<'_>,
+    pool: &SqlitePool,
+    remote_id: &str,
+) -> AppResult<()> {
+    let song: SongItem = client
+        .send_json(client.get(&format!(
+            "/api/v2/tracks/{}",
+            super::client::segment(remote_id)?
+        )))
+        .await
+        .map_err(|err| AppError::Other(format!("track fetch failed: {err}")))?;
+    let mut tx = pool.begin().await?;
+    if !client.still_bound(&mut tx).await? {
+        return Err(AppError::shown(
+            crate::error::ShownKind::RemoteAccountChanged,
+            "another server account signed in: the track was not copied",
+        ));
+    }
+    crate::remote::projection::cache_song(&mut tx, &song).await?;
+    mark_in_catalogue(&mut tx, &song.id).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The tracks [`fetch_missing`] reads from the server, once it has flagged
@@ -920,11 +943,16 @@ async fn to_fetch(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<Vec<St
 /// Drop mirrored rows the sweep did not list. Only rows the mirror owns are
 /// touched, and only those nothing else points at: a track a playlist still
 /// references keeps its row, it merely stops being part of the catalogue.
-async fn drop_vanished(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<i64> {
-    let mirrored: Vec<String> =
-        sqlx::query_scalar("SELECT remote_id FROM remote_track WHERE in_catalogue = 1")
-            .fetch_all(pool)
-            .await?;
+///
+/// Nor one read since the sweep `started`: a track uploaded meanwhile may be
+/// on none of the pages listed, which says nothing about whether it exists.
+async fn drop_vanished(pool: &SqlitePool, seen: &HashSet<String>, started: i64) -> AppResult<i64> {
+    let mirrored: Vec<String> = sqlx::query_scalar(
+        "SELECT remote_id FROM remote_track WHERE in_catalogue = 1 AND cached_at < ?",
+    )
+    .bind(started)
+    .fetch_all(pool)
+    .await?;
 
     let mut removed = 0i64;
     let mut tx = pool.begin().await?;

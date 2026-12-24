@@ -781,13 +781,17 @@ export function Sidebar({
                     : handleSelectPlaylist(Number(pl.id))
                 }
                 subtext={
-                  pl.pending_creation
-                    ? t("sidebar.myLibrary.playlistSubtextPending", {
+                  pl.refusal === "creation"
+                    ? t("sidebar.myLibrary.playlistSubtextRefused", {
                         count: pl.track_count,
                       })
-                    : t("sidebar.myLibrary.playlistSubtext", {
-                        count: pl.track_count,
-                      })
+                    : pl.pending_creation
+                      ? t("sidebar.myLibrary.playlistSubtextPending", {
+                          count: pl.track_count,
+                        })
+                      : t("sidebar.myLibrary.playlistSubtext", {
+                          count: pl.track_count,
+                        })
                 }
                 onContextMenu={(e) =>
                   playlistMenu.open(e, {

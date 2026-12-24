@@ -43,14 +43,48 @@ use crate::{
     state::AppState,
 };
 
-/// Tracks named by one playlist request.
+/// The largest body the server reads on its playlist routes.
 ///
-/// The server reads at most 16 KiB of a playlist request's body, and answers
-/// 413 past it, which no retry changes. A track costs 39 bytes there (a
-/// quoted UUID and its comma), so 300 of them and the longest name stay well
-/// under it, where a playlist of 420 titles did not fit. More tracks travel
-/// as further appends, sent in the queue's order behind the first.
-const PLAYLIST_TRACKS_PER_REQUEST: usize = 300;
+/// Past it the answer is 413, which no retry changes. A track costs 39 bytes
+/// there (a quoted UUID and its comma), so about 420 titles fill it, while the
+/// playlist itself may hold ten thousand. What does not fit in one request
+/// travels as several, sent in the queue's order.
+const PLAYLIST_BODY_LIMIT: usize = 16 * 1024;
+
+/// How many of `items` fit in the body of `request` beside what it carries.
+///
+/// Measured on the JSON that will leave, name and all, rather than counted in
+/// tracks. At least one, or a list would never end; a request that is over on
+/// its own is for the server to refuse.
+fn fitting<T: serde::Serialize>(request: &Mutation, items: &[T]) -> usize {
+    let mut len = json_len(&request.playlist_body());
+    let count = items
+        .iter()
+        .take_while(|item| {
+            // And its comma.
+            len += json_len(item) + 1;
+            len <= PLAYLIST_BODY_LIMIT
+        })
+        .count();
+    count.max(1).min(items.len())
+}
+
+fn json_len<T: serde::Serialize>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(0, |json| json.len())
+}
+
+/// An edit of `playlist_id` that only touches what it holds.
+fn track_edit(playlist_id: &str, add: Vec<String>, remove_indexes: Vec<usize>) -> Mutation {
+    Mutation::UpdatePlaylist {
+        playlist_id: playlist_id.to_string(),
+        name: None,
+        comment: None,
+        public: None,
+        add,
+        remove_indexes,
+        clear_comment: false,
+    }
+}
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -219,18 +253,13 @@ pub async fn create_playlist_in_tx(
         .await?;
     }
 
-    let (first, rest) = track_ids.split_at(track_ids.len().min(PLAYLIST_TRACKS_PER_REQUEST));
-    let mut operations = vec![
-        mutation::enqueue(
-            conn,
-            &Mutation::CreatePlaylist {
-                local_id: local_id.clone(),
-                name: name.to_string(),
-                track_ids: first.to_vec(),
-            },
-        )
-        .await?,
-    ];
+    let creation = |track_ids: &[String]| Mutation::CreatePlaylist {
+        local_id: local_id.clone(),
+        name: name.to_string(),
+        track_ids: track_ids.to_vec(),
+    };
+    let (first, rest) = track_ids.split_at(fitting(&creation(&[]), track_ids));
+    let mut operations = vec![mutation::enqueue(conn, &creation(first)).await?];
     operations.extend(enqueue_added_tracks(conn, &local_id, rest).await?);
     Ok(QueuedPlaylist {
         local_id,
@@ -244,23 +273,15 @@ async fn enqueue_added_tracks(
     playlist_id: &str,
     track_ids: &[String],
 ) -> AppResult<Vec<String>> {
+    // A list of one empty name, for the body to count its key.
+    let empty = track_edit(playlist_id, vec![String::new()], Vec::new());
     let mut operations = Vec::new();
-    for chunk in track_ids.chunks(PLAYLIST_TRACKS_PER_REQUEST) {
-        operations.push(
-            mutation::enqueue(
-                conn,
-                &Mutation::UpdatePlaylist {
-                    playlist_id: playlist_id.to_string(),
-                    name: None,
-                    comment: None,
-                    public: None,
-                    add: chunk.to_vec(),
-                    remove_indexes: Vec::new(),
-                    clear_comment: false,
-                },
-            )
-            .await?,
-        );
+    let mut left = track_ids;
+    while !left.is_empty() {
+        let (batch, rest) = left.split_at(fitting(&empty, left));
+        let edit = track_edit(playlist_id, batch.to_vec(), Vec::new());
+        operations.push(mutation::enqueue(conn, &edit).await?);
+        left = rest;
     }
     Ok(operations)
 }
@@ -409,19 +430,17 @@ pub async fn remove_playlist_tracks_in_tx(
         .execute(&mut *conn)
         .await?;
 
-    mutation::enqueue(
-        conn,
-        &Mutation::UpdatePlaylist {
-            playlist_id: playlist_id.to_string(),
-            name: None,
-            comment: None,
-            public: None,
-            add: Vec::new(),
-            remove_indexes: indexes.to_vec(),
-            clear_comment: false,
-        },
-    )
-    .await?;
+    // The highest positions first: a request then leaves those the next ones
+    // name where they were, and one the server refuses shifts none of them.
+    let mut indexes: Vec<usize> = drop.into_iter().collect();
+    indexes.sort_unstable_by(|a, b| b.cmp(a));
+    let empty = track_edit(playlist_id, Vec::new(), vec![0]);
+    let mut left = indexes.as_slice();
+    while !left.is_empty() {
+        let (batch, rest) = left.split_at(fitting(&empty, left));
+        mutation::enqueue(conn, &track_edit(playlist_id, Vec::new(), batch.to_vec())).await?;
+        left = rest;
+    }
     Ok(())
 }
 
@@ -500,7 +519,11 @@ pub async fn reorder_playlist(
 /// remove every current position, then add the tracks back in the new
 /// order. `remove_indexes` lines up with the server because the projection
 /// mirrors every pending mutation, so its length equals the server's when
-/// this one is applied. Fine for the small playlists a projection holds.
+/// this one is applied.
+///
+/// It goes in one request or not at all. Cut into several, a push stopped
+/// between two would leave the server with part of the playlist, so one too
+/// long for a request is refused here, before anything changes.
 pub async fn reorder_playlist_in_tx(
     conn: &mut SqliteConnection,
     playlist_id: &str,
@@ -526,6 +549,16 @@ pub async fn reorder_playlist_in_tx(
     }
     let moved = ordered.remove(from);
     ordered.insert(to, moved);
+    let replacement = track_edit(playlist_id, ordered, (0..len).collect());
+    if json_len(&replacement.playlist_body()) > PLAYLIST_BODY_LIMIT {
+        return Err(AppError::shown(
+            crate::error::ShownKind::ServerPlaylistTooLongToReorder,
+            "this playlist is too long for its order to be changed on the server",
+        ));
+    }
+    let Mutation::UpdatePlaylist { add: ordered, .. } = &replacement else {
+        unreachable!("track_edit builds an update");
+    };
 
     sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
         .bind(playlist_id)
@@ -548,19 +581,7 @@ pub async fn reorder_playlist_in_tx(
         .execute(&mut *conn)
         .await?;
 
-    mutation::enqueue(
-        conn,
-        &Mutation::UpdatePlaylist {
-            playlist_id: playlist_id.to_string(),
-            name: None,
-            comment: None,
-            public: None,
-            add: ordered,
-            remove_indexes: (0..len).collect(),
-            clear_comment: false,
-        },
-    )
-    .await?;
+    mutation::enqueue(conn, &replacement).await?;
     Ok(())
 }
 

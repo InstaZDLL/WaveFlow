@@ -106,6 +106,10 @@ struct Uploads {
     offers: Mutex<Vec<serde_json::Value>>,
     /// Every other request, by method and path.
     others: Mutex<Vec<String>>,
+    /// The digest of each file it took, by the identifier it gave it.
+    tracks: Mutex<HashMap<String, String>>,
+    /// Whether it can say what it knows of one of those.
+    mute: std::sync::atomic::AtomicBool,
 }
 
 async fn uploads(
@@ -141,12 +145,30 @@ async fn uploads(
         }] }))
         .into_response();
     }
+    if let Some(id) = path.strip_prefix("/api/v2/tracks/") {
+        let known = server.tracks.lock().unwrap().get(id).cloned();
+        return match known {
+            Some(full_hash) if !server.mute.load(std::sync::atomic::Ordering::Relaxed) => {
+                axum::Json(serde_json::json!({
+                    "id": id, "title": "Title", "full_hash": full_hash,
+                }))
+                .into_response()
+            }
+            _ => StatusCode::NOT_FOUND.into_response(),
+        };
+    }
     server.others.lock().unwrap().push(called);
     let mut parts = path.trim_start_matches("/api/v2/uploads/").split('/');
     let hash = parts.next().unwrap().to_owned();
     if parts.next() == Some("commit") {
+        let id = format!("remote-{}", &hash[..8]);
+        server
+            .tracks
+            .lock()
+            .unwrap()
+            .insert(id.clone(), hash.clone());
         return axum::Json(serde_json::json!({
-            "track_id": format!("remote-{}", &hash[..8]),
+            "track_id": id,
             "full_hash": hash,
         }))
         .into_response();
@@ -168,6 +190,8 @@ async fn bench(verdicts: &[&'static str], ids: &[i64]) -> (Bench, Arc<Uploads>, 
         verdicts: verdicts.to_vec(),
         offers: Mutex::default(),
         others: Mutex::default(),
+        tracks: Mutex::default(),
+        mute: std::sync::atomic::AtomicBool::new(false),
     });
     let router = axum::Router::new()
         .fallback(uploads)
@@ -375,4 +399,100 @@ async fn a_second_local_copy_is_not_counted_as_linked() {
         assert_eq!(plan.candidates.len(), 1);
         assert_eq!(plan.candidates[0].track_id, 3);
     }
+}
+
+/// The tracks a local playlist's copy to the server would be stopped by.
+async fn blocked_in_a_copy(bench: &Bench, ids: &[i64]) -> usize {
+    sqlx::query(
+        "INSERT OR IGNORE INTO playlist (id, name, created_at, updated_at) VALUES (1, 'P', 0, 0)",
+    )
+    .execute(&bench.pool)
+    .await
+    .unwrap();
+    for id in ids {
+        sqlx::query(
+            "INSERT OR IGNORE INTO playlist_track (playlist_id, track_id, position, added_at)
+             VALUES (1, ?, ?, 0)",
+        )
+        .bind(id)
+        .bind(id)
+        .execute(&bench.pool)
+        .await
+        .unwrap();
+    }
+    crate::remote::reconciliation::preview_playlist_conversion(&bench.pool, "local_to_server", "1")
+        .await
+        .unwrap()
+        .blocked_tracks
+}
+
+/// An upload, then a playlist's preview, with no copy of the catalogue in
+/// between: the server never tells this device of its own uploads.
+#[tokio::test]
+async fn what_was_uploaded_can_go_in_a_playlist_at_once() {
+    let _slot = SLOT.lock().await;
+    let ids = [1, 2, 3];
+    let (bench, _server, _music) = bench(&["accepted"], &ids).await;
+    assert_eq!(blocked_in_a_copy(&bench, &ids).await, 3);
+
+    let (swept, _) = run(&bench, &ids).await;
+
+    assert_eq!(swept.outcome.uploaded.len(), 3);
+    assert_eq!(swept.outcome.unlisted, 0);
+    assert_eq!(blocked_in_a_copy(&bench, &ids).await, 0);
+    let listed: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM remote_track WHERE in_catalogue = 1")
+            .fetch_one(&bench.pool)
+            .await
+            .unwrap();
+    assert_eq!(listed, 3);
+}
+
+/// Reading the track back can fail when sending it did not.
+#[tokio::test]
+async fn an_upload_that_cannot_be_read_back_is_still_an_upload() {
+    let _slot = SLOT.lock().await;
+    let (bench, server, _music) = bench(&["accepted"], &[1, 2]).await;
+    server
+        .mute
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+
+    let (swept, _) = run(&bench, &[1, 2]).await;
+
+    assert_eq!(swept.outcome.uploaded.len(), 2);
+    assert!(swept.outcome.skipped.is_empty());
+    assert_eq!(swept.outcome.unlisted, 2);
+    assert!(swept.unlisted_cause.is_some());
+}
+
+/// The client was built for the account that has just been replaced: what it
+/// reads is that one's track, and the copy is the new one's.
+#[tokio::test]
+async fn a_track_read_for_another_account_is_not_copied() {
+    let (bench, server, _music) = bench(&["accepted"], &[]).await;
+    server
+        .tracks
+        .lock()
+        .unwrap()
+        .insert("theirs".into(), "00".repeat(32));
+    let client = bench.client().await;
+    sqlx::query("UPDATE remote_binding SET account_id = 'account-b'")
+        .execute(&bench.pool)
+        .await
+        .unwrap();
+
+    let read = crate::remote::mirror::mirror_track(&client, &bench.pool, "theirs").await;
+
+    assert!(matches!(
+        read,
+        Err(AppError::Shown {
+            kind: crate::error::ShownKind::RemoteAccountChanged,
+            ..
+        })
+    ));
+    let copied: i64 = sqlx::query_scalar("SELECT count(*) FROM remote_track")
+        .fetch_one(&bench.pool)
+        .await
+        .unwrap();
+    assert_eq!(copied, 0);
 }
