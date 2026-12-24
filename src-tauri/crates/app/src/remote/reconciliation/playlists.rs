@@ -29,7 +29,7 @@ const STATUS_FILE_UNREADABLE: &str = "file_unreadable";
 /// The local file is not there, on the way to a local playlist, whose page
 /// would not show the track.
 const STATUS_FILE_MISSING: &str = "file_missing";
-/// Linked to a track the server no longer has.
+/// Linked to a track that is not in the copy of the server's catalogue.
 const STATUS_SERVER_GONE: &str = "server_gone";
 const STATUS_UNLINKED: &str = "unlinked_or_ambiguous";
 const STATUS_DUPLICATE: &str = "duplicate";
@@ -449,8 +449,9 @@ impl Entry for TwinEntry {
 ///   thousand FLAC tracks is tens of gigabytes and minutes, held under the
 ///   write lock. A playlist names a song, its bytes are not what
 ///   travels, and a file retagged since it was linked is still that song. So
-///   a `stale` link counts while the server still holds the bytes it was
-///   proved on ([`SERVER_HOLDS`]), and is left out once it does not;
+///   a link counts while the server holds the bytes it was proved on
+///   ([`SERVER_HOLDS`]), whatever its status, and is left out once it does
+///   not;
 /// - a file that is not there at the moment does not count against it: the
 ///   server's copy is the one its playlist plays.
 ///
@@ -487,7 +488,7 @@ pub async fn create_server_twin(
     let copied_at = catalogue_copied_at(&mut tx).await?;
     let tracks: Vec<TwinEntry> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT pt.track_id, t.is_available,
-                CASE WHEN (l.status = 'confirmed' OR {SERVER_HOLDS}) AND {SERVER_HAS_IT}
+                CASE WHEN {SERVER_HOLDS} AND {SERVER_HAS_IT}
                      THEN l.remote_track_id END AS remote_track_id
            FROM playlist_track pt
            JOIN track t ON t.id = pt.track_id

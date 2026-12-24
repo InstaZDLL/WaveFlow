@@ -199,7 +199,7 @@ pub async fn reject_exact(
 /// the track the user has just rated is precisely the one whose file changed:
 /// the rating was written into it. So the link is judged on its server half
 /// ([`SERVER_HOLDS`]), whatever its status says of the local file.
-async fn copyable_link_on(
+pub(super) async fn copyable_link_on(
     conn: &mut SqliteConnection,
     local_track_id: i64,
 ) -> AppResult<(String, bool, bool, Option<i64>, Option<i64>)> {

@@ -1337,13 +1337,15 @@ function LinkRowView({
       t("remote.reconciliation.reasonPreference"),
   ].filter((reason): reason is string => Boolean(reason));
   const stale =
-    link.status !== "stale"
-      ? null
-      : !link.server_holds
-        ? t("remote.reconciliation.linkServerChanged")
-        : link.actionable
-          ? t("remote.reconciliation.linkLocalChanged")
-          : t("remote.reconciliation.linkFileMissing");
+    link.server_side === "changed"
+      ? t("remote.reconciliation.linkServerChanged")
+      : link.server_side === "absent"
+        ? t("remote.reconciliation.linkServerAbsent")
+        : link.status !== "stale"
+          ? null
+          : link.actionable
+            ? t("remote.reconciliation.linkLocalChanged")
+            : t("remote.reconciliation.linkFileMissing");
 
   const copies: Array<
     ["favorite" | "rating", PlaylistConversionDirection, string]
@@ -1771,7 +1773,11 @@ function PlaylistConversion() {
           )}
           {preview.blocked_tracks > 0 && (
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              {t("remote.reconciliation.conversionBlockedHint")}
+              {t(
+                direction === "local_to_server"
+                  ? "remote.reconciliation.conversionBlockedHint"
+                  : "remote.reconciliation.conversionBlockedHintLocal",
+              )}
             </p>
           )}
           <button

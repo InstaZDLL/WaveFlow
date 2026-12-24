@@ -1040,11 +1040,12 @@ export interface ReconciliationLinkRow {
   /** Both ratings in stars (0 unrated), converted as a copy would. */
   local_stars: number;
   remote_stars: number;
-  /** Whether the server still holds the bytes the link was made on: a stale
-   *  link then has only its local file changed. */
-  server_holds: boolean;
-  /** Whether a copy can act on it: confirmed, file present, server track
-   * in the mirror. */
+  /** The server's half: it holds the bytes the link was made on (a stale link
+   *  then has only its local file changed), another file since, or no track in
+   *  the copy of its catalogue. */
+  server_side: "holds" | "changed" | "absent";
+  /** Whether a copy can act on it: the server's half holds and the local file
+   *  is there. */
   actionable: boolean;
 }
 

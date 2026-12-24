@@ -19,10 +19,10 @@
 //! ## No file is read
 //!
 //! A copy moves hearts and stars, never bytes, so what it needs of a link is
-//! that the server's track is still the one it names. A `confirmed` link says
-//! so; so does a `stale` one the server still holds the proof of, whose local
-//! file alone changed: rating a track is enough for that, the rating being
-//! written into the file. A link whose server half moved is left alone.
+//! that the server still holds the bytes it was proved on. A `stale` link
+//! often does, its local file alone having changed: rating a track is enough
+//! for that, the rating being written into the file. A link whose server half
+//! moved is left alone, marked `stale` yet or not.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -51,13 +51,16 @@ const BATCH: i64 = 500;
 /// Largest page of [`link_page`].
 const MAX_PAGE: i64 = 500;
 
-/// A link a copy may act on: confirmed, or stale by its local file alone, its
-/// local file present and its server track in the mirror.
-const ACTIONABLE: &str = concat!(
-    "((l.status = 'confirmed' OR ",
-    server_holds_sql!(),
-    ") AND t.is_available = 1 AND rt.remote_id IS NOT NULL)"
-);
+/// A link a copy may act on, one track's or all of them: the server holds the
+/// bytes it was proved on, and its local file is there. The conditions of
+/// [`super::links::copyable_link_on`], so no button is offered for a link the
+/// copy refuses.
+const ACTIONABLE: &str = concat!("(", server_holds_sql!(), " AND t.is_available = 1)");
+
+/// A link that no longer matches: marked so, or not marked yet because the
+/// server's new digest came by another way than its feed (a search, an album
+/// opened), which leaves the link alone.
+const NO_LONGER_MATCHES: &str = concat!("(l.status = 'stale' OR NOT ", server_holds_sql!(), ")");
 
 /// [`popm_to_stars`] in SQL, on `t.rating`. Kept beside it: the summary
 /// counts with this one and the actions decide with the other, and a test
@@ -90,12 +93,12 @@ fn other_preference(preference: &'static str) -> String {
     format!("(l.playback_preference != '{preference}')")
 }
 
-/// A link that needs a person: stale, or carrying a favourite or a rating
+/// A link that needs a person: no longer matching, or carrying a favourite or a rating
 /// that differs on a link a bulk action could settle, or played from the
 /// other side than the profile's default.
 fn needs_decision(default: &'static str) -> String {
     format!(
-        "(l.status = 'stale'
+        "({NO_LONGER_MATCHES}
           OR ({ACTIONABLE} AND ({FAVORITES_DIFFER} OR {ratings}))
           OR {other})",
         ratings = ratings_differ(),
@@ -142,6 +145,7 @@ pub(super) async fn default_preference(conn: &mut SqliteConnection) -> AppResult
 pub struct ReconciliationSummary {
     pub links: i64,
     pub confirmed: i64,
+    /// Links that no longer match ([`NO_LONGER_MATCHES`]).
     pub stale: i64,
     /// Links a copy can act on whose favourite differs on the two sides.
     pub favorites_differ: i64,
@@ -160,8 +164,8 @@ pub async fn summary(pool: &SqlitePool) -> AppResult<ReconciliationSummary> {
     let default = default_preference(&mut conn).await?;
     let sql = format!(
         "SELECT count(*) AS links,
-                coalesce(sum(l.status = 'confirmed'), 0) AS confirmed,
-                coalesce(sum(l.status = 'stale'), 0) AS stale,
+                coalesce(sum(NOT {NO_LONGER_MATCHES}), 0) AS confirmed,
+                coalesce(sum({NO_LONGER_MATCHES}), 0) AS stale,
                 coalesce(sum({ACTIONABLE} AND {FAVORITES_DIFFER}), 0) AS favorites_differ,
                 coalesce(sum({ACTIONABLE} AND {ratings}), 0) AS ratings_differ,
                 coalesce(sum({other}), 0) AS preference_overrides,
@@ -197,6 +201,19 @@ pub enum LinkScope {
 }
 
 /// One link, as a row of the details list.
+/// The server's half of a link.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerSide {
+    /// It holds the bytes the link was proved on.
+    Holds,
+    /// Its track is another file since.
+    Changed,
+    /// Its track is not in the copy of the catalogue: deleted there, or not
+    /// copied yet, which nothing here tells apart.
+    Absent,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LinkRow {
     pub local_track_id: i64,
@@ -212,9 +229,9 @@ pub struct LinkRow {
     /// Both ratings in stars, 0 unrated, converted as a copy would.
     pub local_stars: u8,
     pub remote_stars: u8,
-    /// Whether the server still holds the bytes the link was proved on: a
-    /// `stale` link then has only its local file changed.
-    pub server_holds: bool,
+    /// What became of the server's half: a `stale` link the server `holds` has
+    /// only its local file changed.
+    pub server_side: ServerSide,
     /// Whether a copy can act on it (see [`ACTIONABLE`]).
     pub actionable: bool,
 }
@@ -280,6 +297,7 @@ pub async fn link_page(
                 (lt.track_id IS NOT NULL) AS local_favorite,
                 (rf.entity_id IS NOT NULL) AS remote_favorite,
                 t.rating AS local_rating, rr.rating AS remote_rating,
+                (rt.remote_id IS NOT NULL) AS server_has_it,
                 {SERVER_HOLDS} AS server_holds, {ACTIONABLE} AS actionable
            {LINK_FROM}
            {filter}
@@ -313,7 +331,13 @@ pub async fn link_page(
                 remote_rating,
                 local_stars: popm_to_stars(local_rating),
                 remote_stars: remote_stars(remote_rating),
-                server_holds: row.try_get::<i64, _>("server_holds")? != 0,
+                server_side: if row.try_get::<i64, _>("server_holds")? != 0 {
+                    ServerSide::Holds
+                } else if row.try_get::<i64, _>("server_has_it")? != 0 {
+                    ServerSide::Changed
+                } else {
+                    ServerSide::Absent
+                },
                 actionable: row.try_get::<i64, _>("actionable")? != 0,
             })
         })

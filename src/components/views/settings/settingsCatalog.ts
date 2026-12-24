@@ -649,6 +649,7 @@ export const SETTINGS_CATEGORIES = [
           "remote.reconciliation.copyRatingServerToLocal",
           "remote.reconciliation.linkLocalChanged",
           "remote.reconciliation.linkServerChanged",
+          "remote.reconciliation.linkServerAbsent",
           "remote.reconciliation.linkFileMissing",
           "remote.reconciliation.localFirst",
           "remote.reconciliation.serverFirst",

@@ -435,6 +435,11 @@ fn hash_of(payload: &serde_json::Value) -> Option<&str> {
 /// alone the link stays `confirmed` and goes on asserting that a local file
 /// and a server track are the same file when they are no longer.
 ///
+/// The digest is kept in the same transaction. The track is read again only
+/// after, and that read may fail: until one succeeds, the row would hold the
+/// old digest, which is the link's proof, and a copy would take the server for
+/// still holding the bytes it has just said it replaced.
+///
 /// Only ever downgrades. A hash that matches proves the link is still good,
 /// but a link marked stale for some other reason is not re-confirmed here:
 /// this event says the bytes agree, not that everything else does.
@@ -446,6 +451,7 @@ async fn mark_link_stale(
     let Some(full_hash) = full_hash else {
         return Ok(false);
     };
+    let mut tx = pool.begin().await?;
     let affected = sqlx::query(
         "UPDATE remote_track_link
             SET status = 'stale'
@@ -456,9 +462,15 @@ async fn mark_link_stale(
     )
     .bind(remote_track_id)
     .bind(full_hash)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
+    sqlx::query("UPDATE remote_track SET full_hash = ? WHERE remote_id = ?")
+        .bind(full_hash)
+        .bind(remote_track_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(affected > 0)
 }
 

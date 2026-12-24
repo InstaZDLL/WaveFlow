@@ -678,7 +678,7 @@ async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
         .unwrap();
     // The server's copy is the one its playlist plays.
     assert!(unavailable.can_convert);
-    assert_eq!(unavailable.items[1].status, "file_unreadable");
+    assert_eq!(unavailable.items[0].status, "file_unreadable");
     sqlx::query("UPDATE track SET is_available = 1 WHERE id = 1")
         .execute(&pool)
         .await

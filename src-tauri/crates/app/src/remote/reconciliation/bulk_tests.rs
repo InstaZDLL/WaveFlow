@@ -436,11 +436,11 @@ async fn a_link_whose_local_file_alone_changed_is_carried_across() {
     let page = link_page(&pool, LinkScope::All, "", 0, 10).await.unwrap();
     let judged = |id: i64| {
         let row = page.rows.iter().find(|r| r.local_track_id == id).unwrap();
-        (row.status.as_str(), row.server_holds, row.actionable)
+        (row.status.as_str(), row.server_side, row.actionable)
     };
-    assert_eq!(judged(1), ("stale", true, true));
-    assert_eq!(judged(8), ("stale", false, false));
-    assert_eq!(judged(2), ("confirmed", true, true));
+    assert_eq!(judged(1), ("stale", ServerSide::Holds, true));
+    assert_eq!(judged(8), ("stale", ServerSide::Changed, false));
+    assert_eq!(judged(2), ("confirmed", ServerSide::Holds, true));
 
     apply(
         &pool,
@@ -467,6 +467,47 @@ async fn a_link_whose_local_file_alone_changed_is_carried_across() {
             .await
             .unwrap();
     assert_eq!(status, "stale", "a copy proves nothing about the bytes");
+}
+
+/// A search or an album opened reads the server's new digest without the feed
+/// that would mark the link: it is confirmed still, and no longer holds.
+#[tokio::test]
+async fn a_link_not_marked_yet_is_judged_on_the_servers_digest() {
+    let pool = library().await;
+    let before = summary(&pool).await.unwrap();
+    sqlx::query("UPDATE remote_track SET full_hash = ? WHERE remote_id = 'r1'")
+        .bind("a".repeat(64))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM remote_track WHERE remote_id = 'r4'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let after = summary(&pool).await.unwrap();
+    assert_eq!(
+        (after.confirmed, after.stale),
+        (before.confirmed - 2, before.stale + 2)
+    );
+    let page = link_page(&pool, LinkScope::NeedsDecision, "", 0, 10)
+        .await
+        .unwrap();
+    let judged = |id: i64| {
+        let row = page.rows.iter().find(|r| r.local_track_id == id).unwrap();
+        (row.status.as_str(), row.server_side, row.actionable)
+    };
+    assert_eq!(judged(1), ("confirmed", ServerSide::Changed, false));
+    assert_eq!(judged(4), ("confirmed", ServerSide::Absent, false));
+
+    apply(
+        &pool,
+        BulkAction::Favorites {
+            direction: FavoriteDirection::LocalToServer,
+        },
+    )
+    .await;
+    assert_eq!(state(&pool, 1).await, (true, false, None, None));
 }
 
 #[tokio::test]
