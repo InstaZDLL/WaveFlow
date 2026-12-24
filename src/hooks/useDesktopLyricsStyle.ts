@@ -108,7 +108,7 @@ export function desktopLyricsSecondWeight(fontWeight: number): number {
  * it like any other.
  */
 const JOINED_SCRIPT =
-  /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Nko}\p{Script=Mongolian}\p{Script=Mandaic}]/u;
+  /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Nko}\p{Script=Mongolian}\p{Script=Mandaic}\p{Script=Phags_Pa}\p{Script=Hanifi_Rohingya}]/u;
 
 /** Letters of a joined script already measured: `true` when the engine
  *  widened the letter under a letter spacing. */
