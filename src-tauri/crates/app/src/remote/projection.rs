@@ -737,7 +737,15 @@ pub(super) async fn list_playlist(
     shown: &[String],
 ) -> AppResult<()> {
     let owed = mutation::owed_track_edits(conn, playlist_id).await?;
-    let listed = with_owed_edits(server, shown, &owed);
+    write_tracks(conn, playlist_id, &with_owed_edits(server, shown, &owed)).await
+}
+
+/// Replace what `playlist_id` lists.
+pub(super) async fn write_tracks(
+    conn: &mut SqliteConnection,
+    playlist_id: &str,
+    listed: &[String],
+) -> AppResult<()> {
     sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
         .bind(playlist_id)
         .execute(&mut *conn)
@@ -761,26 +769,43 @@ pub(super) async fn list_playlist(
 ///
 /// The first owed edit may be in `server` already: the server took it and its
 /// answer was lost, so it stays queued to be asked again. Applied twice, it
-/// would list its tracks twice, with no later word of the server to put that
-/// right since a replay changes nothing. Leaving it out and landing exactly
-/// on what was `shown` is how that reads.
+/// would list its tracks twice or remove two others, with no later word of the
+/// server to put that right since a replay changes nothing. So of the two
+/// readings, the one closest to what was `shown` holds: exactly that when this
+/// device alone changed the playlist, and short of what another one did to it
+/// otherwise.
 fn with_owed_edits(server: Vec<String>, shown: &[String], owed: &[TrackEdit]) -> Vec<String> {
     let Some((_, later)) = owed.split_first() else {
         return server;
     };
     let all = edited(server.clone(), owed);
-    if all != shown {
-        let already_taken = edited(server, later);
-        if already_taken == shown {
-            return already_taken;
-        }
+    if all == shown {
+        return all;
     }
-    all
+    let already_taken = edited(server, later);
+    if distance(&already_taken, shown) < distance(&all, shown) {
+        already_taken
+    } else {
+        all
+    }
+}
+
+/// How many tracks one list has that the other lacks, both ways, a track
+/// listed twice counting twice.
+fn distance(one: &[String], other: &[String]) -> usize {
+    let mut counts: HashMap<&str, isize> = HashMap::new();
+    for track in one {
+        *counts.entry(track).or_default() += 1;
+    }
+    for track in other {
+        *counts.entry(track).or_default() -= 1;
+    }
+    counts.values().map(|count| count.unsigned_abs()).sum()
 }
 
 /// `tracks` after `edits`, the way the server applies each: the positions
 /// removed, then the tracks appended.
-fn edited(mut tracks: Vec<String>, edits: &[TrackEdit]) -> Vec<String> {
+pub(super) fn edited(mut tracks: Vec<String>, edits: &[TrackEdit]) -> Vec<String> {
     for edit in edits {
         let gone: HashSet<usize> = edit.remove_indexes.iter().copied().collect();
         let mut position = 0;

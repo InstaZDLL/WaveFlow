@@ -415,7 +415,9 @@ go through the server's `UpdatePlaylist` mutation: add queues `add` (its hits
 come from a live `/api/v2/search`, cached into `remote_track` so titles render at
 once); removal queues `remove_indexes`; reorder, for which the mutation has no
 move, queues a full replace (`remove_indexes` for every position + `add` in the
-new order). `RemoteServerCard` in Settings is connection-only —
+new order). A list too long for the 16 KiB the server reads of a request is
+queued in parts, except that full replace, which is refused instead
+([why](../features/playlists.md#also-create-on-the-server)). `RemoteServerCard` in Settings is connection-only —
 identify, sign in, sync, sign out, forget. `CreatePlaylistModal` offers an "also
 create on the server" checkbox when one is connected: the server's playlist is
 made from the local one once that holds its tracks, and takes every track whose
@@ -587,6 +589,16 @@ was refused is counted apart from what went, on the card and in the status bar,
 and written to the log by reason with the local track ids, never a path or an
 address.
 
+**An uploaded track enters the mirror at once.** The feed never tells this
+device of its own uploads, so nothing but a new walk of the catalogue would
+write their `remote_track` rows, and until then a playlist naming them could
+not be copied, with nothing on screen to say why. The upload therefore reads
+each track back once it is committed, or found present, and writes the row
+itself, while the profile is still bound to the same account. If that read
+fails the upload still stands: the card counts those tracks (`unlisted`) and
+says to copy the catalogue again. A walk running meanwhile does not take such a
+row for a vanished one, even though its listing misses it.
+
 **A second local copy is not a missing track.** `remote_track_link` holds one
 local track per server track, so of two local files with the same bytes only
 one is linked. The other is on the server and has nothing to send: the survey
@@ -753,7 +765,7 @@ Our own writes come back through the feed and are skipped on `origin_device_id`.
 The drain has already applied them from the patch's reply, which is the better
 source — it is the state the server settled on, not a notification that it
 changed. Skipping them also stops an upload arriving as a track this device has
-just discovered.
+just discovered; the upload reads its own track back instead.
 
 The cursor advances only behind an event that landed, and is never lowered. A
 fetch failing mid-page leaves the rest for the next pass rather than skipping

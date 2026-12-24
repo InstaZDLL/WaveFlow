@@ -27,8 +27,11 @@ pub struct RemoteSyncReport {
 /// Answers an empty report when the profile is unbound, signed out, or
 /// bound to a server without a journal — all ordinary states.
 #[tauri::command]
-pub async fn remote_sync_now(state: tauri::State<'_, AppState>) -> AppResult<RemoteSyncReport> {
-    let report = crate::remote::sync::sync_now(&state).await?;
+pub async fn remote_sync_now(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> AppResult<RemoteSyncReport> {
+    let report = crate::remote::sync::sync_now(&state, Some(&app)).await?;
     Ok(RemoteSyncReport {
         applied: report.applied,
         ignored: report.ignored,

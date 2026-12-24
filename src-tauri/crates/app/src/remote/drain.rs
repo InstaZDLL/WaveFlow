@@ -63,7 +63,7 @@ pub(super) const FIELD_COMMENT: &str = "comment";
 const FIELD_DESCRIPTION: &str = "description";
 const FIELD_EXPIRES_AT: &str = "expires_at";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DrainReport {
     pub sent: usize,
     /// Entries that can never succeed and were marked as such.
@@ -76,15 +76,25 @@ pub struct DrainReport {
     /// `true` when a playlist reached the server or was refused something
     /// there: what the interface says of it is out of date.
     pub playlists_settled: bool,
+    /// The playlists the server created, under the identifiers it gave them.
+    pub created: Vec<CreatedPlaylist>,
 }
 
-/// Tells the interface that [`DrainReport::playlists_settled`]. The server
-/// says nothing of a change it refused, so no sync would.
-pub(super) const PLAYLISTS_SETTLED_EVENT: &str = "remote:playlists-settled";
+/// A placeholder the server's identifier has replaced everywhere: a page open
+/// on it has to follow.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CreatedPlaylist {
+    pub placeholder: String,
+    pub id: String,
+}
 
-fn tell_playlists(handle: &tauri::AppHandle) {
+/// Tell the interface what a push settled about playlists, if anything. The
+/// server says nothing of a change it refused, so no sync would.
+pub(super) fn tell_playlists(handle: &tauri::AppHandle, report: &DrainReport) {
     use tauri::Emitter;
-    let _ = handle.emit(PLAYLISTS_SETTLED_EVENT, ());
+    if report.playlists_settled {
+        let _ = handle.emit("remote:playlists-settled", &report.created);
+    }
 }
 
 /// What a creation's reply carries that we must keep.
@@ -128,8 +138,7 @@ pub fn spawn(handle: tauri::AppHandle) {
         use tauri::Manager;
         let state = handle.state::<AppState>();
         match drain(state.inner()).await {
-            Ok(report) if report.playlists_settled => tell_playlists(&handle),
-            Ok(_) => {}
+            Ok(report) => tell_playlists(&handle, &report),
             Err(error) => {
                 tracing::debug!(%error, "could not push the queue after a local change");
             }
@@ -173,8 +182,8 @@ pub fn spawn_until_settled(
                 return;
             }
             let pass = drain_profile(state.inner(), Some(profile_id)).await;
-            if pass.as_ref().is_ok_and(|report| report.playlists_settled) {
-                tell_playlists(&handle);
+            if let Ok(report) = &pass {
+                tell_playlists(&handle, report);
             }
             match pass {
                 // A full batch, or a read that stopped at an unreadable
@@ -342,8 +351,15 @@ async fn pass(
                     }
                 }
                 report.sent += 1;
-                report.playlists_settled |=
-                    matches!(entry.mutation, Mutation::CreatePlaylist { .. });
+                if let (Mutation::CreatePlaylist { local_id, .. }, Some(Echo::Created(created))) =
+                    (entry.mutation, echo)
+                {
+                    report.playlists_settled = true;
+                    report.created.push(CreatedPlaylist {
+                        placeholder: local_id,
+                        id: created.id,
+                    });
+                }
             }
             Err(failure) => match failure.kind {
                 FailureKind::Permanent => {

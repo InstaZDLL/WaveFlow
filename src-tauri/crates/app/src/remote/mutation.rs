@@ -683,8 +683,11 @@ pub async fn resolve_placeholder(
             .fetch_one(&mut *conn)
             .await?;
 
-    let shown = if already_projected != 0 {
-        let shown = projection::listed_tracks(conn, placeholder).await?;
+    let owed = if already_projected != 0 {
+        // The echo named what the creation carried, not what is queued behind
+        // it. Read before those entries take the playlist's real name: edits
+        // made under that one since are on its list already.
+        let owed = owed_track_edits(conn, placeholder).await?;
         sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
             .bind(placeholder)
             .execute(&mut *conn)
@@ -693,7 +696,7 @@ pub async fn resolve_placeholder(
             .bind(placeholder)
             .execute(&mut *conn)
             .await?;
-        Some(shown)
+        owed
     } else {
         sqlx::query(
             "INSERT INTO remote_playlist
@@ -716,16 +719,14 @@ pub async fn resolve_placeholder(
             .bind(placeholder)
             .execute(&mut *conn)
             .await?;
-        None
+        Vec::new()
     };
 
     rewrite_queued_references(conn, placeholder, remote_id).await?;
-    // The echo named what the creation carried. The appends queued behind it
-    // bear the playlist's real name only from here on, so only now can they
-    // be put back on top of it.
-    if let Some(shown) = shown {
-        let server = projection::listed_tracks(conn, remote_id).await?;
-        projection::list_playlist(conn, remote_id, server, &shown).await?;
+    if !owed.is_empty() {
+        let listed = projection::listed_tracks(conn, remote_id).await?;
+        let listed = projection::edited(listed, &owed);
+        projection::write_tracks(conn, remote_id, &listed).await?;
     }
     Ok(())
 }

@@ -808,6 +808,13 @@ async fn a_long_playlist_reaches_the_server_whole_in_one_pass() {
         assert_eq!((report.sent, report.failed), (queued.operations.len(), 0));
         assert!(report.playlists_settled);
         assert_eq!(
+            report.created,
+            [CreatedPlaylist {
+                placeholder: queued.local_id.clone(),
+                id: "server-playlist".into(),
+            }]
+        );
+        assert_eq!(
             *server.held.lock().unwrap(),
             tracks,
             "every track, in order"
@@ -903,30 +910,66 @@ async fn an_echo_ahead_of_the_creations_answer_does_not_shorten_the_playlist() {
     assert_eq!(*server.held.lock().unwrap(), tracks);
 }
 
-/// The answer to a removal is lost too, and nothing in the list says so: the
-/// tracks are gone from it either way.
+/// An edit and what another device adds to the same playlist meanwhile, with
+/// the edit taken and its answer lost, or not taken at all. Either way the
+/// list shows both, once each, which is what the server ends up with.
 #[tokio::test]
-async fn a_removal_the_server_took_is_not_removed_twice_on_screen() {
+async fn an_unanswered_edit_is_neither_applied_twice_nor_lost_on_screen() {
+    use crate::remote::write::{add_playlist_tracks_in_tx, remove_playlist_tracks_in_tx};
+    for hiccup in [Hiccup::AnswerLost, Hiccup::Down] {
+        for elsewhere in [false, true] {
+            for adds in [false, true] {
+                let (bench, server) = playlist_bench(false).await;
+                settled_playlist(&bench, &["a", "b", "c"].map(str::to_owned)).await;
+                server.hiccups.lock().unwrap().push_back(Some(hiccup));
+                let mut tx = bench.pool.begin().await.unwrap();
+                if adds {
+                    add_playlist_tracks_in_tx(&mut tx, "server-playlist", &["d".into()]).await
+                } else {
+                    remove_playlist_tracks_in_tx(&mut tx, "server-playlist", &[1]).await
+                }
+                .unwrap();
+                tx.commit().await.unwrap();
+
+                assert!(push(&bench).await.stopped_early);
+                if elsewhere {
+                    server.held.lock().unwrap().push("x".into());
+                }
+                echo(&bench, &server).await;
+                let listed = shown(&bench, "server-playlist").await;
+
+                assert_eq!(push(&bench).await.sent, 1);
+                assert_eq!(listed, *server.held.lock().unwrap());
+                assert_eq!(listed.contains(&"d".to_owned()), adds);
+                assert_eq!(listed.contains(&"b".to_owned()), adds);
+                assert_eq!(listed.contains(&"x".to_owned()), elsewhere);
+            }
+        }
+    }
+}
+
+/// The page can be open under the server's identifier before the creation's
+/// answer gets here, and take an edit there.
+#[tokio::test]
+async fn an_edit_made_before_the_creation_is_answered_is_listed_once() {
     let (bench, server) = playlist_bench(false).await;
-    let tracks = some_tracks(6);
-    settled_playlist(&bench, &tracks).await;
     server
         .hiccups
         .lock()
         .unwrap()
-        .push_back(Some(Hiccup::AnswerLost));
+        .extend([Some(Hiccup::AnswerLost), None, Some(Hiccup::Down)]);
+    queue_playlist(&bench, &["a".to_owned()]).await;
+    assert!(push(&bench).await.stopped_early);
+    echo(&bench, &server).await;
     let mut tx = bench.pool.begin().await.unwrap();
-    crate::remote::write::remove_playlist_tracks_in_tx(&mut tx, "server-playlist", &[1])
+    crate::remote::write::add_playlist_tracks_in_tx(&mut tx, "server-playlist", &["b".into()])
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let left = [&tracks[..1], &tracks[2..]].concat();
 
     assert!(push(&bench).await.stopped_early);
-    echo(&bench, &server).await;
-    assert_eq!(shown(&bench, "server-playlist").await, left);
-    push(&bench).await;
-    assert_eq!(*server.held.lock().unwrap(), left);
+
+    assert_eq!(shown(&bench, "server-playlist").await, ["a", "b"]);
 }
 
 /// The positions do not fit in one request either, and those of the second

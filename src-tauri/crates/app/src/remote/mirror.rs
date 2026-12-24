@@ -883,7 +883,9 @@ pub(super) async fn mirror_track(
         )))
         .await
         .map_err(|err| AppError::Other(format!("track fetch failed: {err}")))?;
-    let mut tx = pool.begin().await?;
+    // Read before it is written: the lock first, or a write meeting another
+    // one fails at once instead of waiting.
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     if !client.still_bound(&mut tx).await? {
         return Err(AppError::shown(
             crate::error::ShownKind::RemoteAccountChanged,

@@ -207,6 +207,14 @@ export function remoteGetOverview(): Promise<RemoteOverview> {
   return invoke<RemoteOverview>("remote_get_overview");
 }
 
+/** A push reached the server about playlists. Its payload names the ones the
+ * server created, so what still points at a placeholder can follow. */
+export const PLAYLISTS_SETTLED_EVENT = "remote:playlists-settled";
+export interface CreatedPlaylist {
+  placeholder: string;
+  id: string;
+}
+
 export function remoteListPlaylists(): Promise<RemotePlaylistSummary[]> {
   return invoke<RemotePlaylistSummary[]>("remote_list_playlists");
 }

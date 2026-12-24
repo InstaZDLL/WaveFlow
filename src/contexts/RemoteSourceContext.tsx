@@ -8,6 +8,7 @@ import {
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
+  PLAYLISTS_SETTLED_EVENT,
   remoteGetStatus,
   remoteListPlaylists,
 } from "../lib/tauri/remoteServer";
@@ -86,7 +87,7 @@ export function RemoteSourceProvider({ children }: { children: ReactNode }) {
     window.addEventListener("waveflow:remote-changed", onChange);
     // A playlist's creation left, or was refused, after the gesture that
     // queued it was answered.
-    const settled = listen("remote:playlists-settled", onChange);
+    const settled = listen(PLAYLISTS_SETTLED_EVENT, onChange);
     return () => {
       window.removeEventListener("waveflow:remote-changed", onChange);
       void settled.then((stop) => stop());

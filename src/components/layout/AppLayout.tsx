@@ -6,11 +6,16 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import type { ViewId, LibraryTab, SidebarMode } from "../../types";
 import { useLibrary } from "../../hooks/useLibrary";
 import { useProfile } from "../../hooks/useProfile";
 import { usePlayer } from "../../hooks/usePlayer";
 import { getProfileSetting, setProfileSetting } from "../../lib/tauri/profile";
+import {
+  PLAYLISTS_SETTLED_EVENT,
+  type CreatedPlaylist,
+} from "../../lib/tauri/remoteServer";
 import { Sidebar } from "./Sidebar";
 import { SkinAmbientBackdrop } from "./SkinAmbientBackdrop";
 import { SkinPlayingState } from "./SkinPlayingState";
@@ -689,6 +694,28 @@ export function AppLayout() {
       next[index] = entry;
       return { history: next, index };
     });
+  }, []);
+
+  // A playlist made here is open under a placeholder until the server names
+  // it. The placeholder's row is gone by then: a page left on it would take
+  // edits that go nowhere.
+  useEffect(() => {
+    const stop = listen<CreatedPlaylist[]>(
+      PLAYLISTS_SETTLED_EVENT,
+      ({ payload }) => {
+        if (payload.length === 0) return;
+        const named = new Map(payload.map((p) => [p.placeholder, p.id]));
+        setNavState(({ history, index }) => ({
+          history: history.map((entry) => {
+            if (entry.id !== "remote-playlist") return entry;
+            const id = named.get(entry.remotePlaylistId ?? "");
+            return id ? { ...entry, remotePlaylistId: id } : entry;
+          }),
+          index,
+        }));
+      },
+    );
+    return () => void stop.then((off) => off());
   }, []);
 
   // The tag workshop opens from menus and dialogs far from any navigation

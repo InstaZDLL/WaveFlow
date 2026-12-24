@@ -69,9 +69,6 @@ pub struct SyncReport {
     pub cursor: i64,
     /// Whether the pass had to fall back to a fresh snapshot.
     pub resnapshotted: bool,
-    /// [`super::drain::DrainReport::playlists_settled`] of the push the pass
-    /// starts with.
-    pub playlists_settled: bool,
 }
 
 /// Bring the projection up to date, bootstrapping first if it has never
@@ -79,7 +76,9 @@ pub struct SyncReport {
 ///
 /// The entry point for every trigger: sign-in, app start, the socket
 /// wake-up and the periodic pass all call this.
-pub async fn sync_now(state: &AppState) -> AppResult<SyncReport> {
+///
+/// `app` is told what the push it starts with settled; `None` in a test.
+pub async fn sync_now(state: &AppState, app: Option<&tauri::AppHandle>) -> AppResult<SyncReport> {
     // Capture the profile once and build the client for it: an id re-read
     // after the client could name a profile switched to meanwhile, and the
     // pass would write one server's journal into the other's projection.
@@ -96,24 +95,28 @@ pub async fn sync_now(state: &AppState) -> AppResult<SyncReport> {
     // anything still queued should have had its chance to become server
     // state first. A failure here is not fatal: the queue keeps its
     // entries and the read half still runs.
-    let playlists_settled = match crate::remote::drain::drain(state).await {
-        Ok(pushed) => pushed.playlists_settled,
+    match crate::remote::drain::drain(state).await {
+        // Told now: the read below can fail, and nothing would say it later.
+        Ok(pushed) => {
+            if let Some(app) = app {
+                crate::remote::drain::tell_playlists(app, &pushed);
+            }
+        }
         Err(error) => {
             tracing::debug!(%error, "could not push the outbound queue before syncing");
-            false
         }
-    };
+    }
 
     let binding = read_binding(state, profile_id).await?;
 
-    let report = match binding.bootstrapped_at {
+    match binding.bootstrapped_at {
         None => {
             let cursor = bootstrap(state, profile_id, &client).await?;
-            SyncReport {
+            Ok(SyncReport {
                 cursor,
                 resnapshotted: true,
                 ..Default::default()
-            }
+            })
         }
         Some(_) => {
             catch_up(
@@ -122,13 +125,9 @@ pub async fn sync_now(state: &AppState) -> AppResult<SyncReport> {
                 &client,
                 binding.identity.cursor().unwrap_or(0),
             )
-            .await?
+            .await
         }
-    };
-    Ok(SyncReport {
-        playlists_settled,
-        ..report
-    })
+    }
 }
 
 async fn read_binding(state: &AppState, profile_id: i64) -> AppResult<RemoteBinding> {
