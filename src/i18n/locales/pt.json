@@ -4168,11 +4168,20 @@
         "unsupported_format": "Formato recusado pelo servidor: {{count}}",
         "too_large": "Demasiado grandes: {{count}}",
         "quota_exceeded": "Sem espaço no servidor: {{count}}",
-        "library_closed": "Biblioteca fechada a envios: {{count}}",
         "too_many_sessions": "Envios simultâneos a mais: {{count}}",
         "unknown_verdict": "Resposta do servidor não reconhecida: {{count}}",
         "failed": "Falharam: {{count}}"
-      }
+      },
+      "statDuplicates": "Cópias de um ficheiro já ligado",
+      "sending": "Faixas enviadas: {{done}} de {{total}}",
+      "asking": "A aguardar a resposta do servidor…",
+      "notSent": "Não enviadas: {{count}}",
+      "closed": "A biblioteca «{{library}}» não aceita envios.",
+      "closedHelp": "Para a abrir, no site do servidor: Settings → Admin → «Name, folder and deletion» → «Accept uploads».",
+      "closedDocker": "Se o servidor funcionar com Docker, a pasta de música também tem de permitir escrita (sem :ro).",
+      "failedHelp": "A causa das falhas está no registo do WaveFlow.",
+      "nothingSent": "Nada foi enviado",
+      "interrupted": "O envio foi interrompido"
     },
     "tags": {
       "action": "Corrigir os metadados",
@@ -4213,7 +4222,8 @@
       "reconcile_bulk": "Cópia nas ligações ao servidor",
       "server_push": "Envio das alterações para o servidor",
       "server_copy": "Cópia da faixa seguinte a partir do servidor"
-    }
+    },
+    "refused": "Recusadas: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "toda a biblioteca",
@@ -5219,7 +5229,8 @@
     "reconciliation_profile_changed": "Outro perfil ficou ativo: nada foi copiado.",
     "reconciliation_binding_changed": "Iniciou sessão outra conta do servidor: a cópia parou e o que já foi copiado mantém-se.",
     "reconciliation_link_profile_changed": "Outro perfil ficou ativo: nada foi alterado.",
-    "remote_account_changed": "Entretanto, iniciou sessão outra conta do servidor: a operação parou."
+    "remote_account_changed": "Entretanto, iniciou sessão outra conta do servidor: a operação parou.",
+    "upload_running": "Já está em curso uma análise ou um envio para o servidor."
   },
   "wavesync": {
     "menu": {
@@ -5312,5 +5323,18 @@
     "notice": {
       "addedSkipped": "Adicionadas ao WaveSync: {{count}} · impossíveis de partilhar: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Playlist criada no servidor",
+    "waiting": "A playlist seguirá para o servidor assim que ele responder",
+    "refused": "O servidor recusou a playlist",
+    "added": "Faixas colocadas na playlist do servidor: {{n}}",
+    "missing": "Faixas que ainda não estão no servidor: {{n}}",
+    "missingHelp": "Por isso faltam na playlist dele. Para enviar faixas: Definições → Ligações.",
+    "refusedHelp": "Aqui foi criada na mesma. A recusa aparece em Definições → Ligações.",
+    "failed": "A playlist não foi criada no servidor",
+    "failedHelp": "Aqui foi criada na mesma. A causa está no registo do WaveFlow.",
+    "noAccount": "Aqui foi criada na mesma, mas não há nenhuma conta do servidor com sessão iniciada.",
+    "notFilled": "Não foi possível adicionar as faixas à playlist daqui."
   }
 }

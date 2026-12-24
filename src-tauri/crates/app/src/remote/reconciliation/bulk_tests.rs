@@ -732,9 +732,10 @@ async fn a_new_link_takes_the_profiles_default_preference() {
     .execute(&pool)
     .await
     .unwrap();
-    super::super::link_exact(&pool, 1, "r1", &hash)
+    let link = super::super::link_exact(&pool, 1, "r1", &hash)
         .await
         .unwrap();
+    assert_eq!(link, super::super::ExactLink::Written);
     let preference: String = sqlx::query_scalar(
         "SELECT playback_preference FROM remote_track_link WHERE local_track_id = 1",
     )

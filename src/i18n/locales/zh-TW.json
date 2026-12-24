@@ -4050,11 +4050,20 @@
         "unsupported_format": "伺服器不接受的格式：{{count}}",
         "too_large": "檔案過大：{{count}}",
         "quota_exceeded": "伺服器空間不足：{{count}}",
-        "library_closed": "音樂庫不接受上傳：{{count}}",
         "too_many_sessions": "同時上傳過多：{{count}}",
         "unknown_verdict": "無法辨識的伺服器回覆：{{count}}",
         "failed": "失敗：{{count}}"
-      }
+      },
+      "statDuplicates": "已關聯檔案的副本",
+      "sending": "已上傳曲目：{{done}} / {{total}}",
+      "asking": "正在等待伺服器回應…",
+      "notSent": "未上傳：{{count}}",
+      "closed": "音樂庫「{{library}}」不接受上傳。",
+      "closedHelp": "若要開放，請在伺服器網站上開啟：設定 → 管理 → 「名稱、資料夾與刪除」 → 「接受上傳」。",
+      "closedDocker": "如果伺服器使用 Docker 執行，其音樂資料夾也必須可寫入（不加 :ro）。",
+      "failedHelp": "失敗原因記錄在 WaveFlow 的記錄檔中。",
+      "nothingSent": "沒有上傳任何內容",
+      "interrupted": "上傳已中斷"
     },
     "tags": {
       "action": "修正中繼資料",
@@ -4094,7 +4103,8 @@
       "reconcile_bulk": "透過伺服器連結複製",
       "server_push": "向伺服器傳送變更",
       "server_copy": "正在從伺服器複製下一首曲目"
-    }
+    },
+    "refused": "遭拒絕：{{n}}"
   },
   "smartRuleSummary": {
     "everything": "整個音樂庫",
@@ -5059,7 +5069,8 @@
     "reconciliation_profile_changed": "另一個設定檔已啟用：未複製任何內容。",
     "reconciliation_binding_changed": "已登入另一個伺服器帳號：複製已停止，已複製的內容保持不變。",
     "reconciliation_link_profile_changed": "另一個設定檔已啟用：未變更任何內容。",
-    "remote_account_changed": "其間已登入另一個伺服器帳號：作業已停止。"
+    "remote_account_changed": "其間已登入另一個伺服器帳號：作業已停止。",
+    "upload_running": "已有一次檢查或上傳正在進行。"
   },
   "wavesync": {
     "menu": {
@@ -5152,5 +5163,18 @@
     "notice": {
       "addedSkipped": "已加入 WaveSync：{{count}} · 無法分享：{{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "已在伺服器上建立播放清單",
+    "waiting": "伺服器一有回應，播放清單就會送出",
+    "refused": "伺服器拒絕了這個播放清單",
+    "added": "已放入伺服器播放清單的曲目：{{n}}",
+    "missing": "尚未在伺服器上的曲目：{{n}}",
+    "missingHelp": "因此伺服器的播放清單中沒有它們。上傳曲目：設定 → 連線。",
+    "refusedHelp": "本機上已建立。拒絕訊息顯示在 設定 → 連線。",
+    "failed": "未能在伺服器上建立播放清單",
+    "failedHelp": "本機上已建立。原因記錄在 WaveFlow 的記錄檔中。",
+    "noAccount": "本機上已建立，但沒有登入任何伺服器帳號。",
+    "notFilled": "無法將曲目加入本機的播放清單。"
   }
 }

@@ -1766,17 +1766,10 @@ export function PlaylistView({
           // Read before the create, at the moment the preview's count
           // was taken: the mix may be rebuilt while it runs.
           const ids = keptMixTrackIds(displayTracksRef.current);
-          const created = await createFromModal(data);
-          if (created?.id != null && ids.length > 0) {
-            try {
-              await addTracksToPlaylist(created.id, ids);
-            } catch (err) {
-              // The playlist exists; returning it keeps the modal from
-              // offering a retry that would create a duplicate.
-              console.error("[PlaylistView] keep mix tracks failed", err);
-            }
-          }
-          return created;
+          return createFromModal(
+            data,
+            ids.length > 0 ? (id) => addTracksToPlaylist(id, ids) : null,
+          );
         }}
       />
 

@@ -17,6 +17,7 @@ fn rows_keep_their_insertion_order() {
                 kind,
                 detail: None,
                 current: 0,
+                refused: 0,
                 total: 0,
                 cancel: Cancellation::Flag,
                 cancelling: false,

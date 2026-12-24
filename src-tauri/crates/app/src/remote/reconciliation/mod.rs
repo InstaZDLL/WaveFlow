@@ -26,13 +26,15 @@ pub use bulk::{
     apply_bulk, claim_slot, link_page, preview_bulk, summary, BulkAction, BulkOutcome, BulkPreview,
     LinkPage, LinkScope, ReconciliationSummary,
 };
-pub(in crate::remote) use links::link_exact;
 pub use links::{
     confirm_exact, copy_favorite, copy_rating, linked_local_file, linked_remote_track,
     preferred_local_playback, reject_exact, remove_link, server_first_remote_track,
     set_playback_preference,
 };
-pub use playlists::{convert_playlist, preview_playlist_conversion};
+pub(in crate::remote) use links::{link_exact, ExactLink};
+pub use playlists::{
+    convert_playlist, create_server_twin, preview_playlist_conversion, ServerTwin,
+};
 
 const STATUS_CONFIRMED: &str = "confirmed";
 const STATUS_STALE: &str = "stale";

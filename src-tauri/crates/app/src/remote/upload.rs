@@ -40,6 +40,7 @@
 //! ask rather than assume, which is the only way a resumed upload cannot skip
 //! a fragment and discover it at the final digest.
 
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -47,8 +48,9 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use tauri::{AppHandle, Emitter};
 
+use super::reconciliation::ExactLink;
 use crate::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, ShownKind},
     state::AppState,
 };
 
@@ -90,6 +92,13 @@ impl RunGuard {
     }
 }
 
+fn already_running() -> AppError {
+    AppError::shown(
+        ShownKind::UploadRunning,
+        "an upload sweep is already running",
+    )
+}
+
 impl Drop for RunGuard {
     fn drop(&mut self) {
         CANCEL.store(false, Ordering::SeqCst);
@@ -126,6 +135,10 @@ pub struct UploadPlan {
     /// Linked without a single request: their digest was already in the
     /// mirrored catalogue.
     pub linked_offline: usize,
+    /// Second copies: the server has these bytes, and their link is held by
+    /// another local file with the same content. Nothing to send, and nothing
+    /// linked either, so every survey finds them again.
+    pub duplicates: usize,
     /// Files that could not be read at all.
     pub unreadable: usize,
     /// Containers the server would refuse, so they are never offered.
@@ -142,9 +155,27 @@ struct SurveyProgress {
     total: usize,
 }
 
-/// Progress of one transfer.
-#[derive(Clone, Serialize)]
+/// Where an upload stands: how its tracks ended so far, and the file whose
+/// bytes are moving, if one is.
+///
+/// Told apart because a refusal is quick and a transfer is not: a sweep whose
+/// every track is refused goes through its list at full speed, and must not
+/// look like one that sends.
+#[derive(Clone, Default, Serialize)]
 struct UploadProgress {
+    /// Tracks sent by this sweep.
+    uploaded: usize,
+    /// Tracks the server turned out to have already.
+    present: usize,
+    /// Tracks that did not go, whatever the reason.
+    refused: usize,
+    /// Tracks the sweep was given.
+    tracks: usize,
+    sending: Option<Sending>,
+}
+
+#[derive(Clone, Serialize)]
+struct Sending {
     track_id: i64,
     sent: i64,
     total: i64,
@@ -173,6 +204,20 @@ pub enum UploadRefusal {
     Failed,
 }
 
+impl UploadRefusal {
+    /// Whether every other track would get the same answer, whatever file it
+    /// is: asking for the next one is then asking the same question again.
+    ///
+    /// Only a closed library. The format, the size and the room left on the
+    /// quota are about one file, and a smaller one behind it can pass. The
+    /// session ceiling is about the account, but the server answers it after
+    /// `present` and after an upload already begun, so a later track can
+    /// still link or resume where this one was refused.
+    fn holds_for_the_library(self) -> bool {
+        matches!(self, Self::LibraryClosed)
+    }
+}
+
 #[derive(Clone, Serialize)]
 pub struct UploadedTrack {
     pub track_id: i64,
@@ -190,6 +235,9 @@ pub struct SkippedUpload {
 pub struct UploadOutcome {
     pub uploaded: Vec<UploadedTrack>,
     pub skipped: Vec<SkippedUpload>,
+    /// Tracks never offered because the library takes no uploads at all: the
+    /// sweep ended on that answer, whose track is in `skipped`.
+    pub unasked: usize,
     pub cancelled: bool,
 }
 
@@ -270,11 +318,21 @@ pub async fn libraries(pool: &SqlitePool) -> AppResult<Vec<UploadLibrary>> {
 /// means reading the library. It is paid once — [`super::hashing`] keeps the
 /// result — and it is interruptible.
 pub async fn survey(app: &AppHandle, state: &AppState) -> AppResult<UploadPlan> {
-    let _guard = RunGuard::claim()
-        .ok_or_else(|| AppError::Other("an upload sweep is already running".into()))?;
+    let _guard = RunGuard::claim().ok_or_else(already_running)?;
     let (pool, _) = state.require_profile_snapshot().await?;
+    let report = |progress: SurveyProgress| {
+        let _ = app.emit("remote:upload-survey", progress);
+    };
+    plan(&pool, &report).await
+}
 
-    let tracks = super::hashing::unlinked_tracks(&pool).await?;
+/// The survey itself, telling `report` how many files it has read. Apart from
+/// [`survey`] so that it runs without a window.
+async fn plan(
+    pool: &SqlitePool,
+    report: &(dyn Fn(SurveyProgress) + Send + Sync),
+) -> AppResult<UploadPlan> {
+    let tracks = super::hashing::unlinked_tracks(pool).await?;
     let total = tracks.len();
     let mut plan = UploadPlan::default();
 
@@ -284,13 +342,10 @@ pub async fn survey(app: &AppHandle, state: &AppState) -> AppResult<UploadPlan> 
             break;
         }
         if index % 25 == 0 {
-            let _ = app.emit(
-                "remote:upload-survey",
-                SurveyProgress {
-                    processed: index,
-                    total,
-                },
-            );
+            report(SurveyProgress {
+                processed: index,
+                total,
+            });
         }
         let extension = extension_of(&path);
         // Offering a container the server cannot index would spend a transfer
@@ -302,7 +357,7 @@ pub async fn survey(app: &AppHandle, state: &AppState) -> AppResult<UploadPlan> 
             continue;
         }
         let Some(full_hash) =
-            super::hashing::full_hash(&pool, track_id, &path, size, modified).await?
+            super::hashing::full_hash(pool, track_id, &path, size, modified).await?
         else {
             plan.unreadable += 1;
             continue;
@@ -314,26 +369,27 @@ pub async fn survey(app: &AppHandle, state: &AppState) -> AppResult<UploadPlan> 
         let known: Option<String> =
             sqlx::query_scalar("SELECT remote_id FROM remote_track WHERE full_hash = ? LIMIT 1")
                 .bind(&full_hash)
-                .fetch_optional(&*pool)
+                .fetch_optional(pool)
                 .await?;
         if let Some(remote_track_id) = known {
-            match super::reconciliation::link_exact(&pool, track_id, &remote_track_id, &full_hash)
+            match super::reconciliation::link_exact(pool, track_id, &remote_track_id, &full_hash)
                 .await
             {
-                Ok(()) => {
+                Ok(ExactLink::Written) => {
                     plan.linked_offline += 1;
                     continue;
                 }
-                Err(err) => {
-                    // Already linked elsewhere, most likely. Not a candidate
-                    // either way: the server holds these bytes.
-                    tracing::debug!(
-                        track = track_id,
-                        ?err,
-                        "upload survey: offline link refused"
-                    );
-                    plan.linked_offline += 1;
+                // Not a candidate: the server holds these bytes, for another
+                // local file. Not linked either, and counted as such.
+                Ok(ExactLink::TakenElsewhere) => {
+                    plan.duplicates += 1;
                     continue;
+                }
+                // The link was not written, so the track is still to deal
+                // with. Offered, it costs one question: the server answers
+                // that it is present, and the link is tried again.
+                Err(err) => {
+                    tracing::warn!(track = track_id, %err, "upload survey: offline link failed");
                 }
             }
         }
@@ -349,7 +405,7 @@ pub async fn survey(app: &AppHandle, state: &AppState) -> AppResult<UploadPlan> 
               WHERE t.id = ?",
         )
         .bind(track_id)
-        .fetch_optional(&*pool)
+        .fetch_optional(pool)
         .await?;
         let (title, artist) = match row {
             Some(row) => (
@@ -369,13 +425,10 @@ pub async fn survey(app: &AppHandle, state: &AppState) -> AppResult<UploadPlan> 
         });
     }
 
-    let _ = app.emit(
-        "remote:upload-survey",
-        SurveyProgress {
-            processed: total,
-            total,
-        },
-    );
+    report(SurveyProgress {
+        processed: total,
+        total,
+    });
     Ok(plan)
 }
 
@@ -391,8 +444,7 @@ pub async fn upload(
     if crate::offline::is_offline() {
         return Err(AppError::shown(crate::error::ShownKind::Offline, "offline"));
     }
-    let _guard = RunGuard::claim()
-        .ok_or_else(|| AppError::Other("an upload sweep is already running".into()))?;
+    let _guard = RunGuard::claim().ok_or_else(already_running)?;
 
     // After the guard, so a second call that bails with "already
     // running" does not put a second row in the status bar for one
@@ -408,16 +460,71 @@ pub async fn upload(
     );
     let (pool, profile_id) = state.require_profile_snapshot().await?;
 
-    let total = track_ids.len() as u64;
-    let mut processed = 0u64;
-    let mut outcome = UploadOutcome::default();
-    for track_id in track_ids {
+    let report = |progress: UploadProgress| {
+        if let Some(task) = task.as_ref() {
+            // What the server does not have is counted apart, so the bar of a
+            // sweep it refused stays empty instead of ending full.
+            task.progress_refusing(
+                (progress.uploaded + progress.present) as u64,
+                progress.refused as u64,
+                progress.tracks as u64,
+            );
+        }
+        let _ = app.emit("remote:upload-progress", progress);
+    };
+    let mut swept = Swept::default();
+    let ended = sweep(
+        state, &pool, profile_id, library_id, track_ids, &report, &mut swept,
+    )
+    .await;
+    // Before the error is passed on: a sweep cut short by a profile switch
+    // had already been refused what it was refused.
+    log_sweep(&swept);
+    ended?;
+    Ok(swept.outcome)
+}
+
+/// What a sweep did, and what it learnt that only the log says.
+#[derive(Default)]
+struct Swept {
+    outcome: UploadOutcome,
+    /// Why a track failed, or the verdict that was not recognised, by track.
+    causes: HashMap<i64, String>,
+}
+
+/// The sweep itself, telling `report` where it stands after each fragment and
+/// each track. Apart from [`upload`] so that it runs without a window.
+async fn sweep(
+    state: &AppState,
+    pool: &SqlitePool,
+    profile_id: i64,
+    library_id: &str,
+    track_ids: &[i64],
+    report: &(dyn Fn(UploadProgress) + Send + Sync),
+    swept: &mut Swept,
+) -> AppResult<()> {
+    let mut progress = UploadProgress {
+        tracks: track_ids.len(),
+        ..Default::default()
+    };
+    let Swept { outcome, causes } = swept;
+    for (index, track_id) in track_ids.iter().enumerate() {
         if cancelled() {
             outcome.cancelled = true;
             break;
         }
-        match upload_one(app, state, &pool, profile_id, library_id, *track_id).await {
-            Ok(Sent::Uploaded(entry)) => outcome.uploaded.push(entry),
+        let sending = |sending: Sending| {
+            report(UploadProgress {
+                sending: Some(sending),
+                ..progress.clone()
+            });
+        };
+        let sent = upload_one(state, pool, profile_id, library_id, *track_id, &sending).await;
+        let reason = match sent {
+            Ok(Sent::Uploaded(entry)) => {
+                outcome.uploaded.push(entry);
+                None
+            }
             // Set here rather than only at the top of the loop: a stop during
             // the last track's transfer would otherwise fall out of the loop
             // without the flag ever being read, and the run would report
@@ -426,37 +533,104 @@ pub async fn upload(
                 outcome.cancelled = true;
                 break;
             }
-            Ok(Sent::Refused(reason)) => outcome.skipped.push(SkippedUpload {
-                track_id: *track_id,
-                reason,
-            }),
+            Ok(Sent::Refused(reason)) => Some(reason),
+            Ok(Sent::Unrecognised(verdict)) => {
+                causes.insert(*track_id, verdict);
+                Some(UploadRefusal::UnknownVerdict)
+            }
             // The profile the sweep started on is no longer the active one:
             // every track left would fail the same way, so the sweep stops
             // here instead of reporting each of them as a failed upload.
             Err(err @ AppError::ProfileChanged { .. }) => return Err(err),
             Err(err) => {
-                tracing::warn!(track = track_id, ?err, "upload failed");
-                outcome.skipped.push(SkippedUpload {
-                    track_id: *track_id,
-                    reason: UploadRefusal::Failed,
-                });
+                causes.insert(*track_id, err.to_string());
+                Some(UploadRefusal::Failed)
             }
+        };
+        if let Some(reason) = reason {
+            outcome.skipped.push(SkippedUpload {
+                track_id: *track_id,
+                reason,
+            });
         }
-        // After the match, so every outcome counts once — uploaded,
-        // refused and failed alike. Counting only the successes would
-        // leave the bar short of its total on any sweep that skipped
-        // something, which is most of them.
-        processed += 1;
-        if let Some(task) = task.as_ref() {
-            task.progress(processed, total);
+        match reason {
+            None => progress.uploaded += 1,
+            Some(UploadRefusal::Present) => progress.present += 1,
+            Some(_) => progress.refused += 1,
+        }
+        report(progress.clone());
+        if reason.is_some_and(UploadRefusal::holds_for_the_library) {
+            outcome.unasked = track_ids.len() - index - 1;
+            break;
         }
     }
-    Ok(outcome)
+    Ok(())
+}
+
+/// Local track ids named by one line of the log.
+const LOGGED_TRACKS: usize = 100;
+
+/// Write what the server did not take to the log, one line per reason.
+///
+/// The interface keeps an outcome until the next upload and no longer, so the
+/// log is what is left to answer "what happened to my upload" with. Grouped,
+/// because a sweep is usually refused for one reason, and the same line for
+/// each of its thousand tracks would bury everything around it.
+fn log_sweep(swept: &Swept) {
+    let outcome = &swept.outcome;
+    tracing::info!(
+        uploaded = outcome.uploaded.len(),
+        not_uploaded = outcome.skipped.len(),
+        unasked = outcome.unasked,
+        cancelled = outcome.cancelled,
+        "upload finished"
+    );
+    for line in refusal_lines(swept) {
+        tracing::warn!("{line}");
+    }
+}
+
+/// The refusals of a sweep, grouped by reason and cause in the order they
+/// were met. Local track ids only: a path or a title would tell more than
+/// whoever is handed the log needs, and an id finds the track again.
+fn refusal_lines(swept: &Swept) -> Vec<String> {
+    let mut groups: Vec<((UploadRefusal, Option<&str>), Vec<i64>)> = Vec::new();
+    for skipped in &swept.outcome.skipped {
+        // Already on the server is how a sweep is meant to end too.
+        if skipped.reason == UploadRefusal::Present {
+            continue;
+        }
+        let cause = swept.causes.get(&skipped.track_id).map(String::as_str);
+        let key = (skipped.reason, cause);
+        match groups.iter_mut().find(|(known, _)| *known == key) {
+            Some((_, tracks)) => tracks.push(skipped.track_id),
+            None => groups.push((key, vec![skipped.track_id])),
+        }
+    }
+    let mut lines = Vec::new();
+    for ((reason, cause), tracks) in groups {
+        let mut said = format!("upload: {} track(s) not sent, {reason:?}", tracks.len());
+        if let Some(cause) = cause {
+            said.push_str(&format!(" ({cause})"));
+        }
+        if reason.holds_for_the_library() {
+            said.push_str(&format!(
+                ", which goes for the whole library: {} more not offered",
+                swept.outcome.unasked
+            ));
+        }
+        for ids in tracks.chunks(LOGGED_TRACKS) {
+            lines.push(format!("{said}; local tracks {ids:?}"));
+        }
+    }
+    lines
 }
 
 enum Sent {
     Uploaded(UploadedTrack),
     Refused(UploadRefusal),
+    /// A verdict this build does not know, as the server spelled it.
+    Unrecognised(String),
     /// Stopped part-way through this track's transfer. Distinct from a
     /// refusal: nothing was decided about the file, and the session holds
     /// what it received, so the next sweep carries on from there.
@@ -464,12 +638,12 @@ enum Sent {
 }
 
 async fn upload_one(
-    app: &AppHandle,
     state: &AppState,
     pool: &SqlitePool,
     profile_id: i64,
     library_id: &str,
     track_id: i64,
+    sending: &(dyn Fn(Sending) + Send + Sync),
 ) -> AppResult<Sent> {
     let row = sqlx::query(
         "SELECT file_path, file_size, file_modified FROM track
@@ -489,7 +663,7 @@ async fn upload_one(
     }
     let Some(full_hash) = super::hashing::full_hash(pool, track_id, &path, size, modified).await?
     else {
-        return Ok(Sent::Refused(UploadRefusal::Failed));
+        return Err(AppError::Other("the file could not be read".into()));
     };
 
     let client = super::client::RemoteClient::try_build_for(state, profile_id)
@@ -527,13 +701,13 @@ async fn upload_one(
             // The server already holds these bytes. The identifier it hands
             // back is what saves a catalogue sweep to find our own file.
             if let Some(remote_track_id) = verdict.track_id.as_deref() {
-                if let Err(err) =
+                let link =
                     super::reconciliation::link_exact(pool, track_id, remote_track_id, &full_hash)
-                        .await
-                {
+                        .await;
+                if !matches!(link, Ok(ExactLink::Written)) {
                     tracing::warn!(
                         track = track_id,
-                        ?err,
+                        ?link,
                         "upload: linking a present track failed"
                     );
                 }
@@ -549,7 +723,7 @@ async fn upload_one(
         // A verdict added after this build. Treated as a refusal rather than
         // as an acceptance: guessing that an unknown answer meant "go ahead"
         // is how a client spends a transfer against a server that said no.
-        _ => return Ok(Sent::Refused(UploadRefusal::UnknownVerdict)),
+        other => return Ok(Sent::Unrecognised(other.chars().take(40).collect())),
     }
 
     let mut session = verdict
@@ -606,14 +780,11 @@ async fn upload_one(
                 "upload: server changed the fragment size mid-transfer".into(),
             ));
         }
-        let _ = app.emit(
-            "remote:upload-progress",
-            UploadProgress {
-                track_id,
-                sent: (session.next_chunk * chunk_bytes).min(size),
-                total: size,
-            },
-        );
+        sending(Sending {
+            track_id,
+            sent: (session.next_chunk * chunk_bytes).min(size),
+            total: size,
+        });
     }
 
     let committed: WireCommitted = client
@@ -636,14 +807,14 @@ async fn upload_one(
             "upload: server hashed track {track_id} differently"
         )));
     }
-    if let Err(err) =
-        super::reconciliation::link_exact(pool, track_id, &committed.track_id, &full_hash).await
-    {
+    let link =
+        super::reconciliation::link_exact(pool, track_id, &committed.track_id, &full_hash).await;
+    if !matches!(link, Ok(ExactLink::Written)) {
         // The file is on the server and the catalogue has it. Only the local
         // link failed, and a reconciliation pass would establish it later.
         tracing::warn!(
             track = track_id,
-            ?err,
+            ?link,
             "upload: linking a committed track failed"
         );
     }

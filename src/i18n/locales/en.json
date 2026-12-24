@@ -4053,11 +4053,20 @@
         "unsupported_format": "Format the server refuses: {{count}}",
         "too_large": "Too large: {{count}}",
         "quota_exceeded": "No room left on the server: {{count}}",
-        "library_closed": "Library closed to uploads: {{count}}",
         "too_many_sessions": "Too many uploads at once: {{count}}",
         "unknown_verdict": "Unrecognised server answer: {{count}}",
         "failed": "Failed: {{count}}"
-      }
+      },
+      "statDuplicates": "Copies of a linked file",
+      "sending": "Tracks sent: {{done}} of {{total}}",
+      "asking": "Waiting for the server's answer…",
+      "notSent": "Not sent: {{count}}",
+      "closed": "The library “{{library}}” does not accept uploads.",
+      "closedHelp": "To open it, on the server's website: Settings → Admin → “Name, folder and deletion” → “Accept uploads”.",
+      "closedDocker": "If the server runs in Docker, its music folder must be writable too (without :ro).",
+      "failedHelp": "The cause of the failures is in WaveFlow's log.",
+      "nothingSent": "Nothing was sent",
+      "interrupted": "The upload was interrupted"
     },
     "tags": {
       "action": "Correct metadata",
@@ -4097,7 +4106,8 @@
       "reconcile_bulk": "Copying across server links",
       "server_push": "Sending changes to the server",
       "server_copy": "Copying the next track from the server"
-    }
+    },
+    "refused": "Refused: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "the whole library",
@@ -5065,7 +5075,8 @@
     "reconciliation_profile_changed": "Another profile became active: nothing was copied.",
     "reconciliation_binding_changed": "Another server account signed in: the copy stopped, and what was already copied stays.",
     "reconciliation_link_profile_changed": "Another profile became active: nothing was changed.",
-    "remote_account_changed": "Another server account signed in meanwhile: the operation stopped."
+    "remote_account_changed": "Another server account signed in meanwhile: the operation stopped.",
+    "upload_running": "A survey or an upload to the server is already running."
   },
   "wavesync": {
     "menu": {
@@ -5158,5 +5169,18 @@
     "notice": {
       "addedSkipped": "Added to WaveSync: {{count}} · cannot be shared: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Playlist created on the server",
+    "waiting": "The playlist will go to the server as soon as it answers",
+    "refused": "The server refused the playlist",
+    "added": "Tracks put in the server's playlist: {{n}}",
+    "missing": "Tracks not on the server yet: {{n}}",
+    "missingHelp": "So its playlist does not have them. To send tracks: Settings → Connections.",
+    "refusedHelp": "It was created here all the same. The refusal is shown in Settings → Connections.",
+    "failed": "The playlist was not created on the server",
+    "failedHelp": "It was created here all the same. The cause is in WaveFlow's log.",
+    "noAccount": "It was created here all the same, but no server account is signed in.",
+    "notFilled": "The tracks could not be added to the playlist here."
   }
 }

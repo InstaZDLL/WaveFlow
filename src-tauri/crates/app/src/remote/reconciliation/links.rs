@@ -56,7 +56,22 @@ pub async fn confirm_exact(
         return Err(AppError::Other("track contents no longer match".into()));
     }
 
-    link_exact(pool, local_track_id, remote_track_id, &remote_hash).await
+    match link_exact(pool, local_track_id, remote_track_id, &remote_hash).await? {
+        ExactLink::Written => Ok(()),
+        ExactLink::TakenElsewhere => Err(AppError::Other(
+            "one of these tracks is already linked elsewhere".into(),
+        )),
+    }
+}
+
+/// What [`link_exact`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub(in crate::remote) enum ExactLink {
+    Written,
+    /// One of the two tracks is linked to another, and nothing was written:
+    /// usually a second local copy of a file already linked.
+    TakenElsewhere,
 }
 
 /// Write one exact link, in its own transaction.
@@ -67,13 +82,15 @@ pub async fn confirm_exact(
 /// stops the two callers from drifting on the guard below: a link is refused
 /// when either side is already linked elsewhere, because `remote_track_link`
 /// is one-to-one in both directions and an `ON CONFLICT` on `local_track_id`
-/// alone would silently steal a remote track from another local row.
+/// alone would silently steal a remote track from another local row. That
+/// answer ([`ExactLink::TakenElsewhere`]) is not an error: a caller that
+/// counts what it linked has to tell it from a write that failed.
 pub(in crate::remote) async fn link_exact(
     pool: &SqlitePool,
     local_track_id: i64,
     remote_track_id: &str,
     full_hash: &str,
-) -> AppResult<()> {
+) -> AppResult<ExactLink> {
     if !valid_full_hash(full_hash) {
         return Err(AppError::Other("link proof is not a full digest".into()));
     }
@@ -95,9 +112,7 @@ pub(in crate::remote) async fn link_exact(
     .fetch_optional(&mut *tx)
     .await?;
     if conflict.is_some() {
-        return Err(AppError::Other(
-            "one of these tracks is already linked elsewhere".into(),
-        ));
+        return Ok(ExactLink::TakenElsewhere);
     }
 
     sqlx::query(
@@ -131,7 +146,7 @@ pub(in crate::remote) async fn link_exact(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(ExactLink::Written)
 }
 
 /// Hide an exact candidate until its proof changes.

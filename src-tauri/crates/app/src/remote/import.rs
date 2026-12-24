@@ -53,6 +53,7 @@ use serde::Serialize;
 use sqlx::{Row, SqlitePool};
 use tauri::AppHandle;
 
+use super::reconciliation::ExactLink;
 use crate::{
     error::{AppError, AppResult},
     state::AppState,
@@ -311,17 +312,17 @@ pub async fn import(
         match super::reconciliation::link_exact(&pool, local_track_id, &remote_track_id, &full_hash)
             .await
         {
-            Ok(()) => outcome.imported.push(ImportedTrack {
+            Ok(ExactLink::Written) => outcome.imported.push(ImportedTrack {
                 remote_track_id,
                 local_track_id,
                 path: path_text,
                 full_hash,
             }),
-            Err(err) => {
+            other => {
                 // The file is indexed and playable; only the link failed. That
                 // is worth reporting rather than undoing — deleting a track
                 // the user can now see would be the larger surprise.
-                tracing::warn!(track = %remote_track_id, ?err, "import: link failed");
+                tracing::warn!(track = %remote_track_id, link = ?other, "import: link failed");
                 outcome.imported.push(ImportedTrack {
                     remote_track_id,
                     local_track_id,
@@ -387,13 +388,15 @@ async fn import_one(
     // Bytes we already hold are a link, not a transfer.
     if let (Some(size), Some(expected)) = (meta.size, meta.full_hash.as_deref()) {
         if let Some(local_track_id) = local_twin(pool, size, expected).await? {
-            if let Err(err) =
-                super::reconciliation::link_exact(pool, local_track_id, remote_track_id, expected)
-                    .await
+            match super::reconciliation::link_exact(pool, local_track_id, remote_track_id, expected)
+                .await
             {
+                Ok(ExactLink::Written) => {}
                 // The verdict stands either way: the user holds these bytes,
                 // and saying so is the useful half. Only the link failed.
-                tracing::warn!(track = %remote_track_id, ?err, "import: linking a twin failed");
+                other => {
+                    tracing::warn!(track = %remote_track_id, link = ?other, "import: linking a twin failed");
+                }
             }
             return Ok(Prepared::Refused {
                 reason: ImportRefusal::AlreadyHeld,

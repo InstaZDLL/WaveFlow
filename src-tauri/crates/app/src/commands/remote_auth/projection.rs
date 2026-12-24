@@ -207,21 +207,118 @@ pub async fn remote_discard_failed_changes(state: tauri::State<'_, AppState>) ->
     crate::remote::mutation::discard_failed(&mut conn).await
 }
 
-/// Create a playlist on the remote account.
+/// How long [`remote_create_playlist_from_local`] waits for the server
+/// before it answers that the playlist is on its way. The push goes on.
+const PLAYLIST_PUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Where a playlist created on the server stands when the command answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistPush {
+    /// The server has it, tracks included.
+    Sent,
+    /// Queued: offline, the server not answering, or a long queue ahead of
+    /// it. It goes with a later push.
+    Waiting,
+    /// The server refused it, or part of it. Said by Settings too, among the
+    /// refused changes.
+    Refused,
+}
+
+/// What "Also create on <server>" did.
+#[derive(Debug, Clone, Serialize)]
+pub struct ServerPlaylistReport {
+    /// Tracks of the local playlist the server's one names.
+    pub added: usize,
+    /// Tracks of the local playlist that are not on the server yet.
+    pub missing: usize,
+    pub push: PlaylistPush,
+}
+
+/// Create on the server the playlist `playlist_id`, once it is filled
+/// ([`crate::remote::reconciliation::create_server_twin`]), and say what
+/// became of it.
 ///
-/// Returns the identifier it is known by locally. That is a `local:`
-/// placeholder until the creation reaches the server, so a caller
-/// holding it should re-read rather than assume it stays valid.
+/// `expected_profile_id` is the profile the playlist was created in, whose
+/// ids mean other playlists elsewhere; `binding` the account the user chose
+/// to create it on. Another one of either answers an error, and nothing is
+/// created.
 #[tauri::command]
-pub async fn remote_create_playlist(
+pub async fn remote_create_playlist_from_local(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
-    name: String,
-    track_ids: Vec<String>,
-) -> AppResult<String> {
-    let id = crate::remote::write::create_playlist(&state, &name, &track_ids).await?;
-    crate::remote::drain::spawn(app);
-    Ok(id)
+    playlist_id: i64,
+    expected_profile_id: i64,
+    binding: String,
+) -> AppResult<ServerPlaylistReport> {
+    let (pool, twin) = pinned_twin(&state, expected_profile_id, playlist_id, &binding)
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(playlist = playlist_id, %error, "no playlist created on the server");
+        })?;
+    let push = crate::remote::drain::spawn_until_settled(app, expected_profile_id);
+    // Bounded, and only the wait: dropping the handle leaves the push going.
+    let _ = tokio::time::timeout(PLAYLIST_PUSH_WAIT, push).await;
+    let push = playlist_push(&pool, &binding, &twin.queued.operations).await?;
+    tracing::info!(
+        playlist = playlist_id,
+        added = twin.added,
+        missing = twin.missing,
+        ?push,
+        "playlist created on the server"
+    );
+    Ok(ServerPlaylistReport {
+        added: twin.added,
+        missing: twin.missing,
+        push,
+    })
+}
+
+/// [`crate::remote::reconciliation::create_server_twin`] in the profile the
+/// playlist was created in, or nowhere, with the pool it was written through.
+async fn pinned_twin(
+    state: &AppState,
+    expected_profile_id: i64,
+    playlist_id: i64,
+    binding: &str,
+) -> AppResult<(
+    crate::state::ProfilePool,
+    crate::remote::reconciliation::ServerTwin,
+)> {
+    let pool = super::catalogue::link_pool(state, expected_profile_id).await?;
+    let twin =
+        crate::remote::reconciliation::create_server_twin(&pool, playlist_id, binding).await?;
+    Ok((pool, twin))
+}
+
+/// Read what became of `operations` off the queue. On another account by
+/// now, that queue was emptied with them unsent, and their absence says
+/// nothing about the server having them.
+async fn playlist_push(
+    pool: &sqlx::SqlitePool,
+    binding: &str,
+    operations: &[String],
+) -> AppResult<PlaylistPush> {
+    use crate::remote::mutation::GroupState;
+    let mut conn = pool.begin().await?;
+    if crate::remote::binding::binding_identity(&mut conn)
+        .await?
+        .as_deref()
+        != Some(binding)
+    {
+        return Err(crate::error::AppError::shown(
+            crate::error::ShownKind::RemoteAccountChanged,
+            "another server account signed in while the playlist was being sent",
+        ));
+    }
+    Ok(
+        match crate::remote::mutation::group_state(&mut conn, operations).await? {
+            GroupState::Sent => PlaylistPush::Sent,
+            GroupState::Waiting => PlaylistPush::Waiting,
+            // The drain has already logged what the server said.
+            GroupState::Refused => PlaylistPush::Refused,
+        },
+    )
 }
 
 /// Rename a playlist, set or empty its comment, change its visibility.
@@ -352,3 +449,7 @@ pub async fn remote_delete_playlist(
     crate::remote::drain::spawn(app);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "projection_tests.rs"]
+mod tests;

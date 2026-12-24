@@ -4050,11 +4050,20 @@
         "unsupported_format": "서버가 거부하는 형식: {{count}}",
         "too_large": "용량 초과: {{count}}",
         "quota_exceeded": "서버 공간 부족: {{count}}",
-        "library_closed": "라이브러리가 업로드를 받지 않음: {{count}}",
         "too_many_sessions": "동시 업로드가 너무 많음: {{count}}",
         "unknown_verdict": "인식할 수 없는 서버 응답: {{count}}",
         "failed": "실패: {{count}}"
-      }
+      },
+      "statDuplicates": "이미 연결된 파일의 사본",
+      "sending": "업로드한 곡: {{done}} / {{total}}",
+      "asking": "서버의 응답을 기다리는 중…",
+      "notSent": "보내지 않음: {{count}}",
+      "closed": "‘{{library}}’ 라이브러리는 업로드를 받지 않습니다.",
+      "closedHelp": "받도록 하려면 서버 웹사이트에서: 설정 → 관리 → ‘이름, 폴더, 삭제’ → ‘업로드 허용’.",
+      "closedDocker": "서버를 Docker로 실행한다면 음악 폴더도 쓰기가 가능해야 합니다(:ro 없이).",
+      "failedHelp": "실패 원인은 WaveFlow 로그에 있습니다.",
+      "nothingSent": "아무것도 보내지 않았습니다",
+      "interrupted": "업로드가 중단되었습니다"
     },
     "tags": {
       "action": "메타데이터 수정",
@@ -4094,7 +4103,8 @@
       "reconcile_bulk": "서버 연결 간 복사",
       "server_push": "서버로 변경 사항 전송",
       "server_copy": "서버에서 다음 곡 복사 중"
-    }
+    },
+    "refused": "거부됨: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "전체 라이브러리",
@@ -5059,7 +5069,8 @@
     "reconciliation_profile_changed": "다른 프로필이 활성화되어 아무것도 복사되지 않았습니다.",
     "reconciliation_binding_changed": "다른 서버 계정으로 로그인되어 복사가 중지되었습니다. 이미 복사된 항목은 유지됩니다.",
     "reconciliation_link_profile_changed": "다른 프로필이 활성화되어 아무것도 변경되지 않았습니다.",
-    "remote_account_changed": "그사이 다른 서버 계정으로 로그인되어 작업이 중지되었습니다."
+    "remote_account_changed": "그사이 다른 서버 계정으로 로그인되어 작업이 중지되었습니다.",
+    "upload_running": "서버 확인 또는 업로드가 이미 진행 중입니다."
   },
   "wavesync": {
     "menu": {
@@ -5152,5 +5163,18 @@
     "notice": {
       "addedSkipped": "WaveSync에 추가됨: {{count}} · 공유 불가: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "서버에 재생목록을 만들었습니다",
+    "waiting": "서버가 응답하면 재생목록을 보냅니다",
+    "refused": "서버가 재생목록을 거부했습니다",
+    "added": "서버 재생목록에 넣은 곡: {{n}}",
+    "missing": "아직 서버에 없는 곡: {{n}}",
+    "missingHelp": "그래서 서버 재생목록에는 없습니다. 곡 보내기: 설정 → 연결.",
+    "refusedHelp": "여기에는 만들어졌습니다. 거부 내용은 설정 → 연결에 표시됩니다.",
+    "failed": "서버에 재생목록을 만들지 못했습니다",
+    "failedHelp": "여기에는 만들어졌습니다. 원인은 WaveFlow 로그에 있습니다.",
+    "noAccount": "여기에는 만들어졌지만, 로그인한 서버 계정이 없습니다.",
+    "notFilled": "이곳의 재생목록에 곡을 추가하지 못했습니다."
   }
 }

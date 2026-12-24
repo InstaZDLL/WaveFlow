@@ -161,6 +161,10 @@ pub struct TaskSnapshot {
     /// `0` means indeterminate. Kept as a number rather than an
     /// `Option` so the two cases have one shape on the wire.
     pub total: u64,
+    /// Items the task is done with and that did not go through, apart from
+    /// `current`, which they would otherwise fill as if they had. Zero for a
+    /// task that does not count them.
+    pub refused: u64,
     pub cancellable: bool,
     /// A cancel has been asked for and the task has not exited yet.
     /// The button stays visible but stops accepting clicks — a second
@@ -201,6 +205,7 @@ struct TaskEntry {
     detail: Option<String>,
     current: u64,
     total: u64,
+    refused: u64,
     cancel: Cancellation,
     cancelling: bool,
     /// True until this task's [`TaskHandle`] is dropped. See
@@ -216,6 +221,7 @@ impl TaskEntry {
             detail: self.detail.clone(),
             current: self.current,
             total: self.total,
+            refused: self.refused,
             // Always true today: every long operation turned out to
             // have an honest stopping point. Kept on the wire because
             // the frontend renders a row with no button when it is
@@ -282,6 +288,7 @@ impl TaskRegistry {
                     detail: None,
                     current: 0,
                     total,
+                    refused: 0,
                     cancel,
                     cancelling: false,
                     live: Arc::clone(&live),
@@ -412,13 +419,21 @@ impl TaskHandle {
     /// task that ends on a full bar shows a full bar rather than
     /// whatever the last throttled tick happened to say.
     pub fn progress(&self, current: u64, total: u64) {
-        let complete = total > 0 && current >= total;
+        self.progress_refusing(current, 0, total);
+    }
+
+    /// [`progress`](Self::progress) for work whose items can be refused one
+    /// by one: `refused` is counted beside `current` instead of in it, so a
+    /// run where nothing went through does not end on a full bar.
+    pub fn progress_refusing(&self, current: u64, refused: u64, total: u64) {
+        let complete = total > 0 && current + refused >= total;
         {
             let mut inner = self.registry.lock();
             let Some(entry) = inner.entries.get_mut(&self.id) else {
                 return;
             };
             entry.current = current;
+            entry.refused = refused;
             entry.total = total;
         }
         if complete {

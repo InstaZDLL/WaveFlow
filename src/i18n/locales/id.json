@@ -4050,11 +4050,20 @@
         "unsupported_format": "Format yang ditolak server: {{count}}",
         "too_large": "Terlalu besar: {{count}}",
         "quota_exceeded": "Ruang server habis: {{count}}",
-        "library_closed": "Pustaka menolak unggahan: {{count}}",
         "too_many_sessions": "Terlalu banyak unggahan sekaligus: {{count}}",
         "unknown_verdict": "Jawaban server tidak dikenali: {{count}}",
         "failed": "Gagal: {{count}}"
-      }
+      },
+      "statDuplicates": "Salinan berkas yang sudah ditautkan",
+      "sending": "Lagu terunggah: {{done}} dari {{total}}",
+      "asking": "Menunggu jawaban server…",
+      "notSent": "Tidak terunggah: {{count}}",
+      "closed": "Pustaka “{{library}}” tidak menerima unggahan.",
+      "closedHelp": "Untuk membukanya, di situs web server: Settings → Admin → “Name, folder and deletion” → “Accept uploads”.",
+      "closedDocker": "Jika server berjalan dengan Docker, folder musiknya juga harus bisa ditulisi (tanpa :ro).",
+      "failedHelp": "Penyebab kegagalan ada di log WaveFlow.",
+      "nothingSent": "Tidak ada yang terunggah",
+      "interrupted": "Unggahan terputus"
     },
     "tags": {
       "action": "Perbaiki metadata",
@@ -4094,7 +4103,8 @@
       "reconcile_bulk": "Menyalin melalui tautan server",
       "server_push": "Mengirim perubahan ke server",
       "server_copy": "Menyalin lagu berikutnya dari server"
-    }
+    },
+    "refused": "Ditolak: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "seluruh pustaka",
@@ -5059,7 +5069,8 @@
     "reconciliation_profile_changed": "Profil lain menjadi aktif: tidak ada yang disalin.",
     "reconciliation_binding_changed": "Akun server lain telah masuk: penyalinan berhenti, yang sudah disalin tetap ada.",
     "reconciliation_link_profile_changed": "Profil lain menjadi aktif: tidak ada yang diubah.",
-    "remote_account_changed": "Sementara itu akun server lain telah masuk: operasi berhenti."
+    "remote_account_changed": "Sementara itu akun server lain telah masuk: operasi berhenti.",
+    "upload_running": "Pemindaian atau unggahan ke server sedang berjalan."
   },
   "wavesync": {
     "menu": {
@@ -5152,5 +5163,18 @@
     "notice": {
       "addedSkipped": "Ditambahkan ke WaveSync: {{count}} · tidak bisa dibagikan: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Playlist dibuat di server",
+    "waiting": "Playlist akan dikirim begitu server menjawab",
+    "refused": "Server menolak playlist ini",
+    "added": "Lagu yang masuk ke playlist server: {{n}}",
+    "missing": "Lagu yang belum ada di server: {{n}}",
+    "missingHelp": "Jadi lagu itu tidak ada di playlist server. Untuk mengunggah lagu: Pengaturan → Koneksi.",
+    "refusedHelp": "Di sini playlist tetap dibuat. Penolakannya ditampilkan di Pengaturan → Koneksi.",
+    "failed": "Playlist tidak dibuat di server",
+    "failedHelp": "Di sini playlist tetap dibuat. Penyebabnya ada di log WaveFlow.",
+    "noAccount": "Di sini playlist tetap dibuat, tetapi tidak ada akun server yang masuk.",
+    "notFilled": "Lagu tidak bisa ditambahkan ke playlist di sini."
   }
 }

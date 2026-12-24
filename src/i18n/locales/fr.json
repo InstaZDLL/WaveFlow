@@ -4167,11 +4167,20 @@
         "unsupported_format": "Format refusé par le serveur : {{count}}",
         "too_large": "Trop volumineux : {{count}}",
         "quota_exceeded": "Plus de place sur le serveur : {{count}}",
-        "library_closed": "Bibliothèque fermée aux envois : {{count}}",
         "too_many_sessions": "Trop d'envois simultanés : {{count}}",
         "unknown_verdict": "Réponse du serveur non reconnue : {{count}}",
         "failed": "Échecs : {{count}}"
-      }
+      },
+      "statDuplicates": "Copies d'un fichier déjà relié",
+      "sending": "Titres envoyés : {{done}} sur {{total}}",
+      "asking": "En attente de la réponse du serveur…",
+      "notSent": "Non envoyés : {{count}}",
+      "closed": "La bibliothèque « {{library}} » n'accepte pas les envois.",
+      "closedHelp": "Pour l'ouvrir, sur le site du serveur : Réglages → Administration → « Nom, dossier et suppression » → « Accepter les envois ».",
+      "closedDocker": "Si le serveur tourne avec Docker, son dossier de musique doit aussi être accessible en écriture (sans :ro).",
+      "failedHelp": "La cause des échecs est dans le journal de WaveFlow.",
+      "nothingSent": "Rien n'a été envoyé",
+      "interrupted": "L'envoi s'est interrompu"
     },
     "tags": {
       "action": "Corriger les métadonnées",
@@ -4212,7 +4221,8 @@
       "reconcile_bulk": "Copie sur les liens serveur",
       "server_push": "Envoi des modifications au serveur",
       "server_copy": "Copie du titre suivant depuis le serveur"
-    }
+    },
+    "refused": "Refusés : {{n}}"
   },
   "smartRuleSummary": {
     "everything": "toute la bibliothèque",
@@ -5218,7 +5228,8 @@
     "reconciliation_profile_changed": "Un autre profil est devenu actif : rien n'a été copié.",
     "reconciliation_binding_changed": "Un autre compte serveur s'est connecté : la copie s'est arrêtée, ce qui était déjà copié reste.",
     "reconciliation_link_profile_changed": "Un autre profil est devenu actif : rien n'a été modifié.",
-    "remote_account_changed": "Un autre compte serveur s'est connecté entre-temps : l'opération s'est arrêtée."
+    "remote_account_changed": "Un autre compte serveur s'est connecté entre-temps : l'opération s'est arrêtée.",
+    "upload_running": "Une analyse ou un envoi vers le serveur est déjà en cours."
   },
   "wavesync": {
     "menu": {
@@ -5311,5 +5322,18 @@
     "notice": {
       "addedSkipped": "Ajoutées à WaveSync : {{count}} · impossibles à partager : {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Playlist créée sur le serveur",
+    "waiting": "La playlist partira vers le serveur dès qu'il répondra",
+    "refused": "Le serveur a refusé la playlist",
+    "added": "Titres mis dans la playlist du serveur : {{n}}",
+    "missing": "Titres pas encore sur le serveur : {{n}}",
+    "missingHelp": "Ils manquent donc à sa playlist. Pour envoyer des titres : Paramètres → Connexions.",
+    "refusedHelp": "Elle est bien créée ici. Le refus est affiché dans Paramètres → Connexions.",
+    "failed": "La playlist n'a pas été créée sur le serveur",
+    "failedHelp": "Elle est bien créée ici. La cause est dans le journal de WaveFlow.",
+    "noAccount": "Elle est bien créée ici, mais aucun compte serveur n'est connecté.",
+    "notFilled": "Les titres n'ont pas pu être ajoutés à la playlist d'ici."
   }
 }

@@ -4463,11 +4463,20 @@
         "unsupported_format": "صيغة يرفضها الخادم: {{count}}",
         "too_large": "أكبر من المسموح: {{count}}",
         "quota_exceeded": "لا مساحة على الخادم: {{count}}",
-        "library_closed": "المكتبة لا تقبل الرفع: {{count}}",
         "too_many_sessions": "عمليات رفع متزامنة أكثر من اللازم: {{count}}",
         "unknown_verdict": "ردّ غير معروف من الخادم: {{count}}",
         "failed": "فشلت: {{count}}"
-      }
+      },
+      "statDuplicates": "نسخ من ملف مرتبط بالفعل",
+      "sending": "المقاطع المرفوعة: {{done}} من {{total}}",
+      "asking": "في انتظار رد الخادم…",
+      "notSent": "لم تُرفع: {{count}}",
+      "closed": "المكتبة «{{library}}» لا تقبل الرفع.",
+      "closedHelp": "لفتحها، على موقع الخادم: Settings → Admin → «Name, folder and deletion» → «Accept uploads».",
+      "closedDocker": "إذا كان الخادم يعمل عبر Docker، فيجب أن يكون مجلد الموسيقى قابلًا للكتابة أيضًا (من دون ‎:ro).",
+      "failedHelp": "سبب الإخفاقات مدوَّن في سجل WaveFlow.",
+      "nothingSent": "لم يُرفع أي شيء",
+      "interrupted": "انقطع الرفع"
     },
     "tags": {
       "action": "تصحيح البيانات الوصفية",
@@ -4511,7 +4520,8 @@
     "more_zero": "لا مهام أخرى",
     "more_two": "مهمتان أخريان",
     "more_few": "{{count}} مهام أخرى",
-    "more_many": "{{count}} مهمة أخرى"
+    "more_many": "{{count}} مهمة أخرى",
+    "refused": "المرفوضة: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "المكتبة كاملة",
@@ -5630,7 +5640,8 @@
     "reconciliation_profile_changed": "أصبح ملف شخصي آخر نشطًا: لم يُنسخ أي شيء.",
     "reconciliation_binding_changed": "سُجّل الدخول بحساب خادم آخر: توقّف النسخ، ويبقى ما نُسخ بالفعل.",
     "reconciliation_link_profile_changed": "أصبح ملف شخصي آخر نشطًا: لم يُغيَّر أي شيء.",
-    "remote_account_changed": "سُجّل الدخول بحساب خادم آخر في الأثناء: توقّفت العملية."
+    "remote_account_changed": "سُجّل الدخول بحساب خادم آخر في الأثناء: توقّفت العملية.",
+    "upload_running": "هناك فحص أو رفع إلى الخادم جارٍ بالفعل."
   },
   "wavesync": {
     "menu": {
@@ -5723,5 +5734,18 @@
     "notice": {
       "addedSkipped": "أُضيف إلى WaveSync: {{count}} · لا يمكن مشاركته: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "أُنشئت قائمة التشغيل على الخادم",
+    "waiting": "ستُرسل قائمة التشغيل إلى الخادم فور استجابته",
+    "refused": "رفض الخادم قائمة التشغيل",
+    "added": "المقاطع الموضوعة في قائمة الخادم: {{n}}",
+    "missing": "المقاطع غير الموجودة على الخادم بعد: {{n}}",
+    "missingHelp": "لذلك لا توجد في قائمته. لرفع المقاطع: الإعدادات → الاتصالات.",
+    "refusedHelp": "أُنشئت هنا مع ذلك. يظهر الرفض في الإعدادات → الاتصالات.",
+    "failed": "لم تُنشأ قائمة التشغيل على الخادم",
+    "failedHelp": "أُنشئت هنا مع ذلك. السبب مدوَّن في سجل WaveFlow.",
+    "noAccount": "أُنشئت هنا مع ذلك، لكن لا يوجد حساب خادم مسجَّل الدخول.",
+    "notFilled": "تعذّرت إضافة المقاطع إلى قائمة التشغيل هنا."
   }
 }

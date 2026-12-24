@@ -262,6 +262,27 @@ impl Mutation {
         };
         is_placeholder(id).then_some(id.as_str())
     }
+
+    /// Name `remote_id` where this edit still names `placeholder`, now that
+    /// the server has created what it stood for. Answers whether it did.
+    ///
+    /// The creation itself is left alone: it is the entry being resolved,
+    /// which the drain removes. Applied to the queue on disk and to the
+    /// entries a pass has already read from it, through this one function,
+    /// so the two cannot disagree on what a creation renames.
+    pub fn follow_creation(&mut self, placeholder: &str, remote_id: &str) -> bool {
+        let id = match self {
+            Mutation::UpdatePlaylist { playlist_id, .. }
+            | Mutation::DeletePlaylist { playlist_id } => playlist_id,
+            Mutation::UpdateShare { share_id, .. } | Mutation::DeleteShare { share_id } => share_id,
+            _ => return false,
+        };
+        if id != placeholder {
+            return false;
+        }
+        *id = remote_id.to_string();
+        true
+    }
 }
 
 /// A queued entry as stored.
@@ -402,6 +423,43 @@ pub async fn is_operation_queued(
             .fetch_optional(&mut *conn)
             .await?;
     Ok(found.is_some())
+}
+
+/// Where a group of entries queued together stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupState {
+    /// None is queued any more: the server took them all.
+    Sent,
+    /// At least one is still owed to the server, and none was refused.
+    Waiting,
+    /// The server refused one, which can never succeed.
+    Refused,
+}
+
+/// [`GroupState`] of the entries stamped `operations`.
+///
+/// An entry leaves the queue once the server accepts it, and stays marked
+/// when it is refused, so the rows left say it all, provided the queue is
+/// still the one they were put in: a sign-in to another account empties it,
+/// which the caller checks first.
+pub async fn group_state(
+    conn: &mut SqliteConnection,
+    operations: &[String],
+) -> AppResult<GroupState> {
+    let mut state = GroupState::Sent;
+    for operation in operations {
+        let failed_at: Option<Option<i64>> =
+            sqlx::query_scalar("SELECT failed_at FROM remote_mutation WHERE operation_id = ?")
+                .bind(operation)
+                .fetch_optional(&mut *conn)
+                .await?;
+        match failed_at {
+            Some(Some(_)) => return Ok(GroupState::Refused),
+            Some(None) => state = GroupState::Waiting,
+            None => {}
+        }
+    }
+    Ok(state)
 }
 
 /// Record an attempt that failed but may still succeed later.
@@ -635,56 +693,14 @@ async fn rewrite_queued_references(
     for row in rows {
         let id: i64 = row.try_get("id")?;
         let payload: String = row.try_get("payload")?;
-        let Ok(mutation) = serde_json::from_str::<Mutation>(&payload) else {
+        let Ok(mut mutation) = serde_json::from_str::<Mutation>(&payload) else {
             continue;
         };
-        if mutation.placeholder_dependency() != Some(placeholder) {
+        if !mutation.follow_creation(placeholder, remote_id) {
             continue;
         }
-        let rewritten = match mutation {
-            Mutation::UpdatePlaylist {
-                name,
-                comment,
-                public,
-                add,
-                remove_indexes,
-                clear_comment,
-                ..
-            } => Mutation::UpdatePlaylist {
-                playlist_id: remote_id.to_string(),
-                name,
-                comment,
-                public,
-                add,
-                remove_indexes,
-                clear_comment,
-            },
-            Mutation::DeletePlaylist { .. } => Mutation::DeletePlaylist {
-                playlist_id: remote_id.to_string(),
-            },
-            Mutation::UpdateShare {
-                description,
-                expires_at,
-                clear_description,
-                clear_expires_at,
-                ..
-            } => Mutation::UpdateShare {
-                share_id: remote_id.to_string(),
-                description,
-                expires_at,
-                clear_description,
-                clear_expires_at,
-            },
-            Mutation::DeleteShare { .. } => Mutation::DeleteShare {
-                share_id: remote_id.to_string(),
-            },
-            // The creation itself is the row being resolved; it is
-            // removed by the drain on success, so there is nothing to
-            // rewrite.
-            other => other,
-        };
         sqlx::query("UPDATE remote_mutation SET payload = ? WHERE id = ?")
-            .bind(serde_json::to_string(&rewritten).map_err(|err| {
+            .bind(serde_json::to_string(&mutation).map_err(|err| {
                 crate::error::AppError::Other(format!("could not serialize a mutation: {err}"))
             })?)
             .bind(id)

@@ -466,18 +466,36 @@ export function remoteUpdateTrackTags(
   return invoke<void>("remote_update_track_tags", { trackId, edit });
 }
 
+/** What "Also create on <server>" did, as `ServerPlaylistReport`. */
+export interface ServerPlaylistReport {
+  /** Tracks of the local playlist the server's one names. */
+  added: number;
+  /** Tracks of the local playlist that are not on the server yet. */
+  missing: number;
+  /** `sent`: the server has it. `waiting`: queued, it goes later (offline,
+   *  or the server does not answer). `refused`: the server said no. */
+  push: "sent" | "waiting" | "refused";
+}
+
 /**
- * Create a remote playlist.
+ * Create on the server the local playlist `playlistId`, once it is filled:
+ * the backend reads its tracks and names those the server has.
  *
- * Resolves to the identifier it is known by locally — a temporary one
- * until the creation reaches the server, which then replaces it. Re-read
- * rather than holding on to it.
+ * `profileId` is the profile the playlist was created in, `binding` the
+ * account it is meant for ({@link RemoteStatus.binding}): another one of
+ * either rejects, and nothing is created. Answers once the server has it, or
+ * after ten seconds at most.
  */
-export function remoteCreatePlaylist(
-  name: string,
-  trackIds: string[] = [],
-): Promise<string> {
-  return invoke<string>("remote_create_playlist", { name, trackIds });
+export function remoteCreatePlaylistFromLocal(
+  playlistId: number,
+  profileId: number,
+  binding: string,
+): Promise<ServerPlaylistReport> {
+  return invoke<ServerPlaylistReport>("remote_create_playlist_from_local", {
+    playlistId,
+    expectedProfileId: profileId,
+    binding,
+  });
 }
 
 /**
@@ -726,6 +744,8 @@ export interface UploadPlan {
   candidates: UploadCandidate[];
   /** Linked without a single request: their digest was already mirrored. */
   linked_offline: number;
+  /** Second copies of a file already linked: on the server, and not linked. */
+  duplicates: number;
   unreadable: number;
   unsupported: number;
   cancelled: boolean;
@@ -757,6 +777,8 @@ export interface SkippedUpload {
 export interface UploadOutcome {
   uploaded: UploadedTrack[];
   skipped: SkippedUpload[];
+  /** Tracks never offered: the library takes no uploads, whatever the file. */
+  unasked: number;
   cancelled: boolean;
 }
 
@@ -766,11 +788,17 @@ export interface UploadSurveyProgress {
   total: number;
 }
 
-/** Progress event payload (`remote:upload-progress`), one per chunk. */
+/** Progress event payload (`remote:upload-progress`), one per chunk and one
+ *  as each track ends. */
 export interface UploadProgress {
-  track_id: number;
-  sent: number;
-  total: number;
+  uploaded: number;
+  /** Tracks the server turned out to have already. */
+  present: number;
+  /** Tracks that did not go, whatever the reason. */
+  refused: number;
+  tracks: number;
+  /** The file whose bytes are moving, `null` between two of them. */
+  sending: { track_id: number; sent: number; total: number } | null;
 }
 
 /** The server libraries an upload can target. Whether one *accepts* uploads is

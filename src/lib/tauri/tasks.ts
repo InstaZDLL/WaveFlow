@@ -17,6 +17,8 @@ export interface TaskSnapshot {
   current: number;
   /** `0` means indeterminate. */
   total: number;
+  /** Items done with that did not go through, apart from `current`. */
+  refused: number;
   cancellable: boolean;
   /** A stop has been asked for and the task has not exited yet. */
   cancelling: boolean;

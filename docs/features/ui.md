@@ -296,6 +296,10 @@ it stops and the registry routes to it — re-deriving five stopping points woul
 have got at least one wrong. A task whose whole mechanism is a flag registers
 `Cancellation::Flag` and polls `is_cancelling()`.
 
+A row whose items can be refused one by one (an upload) shows how many were, in
+amber beside the count. They do not fill the bar: a run where nothing went
+through ends on an empty one.
+
 Two things a stopping point has to respect, both learned the hard way:
 
 - **A row with no total still counts.** `total = 0` means indeterminate, and

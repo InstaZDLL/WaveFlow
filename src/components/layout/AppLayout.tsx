@@ -54,6 +54,7 @@ import { TaskStatusBar } from "./TaskStatusBar";
 import { PlaybackAlertToast } from "../common/PlaybackAlertToast";
 import { QueueToast } from "../common/QueueToast";
 import { RatingNoticeToast } from "../common/RatingNoticeToast";
+import { ServerPlaylistToast } from "../common/ServerPlaylistToast";
 import { WriteFailedToast } from "../common/WriteFailedToast";
 import { WaveSyncDialog } from "../wavesync/WaveSyncDialog";
 import { WaveSyncNotice } from "../wavesync/WaveSyncNotice";
@@ -1379,6 +1380,7 @@ export function AppLayout() {
         <UpdateBanner />
         <ScanProgressToast />
         <ImportNoticeToast />
+        <ServerPlaylistToast />
         <PlaybackAlertToast />
         <QueueToast />
         <RatingNoticeToast />

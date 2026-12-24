@@ -4050,11 +4050,20 @@
         "unsupported_format": "服务器不接受的格式：{{count}}",
         "too_large": "文件过大：{{count}}",
         "quota_exceeded": "服务器空间不足：{{count}}",
-        "library_closed": "音乐库不接受上传：{{count}}",
         "too_many_sessions": "同时上传过多：{{count}}",
         "unknown_verdict": "此版本无法识别的结果：{{count}}",
         "failed": "失败：{{count}}"
-      }
+      },
+      "statDuplicates": "已关联文件的副本",
+      "sending": "已上传曲目：{{done}} / {{total}}",
+      "asking": "正在等待服务器回应…",
+      "notSent": "未上传：{{count}}",
+      "closed": "音乐库“{{library}}”不接受上传。",
+      "closedHelp": "如需开放，请在服务器网站上打开：设置 → 管理 → “名称、文件夹与删除” → “接受上传”。",
+      "closedDocker": "如果服务器使用 Docker 运行，其音乐文件夹也必须可写（不加 :ro）。",
+      "failedHelp": "失败原因记录在 WaveFlow 的日志中。",
+      "nothingSent": "没有上传任何内容",
+      "interrupted": "上传已中断"
     },
     "tags": {
       "action": "修正元数据",
@@ -4094,7 +4103,8 @@
       "reconcile_bulk": "通过服务器关联复制",
       "server_push": "向服务器发送更改",
       "server_copy": "正在从服务器复制下一首曲目"
-    }
+    },
+    "refused": "被拒绝：{{n}}"
   },
   "smartRuleSummary": {
     "everything": "整个音乐库",
@@ -5059,7 +5069,8 @@
     "reconciliation_profile_changed": "另一个配置文件已激活：未复制任何内容。",
     "reconciliation_binding_changed": "已登录另一个服务器账户：复制已停止，已复制的内容保持不变。",
     "reconciliation_link_profile_changed": "另一个配置文件已激活：未更改任何内容。",
-    "remote_account_changed": "其间已登录另一个服务器账户：操作已停止。"
+    "remote_account_changed": "其间已登录另一个服务器账户：操作已停止。",
+    "upload_running": "已有一次检查或上传正在进行。"
   },
   "wavesync": {
     "menu": {
@@ -5152,5 +5163,18 @@
     "notice": {
       "addedSkipped": "已添加到 WaveSync：{{count}} · 无法共享：{{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "已在服务器上创建播放列表",
+    "waiting": "服务器一有回应，播放列表就会发送",
+    "refused": "服务器拒绝了该播放列表",
+    "added": "已放入服务器播放列表的曲目：{{n}}",
+    "missing": "尚未在服务器上的曲目：{{n}}",
+    "missingHelp": "因此服务器的播放列表中没有它们。上传曲目：设置 → 连接。",
+    "refusedHelp": "本机上已创建。拒绝信息显示在 设置 → 连接。",
+    "failed": "未能在服务器上创建播放列表",
+    "failedHelp": "本机上已创建。原因记录在 WaveFlow 的日志中。",
+    "noAccount": "本机上已创建，但没有登录任何服务器账户。",
+    "notFilled": "无法将曲目添加到本机的播放列表。"
   }
 }

@@ -4053,11 +4053,20 @@
         "unsupported_format": "Indeling die de server weigert: {{count}}",
         "too_large": "Te groot: {{count}}",
         "quota_exceeded": "Geen ruimte meer op de server: {{count}}",
-        "library_closed": "Bibliotheek accepteert geen uploads: {{count}}",
         "too_many_sessions": "Te veel uploads tegelijk: {{count}}",
         "unknown_verdict": "Onbekend antwoord van de server: {{count}}",
         "failed": "Mislukt: {{count}}"
-      }
+      },
+      "statDuplicates": "Kopieën van een gekoppeld bestand",
+      "sending": "Geüploade nummers: {{done}} van {{total}}",
+      "asking": "Wachten op antwoord van de server…",
+      "notSent": "Niet geüpload: {{count}}",
+      "closed": "De bibliotheek ‘{{library}}’ accepteert geen uploads.",
+      "closedHelp": "Openzetten doe je op de website van de server: Settings → Admin → ‘Name, folder and deletion’ → ‘Accept uploads’.",
+      "closedDocker": "Draait de server in Docker, dan moet ook de muziekmap beschrijfbaar zijn (zonder :ro).",
+      "failedHelp": "De oorzaak van de fouten staat in het logboek van WaveFlow.",
+      "nothingSent": "Er is niets geüpload",
+      "interrupted": "De upload is onderbroken"
     },
     "tags": {
       "action": "Metadata corrigeren",
@@ -4097,7 +4106,8 @@
       "reconcile_bulk": "Kopiëren via serverkoppelingen",
       "server_push": "Wijzigingen naar de server sturen",
       "server_copy": "Volgend nummer kopiëren van de server"
-    }
+    },
+    "refused": "Geweigerd: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "de hele bibliotheek",
@@ -5065,7 +5075,8 @@
     "reconciliation_profile_changed": "Een ander profiel werd actief: er is niets gekopieerd.",
     "reconciliation_binding_changed": "Er is een ander serveraccount aangemeld: de kopie is gestopt, wat al gekopieerd was blijft behouden.",
     "reconciliation_link_profile_changed": "Een ander profiel werd actief: er is niets gewijzigd.",
-    "remote_account_changed": "Intussen is er een ander serveraccount aangemeld: de bewerking is gestopt."
+    "remote_account_changed": "Intussen is er een ander serveraccount aangemeld: de bewerking is gestopt.",
+    "upload_running": "Er loopt al een analyse of een upload naar de server."
   },
   "wavesync": {
     "menu": {
@@ -5158,5 +5169,18 @@
     "notice": {
       "addedSkipped": "Toegevoegd aan WaveSync: {{count}} · niet te delen: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Afspeellijst aangemaakt op de server",
+    "waiting": "De afspeellijst gaat naar de server zodra die antwoordt",
+    "refused": "De server heeft de afspeellijst geweigerd",
+    "added": "Nummers in de afspeellijst van de server: {{n}}",
+    "missing": "Nummers die nog niet op de server staan: {{n}}",
+    "missingHelp": "Ze ontbreken dus in die afspeellijst. Nummers uploaden: Instellingen → Verbindingen.",
+    "refusedHelp": "Hier is hij wel aangemaakt. De weigering staat in Instellingen → Verbindingen.",
+    "failed": "De afspeellijst is niet aangemaakt op de server",
+    "failedHelp": "Hier is hij wel aangemaakt. De oorzaak staat in het logboek van WaveFlow.",
+    "noAccount": "Hier is hij wel aangemaakt, maar er is geen serveraccount aangemeld.",
+    "notFilled": "De nummers konden niet aan de afspeellijst hier worden toegevoegd."
   }
 }

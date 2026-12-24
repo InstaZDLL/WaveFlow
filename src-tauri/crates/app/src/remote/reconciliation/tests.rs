@@ -819,3 +819,208 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
     .unwrap();
     assert_eq!(copied, vec![2, 1]);
 }
+
+/// A profile bound to `account`, with a playlist of `tracks` in that order:
+/// each a local id and the status of its link to `remote-<id>`, `None` for a
+/// track that has none. No file is behind any of them: none is to be read.
+async fn seed_playlist(pool: &SqlitePool, tracks: &[(i64, Option<&str>)]) {
+    sqlx::raw_sql(
+        "INSERT INTO remote_binding
+                (id, server_url, flavour, account_id, device_id, cursor, created_at, updated_at)
+             VALUES (1, 'https://music.test', 'waveflow', 'account', 'device', 0, 0, 0);
+         INSERT INTO playlist (id, name, created_at, updated_at) VALUES (10, 'Local mix', 1, 1);",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    for (position, (id, status)) in tracks.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO track
+                    (id, library_id, file_path, file_hash, file_size, file_modified,
+                     title, duration_ms, added_at, is_available)
+                 VALUES (?, 1, ?, ?, 10, 0, 'Same title', 0, 0, 1)",
+        )
+        .bind(id)
+        .bind(format!("/nowhere/{id}.flac"))
+        .bind(format!("scan-{id}"))
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO playlist_track (playlist_id, track_id, position, added_at)
+                 VALUES (10, ?, ?, 1)",
+        )
+        .bind(id)
+        .bind(position as i64)
+        .execute(pool)
+        .await
+        .unwrap();
+        // The server has a track by the same title for every one of them:
+        // what is not linked is never matched by its name.
+        sqlx::query(
+            "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at, in_catalogue)
+                 VALUES (?, 'Same title', 10, ?, 0, 1)",
+        )
+        .bind(format!("remote-{id}"))
+        .bind(format!("{id:064x}"))
+        .execute(pool)
+        .await
+        .unwrap();
+        if let Some(status) = status {
+            sqlx::query(
+                "INSERT INTO remote_track_link
+                        (local_track_id, remote_track_id, method, verified_full_hash,
+                         status, playback_preference, confirmed_at, verified_at)
+                     VALUES (?, ?, 'exact_full_hash', ?, ?, 'local_first', 100, 100)",
+            )
+            .bind(id)
+            .bind(format!("remote-{id}"))
+            .bind(format!("{id:064x}"))
+            .bind(status)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+    }
+}
+
+async fn account(pool: &SqlitePool) -> String {
+    let mut conn = pool.acquire().await.unwrap();
+    crate::remote::binding::binding_identity(&mut conn)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// The server playlist a twin left in the projection.
+async fn twin_tracks(pool: &SqlitePool, twin: &ServerTwin) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT track_remote_id FROM remote_playlist_track
+          WHERE playlist_remote_id = ? ORDER BY position",
+    )
+    .bind(&twin.queued.local_id)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_twin_names_every_confirmed_track_in_the_local_order() {
+    let pool = pool().await;
+    seed_playlist(
+        &pool,
+        &[
+            (3, Some("confirmed")),
+            (1, None),
+            (4, Some("stale")),
+            (2, Some("confirmed")),
+            (5, Some("confirmed")),
+        ],
+    )
+    .await;
+    // A drive not plugged in: the server's copy is what its playlist plays.
+    sqlx::query("UPDATE track SET is_available = 0 WHERE id = 5")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let twin = create_server_twin(&pool, 10, &account(&pool).await)
+        .await
+        .unwrap();
+
+    assert_eq!((twin.added, twin.missing), (3, 2));
+    assert_eq!(
+        twin_tracks(&pool, &twin).await,
+        ["remote-3", "remote-2", "remote-5"]
+    );
+    let (name, queued): (String, i64) = sqlx::query_as(
+        "SELECT (SELECT name FROM remote_playlist), (SELECT count(*) FROM remote_mutation)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((name.as_str(), queued), ("Local mix", 1));
+}
+
+#[tokio::test]
+async fn an_empty_playlist_has_an_empty_twin() {
+    let pool = pool().await;
+    seed_playlist(&pool, &[]).await;
+
+    let twin = create_server_twin(&pool, 10, &account(&pool).await)
+        .await
+        .unwrap();
+
+    assert_eq!((twin.added, twin.missing), (0, 0));
+    assert!(twin_tracks(&pool, &twin).await.is_empty());
+    assert_eq!(twin.queued.operations.len(), 1, "it is still created");
+}
+
+/// A link outlives a track deleted on the server, and naming that track would
+/// have the whole playlist refused. One sent since the last copy of the
+/// catalogue is in no copy either, and is there.
+#[tokio::test]
+async fn a_twin_leaves_out_a_track_gone_from_the_server_but_not_one_just_sent() {
+    let pool = pool().await;
+    seed_playlist(
+        &pool,
+        &[
+            (1, Some("confirmed")),
+            (2, Some("confirmed")),
+            (3, Some("confirmed")),
+            (4, Some("confirmed")),
+        ],
+    )
+    .await;
+    // 2 deleted there, 3 deleted there but still named by a playlist, 4 sent
+    // after the walk.
+    for statement in [
+        "DELETE FROM remote_track WHERE remote_id IN ('remote-2', 'remote-4')",
+        "UPDATE remote_track SET in_catalogue = 0 WHERE remote_id = 'remote-3'",
+        "UPDATE remote_track_link SET verified_at = 300 WHERE local_track_id = 4",
+        "INSERT INTO remote_library (remote_id, name, mirrored_at) VALUES ('a', 'A', 200)",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let bound = account(&pool).await;
+
+    let twin = create_server_twin(&pool, 10, &bound).await.unwrap();
+    assert_eq!((twin.added, twin.missing), (2, 2));
+    assert_eq!(twin_tracks(&pool, &twin).await, ["remote-1", "remote-4"]);
+
+    // With a library never copied, no absence is known to be one.
+    sqlx::query("INSERT INTO remote_library (remote_id, name) VALUES ('b', 'B')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let twin = create_server_twin(&pool, 10, &bound).await.unwrap();
+    assert_eq!((twin.added, twin.missing), (4, 0));
+}
+
+#[tokio::test]
+async fn no_twin_is_created_on_another_account() {
+    let pool = pool().await;
+    seed_playlist(&pool, &[(1, Some("confirmed"))]).await;
+    let ticked = account(&pool).await;
+    sqlx::query("UPDATE remote_binding SET account_id = 'another' WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let refused = create_server_twin(&pool, 10, &ticked).await;
+
+    assert!(matches!(
+        refused,
+        Err(AppError::Shown {
+            kind: crate::error::ShownKind::RemoteAccountChanged,
+            ..
+        })
+    ));
+    let written: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM remote_playlist) + (SELECT count(*) FROM remote_mutation)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(written, 0);
+}

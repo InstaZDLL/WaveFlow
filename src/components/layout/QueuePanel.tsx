@@ -290,17 +290,12 @@ export function QueuePanel({
           // Read before the create, at the moment the preview's count
           // was taken: the queue may move while it runs.
           const ids = savableQueueIds(items);
-          const created = await createFromModal(data);
-          if (created?.id != null && ids.length > 0) {
-            try {
-              await addTracksToPlaylist(created.id, ids);
-            } catch (err) {
-              // The playlist exists; returning it keeps the modal from
-              // offering a retry that would create a duplicate.
-              console.error("[QueuePanel] save queue tracks failed", err);
-            }
-          }
-          return created;
+          return createFromModal(
+            data,
+            ids.length > 0
+              ? (playlistId) => addTracksToPlaylist(playlistId, ids)
+              : null,
+          );
         }}
       />
 

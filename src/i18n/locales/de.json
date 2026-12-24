@@ -4053,11 +4053,20 @@
         "unsupported_format": "Vom Server abgelehntes Format: {{count}}",
         "too_large": "Zu groß: {{count}}",
         "quota_exceeded": "Kein Platz mehr auf dem Server: {{count}}",
-        "library_closed": "Bibliothek nimmt keine Dateien an: {{count}}",
         "too_many_sessions": "Zu viele Uploads gleichzeitig: {{count}}",
         "unknown_verdict": "Unbekannte Serverantwort: {{count}}",
         "failed": "Fehlgeschlagen: {{count}}"
-      }
+      },
+      "statDuplicates": "Kopien einer verknüpften Datei",
+      "sending": "Hochgeladene Titel: {{done}} von {{total}}",
+      "asking": "Warten auf die Antwort des Servers…",
+      "notSent": "Nicht hochgeladen: {{count}}",
+      "closed": "Die Bibliothek „{{library}}“ nimmt keine Uploads an.",
+      "closedHelp": "So öffnest du sie auf der Website des Servers: Einstellungen → Admin → „Name, Ordner und Löschen“ → „Uploads annehmen“.",
+      "closedDocker": "Läuft der Server mit Docker, muss auch sein Musikordner beschreibbar sein (ohne :ro).",
+      "failedHelp": "Die Ursache der Fehler steht im Protokoll von WaveFlow.",
+      "nothingSent": "Es wurde nichts hochgeladen",
+      "interrupted": "Der Upload wurde unterbrochen"
     },
     "tags": {
       "action": "Metadaten korrigieren",
@@ -4097,7 +4106,8 @@
       "reconcile_bulk": "Übertragung über Server-Verknüpfungen",
       "server_push": "Änderungen an den Server senden",
       "server_copy": "Nächsten Titel vom Server kopieren"
-    }
+    },
+    "refused": "Abgelehnt: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "die ganze Bibliothek",
@@ -5065,7 +5075,8 @@
     "reconciliation_profile_changed": "Ein anderes Profil wurde aktiv: Es wurde nichts kopiert.",
     "reconciliation_binding_changed": "Ein anderes Serverkonto hat sich angemeldet: Die Übertragung wurde angehalten, bereits Übertragenes bleibt erhalten.",
     "reconciliation_link_profile_changed": "Ein anderes Profil wurde aktiv: Es wurde nichts geändert.",
-    "remote_account_changed": "Inzwischen hat sich ein anderes Serverkonto angemeldet: Der Vorgang wurde angehalten."
+    "remote_account_changed": "Inzwischen hat sich ein anderes Serverkonto angemeldet: Der Vorgang wurde angehalten.",
+    "upload_running": "Eine Prüfung oder ein Upload zum Server läuft bereits."
   },
   "wavesync": {
     "menu": {
@@ -5158,5 +5169,18 @@
     "notice": {
       "addedSkipped": "Zu WaveSync hinzugefügt: {{count}} · nicht teilbar: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Playlist auf dem Server erstellt",
+    "waiting": "Die Playlist wird gesendet, sobald der Server antwortet",
+    "refused": "Der Server hat die Playlist abgelehnt",
+    "added": "Titel in der Playlist des Servers: {{n}}",
+    "missing": "Titel, die noch nicht auf dem Server sind: {{n}}",
+    "missingHelp": "Sie fehlen daher in seiner Playlist. Titel hochladen: Einstellungen → Verbindungen.",
+    "refusedHelp": "Hier wurde sie trotzdem erstellt. Die Ablehnung wird unter Einstellungen → Verbindungen angezeigt.",
+    "failed": "Die Playlist wurde nicht auf dem Server erstellt",
+    "failedHelp": "Hier wurde sie trotzdem erstellt. Die Ursache steht im Protokoll von WaveFlow.",
+    "noAccount": "Hier wurde sie trotzdem erstellt, aber es ist kein Serverkonto angemeldet.",
+    "notFilled": "Die Titel konnten der Playlist hier nicht hinzugefügt werden."
   }
 }

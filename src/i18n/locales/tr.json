@@ -4053,11 +4053,20 @@
         "unsupported_format": "Sunucunun reddettiği biçim: {{count}}",
         "too_large": "Çok büyük: {{count}}",
         "quota_exceeded": "Sunucuda yer kalmadı: {{count}}",
-        "library_closed": "Kütüphane yüklemeye kapalı: {{count}}",
         "too_many_sessions": "Aynı anda çok fazla yükleme: {{count}}",
         "unknown_verdict": "Tanınmayan sunucu yanıtı: {{count}}",
         "failed": "Başarısız: {{count}}"
-      }
+      },
+      "statDuplicates": "İlişkili bir dosyanın kopyaları",
+      "sending": "Yüklenen parça: {{done}} / {{total}}",
+      "asking": "Sunucunun yanıtı bekleniyor…",
+      "notSent": "Yüklenmeyen: {{count}}",
+      "closed": "“{{library}}” kütüphanesi yükleme kabul etmiyor.",
+      "closedHelp": "Açmak için sunucunun web sitesinde: Settings → Admin → “Name, folder and deletion” → “Accept uploads”.",
+      "closedDocker": "Sunucu Docker ile çalışıyorsa müzik klasörü de yazılabilir olmalı (:ro olmadan).",
+      "failedHelp": "Hataların nedeni WaveFlow günlüğünde.",
+      "nothingSent": "Hiçbir şey yüklenmedi",
+      "interrupted": "Yükleme yarıda kesildi"
     },
     "tags": {
       "action": "Üst verileri düzelt",
@@ -4097,7 +4106,8 @@
       "reconcile_bulk": "Sunucu bağlantılarında kopyalama",
       "server_push": "Değişiklikleri sunucuya gönderme",
       "server_copy": "Sonraki parça sunucudan kopyalanıyor"
-    }
+    },
+    "refused": "Reddedilen: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "tüm kütüphane",
@@ -5065,7 +5075,8 @@
     "reconciliation_profile_changed": "Başka bir profil etkin hâle geldi: hiçbir şey kopyalanmadı.",
     "reconciliation_binding_changed": "Başka bir sunucu hesabıyla oturum açıldı: kopyalama durdu, zaten kopyalananlar korunuyor.",
     "reconciliation_link_profile_changed": "Başka bir profil etkin hâle geldi: hiçbir şey değiştirilmedi.",
-    "remote_account_changed": "Bu sırada başka bir sunucu hesabıyla oturum açıldı: işlem durdu."
+    "remote_account_changed": "Bu sırada başka bir sunucu hesabıyla oturum açıldı: işlem durdu.",
+    "upload_running": "Sunucu için bir tarama veya yükleme zaten sürüyor."
   },
   "wavesync": {
     "menu": {
@@ -5158,5 +5169,18 @@
     "notice": {
       "addedSkipped": "WaveSync'e eklendi: {{count}} · paylaşılamıyor: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Çalma listesi sunucuda oluşturuldu",
+    "waiting": "Sunucu yanıt verir vermez çalma listesi gönderilecek",
+    "refused": "Sunucu çalma listesini reddetti",
+    "added": "Sunucudaki listeye konan parça: {{n}}",
+    "missing": "Henüz sunucuda olmayan parça: {{n}}",
+    "missingHelp": "Bu yüzden oradaki listede yoklar. Parça yüklemek için: Ayarlar → Bağlantılar.",
+    "refusedHelp": "Burada yine de oluşturuldu. Ret şurada görünür: Ayarlar → Bağlantılar.",
+    "failed": "Çalma listesi sunucuda oluşturulmadı",
+    "failedHelp": "Burada yine de oluşturuldu. Nedeni WaveFlow günlüğünde.",
+    "noAccount": "Burada yine de oluşturuldu, ancak oturum açmış bir sunucu hesabı yok.",
+    "notFilled": "Parçalar buradaki çalma listesine eklenemedi."
   }
 }

@@ -4167,11 +4167,20 @@
         "unsupported_format": "Formato que el servidor rechaza: {{count}}",
         "too_large": "Demasiado grandes: {{count}}",
         "quota_exceeded": "Sin espacio en el servidor: {{count}}",
-        "library_closed": "Biblioteca cerrada a las subidas: {{count}}",
         "too_many_sessions": "Demasiadas subidas a la vez: {{count}}",
         "unknown_verdict": "Respuesta del servidor no reconocida: {{count}}",
         "failed": "Fallidas: {{count}}"
-      }
+      },
+      "statDuplicates": "Copias de un archivo ya vinculado",
+      "sending": "Canciones subidas: {{done}} de {{total}}",
+      "asking": "Esperando la respuesta del servidor…",
+      "notSent": "Sin subir: {{count}}",
+      "closed": "La biblioteca «{{library}}» no acepta subidas.",
+      "closedHelp": "Para abrirla, en el sitio web del servidor: Ajustes → Administración → «Nombre, carpeta y eliminación» → «Aceptar subidas».",
+      "closedDocker": "Si el servidor funciona con Docker, su carpeta de música también debe admitir escritura (sin :ro).",
+      "failedHelp": "La causa de los fallos está en el registro de WaveFlow.",
+      "nothingSent": "No se ha subido nada",
+      "interrupted": "La subida se ha interrumpido"
     },
     "tags": {
       "action": "Corregir los metadatos",
@@ -4212,7 +4221,8 @@
       "reconcile_bulk": "Copia en los vínculos del servidor",
       "server_push": "Envío de cambios al servidor",
       "server_copy": "Copia de la siguiente canción desde el servidor"
-    }
+    },
+    "refused": "Rechazadas: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "toda la biblioteca",
@@ -5218,7 +5228,8 @@
     "reconciliation_profile_changed": "Otro perfil pasó a estar activo: no se ha copiado nada.",
     "reconciliation_binding_changed": "Se ha conectado otra cuenta del servidor: la copia se ha detenido y lo ya copiado se mantiene.",
     "reconciliation_link_profile_changed": "Otro perfil pasó a estar activo: no se ha cambiado nada.",
-    "remote_account_changed": "Mientras tanto se ha conectado otra cuenta del servidor: la operación se ha detenido."
+    "remote_account_changed": "Mientras tanto se ha conectado otra cuenta del servidor: la operación se ha detenido.",
+    "upload_running": "Ya hay un análisis o una subida al servidor en curso."
   },
   "wavesync": {
     "menu": {
@@ -5311,5 +5322,18 @@
     "notice": {
       "addedSkipped": "Añadidas a WaveSync: {{count}} · no se pueden compartir: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Lista creada en el servidor",
+    "waiting": "La lista se enviará al servidor en cuanto responda",
+    "refused": "El servidor ha rechazado la lista",
+    "added": "Canciones incluidas en la lista del servidor: {{n}}",
+    "missing": "Canciones que aún no están en el servidor: {{n}}",
+    "missingHelp": "Por eso faltan en su lista. Para subir canciones: Configuración → Conexiones.",
+    "refusedHelp": "Aquí sí se ha creado. El rechazo se muestra en Configuración → Conexiones.",
+    "failed": "La lista no se ha creado en el servidor",
+    "failedHelp": "Aquí sí se ha creado. La causa está en el registro de WaveFlow.",
+    "noAccount": "Aquí sí se ha creado, pero no hay ninguna cuenta del servidor conectada.",
+    "notFilled": "No se han podido añadir las canciones a la lista de aquí."
   }
 }

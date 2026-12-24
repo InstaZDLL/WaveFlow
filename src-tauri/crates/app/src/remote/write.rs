@@ -43,6 +43,15 @@ use crate::{
     state::AppState,
 };
 
+/// Tracks named by one playlist request.
+///
+/// The server reads at most 16 KiB of a playlist request's body, and answers
+/// 413 past it, which no retry changes. A track costs 39 bytes there (a
+/// quoted UUID and its comma), so 300 of them and the longest name stay well
+/// under it, where a playlist of 420 titles did not fit. More tracks travel
+/// as further appends, sent in the queue's order behind the first.
+const PLAYLIST_TRACKS_PER_REQUEST: usize = 300;
+
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -160,29 +169,26 @@ pub async fn set_rating_in_tx(
     Ok(())
 }
 
+/// A playlist just written to the projection, and what will carry it to the
+/// server.
+pub struct QueuedPlaylist {
+    /// The `local:` identifier the projection shows it under. A caller
+    /// holding it re-reads rather than assumes it survives, since the
+    /// server's replaces it.
+    pub local_id: String,
+    /// The operation identifiers queued for it, in the order they go out.
+    pub operations: Vec<String>,
+}
+
 /// Create a playlist the server has never heard of.
 ///
 /// It gets a `local:` identifier so the projection can key on it like
 /// any other, which is what makes it visible and editable straight away.
-/// Returns that identifier — a caller holding it should re-read rather
-/// than assume it survives, since the server's replaces it.
-pub async fn create_playlist(
-    state: &AppState,
-    name: &str,
-    track_ids: &[String],
-) -> AppResult<String> {
-    let pool = lease(state).await?;
-    let mut tx = pool.begin().await?;
-    let id = create_playlist_in_tx(&mut tx, name, track_ids).await?;
-    tx.commit().await?;
-    Ok(id)
-}
-
 pub async fn create_playlist_in_tx(
     conn: &mut SqliteConnection,
     name: &str,
     track_ids: &[String],
-) -> AppResult<String> {
+) -> AppResult<QueuedPlaylist> {
     let name = name.trim();
     if name.is_empty() {
         return Err(AppError::Other("a playlist needs a name".into()));
@@ -213,16 +219,50 @@ pub async fn create_playlist_in_tx(
         .await?;
     }
 
-    mutation::enqueue(
-        conn,
-        &Mutation::CreatePlaylist {
-            local_id: local_id.clone(),
-            name: name.to_string(),
-            track_ids: track_ids.to_vec(),
-        },
-    )
-    .await?;
-    Ok(local_id)
+    let (first, rest) = track_ids.split_at(track_ids.len().min(PLAYLIST_TRACKS_PER_REQUEST));
+    let mut operations = vec![
+        mutation::enqueue(
+            conn,
+            &Mutation::CreatePlaylist {
+                local_id: local_id.clone(),
+                name: name.to_string(),
+                track_ids: first.to_vec(),
+            },
+        )
+        .await?,
+    ];
+    operations.extend(enqueue_added_tracks(conn, &local_id, rest).await?);
+    Ok(QueuedPlaylist {
+        local_id,
+        operations,
+    })
+}
+
+/// Queue `track_ids` as appends to `playlist_id`, as many as it takes.
+async fn enqueue_added_tracks(
+    conn: &mut SqliteConnection,
+    playlist_id: &str,
+    track_ids: &[String],
+) -> AppResult<Vec<String>> {
+    let mut operations = Vec::new();
+    for chunk in track_ids.chunks(PLAYLIST_TRACKS_PER_REQUEST) {
+        operations.push(
+            mutation::enqueue(
+                conn,
+                &Mutation::UpdatePlaylist {
+                    playlist_id: playlist_id.to_string(),
+                    name: None,
+                    comment: None,
+                    public: None,
+                    add: chunk.to_vec(),
+                    remove_indexes: Vec::new(),
+                    clear_comment: false,
+                },
+            )
+            .await?,
+        );
+    }
+    Ok(operations)
 }
 
 /// Rename a playlist, set or empty its comment, change its visibility.
@@ -435,19 +475,7 @@ pub async fn add_playlist_tracks_in_tx(
         .execute(&mut *conn)
         .await?;
 
-    mutation::enqueue(
-        conn,
-        &Mutation::UpdatePlaylist {
-            playlist_id: playlist_id.to_string(),
-            name: None,
-            comment: None,
-            public: None,
-            add: track_ids.to_vec(),
-            remove_indexes: Vec::new(),
-            clear_comment: false,
-        },
-    )
-    .await?;
+    enqueue_added_tracks(conn, playlist_id, track_ids).await?;
     Ok(())
 }
 

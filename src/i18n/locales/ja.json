@@ -4050,11 +4050,20 @@
         "unsupported_format": "サーバーが受け付けない形式：{{count}}",
         "too_large": "容量超過：{{count}}",
         "quota_exceeded": "サーバーの空き容量なし：{{count}}",
-        "library_closed": "ライブラリがアップロードを受け付けていません：{{count}}",
         "too_many_sessions": "同時アップロードが多すぎます：{{count}}",
         "unknown_verdict": "このバージョンでは認識できない応答：{{count}}",
         "failed": "失敗：{{count}}"
-      }
+      },
+      "statDuplicates": "関連付け済みファイルのコピー",
+      "sending": "アップロードした曲: {{done}} / {{total}}",
+      "asking": "サーバーの応答を待っています…",
+      "notSent": "未送信: {{count}}",
+      "closed": "ライブラリ「{{library}}」はアップロードを受け付けていません。",
+      "closedHelp": "受け付けるには、サーバーのウェブサイトで 設定 → 管理 → 「名前、フォルダ、削除」 → 「アップロードを受け付ける」 を選びます。",
+      "closedDocker": "サーバーを Docker で動かしている場合は、音楽フォルダーも書き込み可能にする必要があります（:ro なし）。",
+      "failedHelp": "失敗の原因は WaveFlow のログにあります。",
+      "nothingSent": "何も送信されませんでした",
+      "interrupted": "アップロードが中断されました"
     },
     "tags": {
       "action": "メタデータを修正",
@@ -4094,7 +4103,8 @@
       "reconcile_bulk": "サーバーリンクへのコピー",
       "server_push": "変更をサーバーへ送信",
       "server_copy": "次の曲をサーバーからコピー中"
-    }
+    },
+    "refused": "拒否: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "ライブラリ全体",
@@ -5059,7 +5069,8 @@
     "reconciliation_profile_changed": "別のプロフィールが有効になったため、何もコピーされませんでした。",
     "reconciliation_binding_changed": "別のサーバーアカウントでサインインしたため、コピーを停止しました。コピー済みの分はそのまま残ります。",
     "reconciliation_link_profile_changed": "別のプロフィールが有効になったため、何も変更されませんでした。",
-    "remote_account_changed": "その間に別のサーバーアカウントでサインインしたため、処理を停止しました。"
+    "remote_account_changed": "その間に別のサーバーアカウントでサインインしたため、処理を停止しました。",
+    "upload_running": "サーバーへのスキャンまたはアップロードはすでに実行中です。"
   },
   "wavesync": {
     "menu": {
@@ -5152,5 +5163,18 @@
     "notice": {
       "addedSkipped": "WaveSync に追加：{{count}} · 共有できない：{{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "サーバーにプレイリストを作成しました",
+    "waiting": "サーバーが応答し次第、プレイリストを送信します",
+    "refused": "サーバーがプレイリストを拒否しました",
+    "added": "サーバーのプレイリストに入れた曲: {{n}}",
+    "missing": "まだサーバーにない曲: {{n}}",
+    "missingHelp": "そのため、サーバーのプレイリストには入っていません。曲を送信するには: 設定 → 接続。",
+    "refusedHelp": "この端末には作成されています。拒否の内容は 設定 → 接続 に表示されます。",
+    "failed": "サーバーにプレイリストを作成できませんでした",
+    "failedHelp": "この端末には作成されています。原因は WaveFlow のログにあります。",
+    "noAccount": "この端末には作成されていますが、サーバーのアカウントにログインしていません。",
+    "notFilled": "この端末のプレイリストに曲を追加できませんでした。"
   }
 }

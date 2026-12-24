@@ -264,6 +264,10 @@ error_kinds! {
     /// `sync_v2` only, like the one above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     RemoteAccountChanged,
+    /// A survey of what the server lacks, or an upload to it, is already
+    /// running. `sync_v2` only, like the one above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    UploadRunning,
     /// The ListenBrainz token field was left empty.
     ListenbrainzTokenEmpty,
     /// ListenBrainz did not accept the token.

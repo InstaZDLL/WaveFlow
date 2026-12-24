@@ -8,7 +8,8 @@ import { usePlaylist } from "./usePlaylist";
  * context menu, the selection bar. Owns the create dialog, so a surface
  * that offers the action only calls `open(ids)` and mounts `render()`.
  *
- * The playlist is created empty and the tracks are added once it exists.
+ * The playlist is created empty and the tracks are added once it exists,
+ * which `useCreatePlaylistFromModal` does with what it is handed here.
  * That second step was the caller's to remember, and every caller that
  * only opened a shared dialog forgot it: the track menu in the detail
  * views, the player surfaces and the library, and the selection bar
@@ -45,22 +46,14 @@ export function useCreatePlaylistWithTracks() {
         isOpen={isOpen}
         onClose={close}
         incomingTrackCount={trackIds.length}
-        onCreate={async (data) => {
-          const created = await createFromModal(data);
-          if (created?.id != null && trackIds.length > 0) {
-            try {
-              await addTracksToPlaylist(created.id, trackIds);
-            } catch (err) {
-              // The playlist exists; returning it keeps the dialog from
-              // offering a retry that would create a duplicate.
-              console.error(
-                "[playlist] add tracks to new playlist failed",
-                err,
-              );
-            }
-          }
-          return created;
-        }}
+        onCreate={(data) =>
+          createFromModal(
+            data,
+            trackIds.length > 0
+              ? (playlistId) => addTracksToPlaylist(playlistId, trackIds)
+              : null,
+          )
+        }
       />
     ),
     [isOpen, close, trackIds, createFromModal, addTracksToPlaylist],

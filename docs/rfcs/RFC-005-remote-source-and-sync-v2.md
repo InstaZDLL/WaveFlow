@@ -417,7 +417,10 @@ once); removal queues `remove_indexes`; reorder, for which the mutation has no
 move, queues a full replace (`remove_indexes` for every position + `add` in the
 new order). `RemoteServerCard` in Settings is connection-only —
 identify, sign in, sync, sign out, forget. `CreatePlaylistModal` offers an "also
-create on the server" checkbox when one is connected. All of it self-hides when
+create on the server" checkbox when one is connected: the server's playlist is
+made from the local one once that holds its tracks, and takes every track whose
+link is confirmed ([how](../features/playlists.md#also-create-on-the-server)).
+All of it self-hides when
 `sync_v2` is off — the frontend probes `remote_get_status`, since TypeScript
 cannot see a Cargo feature.
 
@@ -572,6 +575,23 @@ quota. Two hundred offers would open two hundred sessions, all but one idle,
 holding quota nothing is spending — and would meet a per-account ceiling whose
 value this client cannot know. With the deduplication already done offline, the
 batch buys nothing.
+
+**A closed library ends the sweep.** Most refusals are about one file, or can
+be — a format, a size, what is left of a quota — so the sweep goes on to the
+next track. `library_closed` is the library's own setting, and the server's
+default: it is the same answer for every track, so the first one stops the
+sweep and the tracks never offered are counted apart (`unasked`). The card then
+says that nothing went, why, and where the setting is on the server; that
+report outlives a new survey, until the next upload or a profile switch. What
+was refused is counted apart from what went, on the card and in the status bar,
+and written to the log by reason with the local track ids, never a path or an
+address.
+
+**A second local copy is not a missing track.** `remote_track_link` holds one
+local track per server track, so of two local files with the same bytes only
+one is linked. The other is on the server and has nothing to send: the survey
+counts it as a copy (`duplicates`), not among the linked ones, and finds it
+again each time.
 
 Resumption rests on reading the session state rather than deducing it. A chunk
 whose acknowledgement was lost is the ordinary shape of a home connection

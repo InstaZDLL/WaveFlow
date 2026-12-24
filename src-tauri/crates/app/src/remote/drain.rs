@@ -140,7 +140,12 @@ pub fn spawn(handle: tauri::AppHandle) {
 /// Every pass drains the queue of `profile_id`, the profile the copy wrote
 /// into: once another one is active, the push ends, and that queue waits
 /// on disk for its own profile's next gesture or sync.
-pub fn spawn_until_settled(handle: tauri::AppHandle, profile_id: i64) {
+///
+/// The push goes on by itself whether or not the returned handle is awaited.
+pub fn spawn_until_settled(
+    handle: tauri::AppHandle,
+    profile_id: i64,
+) -> tauri::async_runtime::JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
         let state = handle.state::<AppState>();
@@ -181,7 +186,7 @@ pub fn spawn_until_settled(handle: tauri::AppHandle, profile_id: i64) {
                 }
             }
         }
-    });
+    })
 }
 
 /// Push what is queued. Does nothing, successfully, when there is
@@ -255,14 +260,14 @@ async fn pass(
         return Err(account_changed());
     }
 
-    let queued = {
+    let mut queued: std::collections::VecDeque<_> = {
         let mut conn = pool.acquire().await?;
         let batch = mutation::pending_batch(&mut conn, BATCH).await?;
         report.interrupted = batch.interrupted;
-        batch.entries
+        batch.entries.into()
     };
 
-    for entry in queued {
+    while let Some(entry) = queued.pop_front() {
         // Read after the batch, so the first check also vouches for what
         // the batch read; then before every later request, since a sign-in
         // can land while one is out.
@@ -305,6 +310,17 @@ async fn pass(
                 }
                 mutation::remove(&mut tx, entry.id).await?;
                 tx.commit().await?;
+                // The queue on disk was renamed above, but what this pass
+                // already read was not: an edit queued behind its playlist's
+                // creation would still leave under the placeholder, and be
+                // marked refused for a playlist that now exists.
+                if let (Some(placeholder), Some(Echo::Created(created))) =
+                    (entry.mutation.placeholder_dependency(), &echo)
+                {
+                    for later in &mut queued {
+                        later.mutation.follow_creation(placeholder, &created.id);
+                    }
+                }
                 report.sent += 1;
             }
             Err(failure) => match failure.kind {
@@ -686,4 +702,4 @@ async fn send(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

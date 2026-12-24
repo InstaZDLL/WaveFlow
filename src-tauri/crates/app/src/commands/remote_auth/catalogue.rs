@@ -128,7 +128,7 @@ async fn copy_pool(
 
 /// [`pinned_pool`], for a decision on a link: confirming, refusing, its
 /// playback preference, removing it (`ReconciliationLinkProfileChanged`).
-async fn link_pool(
+pub(super) async fn link_pool(
     state: &AppState,
     expected_profile_id: i64,
 ) -> AppResult<crate::state::ProfilePool> {

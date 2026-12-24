@@ -9,7 +9,11 @@ use waveflow_core::repository::{
     sqlite::playlist::{append_tracks_conn, insert_custom_conn},
 };
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ShownKind};
+use crate::remote::{
+    binding::binding_identity,
+    write::{create_playlist_in_tx, QueuedPlaylist},
+};
 
 use super::{
     now_ms, playlist_link_freshness, PlaylistConversionItem, PlaylistConversionPreview,
@@ -251,8 +255,9 @@ where
                 .iter()
                 .filter_map(|item| item.remote_track_id.clone())
                 .collect::<Vec<_>>();
-            crate::remote::write::create_playlist_in_tx(&mut tx, &preview.source_name, &track_ids)
+            create_playlist_in_tx(&mut tx, &preview.source_name, &track_ids)
                 .await?
+                .local_id
         }
         "server_to_local" => {
             let now = now_ms();
@@ -287,5 +292,97 @@ where
         direction: direction.to_string(),
         destination_id,
         converted_tracks: preview.total_tracks,
+    })
+}
+
+/// What [`create_server_twin`] queued, and what it had to leave out.
+pub struct ServerTwin {
+    pub queued: QueuedPlaylist,
+    /// Tracks of the local playlist the server's one names.
+    pub added: usize,
+    /// Tracks of the local playlist the server does not have yet, as far as
+    /// the links say.
+    pub missing: usize,
+}
+
+/// Create on the server the playlist the user has just made and filled here
+/// ("Also create on <server>"), with every track whose link is confirmed, in
+/// the local order.
+///
+/// Read from the local playlist, never from a list of the caller's: the
+/// playlist is what the user looks at, whatever put the tracks in it. All in
+/// one transaction, under the write lock, so the account, the links and the
+/// queued creation describe the same moment.
+///
+/// Unlike [`convert_playlist`], a track that cannot be named does not block
+/// the others: it is counted in [`ServerTwin::missing`], which the user is
+/// told. A track counts as the server's on its link alone:
+///
+/// - no file is read. The conversion hashes every file again, which for a
+///   thousand FLAC tracks is tens of gigabytes and minutes, held under the
+///   write lock. A playlist names a song, its bytes are not what
+///   travels, and a file retagged since it was linked is still that song. A
+///   link that no longer holds is marked `stale` by what found it out (a
+///   reconciliation, the server's feed), and a stale one is left out here;
+/// - a file that is not there at the moment does not count against it: the
+///   server's copy is the one its playlist plays.
+///
+/// A confirmed link can also outlive its server track, since nothing removes
+/// the link of a track deleted over there, and naming one such track makes the
+/// server refuse the whole playlist. So a track out of the copied catalogue is
+/// left out, but only once every library was copied since the link was last
+/// proved: one just sent from here is in no copy yet, and is there all the same.
+///
+/// `binding` is the account ([`binding_identity`]) the user ticked the box
+/// for: with another one signed in, nothing is created
+/// (`RemoteAccountChanged`).
+pub async fn create_server_twin(
+    pool: &SqlitePool,
+    playlist_id: i64,
+    binding: &str,
+) -> AppResult<ServerTwin> {
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
+    if binding_identity(&mut tx).await?.as_deref() != Some(binding) {
+        return Err(AppError::shown(
+            ShownKind::RemoteAccountChanged,
+            "another server account signed in: the playlist was not created there",
+        ));
+    }
+    let name: String = sqlx::query_scalar("SELECT name FROM playlist WHERE id = ?")
+        .bind(playlist_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Other("local playlist not found".into()))?;
+    // `NULL` while a library was never copied whole, which vouches for no
+    // absence.
+    let copied_at: Option<i64> = sqlx::query_scalar(
+        "SELECT CASE WHEN count(*) = count(mirrored_at) THEN min(mirrored_at) END
+           FROM remote_library",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let tracks: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT CASE WHEN l.status = 'confirmed'
+                      AND (rt.in_catalogue = 1 OR ? IS NULL OR l.verified_at >= ?)
+                     THEN l.remote_track_id END
+           FROM playlist_track pt
+           LEFT JOIN remote_track_link l ON l.local_track_id = pt.track_id
+           LEFT JOIN remote_track rt ON rt.remote_id = l.remote_track_id
+          WHERE pt.playlist_id = ?
+          ORDER BY pt.position, pt.track_id",
+    )
+    .bind(copied_at)
+    .bind(copied_at)
+    .bind(playlist_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    let total = tracks.len();
+    let track_ids: Vec<String> = tracks.into_iter().flatten().collect();
+    let queued = create_playlist_in_tx(&mut tx, &name, &track_ids).await?;
+    tx.commit().await?;
+    Ok(ServerTwin {
+        queued,
+        added: track_ids.len(),
+        missing: total - track_ids.len(),
     })
 }
