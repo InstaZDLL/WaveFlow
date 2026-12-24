@@ -120,7 +120,11 @@ export function desktopLyricsSecondWeight(fontWeight: number): number {
  * **Letter spacing** is added after every character, the last one
  * included, which leaves a centred line half of it off its centre. As
  * much again at the line's start puts it back; that side is the text's
- * own, since a line takes its direction from what it says.
+ * own, since a line takes its direction from what it says. A negative
+ * spacing pulls the last character past the end of its box instead, so
+ * there the padding goes on the line's end: the line is centred the same
+ * way, and the spacing only ever adds padding. Taken off the start, it
+ * would leave that side thinner than the outline it is there to hold.
  */
 export function desktopLyricsLineStyle(
   style: Pick<
@@ -131,16 +135,16 @@ export function desktopLyricsLineStyle(
   const block = `max(0.1em, ${style.outlineWidth}px)`;
   const inline = `max(0.15em, ${style.outlineWidth}px)`;
   const tight = Math.max(0, (CLIP_SAFE_LINE_HEIGHT - style.lineHeight) / 2);
-  const spaced = style.letterSpacing !== 0;
+  const wider = Math.max(0, style.letterSpacing);
+  const closer = Math.max(0, -style.letterSpacing);
   return {
     lineHeight: style.lineHeight,
-    letterSpacing: spaced ? `${style.letterSpacing}em` : undefined,
+    letterSpacing:
+      style.letterSpacing !== 0 ? `${style.letterSpacing}em` : undefined,
     textShadow: desktopLyricsOutline(style.outlineWidth),
     paddingBlock: tight > 0 ? `calc(${block} + ${tight}em)` : block,
-    paddingInlineStart: spaced
-      ? `calc(${inline} + ${style.letterSpacing}em)`
-      : inline,
-    paddingInlineEnd: inline,
+    paddingInlineStart: wider > 0 ? `calc(${inline} + ${wider}em)` : inline,
+    paddingInlineEnd: closer > 0 ? `calc(${inline} + ${closer}em)` : inline,
     marginBlock: tight > 0 ? `${-tight}em` : undefined,
   };
 }

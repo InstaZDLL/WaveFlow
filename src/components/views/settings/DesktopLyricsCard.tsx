@@ -129,8 +129,9 @@ export function DesktopLyricsCard() {
           </p>
           {/* The row under the line, as the overlay draws it: the line
               spacing is the distance between the two, and one row alone
-              would not show it. */}
-          {style.showNextLine && (
+              would not show it. Shown whenever the overlay can have that
+              row, which a translation fills as well as the next line. */}
+          {(style.showNextLine || style.showTranslation) && (
             <p
               className="truncate"
               style={{
