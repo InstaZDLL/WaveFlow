@@ -147,6 +147,12 @@ export function isPlaylistChanged(err: unknown): boolean {
   return err instanceof BackendError && err.kind === "playlist_changed";
 }
 
+/** Whether the backend refused a copy that would no longer be the one its
+ *  preview showed. */
+export function isPlaylistPreviewChanged(err: unknown): boolean {
+  return err instanceof BackendError && err.kind === "playlist_preview_changed";
+}
+
 /**
  * Run `write` with the ids of a local playlist's tracks in the order `mode`
  * shows them, `null` for the stored order, which the backend reads itself.

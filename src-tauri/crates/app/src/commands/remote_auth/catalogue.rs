@@ -339,9 +339,10 @@ pub struct ConvertedPlaylist {
     push: Option<super::projection::PlaylistPush>,
 }
 
-/// Convert a playlist only when every source row still has a confirmed link.
-/// The backend rebuilds the preview inside the write transaction so a stale
-/// browser confirmation cannot silently omit tracks. `expected_profile_id` is
+/// Convert a playlist the user confirmed on its preview. The backend rebuilds
+/// the preview inside the write transaction and refuses the copy
+/// (`PlaylistPreviewChanged`) when its `fingerprint` is no longer
+/// `previewed`, so what is copied is what was shown. `expected_profile_id` is
 /// the profile the preview was read on: another one active answers
 /// `ReconciliationProfileChanged` and converts nothing. `order` is the one
 /// that was previewed.
@@ -353,6 +354,7 @@ pub async fn remote_convert_playlist(
     source_id: String,
     expected_profile_id: i64,
     order: Option<Vec<i64>>,
+    previewed: String,
 ) -> AppResult<ConvertedPlaylist> {
     let pool = copy_pool(&state, expected_profile_id).await?;
     let result = crate::remote::reconciliation::convert_playlist(
@@ -360,6 +362,7 @@ pub async fn remote_convert_playlist(
         &direction,
         &source_id,
         order.as_deref(),
+        &previewed,
     )
     .await?;
     let mut push = None;

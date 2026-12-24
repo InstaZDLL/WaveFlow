@@ -1202,3 +1202,46 @@ async fn a_playlist_the_server_refuses_to_create_reads_as_refused() {
     drop(conn);
     assert_eq!(refusal_of(&bench).await, creation);
 }
+
+/// A version that sent a playlist whole left its creation refused, too long
+/// for the server. It is given up for good: no later pass sends it, and the
+/// copy the user makes since is the only playlist the server gets.
+#[tokio::test]
+async fn a_creation_once_refused_never_comes_back_beside_its_copy() {
+    let (bench, server) = playlist_bench(false).await;
+    let tracks = some_tracks(980);
+    let mut tx = bench.pool.begin().await.unwrap();
+    let whole = Mutation::CreatePlaylist {
+        local_id: mutation::new_placeholder(),
+        name: "Mix".into(),
+        track_ids: tracks.clone(),
+    };
+    mutation::enqueue(&mut tx, &whole).await.unwrap();
+    tx.commit().await.unwrap();
+    let report = push(&bench).await;
+    assert_eq!((report.sent, report.failed), (0, 1));
+
+    for _ in 0..2 {
+        let report = push(&bench).await;
+        assert_eq!((report.sent, report.failed), (0, 0));
+    }
+    assert_eq!(server.seen.lock().unwrap().len(), 1);
+
+    settled_playlist(&bench, &tracks).await;
+    push(&bench).await;
+
+    assert_eq!(*server.held.lock().unwrap(), tracks);
+    let creations = |seen: &[(String, usize)]| {
+        seen.iter()
+            .filter(|(call, _)| call == "POST /api/v2/playlists")
+            .count()
+    };
+    assert_eq!(creations(&server.seen.lock().unwrap()), 2);
+    let kept: (i64, i64) = sqlx::query_as(
+        "SELECT count(*), coalesce(sum(failed_at IS NOT NULL), 0) FROM remote_mutation",
+    )
+    .fetch_one(&bench.pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, (1, 1));
+}

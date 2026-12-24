@@ -18,12 +18,11 @@
 //!
 //! ## No file is read
 //!
-//! A unit copy re-reads the local file in full and checks it against the
-//! link's proof before it writes ([`super::links`]). Doing that per link
-//! would read the whole library to move some hearts. A bulk action only
-//! touches links whose `status` is `confirmed`, as the last "Find matches"
-//! left them: that sweep re-reads every linked file and marks the ones
-//! whose bytes moved `stale`, which is exactly what a bulk action skips.
+//! A copy moves hearts and stars, never bytes, so what it needs of a link is
+//! that the server's track is still the one it names. A `confirmed` link says
+//! so; so does a `stale` one the server still holds the proof of, whose local
+//! file alone changed: rating a track is enough for that, the rating being
+//! written into the file. A link whose server half moved is left alone.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -34,6 +33,8 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 use crate::db::lock_waiters;
 use crate::error::{AppError, AppResult, ShownKind};
 use crate::remote::binding::binding_identity;
+
+use super::SERVER_HOLDS;
 
 /// `profile_setting` key of the playback preference a new link is given.
 /// Written by the settings card through `useProfileSetting`, read here when
@@ -50,11 +51,13 @@ const BATCH: i64 = 500;
 /// Largest page of [`link_page`].
 const MAX_PAGE: i64 = 500;
 
-/// A link the bulk actions may act on: confirmed, its local file present,
-/// its server track in the mirror — the conditions of a unit copy, minus
-/// the re-read.
-const ACTIONABLE: &str =
-    "(l.status = 'confirmed' AND t.is_available = 1 AND rt.remote_id IS NOT NULL)";
+/// A link a copy may act on: confirmed, or stale by its local file alone, its
+/// local file present and its server track in the mirror.
+const ACTIONABLE: &str = concat!(
+    "((l.status = 'confirmed' OR ",
+    server_holds_sql!(),
+    ") AND t.is_available = 1 AND rt.remote_id IS NOT NULL)"
+);
 
 /// [`popm_to_stars`] in SQL, on `t.rating`. Kept beside it: the summary
 /// counts with this one and the actions decide with the other, and a test
@@ -140,9 +143,10 @@ pub struct ReconciliationSummary {
     pub links: i64,
     pub confirmed: i64,
     pub stale: i64,
-    /// Confirmed links whose favourite differs on the two sides.
+    /// Links a copy can act on whose favourite differs on the two sides.
     pub favorites_differ: i64,
-    /// Confirmed links whose rating, in stars, differs on the two sides.
+    /// Links a copy can act on whose rating, in stars, differs on the two
+    /// sides.
     pub ratings_differ: i64,
     /// Links played from the other side than [`Self::default_preference`].
     pub preference_overrides: i64,
@@ -208,6 +212,9 @@ pub struct LinkRow {
     /// Both ratings in stars, 0 unrated, converted as a copy would.
     pub local_stars: u8,
     pub remote_stars: u8,
+    /// Whether the server still holds the bytes the link was proved on: a
+    /// `stale` link then has only its local file changed.
+    pub server_holds: bool,
     /// Whether a copy can act on it (see [`ACTIONABLE`]).
     pub actionable: bool,
 }
@@ -273,7 +280,7 @@ pub async fn link_page(
                 (lt.track_id IS NOT NULL) AS local_favorite,
                 (rf.entity_id IS NOT NULL) AS remote_favorite,
                 t.rating AS local_rating, rr.rating AS remote_rating,
-                {ACTIONABLE} AS actionable
+                {SERVER_HOLDS} AS server_holds, {ACTIONABLE} AS actionable
            {LINK_FROM}
            {filter}
           ORDER BY lower(t.title), l.local_track_id
@@ -306,6 +313,7 @@ pub async fn link_page(
                 remote_rating,
                 local_stars: popm_to_stars(local_rating),
                 remote_stars: remote_stars(remote_rating),
+                server_holds: row.try_get::<i64, _>("server_holds")? != 0,
                 actionable: row.try_get::<i64, _>("actionable")? != 0,
             })
         })

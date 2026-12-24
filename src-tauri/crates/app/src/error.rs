@@ -276,6 +276,16 @@ error_kinds! {
     /// A playlist gained or lost a track between the order the interface
     /// read and the copy or the export asked for in it: nothing was written.
     PlaylistChanged,
+    /// The copy of a playlist would not be the one its preview showed: a
+    /// track, a link or a file changed in between. Nothing was copied.
+    /// `sync_v2` only.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    PlaylistPreviewChanged,
+    /// A favourite or a rating asked to cross a link that no longer holds:
+    /// the server's track changed or is gone, or the local file is missing.
+    /// `sync_v2` only, like the one above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ReconciliationLinkBroken,
     /// The ListenBrainz token field was left empty.
     ListenbrainzTokenEmpty,
     /// ListenBrainz did not accept the token.

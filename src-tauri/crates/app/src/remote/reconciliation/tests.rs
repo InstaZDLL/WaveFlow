@@ -1,5 +1,6 @@
 use super::playlists::convert_playlist_with_post_validation;
 use super::*;
+use crate::error::ShownKind;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::fs;
 use std::str::FromStr;
@@ -609,6 +610,21 @@ async fn the_clip_looks_beside_a_confirmed_local_file_whatever_the_sound_prefers
         .is_none());
 }
 
+/// A copy confirmed on the preview read just before it.
+async fn confirm(
+    pool: &SqlitePool,
+    direction: &str,
+    source_id: &str,
+    order: Option<&[i64]>,
+) -> AppResult<PlaylistConversionResult> {
+    let preview = preview_playlist_conversion(pool, direction, source_id, order).await?;
+    convert_playlist(pool, direction, source_id, order, &preview.fingerprint).await
+}
+
+fn is_shown<T>(result: AppResult<T>, expected: ShownKind) -> bool {
+    matches!(result, Err(AppError::Shown { kind, .. }) if kind == expected)
+}
+
 #[tokio::test]
 async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
     let pool = pool().await;
@@ -636,17 +652,16 @@ async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
     assert!(!blocked.can_convert);
     assert_eq!(blocked.convertible_tracks, 1);
     assert_eq!(blocked.items[1].status, "unlinked_or_ambiguous");
-    assert!(convert_playlist(&pool, "local_to_server", "10", None)
-        .await
-        .is_err());
+    assert!(confirm(&pool, "local_to_server", "10", None).await.is_err());
 
     fs::write(&first, b"other bytes").unwrap();
     assert_eq!(discover(&pool).await.unwrap().stale_links, 1);
-    let stale = preview_playlist_conversion(&pool, "local_to_server", "10", None)
+    let retagged = preview_playlist_conversion(&pool, "local_to_server", "10", None)
         .await
         .unwrap();
-    assert!(!stale.can_convert);
-    assert_eq!(stale.items[0].status, "stale");
+    assert!(!retagged.can_convert, "the other track has no link");
+    assert_eq!(retagged.convertible_tracks, 1);
+    assert_eq!(retagged.items[0].status, "local_changed");
 
     fs::write(&first, b"first bytes").unwrap();
     assert_eq!(discover(&pool).await.unwrap().stale_links, 0);
@@ -661,11 +676,9 @@ async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
     let unavailable = preview_playlist_conversion(&pool, "local_to_server", "10", None)
         .await
         .unwrap();
-    assert!(!unavailable.can_convert);
-    assert_eq!(unavailable.items[0].status, "unlinked_or_ambiguous");
-    assert!(convert_playlist(&pool, "local_to_server", "10", None)
-        .await
-        .is_err());
+    // The server's copy is the one its playlist plays.
+    assert!(unavailable.can_convert);
+    assert_eq!(unavailable.items[1].status, "file_unreadable");
     sqlx::query("UPDATE track SET is_available = 1 WHERE id = 1")
         .execute(&pool)
         .await
@@ -676,23 +689,16 @@ async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
         .unwrap();
     assert!(ready.can_convert);
 
-    fs::write(&first, b"other bytes").unwrap();
-    let changed_without_discover =
-        preview_playlist_conversion(&pool, "local_to_server", "10", None)
-            .await
-            .unwrap();
-    assert!(!changed_without_discover.can_convert);
-    assert_eq!(changed_without_discover.items[0].status, "stale");
-    assert!(convert_playlist(&pool, "local_to_server", "10", None)
-        .await
-        .is_err());
-    fs::write(&first, b"first bytes").unwrap();
-
-    let raced = convert_playlist_with_post_validation(&pool, "local_to_server", "10", None, || {
-        fs::write(&first, b"other bytes").unwrap();
-    })
+    let raced = convert_playlist_with_post_validation(
+        &pool,
+        "local_to_server",
+        "10",
+        None,
+        &ready.fingerprint,
+        || fs::write(&first, b"other bytes").unwrap(),
+    )
     .await;
-    assert!(raced.is_err());
+    assert!(is_shown(raced, ShownKind::PlaylistPreviewChanged));
     let rolled_back: i64 = sqlx::query_scalar("SELECT count(*) FROM remote_playlist")
         .fetch_one(&pool)
         .await
@@ -700,9 +706,7 @@ async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
     assert_eq!(rolled_back, 0, "the raced destination must roll back");
     fs::write(&first, b"first bytes").unwrap();
 
-    let result = convert_playlist(&pool, "local_to_server", "10", None)
-        .await
-        .unwrap();
+    let result = confirm(&pool, "local_to_server", "10", None).await.unwrap();
     assert_eq!(result.converted_tracks, 2);
     let copied: Vec<String> = sqlx::query_scalar(
         "SELECT track_remote_id FROM remote_playlist_track
@@ -756,11 +760,8 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
         preview_playlist_conversion(&pool, "server_to_local", "valid", None)
             .await
             .unwrap();
-    assert!(!changed_without_discover.can_convert);
-    assert_eq!(changed_without_discover.items[1].status, "stale");
-    assert!(convert_playlist(&pool, "server_to_local", "valid", None)
-        .await
-        .is_err());
+    assert!(changed_without_discover.can_convert);
+    assert_eq!(changed_without_discover.items[1].status, "local_changed");
     fs::write(&first, b"first bytes").unwrap();
 
     sqlx::query("UPDATE track SET is_available = 0 WHERE id = 2")
@@ -771,8 +772,8 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
         .await
         .unwrap();
     assert!(!unavailable.can_convert);
-    assert_eq!(unavailable.items[0].status, "unlinked_or_ambiguous");
-    assert!(convert_playlist(&pool, "server_to_local", "valid", None)
+    assert_eq!(unavailable.items[0].status, "file_missing");
+    assert!(confirm(&pool, "server_to_local", "valid", None)
         .await
         .is_err());
     let local_playlists: i64 = sqlx::query_scalar("SELECT count(*) FROM playlist")
@@ -793,15 +794,22 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
         .await
         .unwrap();
     assert!(!inaccessible.can_convert);
-    assert_eq!(inaccessible.items[1].status, "unlinked_or_ambiguous");
+    assert_eq!(inaccessible.items[1].status, "server_gone");
     insert_remote(&pool, "remote-1", b"first bytes", "First remote").await;
 
-    let raced =
-        convert_playlist_with_post_validation(&pool, "server_to_local", "valid", None, || {
-            fs::write(&first, b"other bytes").unwrap();
-        })
-        .await;
-    assert!(raced.is_err());
+    let ready = preview_playlist_conversion(&pool, "server_to_local", "valid", None)
+        .await
+        .unwrap();
+    let raced = convert_playlist_with_post_validation(
+        &pool,
+        "server_to_local",
+        "valid",
+        None,
+        &ready.fingerprint,
+        || fs::write(&first, b"other bytes").unwrap(),
+    )
+    .await;
+    assert!(is_shown(raced, ShownKind::PlaylistPreviewChanged));
     let rolled_back: i64 = sqlx::query_scalar("SELECT count(*) FROM playlist")
         .fetch_one(&pool)
         .await
@@ -809,7 +817,7 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
     assert_eq!(rolled_back, 0, "the raced destination must roll back");
     fs::write(&first, b"first bytes").unwrap();
 
-    let result = convert_playlist(&pool, "server_to_local", "valid", None)
+    let result = confirm(&pool, "server_to_local", "valid", None)
         .await
         .unwrap();
     let playlist_id = result.destination_id.parse::<i64>().unwrap();
@@ -908,7 +916,7 @@ async fn twin_tracks(pool: &SqlitePool, twin: &ServerTwin) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_twin_names_every_confirmed_track_in_the_local_order() {
+async fn a_twin_names_every_track_whose_link_holds_in_the_local_order() {
     let pool = pool().await;
     seed_playlist(
         &pool,
@@ -917,10 +925,18 @@ async fn a_twin_names_every_confirmed_track_in_the_local_order() {
             (1, None),
             (4, Some("stale")),
             (2, Some("confirmed")),
+            (6, Some("stale")),
             (5, Some("confirmed")),
         ],
     )
     .await;
+    // The server's file of 4 changed; of 6, only the local one did, by a
+    // rating for example.
+    sqlx::query("UPDATE remote_track SET full_hash = ? WHERE remote_id = 'remote-4'")
+        .bind(format!("{:0>64}", "beef"))
+        .execute(&pool)
+        .await
+        .unwrap();
     // A drive not plugged in: the server's copy is what its playlist plays.
     sqlx::query("UPDATE track SET is_available = 0 WHERE id = 5")
         .execute(&pool)
@@ -931,10 +947,10 @@ async fn a_twin_names_every_confirmed_track_in_the_local_order() {
         .await
         .unwrap();
 
-    assert_eq!((twin.added, twin.missing), (3, 2));
+    assert_eq!((twin.added, twin.missing), (4, 2));
     assert_eq!(
         twin_tracks(&pool, &twin).await,
-        ["remote-3", "remote-2", "remote-5"]
+        ["remote-3", "remote-2", "remote-6", "remote-5"]
     );
     let (name, queued): (String, i64) = sqlx::query_as(
         "SELECT (SELECT name FROM remote_playlist), (SELECT count(*) FROM remote_mutation)",
@@ -1078,7 +1094,7 @@ async fn a_copy_follows_the_previewed_order_and_keeps_the_stored_one() {
         .filter_map(|item| item.local_track_id)
         .collect();
     assert_eq!(previewed, shown);
-    convert_playlist(&pool, "local_to_server", "10", Some(&previewed))
+    confirm(&pool, "local_to_server", "10", Some(&previewed))
         .await
         .unwrap();
 
@@ -1112,7 +1128,7 @@ async fn a_copy_in_an_order_the_playlist_outgrew_writes_nothing() {
             preview_playlist_conversion(&pool, "local_to_server", "10", Some(stale))
                 .await
                 .map(|_| ()),
-            convert_playlist(&pool, "local_to_server", "10", Some(stale))
+            confirm(&pool, "local_to_server", "10", Some(stale))
                 .await
                 .map(|_| ()),
         ] {
@@ -1155,5 +1171,232 @@ async fn a_twin_follows_the_shown_order() {
     assert_eq!(
         twin_tracks(&pool, &twin).await,
         ["remote-1", "remote-2", "remote-3"]
+    );
+}
+
+/// Rating a track writes the rating into its file, and correcting a tag does
+/// the same: neither may keep its playlist from being copied.
+#[tokio::test]
+async fn a_linked_track_rated_or_retagged_since_is_copied_and_named() {
+    for swept in [false, true] {
+        let pool = pool().await;
+        let dir = tempfile::tempdir().unwrap();
+        linked_playlist(&pool, dir.path()).await;
+        fs::write(dir.path().join("1.flac"), "bytes of 1, rated").unwrap();
+        fs::write(dir.path().join("2.flac"), "BYTES of 2").unwrap();
+        if swept {
+            assert_eq!(discover(&pool).await.unwrap().stale_links, 2);
+        }
+        sqlx::raw_sql(
+            "INSERT INTO remote_playlist (remote_id, name) VALUES ('there', 'Server mix');
+             INSERT INTO remote_playlist_track VALUES
+                 ('there', 0, 'remote-3'), ('there', 1, 'remote-1'), ('there', 2, 'remote-2');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = links(&pool).await;
+
+        for (direction, source) in [("local_to_server", "10"), ("server_to_local", "there")] {
+            let preview = preview_playlist_conversion(&pool, direction, source, None)
+                .await
+                .unwrap();
+            let statuses: Vec<&str> = preview.items.iter().map(|i| i.status.as_str()).collect();
+            assert_eq!(statuses, ["confirmed", "local_changed", "local_changed"]);
+            assert!(preview.can_convert && preview.blocked_tracks == 0);
+            let copied = convert_playlist(&pool, direction, source, None, &preview.fingerprint)
+                .await
+                .unwrap();
+            assert_eq!(copied.converted_tracks, 3);
+        }
+
+        assert_eq!(
+            strings(
+                &pool,
+                "SELECT track_remote_id FROM remote_playlist_track
+                  WHERE playlist_remote_id != 'there' ORDER BY position"
+            )
+            .await,
+            ["remote-3", "remote-1", "remote-2"]
+        );
+        assert_eq!(
+            strings(
+                &pool,
+                "SELECT CAST(track_id AS TEXT) FROM playlist_track
+                  WHERE playlist_id != 10 ORDER BY position"
+            )
+            .await,
+            ["3", "1", "2"]
+        );
+        assert_eq!(links(&pool).await, before, "a copy proves no link again");
+    }
+}
+
+/// The user confirms what they were told: a file changed after the preview
+/// was not named in it.
+#[tokio::test]
+async fn a_track_that_changed_since_the_preview_is_shown_before_it_is_copied() {
+    let pool = pool().await;
+    let dir = tempfile::tempdir().unwrap();
+    linked_playlist(&pool, dir.path()).await;
+    let shown = preview_playlist_conversion(&pool, "local_to_server", "10", None)
+        .await
+        .unwrap();
+    fs::write(dir.path().join("1.flac"), "bytes of 1, rated").unwrap();
+
+    let refused = convert_playlist(&pool, "local_to_server", "10", None, &shown.fingerprint).await;
+
+    assert!(is_shown(refused, ShownKind::PlaylistPreviewChanged));
+    assert!(strings(&pool, "SELECT operation_id FROM remote_mutation")
+        .await
+        .is_empty());
+    assert!(confirm(&pool, "local_to_server", "10", None).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_link_the_server_no_longer_holds_still_blocks_the_copy() {
+    let gone = [
+        // Deleted there.
+        (
+            "DELETE FROM remote_track WHERE remote_id = 'remote-1'",
+            "server_gone",
+        ),
+        // Deleted there, its row kept because a favourite names it.
+        (
+            "INSERT INTO remote_library (remote_id, name, mirrored_at) VALUES ('a', 'A', 200);
+             UPDATE remote_track SET in_catalogue = remote_id != 'remote-1'",
+            "server_gone",
+        ),
+        // Another file under the same identifier.
+        (
+            "UPDATE remote_track SET full_hash = replace(printf('%064d', 7), '7', 'a')
+              WHERE remote_id = 'remote-1'",
+            "stale",
+        ),
+        (
+            "DELETE FROM remote_track_link WHERE local_track_id = 1",
+            "unlinked_or_ambiguous",
+        ),
+    ];
+    for (change, status) in gone {
+        let pool = pool().await;
+        let dir = tempfile::tempdir().unwrap();
+        linked_playlist(&pool, dir.path()).await;
+        sqlx::raw_sql(change).execute(&pool).await.unwrap();
+
+        let preview = preview_playlist_conversion(&pool, "local_to_server", "10", None)
+            .await
+            .unwrap();
+
+        assert_eq!(preview.items[1].status, status);
+        assert!(!preview.can_convert && preview.blocked_tracks == 1);
+        assert!(confirm(&pool, "local_to_server", "10", None).await.is_err());
+        assert!(strings(&pool, "SELECT operation_id FROM remote_mutation")
+            .await
+            .is_empty());
+    }
+}
+
+/// A file that cannot be read now names the same song, and the playlist says
+/// so rather than calling it changed.
+#[tokio::test]
+async fn an_unreadable_local_file_does_not_block_the_copy() {
+    let pool = pool().await;
+    let dir = tempfile::tempdir().unwrap();
+    linked_playlist(&pool, dir.path()).await;
+    fs::remove_file(dir.path().join("1.flac")).unwrap();
+
+    let preview = preview_playlist_conversion(&pool, "local_to_server", "10", None)
+        .await
+        .unwrap();
+
+    assert_eq!(preview.items[1].status, "file_unreadable");
+    assert!(confirm(&pool, "local_to_server", "10", None).await.is_ok());
+}
+
+/// The rating is what changed the file, before a *Find matches* saw it or
+/// after.
+#[tokio::test]
+async fn a_rating_and_a_heart_cross_a_link_whose_local_file_changed() {
+    for swept in [false, true] {
+        let pool = pool().await;
+        let dir = tempfile::tempdir().unwrap();
+        linked_playlist(&pool, dir.path()).await;
+        fs::write(dir.path().join("1.flac"), "bytes of 1, rated").unwrap();
+        sqlx::raw_sql(
+            "UPDATE track SET rating = 255 WHERE id = 1;
+             INSERT INTO liked_track (track_id, liked_at) VALUES (1, 10);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        if swept {
+            assert_eq!(discover(&pool).await.unwrap().stale_links, 1);
+        }
+
+        copy_rating(&pool, 1, "local_to_server").await.unwrap();
+        copy_favorite(&pool, 1, "local_to_server").await.unwrap();
+
+        let there = links(&pool).await.remove(0);
+        assert_eq!((there.remote_stars, there.remote_favorite), (5, true));
+
+        // The server's own file moved: nothing says they are one song.
+        sqlx::query("UPDATE remote_track SET full_hash = ? WHERE remote_id = 'remote-1'")
+            .bind("a".repeat(64))
+            .execute(&pool)
+            .await
+            .unwrap();
+        for direction in ["local_to_server", "server_to_local"] {
+            assert!(is_shown(
+                copy_rating(&pool, 1, direction).await,
+                ShownKind::ReconciliationLinkBroken
+            ));
+            assert!(is_shown(
+                copy_favorite(&pool, 1, direction).await,
+                ShownKind::ReconciliationLinkBroken
+            ));
+        }
+    }
+}
+
+/// Copying a playlist and a rating over a changed file leaves everything that
+/// needs the two files to be the same bytes as it was.
+#[tokio::test]
+async fn a_changed_file_is_never_played_for_the_servers_nor_the_other_way() {
+    let pool = pool().await;
+    let dir = tempfile::tempdir().unwrap();
+    linked_playlist(&pool, dir.path()).await;
+    sqlx::raw_sql(
+        "INSERT INTO remote_binding
+                (id, server_url, flavour, account_id, device_id, cursor, created_at, updated_at)
+             VALUES (1, 'https://music.test', 'waveflow', 'account', 'device', 0, 0, 0);
+         UPDATE remote_track_link SET playback_preference = 'server_first'
+          WHERE local_track_id = 1;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let before = server_first_remote_track(&pool, 1).await.unwrap();
+    assert!(before.is_some());
+    fs::write(dir.path().join("1.flac"), "bytes of 1, rated").unwrap();
+
+    confirm(&pool, "local_to_server", "10", None).await.unwrap();
+    copy_rating(&pool, 1, "local_to_server").await.unwrap();
+    // The proof keeps its date, which is what keeps the file from carrying on
+    // for the stream at the same byte.
+    assert_eq!(server_first_remote_track(&pool, 1).await.unwrap(), before);
+
+    assert_eq!(discover(&pool).await.unwrap().stale_links, 1);
+    confirm(&pool, "local_to_server", "10", None).await.unwrap();
+    copy_rating(&pool, 1, "local_to_server").await.unwrap();
+    assert_eq!(server_first_remote_track(&pool, 1).await.unwrap(), None);
+    assert_eq!(linked_remote_track(&pool, 1).await.unwrap(), None);
+    assert_eq!(linked_local_file(&pool, "remote-1").await.unwrap(), None);
+    set_playback_preference(&pool, 1, "local_first")
+        .await
+        .unwrap();
+    assert_eq!(
+        preferred_local_playback(&pool, "remote-1").await.unwrap(),
+        None
     );
 }

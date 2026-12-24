@@ -25,6 +25,7 @@ import { listPlaylists, type Playlist } from "../../../lib/tauri/playlist";
 import {
   inShownOrder,
   isPlaylistChanged,
+  isPlaylistPreviewChanged,
   playlistSortLabel,
   readPlaylistSortMode,
   type PlaylistSortMode,
@@ -90,10 +91,17 @@ const SUMMARY: KeptMemory<ReconciliationSummary | null> = {
 /** Maps a playlist-conversion item status (a backend enum) to its i18n key. */
 const REMOTE_ITEM_STATUS_KEYS: Record<string, string> = {
   confirmed: "remote.reconciliation.itemStatusConfirmed",
+  local_changed: "remote.reconciliation.itemStatusLocalChanged",
+  file_unreadable: "remote.reconciliation.itemStatusFileUnreadable",
+  file_missing: "remote.reconciliation.itemStatusFileMissing",
+  server_gone: "remote.reconciliation.itemStatusServerGone",
   stale: "remote.reconciliation.itemStatusStale",
   unlinked_or_ambiguous: "remote.reconciliation.itemStatusUnlinkedOrAmbiguous",
   duplicate: "remote.reconciliation.itemStatusDuplicate",
 };
+
+/** Item statuses copied all the same, and named in the preview. */
+const COPIED_ANYWAY = new Set(["local_changed", "file_unreadable"]);
 
 /** Links asked of the backend per page of the details list. */
 const DETAILS_PAGE = 200;
@@ -916,7 +924,7 @@ function BulkPreviewText({
   includesStale,
 }: {
   counts: ReconciliationBulkCounts;
-  /** The playback preference goes to stale links too, unlike the copies. */
+  /** The playback preference goes to every link, unlike the copies. */
   includesStale: boolean;
 }) {
   const { t } = useTranslation();
@@ -1323,12 +1331,19 @@ function LinkRowView({
   const ratingDiffers =
     link.actionable && link.local_stars !== link.remote_stars;
   const reasons = [
-    link.status === "stale" && t("remote.reconciliation.statusStale"),
     favoriteDiffers && t("remote.reconciliation.reasonFavorite"),
     ratingDiffers && t("remote.reconciliation.reasonRating"),
     link.playback_preference !== defaultPreference &&
       t("remote.reconciliation.reasonPreference"),
   ].filter((reason): reason is string => Boolean(reason));
+  const stale =
+    link.status !== "stale"
+      ? null
+      : !link.server_holds
+        ? t("remote.reconciliation.linkServerChanged")
+        : link.actionable
+          ? t("remote.reconciliation.linkLocalChanged")
+          : t("remote.reconciliation.linkFileMissing");
 
   const copies: Array<
     ["favorite" | "rating", PlaylistConversionDirection, string]
@@ -1386,6 +1401,11 @@ function LinkRowView({
         {reasons.length > 0 && (
           <p className="text-[10px] font-medium text-amber-600 dark:text-amber-400 mt-0.5">
             {reasons.join(" · ")}
+          </p>
+        )}
+        {stale && (
+          <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5">
+            {stale}
           </p>
         )}
         {copies.length > 0 && (
@@ -1582,6 +1602,7 @@ function PlaylistConversion() {
         previewSort === null || previewSort === "custom"
           ? null
           : preview.items.flatMap((item) => item.local_track_id ?? []),
+        preview.fingerprint,
       );
       // Before the message, which this clears: the sidebar has a playlist more.
       notifyRemoteChanged();
@@ -1603,7 +1624,8 @@ function PlaylistConversion() {
       await loadPlaylists();
     } catch (err) {
       // The preview no longer describes the playlist: it is to be asked again.
-      if (isPlaylistChanged(err)) setPreview(null);
+      if (isPlaylistChanged(err) || isPlaylistPreviewChanged(err))
+        setPreview(null);
       setError(backendErrorText(err, t));
     } finally {
       setBusy(false);
@@ -1617,6 +1639,14 @@ function PlaylistConversion() {
     selectedSourceId,
     t,
   ]);
+
+  // What the preview has something to say about, what blocks the copy first.
+  const unconfirmed =
+    preview?.items.filter((item) => item.status !== "confirmed") ?? [];
+  const named = [
+    ...unconfirmed.filter((item) => !COPIED_ANYWAY.has(item.status)),
+    ...unconfirmed.filter((item) => COPIED_ANYWAY.has(item.status)),
+  ];
 
   return (
     <div className="border-t border-zinc-200 dark:border-zinc-800 pt-4 space-y-3">
@@ -1713,25 +1743,36 @@ function PlaylistConversion() {
               })}
             </p>
           )}
-          {preview.blocked_tracks > 0 && (
-            <div className="max-h-40 overflow-auto space-y-1">
-              {preview.items
-                .filter((item) => item.status !== "confirmed")
-                .map((item) => (
-                  <div
-                    key={`${item.position}:${item.remote_track_id ?? item.local_track_id}`}
-                    className="flex items-center justify-between gap-3 text-[11px]"
+          {named.length > 0 && (
+            <div className="max-h-40 overflow-auto space-y-1.5">
+              {named.map((item) => (
+                <div
+                  key={`${item.position}:${item.remote_track_id ?? item.local_track_id}`}
+                  className="text-[11px]"
+                >
+                  <p className="truncate text-zinc-800 dark:text-zinc-100">
+                    {item.title}
+                  </p>
+                  <p
+                    className={
+                      COPIED_ANYWAY.has(item.status)
+                        ? "text-zinc-500 dark:text-zinc-400"
+                        : "text-amber-600 dark:text-amber-400"
+                    }
                   >
-                    <span className="truncate">{item.title}</span>
-                    <span className="shrink-0 text-amber-600 dark:text-amber-400">
-                      {t(
-                        REMOTE_ITEM_STATUS_KEYS[item.status] ??
-                          "remote.reconciliation.itemStatusStale",
-                      )}
-                    </span>
-                  </div>
-                ))}
+                    {t(
+                      REMOTE_ITEM_STATUS_KEYS[item.status] ??
+                        "remote.reconciliation.itemStatusUnlinkedOrAmbiguous",
+                    )}
+                  </p>
+                </div>
+              ))}
             </div>
+          )}
+          {preview.blocked_tracks > 0 && (
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {t("remote.reconciliation.conversionBlockedHint")}
+            </p>
           )}
           <button
             type="button"

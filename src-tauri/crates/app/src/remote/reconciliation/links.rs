@@ -6,12 +6,10 @@ use std::path::PathBuf;
 
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ShownKind};
 
 use super::bulk::{default_preference, popm_to_stars, stars_to_popm};
-use super::{
-    now_ms, playlist_link_freshness, valid_full_hash, PlaylistLinkProof, PreferredLocalPlayback,
-};
+use super::{now_ms, valid_full_hash, PreferredLocalPlayback, SERVER_HOLDS};
 
 /// Confirm one exact pair from an ambiguous group. The local file is re-read
 /// immediately before the transaction so a stale UI cannot confirm old bytes.
@@ -193,13 +191,20 @@ pub async fn reject_exact(
     Ok(())
 }
 
-async fn confirmed_link_on(
+/// The link of a local track whose favourite or rating is about to be copied,
+/// with both sides' values: `(remote id, local favourite, remote favourite,
+/// local rating, remote rating)`.
+///
+/// No file is read. What travels is a heart or some stars, never bytes, and
+/// the track the user has just rated is precisely the one whose file changed:
+/// the rating was written into it. So the link is judged on its server half
+/// ([`SERVER_HOLDS`]), whatever its status says of the local file.
+async fn copyable_link_on(
     conn: &mut SqliteConnection,
     local_track_id: i64,
 ) -> AppResult<(String, bool, bool, Option<i64>, Option<i64>)> {
-    let row = sqlx::query(
-        "SELECT l.remote_track_id, t.file_path, l.verified_full_hash,
-                rt.full_hash AS remote_full_hash,
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT l.remote_track_id,
                 EXISTS(SELECT 1 FROM liked_track f WHERE f.track_id = t.id) AS local_favorite,
                 EXISTS(SELECT 1 FROM remote_favorite f
                         WHERE f.entity_type = 'track' AND f.entity_id = l.remote_track_id) AS remote_favorite,
@@ -209,22 +214,18 @@ async fn confirmed_link_on(
            FROM remote_track_link l
            JOIN track t ON t.id = l.local_track_id AND t.is_available = 1
            JOIN remote_track rt ON rt.remote_id = l.remote_track_id
-          WHERE l.local_track_id = ? AND l.status = 'confirmed'",
-    )
+          WHERE l.local_track_id = ? AND {SERVER_HOLDS}",
+    )))
     .bind(local_track_id)
     .fetch_optional(&mut *conn)
     .await?
-    .ok_or_else(|| AppError::Other("confirmed visible reconciliation link not found".into()))?;
-    let freshness = playlist_link_freshness(vec![PlaylistLinkProof {
-        local_track_id,
-        file_path: row.try_get("file_path")?,
-        verified_full_hash: row.try_get("verified_full_hash")?,
-        remote_full_hash: row.try_get("remote_full_hash")?,
-    }])
-    .await?;
-    if freshness.get(&local_track_id) != Some(&true) {
-        return Err(AppError::Other("reconciliation link is stale".into()));
-    }
+    .ok_or_else(|| {
+        AppError::shown(
+            ShownKind::ReconciliationLinkBroken,
+            "the link no longer holds: the server's track changed or is gone, or the local \
+             file is missing",
+        )
+    })?;
     Ok((
         row.try_get("remote_track_id")?,
         row.try_get::<i64, _>("local_favorite")? != 0,
@@ -243,7 +244,7 @@ pub async fn copy_favorite(
     direction: &str,
 ) -> AppResult<Option<bool>> {
     let mut tx = pool.begin().await?;
-    let (remote_id, local, remote, _, _) = confirmed_link_on(&mut tx, local_track_id).await?;
+    let (remote_id, local, remote, _, _) = copyable_link_on(&mut tx, local_track_id).await?;
     let local_changed = match direction {
         "local_to_server" => {
             crate::remote::write::set_favorite_in_tx(&mut tx, "track", &remote_id, local).await?;
@@ -274,7 +275,7 @@ pub async fn copy_favorite(
 
 pub async fn copy_rating(pool: &SqlitePool, local_track_id: i64, direction: &str) -> AppResult<()> {
     let mut tx = pool.begin().await?;
-    let (remote_id, _, _, local, remote) = confirmed_link_on(&mut tx, local_track_id).await?;
+    let (remote_id, _, _, local, remote) = copyable_link_on(&mut tx, local_track_id).await?;
     match direction {
         "local_to_server" => {
             // The conversion the bulk copy uses, so a rating copied one

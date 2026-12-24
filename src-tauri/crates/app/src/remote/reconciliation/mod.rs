@@ -18,6 +18,23 @@ use tauri::{AppHandle, Emitter};
 
 use crate::error::{AppError, AppResult};
 
+/// Whether the server still holds the bytes link `l` was proved on, over
+/// `remote_track_link l` left-joined to `remote_track rt`: [`server_holds`]
+/// in SQL, never `NULL`.
+///
+/// It is what tells the two ways a link stops being exact apart, which its
+/// `stale` status does not. When this holds, only the local file changed (a
+/// rating or a tag written into it): the server's track is still the one the
+/// link names, which is all that a favourite, a rating or a playlist needs.
+/// Playing one side for the other, or hiding one behind the other, needs both
+/// files to be the same bytes, and asks for `status = 'confirmed'` instead.
+macro_rules! server_holds_sql {
+    () => {
+        "coalesce(l.method = 'exact_full_hash'
+                  AND lower(l.verified_full_hash) = lower(rt.full_hash), 0)"
+    };
+}
+
 mod bulk;
 mod links;
 mod playlists;
@@ -35,6 +52,8 @@ pub(in crate::remote) use links::{link_exact, ExactLink};
 pub use playlists::{
     convert_playlist, create_server_twin, preview_playlist_conversion, ServerTwin,
 };
+
+const SERVER_HOLDS: &str = server_holds_sql!();
 
 const STATUS_CONFIRMED: &str = "confirmed";
 const STATUS_STALE: &str = "stale";
@@ -200,7 +219,9 @@ pub struct PlaylistConversionItem {
     pub title: String,
     pub local_track_id: Option<i64>,
     pub remote_track_id: Option<String>,
-    /// `confirmed`, `stale`, `unlinked_or_ambiguous`, or `duplicate`.
+    /// `confirmed`; `local_changed` or `file_unreadable`, copied all the same
+    /// and named in the preview; `stale`, `server_gone`, `file_missing`,
+    /// `unlinked_or_ambiguous` or `duplicate`, which block the copy.
     pub status: String,
 }
 
@@ -213,6 +234,9 @@ pub struct PlaylistConversionPreview {
     pub convertible_tracks: usize,
     pub blocked_tracks: usize,
     pub can_convert: bool,
+    /// What this preview says, handed back with the confirmation: a copy that
+    /// would no longer be the one shown is refused.
+    pub fingerprint: String,
     pub items: Vec<PlaylistConversionItem>,
 }
 
@@ -241,12 +265,20 @@ struct ExistingLink {
     verified_full_hash: Option<String>,
 }
 
+/// A linked local file and the digest its link was proved on.
 #[derive(Debug)]
-struct PlaylistLinkProof {
+struct LinkedFile {
     local_track_id: i64,
     file_path: String,
-    verified_full_hash: Option<String>,
-    remote_full_hash: Option<String>,
+    proof: String,
+}
+
+/// What a linked local file holds now, beside its link's proof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalBytes {
+    Same,
+    Changed,
+    Unreadable,
 }
 
 fn now_ms() -> i64 {
@@ -604,48 +636,50 @@ fn cancelled_scan(
     }
 }
 
-/// Re-read every local file behind a playlist conversion and say whether its
-/// bytes still match the proof its link was written from.
+/// Whether the server still holds the bytes a link was proved on: its track's
+/// digest is the link's proof. Says nothing of the local file, which a rating
+/// or a tag written into it is enough to change. [`SERVER_HOLDS`] is the same
+/// answer in SQL.
+fn server_holds(verified_full_hash: Option<&str>, remote_full_hash: Option<&str>) -> bool {
+    match (verified_full_hash, remote_full_hash) {
+        (Some(proof), Some(remote)) => {
+            valid_full_hash(proof) && valid_full_hash(remote) && proof.eq_ignore_ascii_case(remote)
+        }
+        _ => false,
+    }
+}
+
+/// Re-read the local files behind a playlist conversion and say whether each
+/// still holds the bytes its link was proved on, so the preview can name those
+/// that do not.
 ///
 /// Deliberately *not* served from [`super::hashing`]'s cache. This is a
 /// verification, not a discovery: the caller is about to convert a playlist,
 /// and the question is what the file contains now — an entry that is valid for
 /// its `(size, mtime)` cannot answer that, since the one rewrite that pair
 /// cannot see is exactly the one this guards against.
-async fn playlist_link_freshness(proofs: Vec<PlaylistLinkProof>) -> AppResult<HashMap<i64, bool>> {
+async fn read_linked_files(files: Vec<LinkedFile>) -> AppResult<HashMap<i64, LocalBytes>> {
     tokio::task::spawn_blocking(move || {
-        let mut freshness = HashMap::new();
-        for proof in proofs {
-            if freshness.contains_key(&proof.local_track_id) {
+        let mut read = HashMap::new();
+        for file in files {
+            if read.contains_key(&file.local_track_id) {
                 continue;
             }
-            let expected = proof
-                .verified_full_hash
-                .as_deref()
-                .filter(|value| valid_full_hash(value));
-            let remote = proof
-                .remote_full_hash
-                .as_deref()
-                .filter(|value| valid_full_hash(value));
-            let fresh = match (expected, remote) {
-                (Some(expected), Some(remote)) if expected.eq_ignore_ascii_case(remote) => {
-                    match waveflow_core::scanner::hash_file_full(Path::new(&proof.file_path)) {
-                        Ok(current) => current.eq_ignore_ascii_case(expected),
-                        Err(err) => {
-                            tracing::warn!(
-                                local_track_id = proof.local_track_id,
-                                error = %err,
-                                "playlist conversion could not revalidate local track"
-                            );
-                            false
-                        }
-                    }
+            let bytes = match waveflow_core::scanner::hash_file_full(Path::new(&file.file_path)) {
+                Ok(current) if current.eq_ignore_ascii_case(&file.proof) => LocalBytes::Same,
+                Ok(_) => LocalBytes::Changed,
+                Err(err) => {
+                    tracing::warn!(
+                        local_track_id = file.local_track_id,
+                        error = %err,
+                        "playlist conversion could not read a linked local file"
+                    );
+                    LocalBytes::Unreadable
                 }
-                _ => false,
             };
-            freshness.insert(proof.local_track_id, fresh);
+            read.insert(file.local_track_id, bytes);
         }
-        freshness
+        read
     })
     .await
     .map_err(|err| AppError::Other(format!("reconciliation hash task failed: {err}")))

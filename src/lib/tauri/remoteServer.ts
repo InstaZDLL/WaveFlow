@@ -1040,6 +1040,9 @@ export interface ReconciliationLinkRow {
   /** Both ratings in stars (0 unrated), converted as a copy would. */
   local_stars: number;
   remote_stars: number;
+  /** Whether the server still holds the bytes the link was made on: a stale
+   *  link then has only its local file changed. */
+  server_holds: boolean;
   /** Whether a copy can act on it: confirmed, file present, server track
    * in the mirror. */
   actionable: boolean;
@@ -1091,7 +1094,17 @@ export interface PlaylistConversionItem {
   title: string;
   local_track_id: number | null;
   remote_track_id: string | null;
-  status: "confirmed" | "stale" | "unlinked_or_ambiguous" | "duplicate";
+  /** `local_changed` and `file_unreadable` are copied all the same; the rest
+   *  but `confirmed` block the copy. */
+  status:
+    | "confirmed"
+    | "local_changed"
+    | "file_unreadable"
+    | "file_missing"
+    | "server_gone"
+    | "stale"
+    | "unlinked_or_ambiguous"
+    | "duplicate";
 }
 
 export interface PlaylistConversionPreview {
@@ -1102,6 +1115,8 @@ export interface PlaylistConversionPreview {
   convertible_tracks: number;
   blocked_tracks: number;
   can_convert: boolean;
+  /** Handed back with the confirmation: what is copied is what was shown. */
+  fingerprint: string;
   items: PlaylistConversionItem[];
 }
 
@@ -1351,17 +1366,20 @@ export function remotePreviewPlaylistConversion(
 
 /** Convert into `expectedProfileId`, the profile the preview was read on;
  * another one active refuses it (`reconciliation_profile_changed`). `order` is
- * the one the preview was asked in. */
+ * the one the preview was asked in, `previewed` its fingerprint: a copy that
+ * would differ is refused (`playlist_preview_changed`). */
 export function remoteConvertPlaylist(
   direction: PlaylistConversionDirection,
   sourceId: string,
   expectedProfileId: number,
   order: number[] | null,
+  previewed: string,
 ): Promise<PlaylistConversionResult> {
   return invoke<PlaylistConversionResult>("remote_convert_playlist", {
     direction,
     sourceId,
     expectedProfileId,
     order,
+    previewed,
   });
 }
