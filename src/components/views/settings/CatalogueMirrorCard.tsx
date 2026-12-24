@@ -150,6 +150,15 @@ export function CatalogueMirrorCard() {
     };
   }, [refreshStats, setVisible]);
 
+  // An upload adds its tracks to the copy without a walk.
+  useEffect(() => {
+    if (!visible) return;
+    const onChange = () => void refreshStats().catch(() => {});
+    window.addEventListener("waveflow:remote-changed", onChange);
+    return () =>
+      window.removeEventListener("waveflow:remote-changed", onChange);
+  }, [visible, refreshStats]);
+
   const mirror = useCallback(async () => {
     setBusy("mirror");
     setError(null);
