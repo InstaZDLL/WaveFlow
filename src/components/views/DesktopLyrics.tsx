@@ -17,9 +17,10 @@ import { useTrackLyrics } from "../../hooks/useTrackLyrics";
 import { useKaraokeWordFill } from "../../hooks/useKaraokeWordFill";
 import {
   DESKTOP_LYRICS_SECOND_SCALE,
-  desktopLyricsLineStyle,
   desktopLyricsSecondWeight,
+  useDesktopLyricsLineStyle,
   useDesktopLyricsStyle,
+  type DesktopLyricsStyle,
 } from "../../hooks/useDesktopLyricsStyle";
 import { useDesktopLyricsStatus } from "../../hooks/useDesktopLyricsStatus";
 import {
@@ -151,11 +152,6 @@ export function DesktopLyrics() {
     first = "WaveFlow";
   }
 
-  // Each row from its own text: the letter spacing is balanced by what
-  // the row ends in.
-  const firstText = activeLine?.text ?? currentTrack?.title ?? "WaveFlow";
-  const firstStyle = desktopLyricsLineStyle(style, firstText);
-  const secondStyle = desktopLyricsLineStyle(style, second ?? "");
   // What changes a line's natural width besides its text, so it is
   // measured again.
   const fitStyle = `${style.outlineWidth}:${style.letterSpacing}:${style.fontWeight}`;
@@ -271,9 +267,9 @@ export function DesktopLyrics() {
         <FitLine
           size={style.fontSize}
           fitKey={`${fitStyle}:${currentTrack?.id ?? ""}:${activeIndex}:${activeLine?.text ?? currentTrack?.title ?? ""}`}
+          look={style}
           className={LINE_CLASS}
           style={{
-            ...firstStyle,
             fontWeight: style.fontWeight,
             color: activeLine?.words?.length
               ? "var(--dl-text)"
@@ -288,9 +284,9 @@ export function DesktopLyrics() {
           <FitLine
             size={Math.round(style.fontSize * DESKTOP_LYRICS_SECOND_SCALE)}
             fitKey={`${fitStyle}:${second}`}
+            look={style}
             className={LINE_CLASS}
             style={{
-              ...secondStyle,
               fontWeight: desktopLyricsSecondWeight(style.fontWeight),
               color: "var(--dl-text)",
               opacity: 0.85,
@@ -372,18 +368,24 @@ function ProgressBar({
 function FitLine({
   size,
   fitKey,
+  look,
   className,
   style,
   children,
 }: {
   size: number;
   fitKey: string;
+  look: DesktopLyricsStyle;
   className: string;
   style: CSSProperties;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLParagraphElement>(null);
   const [scale, setScale] = useState(1);
+  // The box of the line, its balance for the letter spacing read off the
+  // line itself. That padding is part of the width fitted below.
+  const lineStyle = useDesktopLyricsLineStyle(ref, look, fitKey);
+  const { paddingLeft, paddingRight } = lineStyle;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -430,14 +432,14 @@ function FitLine({
       observer.disconnect();
       document.fonts.removeEventListener("loadingdone", refit);
     };
-  }, [size, fitKey]);
+  }, [size, fitKey, paddingLeft, paddingRight]);
 
   return (
     <p
       ref={ref}
       dir="auto"
       className={className}
-      style={{ ...style, fontSize: size * scale }}
+      style={{ ...lineStyle, ...style, fontSize: size * scale }}
     >
       {children}
     </p>

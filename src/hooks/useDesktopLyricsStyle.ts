@@ -1,7 +1,12 @@
-import { useCallback, type CSSProperties } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from "react";
 
 import { useProfileSetting } from "./useProfileSetting";
-import { isRtl } from "../lib/lyricsCard";
 import { SETTINGS } from "../lib/settingsRegistry";
 
 /**
@@ -102,50 +107,108 @@ export function desktopLyricsSecondWeight(fontWeight: number): number {
   return Math.max(FONT_WEIGHT_MIN, fontWeight - FONT_WEIGHT_STEP);
 }
 
-/**
- * Scripts whose letters join. Blink leaves a run of one of them as it is
- * under a letter spacing, as CSS Text allows a browser to; WebKit spaces
- * it like any other.
- */
-const JOINED_SCRIPT =
-  /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Nko}\p{Script=Mongolian}\p{Script=Mandaic}\p{Script=Phags_Pa}\p{Script=Hanifi_Rohingya}]/u;
+/** A letter of a script whose letters join: Arabic meem. */
+const JOINED_LETTER = "\u0645";
 
-/** Letters of a joined script already measured: `true` when the engine
- *  widened the letter under a letter spacing. */
-const spacedLetters = new Map<string, boolean>();
+let spacesJoined: boolean | undefined;
 
 /**
- * Whether the glyph at the right end of `text` has the letter spacing
- * after it, which is what the balance in {@link desktopLyricsLineStyle}
- * makes up for.
- *
- * The letter nearest the right end stands for that end: the first one of
- * a right-to-left line, the last one of any other. Punctuation and digits
- * beside it are spaced, or not, as it is. Only a letter of a joined
- * script is in question, and for those the engine is asked rather than
- * named: the letter is measured once with and without a spacing.
+ * Whether the engine widens a letter of a joined script under a letter
+ * spacing. WebKit does, as it widens every glyph; Blink leaves a run of
+ * such a script as it is, as CSS Text allows a browser to. Asked once.
  */
-function endsSpaced(text: string): boolean {
-  const letter = isRtl(text)
-    ? text.match(/\p{L}/u)?.[0]
-    : text.match(/\p{L}(?=\P{L}*$)/u)?.[0];
-  if (letter == null || !JOINED_SCRIPT.test(letter)) return true;
-  let spaced = spacedLetters.get(letter);
-  if (spaced === undefined) {
+function spacesJoinedLetters(): boolean {
+  if (spacesJoined === undefined) {
     const probe = document.createElement("span");
-    probe.textContent = letter;
+    probe.textContent = JOINED_LETTER;
     probe.style.position = "absolute";
     probe.style.visibility = "hidden";
     probe.style.whiteSpace = "nowrap";
     document.body.appendChild(probe);
     const plain = probe.getBoundingClientRect().width;
     probe.style.letterSpacing = "1em";
-    spaced = probe.getBoundingClientRect().width > plain;
+    spacesJoined = probe.getBoundingClientRect().width > plain;
     probe.remove();
-    spacedLetters.set(letter, spaced);
   }
+  return spacesJoined;
+}
+
+/** `text` cut into what is drawn as one glyph: a letter with its marks,
+ *  an emoji sequence. */
+function clusters(text: string): string[] {
+  if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
+    const segmenter = new Intl.Segmenter(undefined, {
+      granularity: "grapheme",
+    });
+    return Array.from(segmenter.segment(text), (s) => s.segment);
+  }
+  return Array.from(text);
+}
+
+/**
+ * Whether the glyph at the right end of a line has the letter spacing
+ * after it, which is what the balance in {@link desktopLyricsLineStyle}
+ * makes up for.
+ *
+ * An engine that spaces a joined letter spaces every glyph, and the
+ * answer is yes. Under the other kind it depends on the glyph, on what
+ * stands beside it (the digits and punctuation of a joined run are left
+ * alone with it), and on which glyph the line's direction and its mix of
+ * scripts put at the right, which is another one again when a word-timed
+ * line is laid out one box a word. None of that is worked out here: the
+ * line is asked. A copy of it, so that nothing of the line itself moves,
+ * is laid out at its full width, where `truncate` hides no glyph; the
+ * cluster furthest right is found with no spacing, then measured again
+ * with one. Half of that spacing is asked for: a ligature the spacing
+ * undoes changes a width too, by less.
+ */
+function endsSpaced(line: HTMLElement): boolean {
+  if (spacesJoinedLetters()) return true;
+  const copy = line.cloneNode(true) as HTMLElement;
+  copy.style.position = "absolute";
+  copy.style.visibility = "hidden";
+  copy.style.width = "max-content";
+  copy.style.maxWidth = "none";
+  copy.style.letterSpacing = "0";
+  line.after(copy);
+  const range = document.createRange();
+  const texts = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+  let end: { node: Text; from: number; to: number; width: number } | null =
+    null;
+  let right = -Infinity;
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    const text = node as Text;
+    let from = 0;
+    for (const cluster of clusters(text.data)) {
+      const to = from + cluster.length;
+      range.setStart(text, from);
+      range.setEnd(text, to);
+      const box = range.getBoundingClientRect();
+      // No width: nothing is drawn for it, a space the line collapsed.
+      if (box.width > 0 && box.right > right) {
+        right = box.right;
+        end = { node: text, from, to, width: box.width };
+      }
+      from = to;
+    }
+  }
+  let spaced = true;
+  if (end) {
+    copy.style.letterSpacing = "1em";
+    range.setStart(end.node, end.from);
+    range.setEnd(end.node, end.to);
+    const em = parseFloat(getComputedStyle(copy).fontSize);
+    spaced = range.getBoundingClientRect().width - end.width > em / 2;
+  }
+  copy.remove();
   return spaced;
 }
+
+/** What of the style a line's box is made from. */
+type LineStyle = Pick<
+  DesktopLyricsStyle,
+  "outlineWidth" | "letterSpacing" | "lineHeight"
+>;
 
 /**
  * What the chosen style puts on a line of the overlay, the same for both
@@ -177,23 +240,19 @@ function endsSpaced(text: string): boolean {
  * Arabic or Hebrew line moved twice as far off its centre as with no
  * balance at all.
  *
- * `text` is what the line says. It decides one thing: a line that ends,
- * on its right, in a script the engine leaves joined has nothing after
- * its last glyph, so it gets no balance (see {@link endsSpaced}).
+ * `balanced` is off for the one kind of line that has nothing after its
+ * rightmost glyph, which only the line as laid out can tell: a line on
+ * screen takes its style from {@link useDesktopLyricsLineStyle}.
  */
 export function desktopLyricsLineStyle(
-  style: Pick<
-    DesktopLyricsStyle,
-    "outlineWidth" | "letterSpacing" | "lineHeight"
-  >,
-  text = "",
+  style: LineStyle,
+  balanced = true,
 ): CSSProperties {
   const block = `max(0.1em, ${style.outlineWidth}px)`;
   const inline = `max(0.15em, ${style.outlineWidth}px)`;
   const tight = Math.max(0, (CLIP_SAFE_LINE_HEIGHT - style.lineHeight) / 2);
-  const balance = style.letterSpacing !== 0 && endsSpaced(text);
-  const wider = balance ? Math.max(0, style.letterSpacing) : 0;
-  const closer = balance ? Math.max(0, -style.letterSpacing) : 0;
+  const wider = balanced ? Math.max(0, style.letterSpacing) : 0;
+  const closer = balanced ? Math.max(0, -style.letterSpacing) : 0;
   return {
     lineHeight: style.lineHeight,
     letterSpacing:
@@ -204,6 +263,25 @@ export function desktopLyricsLineStyle(
     paddingRight: closer > 0 ? `calc(${inline} + ${closer}em)` : inline,
     marginBlock: tight > 0 ? `${-tight}em` : undefined,
   };
+}
+
+/**
+ * {@link desktopLyricsLineStyle} for a line on screen. Whether the line
+ * has a use for the balance is read off the line once it is laid out,
+ * before it is painted, and again when `key` says it is another line.
+ */
+export function useDesktopLyricsLineStyle(
+  line: RefObject<HTMLElement | null>,
+  style: LineStyle,
+  key: string,
+): CSSProperties {
+  const [balanced, setBalanced] = useState(true);
+  const spaced = style.letterSpacing !== 0;
+  useLayoutEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read off the laid-out line
+    if (spaced && line.current) setBalanced(endsSpaced(line.current));
+  }, [line, spaced, key]);
+  return desktopLyricsLineStyle(style, balanced);
 }
 
 const KEY = "ui.desktop_lyrics_style";

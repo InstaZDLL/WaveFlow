@@ -1,3 +1,4 @@
+import { useRef, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Lock, MessageSquareQuote, RotateCcw } from "lucide-react";
 
@@ -18,9 +19,10 @@ import {
   LINE_HEIGHT_MIN,
   LINE_HEIGHT_STEP,
   OUTLINE_WIDTH_MAX,
-  desktopLyricsLineStyle,
   desktopLyricsSecondWeight,
+  useDesktopLyricsLineStyle,
   useDesktopLyricsStyle,
+  type DesktopLyricsStyle,
 } from "../../../hooks/useDesktopLyricsStyle";
 
 /** The preview's ceiling, in px: the card is narrower than the overlay,
@@ -39,9 +41,8 @@ export function DesktopLyricsCard() {
   const { t } = useTranslation();
   const { status, known, toggleOpen, setLocked } = useDesktopLyricsStatus();
   const { style, ready, update, reset } = useDesktopLyricsStyle();
-  // The two rows of the preview, each styled from its own text as the
-  // overlay's are.
-  const previewLine = `${t("settings.desktopLyrics.previewSung")} ${t("settings.desktopLyrics.previewUnsung")}`;
+  const previewSung = t("settings.desktopLyrics.previewSung");
+  const previewUnsung = t("settings.desktopLyrics.previewUnsung");
   const previewNext = t("settings.desktopLyrics.previewNext");
   const previewSize = Math.min(style.fontSize, PREVIEW_FONT_SIZE_MAX);
   // Letter spacing is a share of the font size; said as a percentage, the
@@ -119,30 +120,23 @@ export function DesktopLyricsCard() {
             backgroundColor: `rgba(0,0,0,${style.backgroundOpacity / 100})`,
           }}
         >
-          <p
-            className="truncate"
-            style={{
-              ...desktopLyricsLineStyle(style, previewLine),
-              fontSize: previewSize,
-              fontWeight: style.fontWeight,
-            }}
+          <PreviewLine
+            look={style}
+            text={`${previewSung} ${previewUnsung}`}
+            style={{ fontSize: previewSize, fontWeight: style.fontWeight }}
           >
-            <span style={{ color: style.highlightColor }}>
-              {t("settings.desktopLyrics.previewSung")}
-            </span>{" "}
-            <span style={{ color: style.textColor }}>
-              {t("settings.desktopLyrics.previewUnsung")}
-            </span>
-          </p>
+            <span style={{ color: style.highlightColor }}>{previewSung}</span>{" "}
+            <span style={{ color: style.textColor }}>{previewUnsung}</span>
+          </PreviewLine>
           {/* The row under the line, as the overlay draws it: the line
               spacing is the distance between the two, and one row alone
               would not show it. Shown whenever the overlay can have that
               row, which a translation fills as well as the next line. */}
           {(style.showNextLine || style.showTranslation) && (
-            <p
-              className="truncate"
+            <PreviewLine
+              look={style}
+              text={previewNext}
               style={{
-                ...desktopLyricsLineStyle(style, previewNext),
                 fontSize: Math.round(previewSize * DESKTOP_LYRICS_SECOND_SCALE),
                 fontWeight: desktopLyricsSecondWeight(style.fontWeight),
                 color: style.textColor,
@@ -150,7 +144,7 @@ export function DesktopLyricsCard() {
               }}
             >
               {previewNext}
-            </p>
+            </PreviewLine>
           )}
           {style.showProgress && (
             <div
@@ -350,5 +344,27 @@ export function DesktopLyricsCard() {
         {t("settings.desktopLyrics.reset")}
       </button>
     </section>
+  );
+}
+
+/** A row of the preview, boxed as the overlay boxes its own: the balance
+ *  for the letter spacing is read off the row once it is laid out. */
+function PreviewLine({
+  look,
+  text,
+  style,
+  children,
+}: {
+  look: DesktopLyricsStyle;
+  text: string;
+  style: CSSProperties;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const lineStyle = useDesktopLyricsLineStyle(ref, look, text);
+  return (
+    <p ref={ref} className="truncate" style={{ ...lineStyle, ...style }}>
+      {children}
+    </p>
   );
 }
