@@ -477,7 +477,7 @@ export function UploadToServerCard() {
                 {moving
                   ? t("remote.upload.sending", {
                       done: uploadProgress.uploaded,
-                      total: uploadProgress.tracks,
+                      total: uploadProgress.tracks - uploadProgress.present,
                     })
                   : t("remote.upload.asking")}
                 {uploadProgress !== null &&
@@ -508,14 +508,15 @@ export function UploadToServerCard() {
   );
 }
 
-/** How far an upload is, over all its tracks: those on the server, and what
- *  of the file on its way has left. A refused one never counts. */
+/** How far an upload is, over the tracks it has to send: a track the server
+ *  turned out to have is not one of them. A refused one never counts. */
 function uploadPercent(progress: UploadProgress): number {
-  const { sending, tracks } = progress;
+  const { sending } = progress;
+  const tracks = progress.tracks - progress.present;
   if (tracks === 0) return 0;
   const partial =
     sending && sending.total > 0 ? sending.sent / sending.total : 0;
-  const done = progress.uploaded + progress.present + partial;
+  const done = progress.uploaded + partial;
   return Math.min(100, Math.round((done / tracks) * 100));
 }
 
@@ -559,11 +560,10 @@ function LastUploadReport({ last }: { last: LastUpload }) {
       {reasons.has("failed") && <p>{t("remote.upload.failedHelp")}</p>}
     </>
   );
-  if (outcome.uploaded.length === 0 && notSent > 0) {
-    return <Notice title={t("remote.upload.nothingSent")}>{lines}</Notice>;
-  }
   const sent =
-    t("remote.upload.sent", { count: outcome.uploaded.length }) +
+    (outcome.uploaded.length === 0 && notSent > 0
+      ? t("remote.upload.nothingSent")
+      : t("remote.upload.sent", { count: outcome.uploaded.length })) +
     (outcome.cancelled ? ` · ${t("remote.upload.stopped")}` : "");
   if (notSent > 0) return <Notice title={sent}>{lines}</Notice>;
   return (

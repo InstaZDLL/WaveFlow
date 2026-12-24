@@ -470,11 +470,12 @@ export function remoteUpdateTrackTags(
 export interface ServerPlaylistReport {
   /** Tracks of the local playlist the server's one names. */
   added: number;
-  /** Tracks of the local playlist that are not on the server yet. */
+  /** Tracks of the local playlist with no link to a track the server has. */
   missing: number;
   /** `sent`: the server has it. `waiting`: queued, it goes later (offline,
-   *  or the server does not answer). `refused`: the server said no. */
-  push: "sent" | "waiting" | "refused";
+   *  or the server does not answer). `refused`: the server said no.
+   *  `partial`: created, but it refused some of the tracks. */
+  push: "sent" | "waiting" | "refused" | "partial";
 }
 
 /**

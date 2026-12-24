@@ -432,8 +432,10 @@ pub enum GroupState {
     Sent,
     /// At least one is still owed to the server, and none was refused.
     Waiting,
-    /// The server refused one, which can never succeed.
+    /// The server refused the first, which the others build on.
     Refused,
+    /// The server took the first and refused one of the others.
+    PartlyRefused,
 }
 
 /// [`GroupState`] of the entries stamped `operations`.
@@ -447,14 +449,15 @@ pub async fn group_state(
     operations: &[String],
 ) -> AppResult<GroupState> {
     let mut state = GroupState::Sent;
-    for operation in operations {
+    for (index, operation) in operations.iter().enumerate() {
         let failed_at: Option<Option<i64>> =
             sqlx::query_scalar("SELECT failed_at FROM remote_mutation WHERE operation_id = ?")
                 .bind(operation)
                 .fetch_optional(&mut *conn)
                 .await?;
         match failed_at {
-            Some(Some(_)) => return Ok(GroupState::Refused),
+            Some(Some(_)) if index == 0 => return Ok(GroupState::Refused),
+            Some(Some(_)) => return Ok(GroupState::PartlyRefused),
             Some(None) => state = GroupState::Waiting,
             None => {}
         }

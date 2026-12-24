@@ -792,6 +792,9 @@ async fn sweep_libraries(
 ) -> AppResult<()> {
     let mut seen: HashSet<String> = HashSet::new();
     for library in libraries {
+        // When the listing started, not ended: a track uploaded while it runs
+        // may be on none of its pages, and must read as newer than the copy.
+        let started = now_ms();
         let mut offset = 0i64;
         loop {
             if cancelled() {
@@ -829,7 +832,7 @@ async fn sweep_libraries(
             offset += TRACK_PAGE;
         }
         sqlx::query("UPDATE remote_library SET mirrored_at = ? WHERE remote_id = ?")
-            .bind(now_ms())
+            .bind(started)
             .bind(&library.id)
             .execute(pool)
             .await?;

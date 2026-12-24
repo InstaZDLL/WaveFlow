@@ -220,9 +220,11 @@ pub enum PlaylistPush {
     /// Queued: offline, the server not answering, or a long queue ahead of
     /// it. It goes with a later push.
     Waiting,
-    /// The server refused it, or part of it. Said by Settings too, among the
-    /// refused changes.
+    /// The server refused it. Said by Settings too, among the refused changes.
     Refused,
+    /// The server created it and refused some of its tracks, named in a
+    /// request of their own. Said by Settings too.
+    Partial,
 }
 
 /// What "Also create on <server>" did.
@@ -230,7 +232,7 @@ pub enum PlaylistPush {
 pub struct ServerPlaylistReport {
     /// Tracks of the local playlist the server's one names.
     pub added: usize,
-    /// Tracks of the local playlist that are not on the server yet.
+    /// Tracks of the local playlist with no link to a track the server has.
     pub missing: usize,
     pub push: PlaylistPush,
 }
@@ -317,6 +319,7 @@ async fn playlist_push(
             GroupState::Waiting => PlaylistPush::Waiting,
             // The drain has already logged what the server said.
             GroupState::Refused => PlaylistPush::Refused,
+            GroupState::PartlyRefused => PlaylistPush::Partial,
         },
     )
 }

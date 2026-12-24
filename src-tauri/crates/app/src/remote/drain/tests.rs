@@ -764,9 +764,10 @@ async fn a_full_request_fits_what_the_server_reads() {
     assert!(seen[0].2 <= PLAYLIST_BODY_LIMIT, "{} bytes", seen[0].2);
 }
 
-/// A part the server refuses is not a playlist that arrived.
+/// A part the server refuses is not a playlist that arrived, nor one it
+/// refused: creating it again would make a second one.
 #[tokio::test]
-async fn a_playlist_refused_in_part_reads_as_refused() {
+async fn a_playlist_refused_in_part_reads_as_such() {
     let (bench, _server) = playlist_bench(true).await;
     let tracks: Vec<String> = (0..301).map(|_| uuid::Uuid::new_v4().to_string()).collect();
     let queued = queue_playlist(&bench, &tracks).await;
@@ -776,6 +777,22 @@ async fn a_playlist_refused_in_part_reads_as_refused() {
         .unwrap();
 
     assert_eq!((report.sent, report.failed), (1, 1));
+    assert_eq!(
+        state_of(&bench, &queued.operations).await,
+        mutation::GroupState::PartlyRefused
+    );
+}
+
+#[tokio::test]
+async fn a_playlist_the_server_refuses_to_create_reads_as_refused() {
+    let refuse = axum::Router::new().fallback(|| async { axum::http::StatusCode::NOT_FOUND });
+    let bench = Bench::on(refuse).await;
+    let queued = queue_playlist(&bench, &["gone".to_owned()]).await;
+
+    pass(bench.state, PROFILE, &bench.client().await)
+        .await
+        .unwrap();
+
     assert_eq!(
         state_of(&bench, &queued.operations).await,
         mutation::GroupState::Refused

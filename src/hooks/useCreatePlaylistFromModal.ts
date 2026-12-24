@@ -107,12 +107,12 @@ async function createServerTwin(
   const name = created.name;
   try {
     if (!filled) {
-      announceServerPlaylist({ kind: "not_filled", name });
+      announceServerPlaylist({ profileId, kind: "not_filled", name });
       return;
     }
     const binding = await account;
     if (binding == null || profileId == null) {
-      announceServerPlaylist({ kind: "failed", name, error: null });
+      announceServerPlaylist({ profileId, kind: "failed", name, error: null });
       return;
     }
     const report = await remoteCreatePlaylistFromLocal(
@@ -120,10 +120,10 @@ async function createServerTwin(
       profileId,
       binding,
     );
-    announceServerPlaylist({ kind: "created", name, report });
+    announceServerPlaylist({ profileId, kind: "created", name, report });
     notifyRemoteChanged();
   } catch (err) {
     console.error("[playlist] creating it on the server failed", err);
-    announceServerPlaylist({ kind: "failed", name, error: err });
+    announceServerPlaylist({ profileId, kind: "failed", name, error: err });
   }
 }

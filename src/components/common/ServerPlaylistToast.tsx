@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
 
+import { useProfile } from "../../hooks/useProfile";
 import { backendErrorText } from "../../lib/backendError";
 import {
   SERVER_PLAYLIST_EVENT,
@@ -19,15 +20,22 @@ const AUTO_HIDE_MS = 8_000;
  * Fed by `waveflow:server-playlist`, which the one path that creates a
  * playlist dispatches (`useCreatePlaylistFromModal`). Where the import's
  * notice sits: neither follows the other in one gesture. Goes by itself when
- * all is well, and stays until dismissed when something is missing or failed.
+ * all is well, and stays until dismissed when something is missing or failed,
+ * in the profile the playlist belongs to and no other.
  */
 export function ServerPlaylistToast() {
   const { t } = useTranslation();
-  const [shown, setShown] = useState<{
-    notice: ServerPlaylistNotice;
-    /** Distinguishes one notice from the next, so a repeat re-shows. */
-    key: number;
-  } | null>(null);
+  const profileId = useProfile().activeProfile?.id ?? null;
+  // In order: one that needs attention is never replaced by the next.
+  const [notices, setNotices] = useState<
+    { notice: ServerPlaylistNotice; key: number }[]
+  >([]);
+  const shown = notices.find(({ notice }) => notice.profileId === profileId);
+  const dismiss = useCallback(
+    (key: number) =>
+      setNotices((kept) => kept.filter((entry) => entry.key !== key)),
+    [],
+  );
 
   useEffect(() => {
     let next = 0;
@@ -35,7 +43,8 @@ export function ServerPlaylistToast() {
       const notice = (event as CustomEvent<ServerPlaylistNotice>).detail;
       if (!notice) return;
       next += 1;
-      setShown({ notice, key: next });
+      const key = next;
+      setNotices((kept) => [...kept, { notice, key }]);
     };
     window.addEventListener(SERVER_PLAYLIST_EVENT, onNotice);
     return () => window.removeEventListener(SERVER_PLAYLIST_EVENT, onNotice);
@@ -43,9 +52,9 @@ export function ServerPlaylistToast() {
 
   useEffect(() => {
     if (!shown || needsAttention(shown.notice)) return;
-    const timer = window.setTimeout(() => setShown(null), AUTO_HIDE_MS);
+    const timer = window.setTimeout(() => dismiss(shown.key), AUTO_HIDE_MS);
     return () => window.clearTimeout(timer);
-  }, [shown]);
+  }, [shown, dismiss]);
 
   if (!shown) return null;
   const { notice } = shown;
@@ -55,18 +64,16 @@ export function ServerPlaylistToast() {
   let lines: (string | false)[];
   if (notice.kind === "created") {
     const { added, missing, push } = notice.report;
+    const refused = push === "refused" || push === "partial";
     title = t(`serverPlaylist.${push}`);
     lines = [
-      // Counts of what was put in it: of a playlist the server refused,
-      // they would describe one that is not there.
-      push !== "refused" &&
+      // Counts of what was put in it, which a refusal contradicts.
+      !refused &&
         added + missing > 0 &&
         t("serverPlaylist.added", { n: added }),
-      push !== "refused" &&
-        missing > 0 &&
-        t("serverPlaylist.missing", { n: missing }),
-      push !== "refused" && missing > 0 && t("serverPlaylist.missingHelp"),
-      push === "refused" && t("serverPlaylist.refusedHelp"),
+      !refused && missing > 0 && t("serverPlaylist.missing", { n: missing }),
+      !refused && missing > 0 && t("serverPlaylist.missingHelp"),
+      refused && t("serverPlaylist.refusedHelp"),
     ];
   } else {
     title = t("serverPlaylist.failed");
@@ -125,7 +132,7 @@ export function ServerPlaylistToast() {
         </div>
         <button
           type="button"
-          onClick={() => setShown(null)}
+          onClick={() => dismiss(shown.key)}
           aria-label={t("common.close")}
           className="shrink-0 p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors"
         >

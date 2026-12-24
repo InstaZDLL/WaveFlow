@@ -300,8 +300,8 @@ pub struct ServerTwin {
     pub queued: QueuedPlaylist,
     /// Tracks of the local playlist the server's one names.
     pub added: usize,
-    /// Tracks of the local playlist the server does not have yet, as far as
-    /// the links say.
+    /// Tracks of the local playlist with no link to a track the server has:
+    /// not sent, not matched yet, or a second copy of a linked file.
     pub missing: usize,
 }
 
@@ -330,8 +330,11 @@ pub struct ServerTwin {
 /// A confirmed link can also outlive its server track, since nothing removes
 /// the link of a track deleted over there, and naming one such track makes the
 /// server refuse the whole playlist. So a track out of the copied catalogue is
-/// left out, but only once every library was copied since the link was last
-/// proved: one just sent from here is in no copy yet, and is there all the same.
+/// left out, but only when every library was copied since this profile last
+/// heard of it: one just sent from here is in no copy yet, and is there all the
+/// same. Heard of means its row in `remote_track`, which stays when a playlist
+/// or a favourite names the track; the link's own date speaks only where there
+/// is no row, since a reconciliation renews it from the row, not the server.
 ///
 /// `binding` is the account ([`binding_identity`]) the user ticked the box
 /// for: with another one signed in, nothing is created
@@ -363,7 +366,8 @@ pub async fn create_server_twin(
     .await?;
     let tracks: Vec<Option<String>> = sqlx::query_scalar(
         "SELECT CASE WHEN l.status = 'confirmed'
-                      AND (rt.in_catalogue = 1 OR ? IS NULL OR l.verified_at >= ?)
+                      AND (rt.in_catalogue = 1 OR ? IS NULL
+                           OR coalesce(rt.cached_at, l.verified_at) >= ?)
                      THEN l.remote_track_id END
            FROM playlist_track pt
            LEFT JOIN remote_track_link l ON l.local_track_id = pt.track_id

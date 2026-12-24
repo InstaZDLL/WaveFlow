@@ -977,6 +977,8 @@ async fn a_twin_leaves_out_a_track_gone_from_the_server_but_not_one_just_sent() 
     for statement in [
         "DELETE FROM remote_track WHERE remote_id IN ('remote-2', 'remote-4')",
         "UPDATE remote_track SET in_catalogue = 0 WHERE remote_id = 'remote-3'",
+        // Matched again since, against the row a playlist keeps.
+        "UPDATE remote_track_link SET verified_at = 300 WHERE local_track_id = 3",
         "UPDATE remote_track_link SET verified_at = 300 WHERE local_track_id = 4",
         "INSERT INTO remote_library (remote_id, name, mirrored_at) VALUES ('a', 'A', 200)",
     ] {
