@@ -39,7 +39,10 @@ export function DesktopLyricsCard() {
   const { t } = useTranslation();
   const { status, known, toggleOpen, setLocked } = useDesktopLyricsStatus();
   const { style, ready, update, reset } = useDesktopLyricsStyle();
-  const lineStyle = desktopLyricsLineStyle(style);
+  // The two rows of the preview, each styled from its own text as the
+  // overlay's are.
+  const previewLine = `${t("settings.desktopLyrics.previewSung")} ${t("settings.desktopLyrics.previewUnsung")}`;
+  const previewNext = t("settings.desktopLyrics.previewNext");
   const previewSize = Math.min(style.fontSize, PREVIEW_FONT_SIZE_MAX);
   // Letter spacing is a share of the font size; said as a percentage, the
   // way the background's opacity is.
@@ -119,7 +122,7 @@ export function DesktopLyricsCard() {
           <p
             className="truncate"
             style={{
-              ...lineStyle,
+              ...desktopLyricsLineStyle(style, previewLine),
               fontSize: previewSize,
               fontWeight: style.fontWeight,
             }}
@@ -139,14 +142,14 @@ export function DesktopLyricsCard() {
             <p
               className="truncate"
               style={{
-                ...lineStyle,
+                ...desktopLyricsLineStyle(style, previewNext),
                 fontSize: Math.round(previewSize * DESKTOP_LYRICS_SECOND_SCALE),
                 fontWeight: desktopLyricsSecondWeight(style.fontWeight),
                 color: style.textColor,
                 opacity: 0.85,
               }}
             >
-              {t("settings.desktopLyrics.previewNext")}
+              {previewNext}
             </p>
           )}
           {style.showProgress && (

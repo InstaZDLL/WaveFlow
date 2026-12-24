@@ -1,6 +1,7 @@
 import { useCallback, type CSSProperties } from "react";
 
 import { useProfileSetting } from "./useProfileSetting";
+import { isRtl } from "../lib/lyricsCard";
 import { SETTINGS } from "../lib/settingsRegistry";
 
 /**
@@ -102,6 +103,51 @@ export function desktopLyricsSecondWeight(fontWeight: number): number {
 }
 
 /**
+ * Scripts whose letters join. Blink leaves a run of one of them as it is
+ * under a letter spacing, as CSS Text allows a browser to; WebKit spaces
+ * it like any other.
+ */
+const JOINED_SCRIPT =
+  /[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Nko}\p{Script=Mongolian}\p{Script=Mandaic}]/u;
+
+/** Letters of a joined script already measured: `true` when the engine
+ *  widened the letter under a letter spacing. */
+const spacedLetters = new Map<string, boolean>();
+
+/**
+ * Whether the glyph at the right end of `text` has the letter spacing
+ * after it, which is what the balance in {@link desktopLyricsLineStyle}
+ * makes up for.
+ *
+ * The letter nearest the right end stands for that end: the first one of
+ * a right-to-left line, the last one of any other. Punctuation and digits
+ * beside it are spaced, or not, as it is. Only a letter of a joined
+ * script is in question, and for those the engine is asked rather than
+ * named: the letter is measured once with and without a spacing.
+ */
+function endsSpaced(text: string): boolean {
+  const letter = isRtl(text)
+    ? text.match(/\p{L}/u)?.[0]
+    : text.match(/\p{L}(?=\P{L}*$)/u)?.[0];
+  if (letter == null || !JOINED_SCRIPT.test(letter)) return true;
+  let spaced = spacedLetters.get(letter);
+  if (spaced === undefined) {
+    const probe = document.createElement("span");
+    probe.textContent = letter;
+    probe.style.position = "absolute";
+    probe.style.visibility = "hidden";
+    probe.style.whiteSpace = "nowrap";
+    document.body.appendChild(probe);
+    const plain = probe.getBoundingClientRect().width;
+    probe.style.letterSpacing = "1em";
+    spaced = probe.getBoundingClientRect().width > plain;
+    probe.remove();
+    spacedLetters.set(letter, spaced);
+  }
+  return spaced;
+}
+
+/**
  * What the chosen style puts on a line of the overlay, the same for both
  * rows and for the preview in Settings. The weight is left to the caller,
  * since the second row is lighter than the first.
@@ -130,18 +176,24 @@ export function desktopLyricsSecondWeight(fontWeight: number): number {
  * line has it on its start side. Balanced on the logical start, an
  * Arabic or Hebrew line moved twice as far off its centre as with no
  * balance at all.
+ *
+ * `text` is what the line says. It decides one thing: a line that ends,
+ * on its right, in a script the engine leaves joined has nothing after
+ * its last glyph, so it gets no balance (see {@link endsSpaced}).
  */
 export function desktopLyricsLineStyle(
   style: Pick<
     DesktopLyricsStyle,
     "outlineWidth" | "letterSpacing" | "lineHeight"
   >,
+  text = "",
 ): CSSProperties {
   const block = `max(0.1em, ${style.outlineWidth}px)`;
   const inline = `max(0.15em, ${style.outlineWidth}px)`;
   const tight = Math.max(0, (CLIP_SAFE_LINE_HEIGHT - style.lineHeight) / 2);
-  const wider = Math.max(0, style.letterSpacing);
-  const closer = Math.max(0, -style.letterSpacing);
+  const balance = style.letterSpacing !== 0 && endsSpaced(text);
+  const wider = balance ? Math.max(0, style.letterSpacing) : 0;
+  const closer = balance ? Math.max(0, -style.letterSpacing) : 0;
   return {
     lineHeight: style.lineHeight,
     letterSpacing:

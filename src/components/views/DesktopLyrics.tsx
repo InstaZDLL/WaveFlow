@@ -151,7 +151,11 @@ export function DesktopLyrics() {
     first = "WaveFlow";
   }
 
-  const lineStyle = desktopLyricsLineStyle(style);
+  // Each row from its own text: the letter spacing is balanced by what
+  // the row ends in.
+  const firstText = activeLine?.text ?? currentTrack?.title ?? "WaveFlow";
+  const firstStyle = desktopLyricsLineStyle(style, firstText);
+  const secondStyle = desktopLyricsLineStyle(style, second ?? "");
   // What changes a line's natural width besides its text, so it is
   // measured again.
   const fitStyle = `${style.outlineWidth}:${style.letterSpacing}:${style.fontWeight}`;
@@ -269,7 +273,7 @@ export function DesktopLyrics() {
           fitKey={`${fitStyle}:${currentTrack?.id ?? ""}:${activeIndex}:${activeLine?.text ?? currentTrack?.title ?? ""}`}
           className={LINE_CLASS}
           style={{
-            ...lineStyle,
+            ...firstStyle,
             fontWeight: style.fontWeight,
             color: activeLine?.words?.length
               ? "var(--dl-text)"
@@ -286,7 +290,7 @@ export function DesktopLyrics() {
             fitKey={`${fitStyle}:${second}`}
             className={LINE_CLASS}
             style={{
-              ...lineStyle,
+              ...secondStyle,
               fontWeight: desktopLyricsSecondWeight(style.fontWeight),
               color: "var(--dl-text)",
               opacity: 0.85,
