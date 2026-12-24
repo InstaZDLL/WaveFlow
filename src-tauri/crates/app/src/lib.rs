@@ -30,6 +30,7 @@ mod notifications;
 mod offline;
 mod paths;
 mod player_actions;
+mod playlist_order;
 mod plugin_attention;
 mod podcast;
 mod power;

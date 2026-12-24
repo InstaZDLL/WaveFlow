@@ -420,10 +420,15 @@ async fn blocked_in_a_copy(bench: &Bench, ids: &[i64]) -> usize {
         .await
         .unwrap();
     }
-    crate::remote::reconciliation::preview_playlist_conversion(&bench.pool, "local_to_server", "1")
-        .await
-        .unwrap()
-        .blocked_tracks
+    crate::remote::reconciliation::preview_playlist_conversion(
+        &bench.pool,
+        "local_to_server",
+        "1",
+        None,
+    )
+    .await
+    .unwrap()
+    .blocked_tracks
 }
 
 /// An upload, then a playlist's preview, with no copy of the catalogue in

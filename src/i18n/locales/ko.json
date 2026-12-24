@@ -1330,6 +1330,7 @@
     "export": {
       "dialogTitle": "재생 목록을 M3U 형식으로 내보내기"
     },
+    "order": "순서: {{order}}",
     "emptyTitle": "이 재생 목록은 비어 있습니다",
     "emptyDescription": "각 행의 ‘+’ 버튼을 통해 라이브러리에서 곡을 추가하세요.",
     "noneTitle": "선택된 재생 목록이 없습니다",
@@ -5079,7 +5080,8 @@
     "reconciliation_link_profile_changed": "다른 프로필이 활성화되어 아무것도 변경되지 않았습니다.",
     "remote_account_changed": "그사이 다른 서버 계정으로 로그인되어 작업이 중지되었습니다.",
     "upload_running": "서버 확인 또는 업로드가 이미 진행 중입니다.",
-    "server_playlist_too_long_to_reorder": "이 재생목록은 너무 길어서 서버에서 순서를 바꿀 수 없습니다."
+    "server_playlist_too_long_to_reorder": "이 재생목록은 너무 길어서 서버에서 순서를 바꿀 수 없습니다.",
+    "playlist_changed": "그사이 재생목록이 변경되어 아무것도 저장되지 않았습니다. 다시 시도하세요."
   },
   "wavesync": {
     "menu": {

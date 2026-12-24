@@ -24,7 +24,7 @@ async fn another_profile_gets_no_playlist_on_the_server() {
     local_playlist(&bench).await;
     let binding = account(&bench).await;
 
-    let refused = pinned_twin(bench.state, PROFILE + 1, 10, &binding).await;
+    let refused = pinned_twin(bench.state, PROFILE + 1, 10, &binding, None).await;
 
     assert!(matches!(
         refused.map(|_| ()),
@@ -47,7 +47,7 @@ async fn a_queue_emptied_by_another_account_is_not_a_playlist_sent() {
     let bench = Bench::new(First::Accept, &[]).await;
     local_playlist(&bench).await;
     let binding = account(&bench).await;
-    let (pool, twin) = pinned_twin(bench.state, PROFILE, 10, &binding)
+    let (pool, twin) = pinned_twin(bench.state, PROFILE, 10, &binding, None)
         .await
         .unwrap();
     let operations = &twin.queued.operations;

@@ -1330,6 +1330,7 @@
     "export": {
       "dialogTitle": "Ekspor daftar putar sebagai M3U"
     },
+    "order": "Urutan: {{order}}",
     "emptyTitle": "Daftar putar ini kosong",
     "emptyDescription": "Tambahkan lagu dari pustakamu dengan tombol + di setiap baris.",
     "noneTitle": "Belum ada daftar putar yang dipilih",
@@ -5079,7 +5080,8 @@
     "reconciliation_link_profile_changed": "Profil lain menjadi aktif: tidak ada yang diubah.",
     "remote_account_changed": "Sementara itu akun server lain telah masuk: operasi berhenti.",
     "upload_running": "Pemindaian atau unggahan ke server sedang berjalan.",
-    "server_playlist_too_long_to_reorder": "Playlist ini terlalu panjang untuk diubah urutannya di server."
+    "server_playlist_too_long_to_reorder": "Playlist ini terlalu panjang untuk diubah urutannya di server.",
+    "playlist_changed": "Playlist berubah sementara itu: tidak ada yang ditulis. Coba lagi."
   },
   "wavesync": {
     "menu": {

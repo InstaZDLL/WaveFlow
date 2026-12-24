@@ -501,18 +501,21 @@ export interface ServerPlaylistReport {
  *
  * `profileId` is the profile the playlist was created in, `binding` the
  * account it is meant for ({@link RemoteStatus.binding}): another one of
- * either rejects, and nothing is created. Answers once the server has it, or
- * after ten seconds at most.
+ * either rejects, and nothing is created. `order` is its tracks' ids in the
+ * order its page shows them, `null` for the stored one. Answers once the
+ * server has it, or after ten seconds at most.
  */
 export function remoteCreatePlaylistFromLocal(
   playlistId: number,
   profileId: number,
   binding: string,
+  order: number[] | null,
 ): Promise<ServerPlaylistReport> {
   return invoke<ServerPlaylistReport>("remote_create_playlist_from_local", {
     playlistId,
     expectedProfileId: profileId,
     binding,
+    order,
   });
 }
 
@@ -1333,26 +1336,32 @@ export function remoteCopyReconciliationRating(
   });
 }
 
+/** `order` is a local playlist's track ids in the order its page shows them,
+ * `null` for the stored one and for a server playlist. */
 export function remotePreviewPlaylistConversion(
   direction: PlaylistConversionDirection,
   sourceId: string,
+  order: number[] | null,
 ): Promise<PlaylistConversionPreview> {
   return invoke<PlaylistConversionPreview>(
     "remote_preview_playlist_conversion",
-    { direction, sourceId },
+    { direction, sourceId, order },
   );
 }
 
 /** Convert into `expectedProfileId`, the profile the preview was read on;
- * another one active refuses it (`reconciliation_profile_changed`). */
+ * another one active refuses it (`reconciliation_profile_changed`). `order` is
+ * the one the preview was asked in. */
 export function remoteConvertPlaylist(
   direction: PlaylistConversionDirection,
   sourceId: string,
   expectedProfileId: number,
+  order: number[] | null,
 ): Promise<PlaylistConversionResult> {
   return invoke<PlaylistConversionResult>("remote_convert_playlist", {
     direction,
     sourceId,
     expectedProfileId,
+    order,
   });
 }

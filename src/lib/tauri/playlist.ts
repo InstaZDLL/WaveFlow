@@ -308,12 +308,15 @@ export interface PlaylistPlaceholder {
   before_track_id: number | null;
 }
 
-/** Write the playlist out as a UTF-8 .m3u8 file at `destPath`. */
+/** Write the playlist out as a UTF-8 .m3u8 file at `destPath`, in `order`:
+ *  its tracks' ids, or `null` for the stored one. A view goes through
+ *  `exportPlaylistAsShown`, which reads the order the user sees. */
 export function exportPlaylistM3u(
   playlistId: number,
   destPath: string,
+  order: number[] | null,
 ): Promise<void> {
-  return invoke<void>("export_playlist_m3u", { playlistId, destPath });
+  return invoke<void>("export_playlist_m3u", { playlistId, destPath, order });
 }
 
 /**

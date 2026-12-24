@@ -630,19 +630,19 @@ async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
     .await
     .unwrap();
 
-    let blocked = preview_playlist_conversion(&pool, "local_to_server", "10")
+    let blocked = preview_playlist_conversion(&pool, "local_to_server", "10", None)
         .await
         .unwrap();
     assert!(!blocked.can_convert);
     assert_eq!(blocked.convertible_tracks, 1);
     assert_eq!(blocked.items[1].status, "unlinked_or_ambiguous");
-    assert!(convert_playlist(&pool, "local_to_server", "10")
+    assert!(convert_playlist(&pool, "local_to_server", "10", None)
         .await
         .is_err());
 
     fs::write(&first, b"other bytes").unwrap();
     assert_eq!(discover(&pool).await.unwrap().stale_links, 1);
-    let stale = preview_playlist_conversion(&pool, "local_to_server", "10")
+    let stale = preview_playlist_conversion(&pool, "local_to_server", "10", None)
         .await
         .unwrap();
     assert!(!stale.can_convert);
@@ -658,12 +658,12 @@ async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
         .execute(&pool)
         .await
         .unwrap();
-    let unavailable = preview_playlist_conversion(&pool, "local_to_server", "10")
+    let unavailable = preview_playlist_conversion(&pool, "local_to_server", "10", None)
         .await
         .unwrap();
     assert!(!unavailable.can_convert);
     assert_eq!(unavailable.items[0].status, "unlinked_or_ambiguous");
-    assert!(convert_playlist(&pool, "local_to_server", "10")
+    assert!(convert_playlist(&pool, "local_to_server", "10", None)
         .await
         .is_err());
     sqlx::query("UPDATE track SET is_available = 1 WHERE id = 1")
@@ -671,23 +671,24 @@ async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
         .await
         .unwrap();
 
-    let ready = preview_playlist_conversion(&pool, "local_to_server", "10")
+    let ready = preview_playlist_conversion(&pool, "local_to_server", "10", None)
         .await
         .unwrap();
     assert!(ready.can_convert);
 
     fs::write(&first, b"other bytes").unwrap();
-    let changed_without_discover = preview_playlist_conversion(&pool, "local_to_server", "10")
-        .await
-        .unwrap();
+    let changed_without_discover =
+        preview_playlist_conversion(&pool, "local_to_server", "10", None)
+            .await
+            .unwrap();
     assert!(!changed_without_discover.can_convert);
     assert_eq!(changed_without_discover.items[0].status, "stale");
-    assert!(convert_playlist(&pool, "local_to_server", "10")
+    assert!(convert_playlist(&pool, "local_to_server", "10", None)
         .await
         .is_err());
     fs::write(&first, b"first bytes").unwrap();
 
-    let raced = convert_playlist_with_post_validation(&pool, "local_to_server", "10", || {
+    let raced = convert_playlist_with_post_validation(&pool, "local_to_server", "10", None, || {
         fs::write(&first, b"other bytes").unwrap();
     })
     .await;
@@ -699,7 +700,7 @@ async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
     assert_eq!(rolled_back, 0, "the raced destination must roll back");
     fs::write(&first, b"first bytes").unwrap();
 
-    let result = convert_playlist(&pool, "local_to_server", "10")
+    let result = convert_playlist(&pool, "local_to_server", "10", None)
         .await
         .unwrap();
     assert_eq!(result.converted_tracks, 2);
@@ -744,19 +745,20 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
     .await
     .unwrap();
 
-    let duplicate = preview_playlist_conversion(&pool, "server_to_local", "duplicate")
+    let duplicate = preview_playlist_conversion(&pool, "server_to_local", "duplicate", None)
         .await
         .unwrap();
     assert!(!duplicate.can_convert);
     assert_eq!(duplicate.items[1].status, "duplicate");
 
     fs::write(&first, b"other bytes").unwrap();
-    let changed_without_discover = preview_playlist_conversion(&pool, "server_to_local", "valid")
-        .await
-        .unwrap();
+    let changed_without_discover =
+        preview_playlist_conversion(&pool, "server_to_local", "valid", None)
+            .await
+            .unwrap();
     assert!(!changed_without_discover.can_convert);
     assert_eq!(changed_without_discover.items[1].status, "stale");
-    assert!(convert_playlist(&pool, "server_to_local", "valid")
+    assert!(convert_playlist(&pool, "server_to_local", "valid", None)
         .await
         .is_err());
     fs::write(&first, b"first bytes").unwrap();
@@ -765,12 +767,12 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
         .execute(&pool)
         .await
         .unwrap();
-    let unavailable = preview_playlist_conversion(&pool, "server_to_local", "valid")
+    let unavailable = preview_playlist_conversion(&pool, "server_to_local", "valid", None)
         .await
         .unwrap();
     assert!(!unavailable.can_convert);
     assert_eq!(unavailable.items[0].status, "unlinked_or_ambiguous");
-    assert!(convert_playlist(&pool, "server_to_local", "valid")
+    assert!(convert_playlist(&pool, "server_to_local", "valid", None)
         .await
         .is_err());
     let local_playlists: i64 = sqlx::query_scalar("SELECT count(*) FROM playlist")
@@ -787,17 +789,18 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
         .execute(&pool)
         .await
         .unwrap();
-    let inaccessible = preview_playlist_conversion(&pool, "server_to_local", "valid")
+    let inaccessible = preview_playlist_conversion(&pool, "server_to_local", "valid", None)
         .await
         .unwrap();
     assert!(!inaccessible.can_convert);
     assert_eq!(inaccessible.items[1].status, "unlinked_or_ambiguous");
     insert_remote(&pool, "remote-1", b"first bytes", "First remote").await;
 
-    let raced = convert_playlist_with_post_validation(&pool, "server_to_local", "valid", || {
-        fs::write(&first, b"other bytes").unwrap();
-    })
-    .await;
+    let raced =
+        convert_playlist_with_post_validation(&pool, "server_to_local", "valid", None, || {
+            fs::write(&first, b"other bytes").unwrap();
+        })
+        .await;
     assert!(raced.is_err());
     let rolled_back: i64 = sqlx::query_scalar("SELECT count(*) FROM playlist")
         .fetch_one(&pool)
@@ -806,7 +809,7 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
     assert_eq!(rolled_back, 0, "the raced destination must roll back");
     fs::write(&first, b"first bytes").unwrap();
 
-    let result = convert_playlist(&pool, "server_to_local", "valid")
+    let result = convert_playlist(&pool, "server_to_local", "valid", None)
         .await
         .unwrap();
     let playlist_id = result.destination_id.parse::<i64>().unwrap();
@@ -924,7 +927,7 @@ async fn a_twin_names_every_confirmed_track_in_the_local_order() {
         .await
         .unwrap();
 
-    let twin = create_server_twin(&pool, 10, &account(&pool).await)
+    let twin = create_server_twin(&pool, 10, &account(&pool).await, None)
         .await
         .unwrap();
 
@@ -947,7 +950,7 @@ async fn an_empty_playlist_has_an_empty_twin() {
     let pool = pool().await;
     seed_playlist(&pool, &[]).await;
 
-    let twin = create_server_twin(&pool, 10, &account(&pool).await)
+    let twin = create_server_twin(&pool, 10, &account(&pool).await, None)
         .await
         .unwrap();
 
@@ -986,7 +989,7 @@ async fn a_twin_leaves_out_a_track_gone_from_the_server_but_not_one_just_sent() 
     }
     let bound = account(&pool).await;
 
-    let twin = create_server_twin(&pool, 10, &bound).await.unwrap();
+    let twin = create_server_twin(&pool, 10, &bound, None).await.unwrap();
     assert_eq!((twin.added, twin.missing), (2, 2));
     assert_eq!(twin_tracks(&pool, &twin).await, ["remote-1", "remote-4"]);
 
@@ -995,7 +998,7 @@ async fn a_twin_leaves_out_a_track_gone_from_the_server_but_not_one_just_sent() 
         .execute(&pool)
         .await
         .unwrap();
-    let twin = create_server_twin(&pool, 10, &bound).await.unwrap();
+    let twin = create_server_twin(&pool, 10, &bound, None).await.unwrap();
     assert_eq!((twin.added, twin.missing), (4, 0));
 }
 
@@ -1009,7 +1012,7 @@ async fn no_twin_is_created_on_another_account() {
         .await
         .unwrap();
 
-    let refused = create_server_twin(&pool, 10, &ticked).await;
+    let refused = create_server_twin(&pool, 10, &ticked, None).await;
 
     assert!(matches!(
         refused,
@@ -1025,4 +1028,132 @@ async fn no_twin_is_created_on_another_account() {
     .await
     .unwrap();
     assert_eq!(written, 0);
+}
+
+/// A playlist of three linked tracks with their files, stored 3, 1, 2.
+async fn linked_playlist(pool: &SqlitePool, dir: &Path) {
+    for id in [1, 2, 3] {
+        let path = dir.join(format!("{id}.flac"));
+        fs::write(&path, format!("bytes of {id}")).unwrap();
+        insert_local(pool, id, &path, "Same title").await;
+        insert_remote(
+            pool,
+            &format!("remote-{id}"),
+            format!("bytes of {id}").as_bytes(),
+            "Same title",
+        )
+        .await;
+    }
+    assert_eq!(discover(pool).await.unwrap().auto_linked, 3);
+    sqlx::raw_sql(
+        "INSERT INTO playlist (id, name, created_at, updated_at) VALUES (10, 'Local mix', 1, 1);
+         INSERT INTO playlist_track (playlist_id, track_id, position, added_at)
+             VALUES (10, 3, 0, 1), (10, 1, 1, 1), (10, 2, 2, 1);",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn strings(pool: &SqlitePool, sql: &'static str) -> Vec<String> {
+    sqlx::query_scalar(sql).fetch_all(pool).await.unwrap()
+}
+
+/// What is confirmed is what was previewed: the order travels with it, and
+/// the local playlist's own is left alone.
+#[tokio::test]
+async fn a_copy_follows_the_previewed_order_and_keeps_the_stored_one() {
+    let pool = pool().await;
+    let dir = tempfile::tempdir().unwrap();
+    linked_playlist(&pool, dir.path()).await;
+    let shown = [2, 3, 1];
+
+    let preview = preview_playlist_conversion(&pool, "local_to_server", "10", Some(&shown))
+        .await
+        .unwrap();
+    assert!(preview.can_convert);
+    let previewed: Vec<i64> = preview
+        .items
+        .iter()
+        .filter_map(|item| item.local_track_id)
+        .collect();
+    assert_eq!(previewed, shown);
+    convert_playlist(&pool, "local_to_server", "10", Some(&previewed))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        strings(
+            &pool,
+            "SELECT track_remote_id FROM remote_playlist_track ORDER BY position"
+        )
+        .await,
+        ["remote-2", "remote-3", "remote-1"]
+    );
+    assert_eq!(
+        strings(
+            &pool,
+            "SELECT CAST(track_id AS TEXT) FROM playlist_track ORDER BY position"
+        )
+        .await,
+        ["3", "1", "2"]
+    );
+}
+
+/// A track taken out, or put in, between the preview and the confirmation.
+#[tokio::test]
+async fn a_copy_in_an_order_the_playlist_outgrew_writes_nothing() {
+    let pool = pool().await;
+    let dir = tempfile::tempdir().unwrap();
+    linked_playlist(&pool, dir.path()).await;
+
+    for stale in [&[2, 1][..], &[2, 3, 1, 4]] {
+        for refused in [
+            preview_playlist_conversion(&pool, "local_to_server", "10", Some(stale))
+                .await
+                .map(|_| ()),
+            convert_playlist(&pool, "local_to_server", "10", Some(stale))
+                .await
+                .map(|_| ()),
+        ] {
+            assert!(matches!(
+                refused,
+                Err(crate::error::AppError::Shown {
+                    kind: crate::error::ShownKind::PlaylistChanged,
+                    ..
+                })
+            ));
+        }
+    }
+    assert!(strings(&pool, "SELECT remote_id FROM remote_playlist")
+        .await
+        .is_empty());
+    assert!(strings(&pool, "SELECT operation_id FROM remote_mutation")
+        .await
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_twin_follows_the_shown_order() {
+    let pool = pool().await;
+    seed_playlist(
+        &pool,
+        &[
+            (3, Some("confirmed")),
+            (1, Some("confirmed")),
+            (4, None),
+            (2, Some("confirmed")),
+        ],
+    )
+    .await;
+
+    let twin = create_server_twin(&pool, 10, &account(&pool).await, Some(&[1, 2, 4, 3]))
+        .await
+        .unwrap();
+
+    assert_eq!((twin.added, twin.missing), (3, 1));
+    assert_eq!(
+        twin_tracks(&pool, &twin).await,
+        ["remote-1", "remote-2", "remote-3"]
+    );
 }

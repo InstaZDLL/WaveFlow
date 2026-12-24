@@ -23,6 +23,13 @@ import { backendErrorText } from "../../../lib/backendError";
 import { notifyRemoteChanged } from "../../../hooks/useRemoteSource";
 import { listPlaylists, type Playlist } from "../../../lib/tauri/playlist";
 import {
+  inShownOrder,
+  isPlaylistChanged,
+  playlistSortLabel,
+  readPlaylistSortMode,
+  type PlaylistSortMode,
+} from "../../../lib/playlistOrder";
+import {
   remoteApplyReconciliationBulk,
   remoteCancelReconcileScan,
   remoteCatalogueStats,
@@ -1476,6 +1483,10 @@ function PlaylistConversion() {
   const [preview, setPreview] = useState<PlaylistConversionPreview | null>(
     null,
   );
+  // The order a local playlist was previewed in, the one its page shows it
+  // in. Kept with the preview: what is confirmed is what was announced, even
+  // if the sort changes in between.
+  const [previewSort, setPreviewSort] = useState<PlaylistSortMode | null>(null);
   // The profile the preview was read on, which the conversion names.
   const [previewProfileId, setPreviewProfileId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1536,9 +1547,19 @@ function PlaylistConversion() {
     setError(null);
     setSuccess(null);
     try {
+      const sort =
+        direction === "local_to_server"
+          ? await readPlaylistSortMode(Number(selectedSourceId))
+          : null;
       setPreview(
-        await remotePreviewPlaylistConversion(direction, selectedSourceId),
+        await inShownOrder(
+          Number(selectedSourceId),
+          sort ?? "custom",
+          (order) =>
+            remotePreviewPlaylistConversion(direction, selectedSourceId, order),
+        ),
       );
+      setPreviewSort(sort);
       setPreviewProfileId(profileId);
     } catch (err) {
       setError(backendErrorText(err, t));
@@ -1558,6 +1579,9 @@ function PlaylistConversion() {
         direction,
         selectedSourceId,
         previewProfileId,
+        previewSort === null || previewSort === "custom"
+          ? null
+          : preview.items.flatMap((item) => item.local_track_id ?? []),
       );
       // Before the message, which this clears: the sidebar has a playlist more.
       notifyRemoteChanged();
@@ -1578,6 +1602,8 @@ function PlaylistConversion() {
       setPreview(null);
       await loadPlaylists();
     } catch (err) {
+      // The preview no longer describes the playlist: it is to be asked again.
+      if (isPlaylistChanged(err)) setPreview(null);
       setError(backendErrorText(err, t));
     } finally {
       setBusy(false);
@@ -1585,8 +1611,9 @@ function PlaylistConversion() {
   }, [
     direction,
     loadPlaylists,
-    preview?.can_convert,
+    preview,
     previewProfileId,
+    previewSort,
     selectedSourceId,
     t,
   ]);
@@ -1679,6 +1706,13 @@ function PlaylistConversion() {
                 })
               : ""}
           </p>
+          {previewSort !== null && (
+            <p className="text-xs text-zinc-600 dark:text-zinc-300">
+              {t("playlistView.order", {
+                order: playlistSortLabel(previewSort, t),
+              })}
+            </p>
+          )}
           {preview.blocked_tracks > 0 && (
             <div className="max-h-40 overflow-auto space-y-1">
               {preview.items

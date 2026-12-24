@@ -247,7 +247,8 @@ pub struct ServerPlaylistReport {
 /// `expected_profile_id` is the profile the playlist was created in, whose
 /// ids mean other playlists elsewhere; `binding` the account the user chose
 /// to create it on. Another one of either answers an error, and nothing is
-/// created.
+/// created. `order` is the order the playlist's page shows its tracks in,
+/// absent for the stored one.
 #[tauri::command]
 pub async fn remote_create_playlist_from_local(
     app: tauri::AppHandle,
@@ -255,12 +256,19 @@ pub async fn remote_create_playlist_from_local(
     playlist_id: i64,
     expected_profile_id: i64,
     binding: String,
+    order: Option<Vec<i64>>,
 ) -> AppResult<ServerPlaylistReport> {
-    let (pool, twin) = pinned_twin(&state, expected_profile_id, playlist_id, &binding)
-        .await
-        .inspect_err(|error| {
-            tracing::warn!(playlist = playlist_id, %error, "no playlist created on the server");
-        })?;
+    let (pool, twin) = pinned_twin(
+        &state,
+        expected_profile_id,
+        playlist_id,
+        &binding,
+        order.as_deref(),
+    )
+    .await
+    .inspect_err(|error| {
+        tracing::warn!(playlist = playlist_id, %error, "no playlist created on the server");
+    })?;
     let push = push_playlist(
         app,
         &pool,
@@ -290,13 +298,15 @@ async fn pinned_twin(
     expected_profile_id: i64,
     playlist_id: i64,
     binding: &str,
+    order: Option<&[i64]>,
 ) -> AppResult<(
     crate::state::ProfilePool,
     crate::remote::reconciliation::ServerTwin,
 )> {
     let pool = super::catalogue::link_pool(state, expected_profile_id).await?;
     let twin =
-        crate::remote::reconciliation::create_server_twin(&pool, playlist_id, binding).await?;
+        crate::remote::reconciliation::create_server_twin(&pool, playlist_id, binding, order)
+            .await?;
     Ok((pool, twin))
 }
 

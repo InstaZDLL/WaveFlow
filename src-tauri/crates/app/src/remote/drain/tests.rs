@@ -834,6 +834,107 @@ async fn a_long_playlist_reaches_the_server_whole_in_one_pass() {
     }
 }
 
+/// The order a local playlist is shown in, unlike the one it is stored in,
+/// crosses the cuts and comes back in the journal as it left: nothing is left
+/// to send for it, and the local playlist keeps its own.
+#[tokio::test]
+async fn a_long_playlist_leaves_in_its_shown_order_from_end_to_end() {
+    let (bench, server) = playlist_bench(false).await;
+    let remote = some_tracks(980);
+    let mut tx = bench.pool.begin().await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO library (id, name, created_at, updated_at) VALUES (1, 'Library', 0, 0);
+         INSERT INTO playlist (id, name, created_at, updated_at) VALUES (10, 'Mix', 1, 1);",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    for (position, id) in remote.iter().enumerate() {
+        let local = position as i64 + 1;
+        sqlx::query(
+            "INSERT INTO track
+                    (id, library_id, file_path, file_hash, file_size, file_modified,
+                     title, duration_ms, added_at, is_available)
+                 VALUES (?, 1, ?, ?, 10, 0, 'Title', 0, 0, 1)",
+        )
+        .bind(local)
+        .bind(format!("/nowhere/{local}.flac"))
+        .bind(format!("scan-{local}"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO playlist_track (playlist_id, track_id, position, added_at)
+                 VALUES (10, ?, ?, 1)",
+        )
+        .bind(local)
+        .bind(position as i64)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at, in_catalogue)
+                 VALUES (?, 'Title', 10, ?, 0, 1)",
+        )
+        .bind(id)
+        .bind(format!("{local:064x}"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO remote_track_link
+                    (local_track_id, remote_track_id, method, verified_full_hash,
+                     status, playback_preference, confirmed_at, verified_at)
+                 VALUES (?, ?, 'exact_full_hash', ?, 'confirmed', 'local_first', 100, 100)",
+        )
+        .bind(local)
+        .bind(id)
+        .bind(format!("{local:064x}"))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+    // Every track once, in neither the stored order nor its reverse: 9 has no
+    // factor in common with 980.
+    let shown_ids: Vec<i64> = (0..980).map(|rank| rank * 9 % 980 + 1).collect();
+    let expected: Vec<String> = shown_ids
+        .iter()
+        .map(|id| remote[*id as usize - 1].clone())
+        .collect();
+
+    let twin = crate::remote::reconciliation::create_server_twin(
+        &bench.pool,
+        10,
+        &shown_binding(bench.state).await,
+        Some(&shown_ids),
+    )
+    .await
+    .unwrap();
+    assert!(
+        twin.queued.operations.len() > 1,
+        "it takes several requests"
+    );
+    push(&bench).await;
+    echo(&bench, &server).await;
+    push(&bench).await;
+
+    assert_eq!(*server.held.lock().unwrap(), expected);
+    assert_eq!(shown(&bench, "server-playlist").await, expected);
+    let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM remote_mutation")
+        .fetch_one(&bench.pool)
+        .await
+        .unwrap();
+    assert_eq!(waiting, 0);
+    let stored: Vec<i64> = sqlx::query_scalar(
+        "SELECT track_id FROM playlist_track WHERE playlist_id = 10 ORDER BY position",
+    )
+    .fetch_all(&bench.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, (1..=980).collect::<Vec<i64>>());
+}
+
 /// The body is measured, name included: the longest name the server takes
 /// leaves less room for the tracks beside it.
 #[tokio::test]

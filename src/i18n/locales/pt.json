@@ -1384,6 +1384,7 @@
     "export": {
       "dialogTitle": "Exportar a lista de reprodução em M3U"
     },
+    "order": "Ordem: {{order}}",
     "emptyTitle": "Esta lista de reprodução está vazia",
     "emptyDescription": "Adiciona faixas das tuas bibliotecas através do botão + em cada linha.",
     "noneTitle": "Nenhuma lista de reprodução selecionada",
@@ -5240,7 +5241,8 @@
     "reconciliation_link_profile_changed": "Outro perfil ficou ativo: nada foi alterado.",
     "remote_account_changed": "Entretanto, iniciou sessão outra conta do servidor: a operação parou.",
     "upload_running": "Já está em curso uma análise ou um envio para o servidor.",
-    "server_playlist_too_long_to_reorder": "Esta playlist é demasiado longa para mudar a ordem das faixas no servidor."
+    "server_playlist_too_long_to_reorder": "Esta playlist é demasiado longa para mudar a ordem das faixas no servidor.",
+    "playlist_changed": "A playlist mudou entretanto: nada foi escrito. Tente novamente."
   },
   "wavesync": {
     "menu": {

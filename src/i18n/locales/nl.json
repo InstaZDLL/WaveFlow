@@ -1333,6 +1333,7 @@
     "export": {
       "dialogTitle": "Afspeellijst als M3U exporteren"
     },
+    "order": "Volgorde: {{order}}",
     "emptyTitle": "Deze afspeellijst is leeg",
     "emptyDescription": "Voeg nummers uit je bibliotheken toe met de +-knop op elke rij.",
     "noneTitle": "Geen afspeellijst geselecteerd",
@@ -5085,7 +5086,8 @@
     "reconciliation_link_profile_changed": "Een ander profiel werd actief: er is niets gewijzigd.",
     "remote_account_changed": "Intussen is er een ander serveraccount aangemeld: de bewerking is gestopt.",
     "upload_running": "Er loopt al een analyse of een upload naar de server.",
-    "server_playlist_too_long_to_reorder": "Deze afspeellijst is te lang om de volgorde op de server te wijzigen."
+    "server_playlist_too_long_to_reorder": "Deze afspeellijst is te lang om de volgorde op de server te wijzigen.",
+    "playlist_changed": "De afspeellijst is intussen gewijzigd: er is niets weggeschreven. Probeer het opnieuw."
   },
   "wavesync": {
     "menu": {

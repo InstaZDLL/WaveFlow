@@ -28,7 +28,6 @@ import { isContextMenuKey, menuAnchorForElement } from "../lib/contextMenuKeys";
 import { CreatePlaylistModal } from "../components/common/CreatePlaylistModal";
 import { pickSaveFile } from "../lib/tauri/dialog";
 import {
-  exportPlaylistM3u,
   getPlaylist,
   listPlaylistTracks,
   updatePlaylist,
@@ -39,6 +38,11 @@ import {
   playerPlayNext,
   playerPlayTracks,
 } from "../lib/tauri/player";
+import {
+  exportDialogTitle,
+  exportPlaylistAsShown,
+  readPlaylistSortMode,
+} from "../lib/playlistOrder";
 import { usePlaylist } from "./usePlaylist";
 import { toggleSidebarPin, useSidebarPins } from "./useSidebarPins";
 import { usePlayer } from "./usePlayer";
@@ -333,13 +337,20 @@ export function usePlaylistContextMenu({
             icon={<FileDown size={16} aria-hidden="true" />}
             label={t("playlistView.actions.exportM3u")}
             onSelect={act(() => {
-              pickSaveFile(`${playlist.name}.m3u8`, ["m3u8", "m3u"])
-                .then((dest) =>
-                  dest ? exportPlaylistM3u(localId, dest) : undefined,
-                )
-                .catch((err: unknown) =>
-                  console.error("[usePlaylistContextMenu] export failed", err),
+              // Its page is not open: the order it would show is the one
+              // remembered for it, and the one the dialog names.
+              const exportShown = async () => {
+                const mode = await readPlaylistSortMode(localId);
+                const dest = await pickSaveFile(
+                  `${playlist.name}.m3u8`,
+                  ["m3u8", "m3u"],
+                  exportDialogTitle(mode, t),
                 );
+                if (dest) await exportPlaylistAsShown(localId, mode, dest);
+              };
+              exportShown().catch((err: unknown) =>
+                console.error("[usePlaylistContextMenu] export failed", err),
+              );
             })}
           />
           <ContextMenuSeparator />

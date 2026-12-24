@@ -311,15 +311,23 @@ pub async fn remote_copy_reconciliation_rating(
 
 /// Preview an explicit playlist conversion. No rows are written; every source
 /// position is returned with its reconciliation status so the UI can require a
-/// deliberate confirmation.
+/// deliberate confirmation. `order` is the order a local playlist's page shows
+/// its tracks in, absent for the stored one.
 #[tauri::command]
 pub async fn remote_preview_playlist_conversion(
     state: tauri::State<'_, AppState>,
     direction: String,
     source_id: String,
+    order: Option<Vec<i64>>,
 ) -> AppResult<crate::remote::reconciliation::PlaylistConversionPreview> {
     let pool = state.require_profile_pool().await?;
-    crate::remote::reconciliation::preview_playlist_conversion(&pool, &direction, &source_id).await
+    crate::remote::reconciliation::preview_playlist_conversion(
+        &pool,
+        &direction,
+        &source_id,
+        order.as_deref(),
+    )
+    .await
 }
 
 /// What a conversion wrote, and where it stands on the server when that is
@@ -335,7 +343,8 @@ pub struct ConvertedPlaylist {
 /// The backend rebuilds the preview inside the write transaction so a stale
 /// browser confirmation cannot silently omit tracks. `expected_profile_id` is
 /// the profile the preview was read on: another one active answers
-/// `ReconciliationProfileChanged` and converts nothing.
+/// `ReconciliationProfileChanged` and converts nothing. `order` is the one
+/// that was previewed.
 #[tauri::command]
 pub async fn remote_convert_playlist(
     app: tauri::AppHandle,
@@ -343,10 +352,16 @@ pub async fn remote_convert_playlist(
     direction: String,
     source_id: String,
     expected_profile_id: i64,
+    order: Option<Vec<i64>>,
 ) -> AppResult<ConvertedPlaylist> {
     let pool = copy_pool(&state, expected_profile_id).await?;
-    let result =
-        crate::remote::reconciliation::convert_playlist(&pool, &direction, &source_id).await?;
+    let result = crate::remote::reconciliation::convert_playlist(
+        &pool,
+        &direction,
+        &source_id,
+        order.as_deref(),
+    )
+    .await?;
     let mut push = None;
     if let Some(queued) = &result.queued {
         push = Some(

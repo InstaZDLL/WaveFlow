@@ -1333,6 +1333,7 @@
     "export": {
       "dialogTitle": "Çalma listesini M3U olarak dışa aktar"
     },
+    "order": "Sıralama: {{order}}",
     "emptyTitle": "Bu çalma listesi boş",
     "emptyDescription": "Her satırdaki + düğmesini kullanarak kütüphanelerinden parça ekle.",
     "noneTitle": "Seçili çalma listesi yok",
@@ -5085,7 +5086,8 @@
     "reconciliation_link_profile_changed": "Başka bir profil etkin hâle geldi: hiçbir şey değiştirilmedi.",
     "remote_account_changed": "Bu sırada başka bir sunucu hesabıyla oturum açıldı: işlem durdu.",
     "upload_running": "Sunucu için bir tarama veya yükleme zaten sürüyor.",
-    "server_playlist_too_long_to_reorder": "Bu çalma listesi, sırası sunucuda değiştirilemeyecek kadar uzun."
+    "server_playlist_too_long_to_reorder": "Bu çalma listesi, sırası sunucuda değiştirilemeyecek kadar uzun.",
+    "playlist_changed": "Çalma listesi bu arada değişti: hiçbir şey yazılmadı. Tekrar deneyin."
   },
   "wavesync": {
     "menu": {

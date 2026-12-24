@@ -10,6 +10,7 @@ use waveflow_core::repository::{
 };
 
 use crate::error::{AppError, AppResult, ShownKind};
+use crate::playlist_order::{in_shown_order, Entry};
 use crate::remote::{
     binding::binding_identity,
     write::{create_playlist_in_tx, QueuedPlaylist},
@@ -23,21 +24,51 @@ use super::{
 /// Preview an explicit playlist conversion without mutating either source.
 /// Only confirmed links are convertible; stale, missing and ambiguous pairs
 /// remain visible in their original positions and block conversion.
+///
+/// `order` is the one a local playlist's page shows its tracks in, `None` for
+/// the stored one ([`crate::playlist_order`]). A server playlist is read in
+/// its own order whatever it says.
 pub async fn preview_playlist_conversion(
     pool: &SqlitePool,
     direction: &str,
     source_id: &str,
+    order: Option<&[i64]>,
 ) -> AppResult<PlaylistConversionPreview> {
     let mut conn = pool.acquire().await?;
-    preview_playlist_conversion_on(&mut conn, direction, source_id).await
+    preview_playlist_conversion_on(&mut conn, direction, source_id, order).await
+}
+
+/// A local playlist's track with its link, before the link is judged.
+#[derive(sqlx::FromRow)]
+struct LocalEntry {
+    position: i64,
+    local_track_id: i64,
+    title: String,
+    file_path: String,
+    is_available: bool,
+    remote_track_id: Option<String>,
+    status: Option<String>,
+    verified_full_hash: Option<String>,
+    remote_full_hash: Option<String>,
+    remote_visible: bool,
+}
+
+impl Entry for LocalEntry {
+    fn track_id(&self) -> i64 {
+        self.local_track_id
+    }
+    fn available(&self) -> bool {
+        self.is_available
+    }
 }
 
 async fn preview_playlist_conversion_on(
     conn: &mut SqliteConnection,
     direction: &str,
     source_id: &str,
+    order: Option<&[i64]>,
 ) -> AppResult<PlaylistConversionPreview> {
-    let (source_name, mut items) = match direction {
+    let (source_name, items) = match direction {
         "local_to_server" => {
             let playlist_id = source_id
                 .parse::<i64>()
@@ -52,7 +83,7 @@ async fn preview_playlist_conversion_on(
                     "smart playlists must be materialized locally before conversion".into(),
                 ));
             }
-            let rows = sqlx::query(
+            let rows: Vec<LocalEntry> = sqlx::query_as(
                 "SELECT pt.position, t.id AS local_track_id, t.title, t.file_path,
                         t.is_available, l.remote_track_id, l.status,
                         l.verified_full_hash, rt.full_hash AS remote_full_hash,
@@ -67,49 +98,44 @@ async fn preview_playlist_conversion_on(
             .bind(playlist_id)
             .fetch_all(&mut *conn)
             .await?;
-            let mut proofs = Vec::new();
-            for row in &rows {
-                if row.try_get::<i64, _>("is_available")? != 0 {
-                    proofs.push(PlaylistLinkProof {
-                        local_track_id: row.try_get("local_track_id")?,
-                        file_path: row.try_get("file_path")?,
-                        verified_full_hash: row.try_get("verified_full_hash")?,
-                        remote_full_hash: row.try_get("remote_full_hash")?,
-                    });
-                }
-            }
+            let rows = in_shown_order(rows, order)?;
+            let proofs = rows
+                .iter()
+                .filter(|row| row.is_available)
+                .map(|row| PlaylistLinkProof {
+                    local_track_id: row.local_track_id,
+                    file_path: row.file_path.clone(),
+                    verified_full_hash: row.verified_full_hash.clone(),
+                    remote_full_hash: row.remote_full_hash.clone(),
+                })
+                .collect();
             let freshness = playlist_link_freshness(proofs).await?;
             let items = rows
                 .into_iter()
                 .map(|row| {
-                    let local_track_id: i64 = row.try_get("local_track_id")?;
-                    let remote_track_id: Option<String> = row.try_get("remote_track_id")?;
-                    let link_status: Option<String> = row.try_get("status")?;
-                    let local_available = row.try_get::<i64, _>("is_available")? != 0;
-                    let remote_visible = row.try_get::<i64, _>("remote_visible")? != 0;
-                    let confirmed_context = link_status.as_deref() == Some(STATUS_CONFIRMED)
-                        && remote_track_id.is_some()
-                        && local_available
-                        && remote_visible;
-                    let fresh = freshness.get(&local_track_id).copied().unwrap_or(false);
+                    let confirmed_context = row.status.as_deref() == Some(STATUS_CONFIRMED)
+                        && row.remote_track_id.is_some()
+                        && row.is_available
+                        && row.remote_visible;
+                    let fresh = freshness.get(&row.local_track_id).copied().unwrap_or(false);
                     let status = if confirmed_context && fresh {
                         STATUS_CONFIRMED
-                    } else if link_status.as_deref() == Some(STATUS_STALE)
+                    } else if row.status.as_deref() == Some(STATUS_STALE)
                         || (confirmed_context && !fresh)
                     {
                         STATUS_STALE
                     } else {
                         "unlinked_or_ambiguous"
                     };
-                    Ok(PlaylistConversionItem {
-                        position: row.try_get("position")?,
-                        title: row.try_get("title")?,
-                        local_track_id: Some(local_track_id),
-                        remote_track_id,
+                    PlaylistConversionItem {
+                        position: row.position,
+                        title: row.title,
+                        local_track_id: Some(row.local_track_id),
+                        remote_track_id: row.remote_track_id,
                         status: status.to_string(),
-                    })
+                    }
                 })
-                .collect::<AppResult<Vec<_>>>()?;
+                .collect::<Vec<_>>();
             (row.try_get("name")?, items)
         }
         "server_to_local" => {
@@ -203,9 +229,6 @@ async fn preview_playlist_conversion_on(
         .filter(|item| item.status == STATUS_CONFIRMED)
         .count();
     let blocked_tracks = total_tracks.saturating_sub(convertible_tracks);
-    // Keep the original order in the response even if future status
-    // enrichment appends rows from another source.
-    items.sort_by_key(|item| item.position);
     Ok(PlaylistConversionPreview {
         direction: direction.to_string(),
         source_id: source_id.to_string(),
@@ -220,26 +243,30 @@ async fn preview_playlist_conversion_on(
 
 /// Execute a previously previewable playlist conversion. The preview is
 /// rebuilt inside the same transaction, preventing a link becoming stale or
-/// disappearing between confirmation and mutation.
+/// disappearing between confirmation and mutation. `order` is the previewed
+/// one: a sort changed since does not change what was confirmed, and a
+/// playlist changed since refuses it.
 pub async fn convert_playlist(
     pool: &SqlitePool,
     direction: &str,
     source_id: &str,
+    order: Option<&[i64]>,
 ) -> AppResult<PlaylistConversionResult> {
-    convert_playlist_with_post_validation(pool, direction, source_id, || {}).await
+    convert_playlist_with_post_validation(pool, direction, source_id, order, || {}).await
 }
 
 pub(super) async fn convert_playlist_with_post_validation<F>(
     pool: &SqlitePool,
     direction: &str,
     source_id: &str,
+    order: Option<&[i64]>,
     post_validation: F,
 ) -> AppResult<PlaylistConversionResult>
 where
     F: FnOnce(),
 {
     let mut tx = pool.begin().await?;
-    let preview = preview_playlist_conversion_on(&mut tx, direction, source_id).await?;
+    let preview = preview_playlist_conversion_on(&mut tx, direction, source_id, order).await?;
     if !preview.can_convert {
         return Err(AppError::Other(format!(
             "playlist conversion blocked by {} unlinked, stale, ambiguous, or duplicate tracks",
@@ -284,7 +311,8 @@ where
         }
         _ => unreachable!("direction validated by preview"),
     };
-    let final_preview = preview_playlist_conversion_on(&mut tx, direction, source_id).await?;
+    let final_preview =
+        preview_playlist_conversion_on(&mut tx, direction, source_id, order).await?;
     if !final_preview.can_convert {
         return Err(AppError::Other(format!(
             "playlist conversion blocked by {} tracks that changed during conversion",
@@ -310,12 +338,30 @@ pub struct ServerTwin {
     pub missing: usize,
 }
 
+/// A local playlist's track, and the server's one its twin would name.
+#[derive(sqlx::FromRow)]
+struct TwinEntry {
+    track_id: i64,
+    is_available: bool,
+    remote_track_id: Option<String>,
+}
+
+impl Entry for TwinEntry {
+    fn track_id(&self) -> i64 {
+        self.track_id
+    }
+    fn available(&self) -> bool {
+        self.is_available
+    }
+}
+
 /// Create on the server the playlist the user has just made and filled here
 /// ("Also create on <server>"), with every track whose link is confirmed, in
-/// the local order.
+/// `order`, the one its page shows them in, or the stored one for `None`
+/// ([`crate::playlist_order`]).
 ///
-/// Read from the local playlist, never from a list of the caller's: the
-/// playlist is what the user looks at, whatever put the tracks in it. All in
+/// The tracks are read from the local playlist, never taken from the caller:
+/// the playlist is what the user looks at, whatever put them in it. All in
 /// one transaction, under the write lock, so the account, the links and the
 /// queued creation describe the same moment.
 ///
@@ -348,6 +394,7 @@ pub async fn create_server_twin(
     pool: &SqlitePool,
     playlist_id: i64,
     binding: &str,
+    order: Option<&[i64]>,
 ) -> AppResult<ServerTwin> {
     let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     if binding_identity(&mut tx).await?.as_deref() != Some(binding) {
@@ -369,12 +416,14 @@ pub async fn create_server_twin(
     )
     .fetch_one(&mut *tx)
     .await?;
-    let tracks: Vec<Option<String>> = sqlx::query_scalar(
-        "SELECT CASE WHEN l.status = 'confirmed'
+    let tracks: Vec<TwinEntry> = sqlx::query_as(
+        "SELECT pt.track_id, t.is_available,
+                CASE WHEN l.status = 'confirmed'
                       AND (rt.in_catalogue = 1 OR ? IS NULL
                            OR coalesce(rt.cached_at, l.verified_at) >= ?)
-                     THEN l.remote_track_id END
+                     THEN l.remote_track_id END AS remote_track_id
            FROM playlist_track pt
+           JOIN track t ON t.id = pt.track_id
            LEFT JOIN remote_track_link l ON l.local_track_id = pt.track_id
            LEFT JOIN remote_track rt ON rt.remote_id = l.remote_track_id
           WHERE pt.playlist_id = ?
@@ -386,7 +435,10 @@ pub async fn create_server_twin(
     .fetch_all(&mut *tx)
     .await?;
     let total = tracks.len();
-    let track_ids: Vec<String> = tracks.into_iter().flatten().collect();
+    let track_ids: Vec<String> = in_shown_order(tracks, order)?
+        .into_iter()
+        .filter_map(|entry| entry.remote_track_id)
+        .collect();
     let queued = create_playlist_in_tx(&mut tx, &name, &track_ids).await?;
     tx.commit().await?;
     Ok(ServerTwin {

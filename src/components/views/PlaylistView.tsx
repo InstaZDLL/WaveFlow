@@ -33,7 +33,6 @@ import { useMultiSelect } from "../../hooks/useMultiSelect";
 import { useSelectAllShortcut } from "../../hooks/useSelectAllShortcut";
 import { listLikedTrackIds, toggleLikeTrack } from "../../lib/tauri/track";
 import {
-  exportPlaylistM3u,
   getPlaylist,
   listPlaylistPlaceholders,
   removePlaylistPlaceholder,
@@ -84,23 +83,19 @@ import {
 } from "../../hooks/usePlaylistAccent";
 import { formatPlaylistDuration } from "../../lib/playlistDuration";
 import {
+  exportDialogTitle,
+  exportPlaylistAsShown,
+  playlistSortContext,
+  playlistSortMode,
+  sortPlaylistTracks,
+  PLAYLIST_SORT_MODES,
   type PlaylistSortMode,
-  type PlaylistTrack,
-} from "./playlist/playlistTypes";
+} from "../../lib/playlistOrder";
+import { type PlaylistTrack } from "./playlist/playlistTypes";
 import { PlaylistTrackTable } from "./playlist/PlaylistTrackTable";
 import { PlaylistSortMenu } from "./playlist/PlaylistSortMenu";
 import { PlaylistSkeleton } from "./playlist/PlaylistSkeleton";
 import { backendErrorText } from "../../lib/backendError";
-
-const PLAYLIST_SORT_MODES: ReadonlyArray<PlaylistSortMode> = [
-  "custom",
-  "title",
-  "artist",
-  "album",
-  "added_at",
-  "duration_ms",
-  "filename",
-];
 
 /**
  * The subset a server playlist can actually back. `added_at` and
@@ -209,20 +204,6 @@ function keptMixTrackIds(tracks: PlaylistTrack[]): number[] {
     .map((track) => track.id);
 }
 
-/** Cross-platform basename — handles both Windows (`\`) and POSIX
- *  (`/`) separators since profiles can ship libraries scanned on
- *  either OS, and an imported `.waveflow` archive may cross
- *  platforms. */
-function basename(path: string): string {
-  const slash = path.lastIndexOf("/");
-  const back = path.lastIndexOf("\\");
-  return path.slice(Math.max(slash, back) + 1);
-}
-
-function isPlaylistSortMode(value: string): value is PlaylistSortMode {
-  return (PLAYLIST_SORT_MODES as readonly string[]).includes(value);
-}
-
 interface PlaylistViewProps {
   playlistId: number | null;
   /** Set instead of `playlistId` when the playlist is the bound server's.
@@ -304,7 +285,7 @@ export function PlaylistView({
   const sortContextKey = remote
     ? `playlist:remote:${remotePlaylistId}`
     : playlistId != null
-      ? `playlist:${playlistId}`
+      ? playlistSortContext(playlistId)
       : "playlist:none";
   const playlistSort = useSortMemory(sortContextKey, {
     orderBy: "custom",
@@ -315,11 +296,7 @@ export function PlaylistView({
   // union — or a server playlist could restore a sort its menu no longer
   // offers and show a mode nothing selects.
   const sortModes = remote ? REMOTE_SORT_MODES : PLAYLIST_SORT_MODES;
-  const rawSortMode = playlistSort.sort.orderBy;
-  const sortMode: PlaylistSortMode =
-    isPlaylistSortMode(rawSortMode) && sortModes.includes(rawSortMode)
-      ? rawSortMode
-      : "custom";
+  const sortMode = playlistSortMode(playlistSort.sort.orderBy, sortModes);
   const setSortMode = useCallback(
     (mode: PlaylistSortMode) => {
       playlistSort.setSort({ orderBy: mode, direction: "asc" });
@@ -375,52 +352,12 @@ export function PlaylistView({
     tracksRef.current = tracks;
   }, [tracks]);
 
-  // Client-side sort. "custom" preserves the stored order verbatim;
-  // every other mode is a stable JS sort by the relevant field. The
-  // comparator picks an axis-appropriate direction (alphabetical for
-  // title/artist/album, most-recent-first for added_at, longest-first
-  // for duration) so the dropdown stays single-axis — the screen we
-  // mirror (Spotify) doesn't expose a direction toggle either.
-  const displayTracks = useMemo<PlaylistTrack[]>(() => {
-    if (sortMode === "custom") return tracks;
-    const collator = new Intl.Collator(undefined, {
-      numeric: true,
-      sensitivity: "base",
-    });
-    const sorted = [...tracks];
-    switch (sortMode) {
-      case "title":
-        sorted.sort((a, b) => collator.compare(a.title, b.title));
-        break;
-      case "artist":
-        sorted.sort((a, b) =>
-          collator.compare(a.artist_name ?? "", b.artist_name ?? ""),
-        );
-        break;
-      case "album":
-        sorted.sort((a, b) =>
-          collator.compare(a.album_title ?? "", b.album_title ?? ""),
-        );
-        break;
-      case "added_at":
-        sorted.sort((a, b) => (b.added_at ?? 0) - (a.added_at ?? 0));
-        break;
-      case "duration_ms":
-        sorted.sort((a, b) => (b.duration_ms ?? 0) - (a.duration_ms ?? 0));
-        break;
-      case "filename":
-        // Numeric collator gives a natural order on "1 …", "2 …",
-        // "10 …" filenames — the most common manual-numbering scheme
-        // (matches Explorer / Finder behaviour). Sorted on the basename
-        // only so users grouping by parent folder still see filename
-        // order, not full-path lexicographic order.
-        sorted.sort((a, b) =>
-          collator.compare(basename(a.file_path), basename(b.file_path)),
-        );
-        break;
-    }
-    return sorted;
-  }, [tracks, sortMode]);
+  // What the user sees, and what a copy or an export made of this playlist
+  // follows: one rule, in `playlistOrder`.
+  const displayTracks = useMemo<PlaylistTrack[]>(
+    () => sortPlaylistTracks(tracks, sortMode),
+    [tracks, sortMode],
+  );
   const displayTracksRef = useRef<PlaylistTrack[]>(displayTracks);
   useEffect(() => {
     displayTracksRef.current = displayTracks;
@@ -539,15 +476,15 @@ export function PlaylistView({
     const dest = await pickSaveFile(
       `${safeName}.m3u8`,
       ["m3u8", "m3u"],
-      t("playlistView.export.dialogTitle"),
+      exportDialogTitle(sortMode, t),
     );
     if (!dest) return;
     try {
-      await exportPlaylistM3u(playlist.id, dest);
+      await exportPlaylistAsShown(playlist.id, sortMode, dest);
     } catch (err) {
       console.error("[PlaylistView] export m3u failed", err);
     }
-  }, [playlist, t]);
+  }, [playlist, sortMode, t]);
 
   // A track moved or removed moves the placeholders beside it, on the
   // backend, in the same write: read them again rather than re-deriving

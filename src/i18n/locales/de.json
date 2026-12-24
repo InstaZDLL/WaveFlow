@@ -1333,6 +1333,7 @@
     "export": {
       "dialogTitle": "Playlist als M3U exportieren"
     },
+    "order": "Reihenfolge: {{order}}",
     "emptyTitle": "Diese Playlist ist leer",
     "emptyDescription": "Füge Titel aus deinen Bibliotheken über den +-Button in jeder Zeile hinzu.",
     "noneTitle": "Keine Playlist ausgewählt",
@@ -5085,7 +5086,8 @@
     "reconciliation_link_profile_changed": "Ein anderes Profil wurde aktiv: Es wurde nichts geändert.",
     "remote_account_changed": "Inzwischen hat sich ein anderes Serverkonto angemeldet: Der Vorgang wurde angehalten.",
     "upload_running": "Eine Prüfung oder ein Upload zum Server läuft bereits.",
-    "server_playlist_too_long_to_reorder": "Diese Playlist ist zu lang, um ihre Reihenfolge auf dem Server zu ändern."
+    "server_playlist_too_long_to_reorder": "Diese Playlist ist zu lang, um ihre Reihenfolge auf dem Server zu ändern.",
+    "playlist_changed": "Die Playlist hat sich inzwischen geändert: Es wurde nichts geschrieben. Bitte versuche es erneut."
   },
   "wavesync": {
     "menu": {

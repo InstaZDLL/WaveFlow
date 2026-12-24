@@ -6,6 +6,7 @@ import {
   remoteCreatePlaylistFromLocal,
   remoteGetStatus,
 } from "../lib/tauri/remoteServer";
+import { inShownOrder, readPlaylistSortMode } from "../lib/playlistOrder";
 import { announceServerPlaylist } from "../lib/serverPlaylistNotice";
 import { notifyRemoteChanged } from "./useRemoteSource";
 
@@ -115,10 +116,11 @@ async function createServerTwin(
       announceServerPlaylist({ profileId, kind: "failed", name, error: null });
       return;
     }
-    const report = await remoteCreatePlaylistFromLocal(
+    const report = await inShownOrder(
       created.id,
-      profileId,
-      binding,
+      await readPlaylistSortMode(created.id),
+      (order) =>
+        remoteCreatePlaylistFromLocal(created.id, profileId, binding, order),
     );
     announceServerPlaylist({ profileId, kind: "created", name, report });
     notifyRemoteChanged();

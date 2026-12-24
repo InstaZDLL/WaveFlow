@@ -1330,6 +1330,7 @@
     "export": {
       "dialogTitle": "プレイリストをM3U形式でエクスポートする"
     },
+    "order": "順序：{{order}}",
     "emptyTitle": "このプレイリストには何もありません",
     "emptyDescription": "各行の「+」ボタンから、ライブラリにある楽曲を追加してください。",
     "noneTitle": "選択されているプレイリストはありません",
@@ -5079,7 +5080,8 @@
     "reconciliation_link_profile_changed": "別のプロフィールが有効になったため、何も変更されませんでした。",
     "remote_account_changed": "その間に別のサーバーアカウントでサインインしたため、処理を停止しました。",
     "upload_running": "サーバーへのスキャンまたはアップロードはすでに実行中です。",
-    "server_playlist_too_long_to_reorder": "このプレイリストは長すぎるため、サーバー上で曲順を変更できません。"
+    "server_playlist_too_long_to_reorder": "このプレイリストは長すぎるため、サーバー上で曲順を変更できません。",
+    "playlist_changed": "その間にプレイリストが変更されたため、何も書き込まれませんでした。もう一度お試しください。"
   },
   "wavesync": {
     "menu": {

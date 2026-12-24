@@ -1330,6 +1330,7 @@
     "export": {
       "dialogTitle": "將播放清單匯出為 M3U 格式"
     },
+    "order": "順序：{{order}}",
     "emptyTitle": "此播放清單為空",
     "emptyDescription": "透過每行中的「+」按鈕，從你的音樂庫中新增曲目。",
     "noneTitle": "尚未選取任何播放清單",
@@ -5079,7 +5080,8 @@
     "reconciliation_link_profile_changed": "另一個設定檔已啟用：未變更任何內容。",
     "remote_account_changed": "其間已登入另一個伺服器帳號：作業已停止。",
     "upload_running": "已有一次檢查或上傳正在進行。",
-    "server_playlist_too_long_to_reorder": "這個播放清單太長，無法在伺服器上變更順序。"
+    "server_playlist_too_long_to_reorder": "這個播放清單太長，無法在伺服器上變更順序。",
+    "playlist_changed": "播放清單在此期間已變更：未寫入任何內容。請再試一次。"
   },
   "wavesync": {
     "menu": {

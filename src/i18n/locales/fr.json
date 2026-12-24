@@ -1383,6 +1383,7 @@
     "export": {
       "dialogTitle": "Exporter la playlist en M3U"
     },
+    "order": "Ordre : {{order}}",
     "emptyTitle": "Cette playlist est vide",
     "emptyDescription": "Ajoutez des titres depuis vos bibliothèques via le bouton + de chaque ligne.",
     "noneTitle": "Aucune playlist sélectionnée",
@@ -5239,7 +5240,8 @@
     "reconciliation_link_profile_changed": "Un autre profil est devenu actif : rien n'a été modifié.",
     "remote_account_changed": "Un autre compte serveur s'est connecté entre-temps : l'opération s'est arrêtée.",
     "upload_running": "Une analyse ou un envoi vers le serveur est déjà en cours.",
-    "server_playlist_too_long_to_reorder": "Cette playlist est trop longue pour changer l'ordre de ses titres sur le serveur."
+    "server_playlist_too_long_to_reorder": "Cette playlist est trop longue pour changer l'ordre de ses titres sur le serveur.",
+    "playlist_changed": "La playlist a changé entre-temps : rien n'a été écrit. Réessayez."
   },
   "wavesync": {
     "menu": {

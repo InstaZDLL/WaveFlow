@@ -273,6 +273,9 @@ error_kinds! {
     /// one above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     ServerPlaylistTooLongToReorder,
+    /// A playlist gained or lost a track between the order the interface
+    /// read and the copy or the export asked for in it: nothing was written.
+    PlaylistChanged,
     /// The ListenBrainz token field was left empty.
     ListenbrainzTokenEmpty,
     /// ListenBrainz did not accept the token.

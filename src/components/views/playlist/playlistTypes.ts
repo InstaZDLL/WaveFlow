@@ -2,22 +2,6 @@ import { type Track } from "../../../lib/tauri/track";
 import { type LibrarySource } from "../../../lib/tauri/browse";
 
 /**
- * Sort modes for the playlist track list. "custom" preserves the
- * user-curated drag-and-drop order stored as `playlist_track.position` —
- * any other mode is a display-only client-side sort that doesn't touch
- * the DB. Switching back to "custom" restores the persisted order
- * verbatim, Spotify-style.
- */
-export type PlaylistSortMode =
-  | "custom"
-  | "title"
-  | "artist"
-  | "album"
-  | "added_at"
-  | "duration_ms"
-  | "filename";
-
-/**
  * A track row in this view, from the device or from the bound server.
  *
  * The remote fields are additions rather than reuses on purpose: the
