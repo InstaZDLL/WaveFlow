@@ -117,14 +117,19 @@ export function desktopLyricsSecondWeight(fontWeight: number): number {
  * which the clip follows, and taken off again as a negative margin, which
  * the layout follows: the rows sit as close as asked and are drawn whole.
  *
- * **Letter spacing** is added after every character, the last one
+ * **Letter spacing** goes to the right of every glyph, the rightmost one
  * included, which leaves a centred line half of it off its centre. As
- * much again at the line's start puts it back; that side is the text's
- * own, since a line takes its direction from what it says. A negative
- * spacing pulls the last character past the end of its box instead, so
- * there the padding goes on the line's end: the line is centred the same
- * way, and the spacing only ever adds padding. Taken off the start, it
- * would leave that side thinner than the outline it is there to hold.
+ * much again on the left puts it back. A negative spacing pulls the
+ * rightmost glyph past its box instead, so there the padding goes on the
+ * right: the line is centred the same way, and the spacing only ever
+ * adds padding. Taken off a side, it would leave that side thinner than
+ * the outline it is there to hold.
+ *
+ * Left and right, not start and end: WebKit and Blink put the spacing on
+ * the right of a glyph whichever way the line reads, so a right-to-left
+ * line has it on its start side. Balanced on the logical start, an
+ * Arabic or Hebrew line moved twice as far off its centre as with no
+ * balance at all.
  */
 export function desktopLyricsLineStyle(
   style: Pick<
@@ -143,8 +148,8 @@ export function desktopLyricsLineStyle(
       style.letterSpacing !== 0 ? `${style.letterSpacing}em` : undefined,
     textShadow: desktopLyricsOutline(style.outlineWidth),
     paddingBlock: tight > 0 ? `calc(${block} + ${tight}em)` : block,
-    paddingInlineStart: wider > 0 ? `calc(${inline} + ${wider}em)` : inline,
-    paddingInlineEnd: closer > 0 ? `calc(${inline} + ${closer}em)` : inline,
+    paddingLeft: wider > 0 ? `calc(${inline} + ${wider}em)` : inline,
+    paddingRight: closer > 0 ? `calc(${inline} + ${closer}em)` : inline,
     marginBlock: tight > 0 ? `${-tight}em` : undefined,
   };
 }

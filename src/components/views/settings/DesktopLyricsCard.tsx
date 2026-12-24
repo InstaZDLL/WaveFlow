@@ -106,8 +106,12 @@ export function DesktopLyricsCard() {
         aria-hidden="true"
         className="rounded-xl bg-zinc-800 bg-[linear-gradient(135deg,#3f3f46,#18181b)] px-4 py-5 text-center overflow-hidden"
       >
+        {/* A flex column, as the overlay is: in a block the negative
+            margins a tight line spacing puts on the two rows would
+            collapse into one, and the rows would sit further apart here
+            than in the window. */}
         <div
-          className="inline-block max-w-full rounded-lg px-3 py-2"
+          className="inline-flex max-w-full flex-col rounded-lg px-3 py-2"
           style={{
             backgroundColor: `rgba(0,0,0,${style.backgroundOpacity / 100})`,
           }}
