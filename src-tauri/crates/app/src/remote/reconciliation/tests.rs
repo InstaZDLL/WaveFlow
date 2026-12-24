@@ -1303,6 +1303,10 @@ async fn a_link_the_server_no_longer_holds_still_blocks_the_copy() {
             assert_eq!(preview.items[1].status, status, "{direction}");
             assert!(!preview.can_convert && preview.blocked_tracks == 1);
             assert!(confirm(&pool, direction, source, None).await.is_err());
+            assert!(is_shown(
+                copy_rating(&pool, 1, direction).await,
+                ShownKind::ReconciliationLinkBroken
+            ));
         }
         assert!(strings(&pool, "SELECT operation_id FROM remote_mutation")
             .await

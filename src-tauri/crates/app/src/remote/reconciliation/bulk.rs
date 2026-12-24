@@ -34,7 +34,7 @@ use crate::db::lock_waiters;
 use crate::error::{AppError, AppResult, ShownKind};
 use crate::remote::binding::binding_identity;
 
-use super::SERVER_HOLDS;
+use super::{SERVER_HAS_IT, SERVER_HOLDS};
 
 /// `profile_setting` key of the playback preference a new link is given.
 /// Written by the settings card through `useProfileSetting`, read here when
@@ -297,7 +297,7 @@ pub async fn link_page(
                 (lt.track_id IS NOT NULL) AS local_favorite,
                 (rf.entity_id IS NOT NULL) AS remote_favorite,
                 t.rating AS local_rating, rr.rating AS remote_rating,
-                (rt.remote_id IS NOT NULL) AS server_has_it,
+                (rt.remote_id IS NOT NULL AND {SERVER_HAS_IT}) AS server_has_it,
                 {SERVER_HOLDS} AS server_holds, {ACTIONABLE} AS actionable
            {LINK_FROM}
            {filter}

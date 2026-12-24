@@ -18,9 +18,26 @@ use tauri::{AppHandle, Emitter};
 
 use crate::error::{AppError, AppResult};
 
-/// Whether the server still holds the bytes link `l` was proved on, over
-/// `remote_track_link l` left-joined to `remote_track rt`: [`server_holds`]
-/// in SQL, never `NULL`.
+/// Whether the server is known to have the track of link `l`, over
+/// `remote_track_link l` left-joined to `remote_track rt`: in the copied
+/// catalogue, or heard of since the copy.
+///
+/// A track deleted over there keeps its row while a playlist, a favourite or a
+/// rating names it, so the row alone proves nothing. A library that was never
+/// copied whole vouches for no absence, and everything is taken as there. The
+/// link's own date speaks only where there is no row: a reconciliation renews
+/// it from the row, not from the server.
+macro_rules! server_has_it_sql {
+    () => {
+        "(rt.in_catalogue = 1
+          OR (SELECT count(*) > count(mirrored_at) OR count(*) = 0 FROM remote_library)
+          OR coalesce(rt.cached_at, l.verified_at)
+             >= (SELECT min(mirrored_at) FROM remote_library))"
+    };
+}
+
+/// Whether the server still holds the bytes link `l` was proved on, over the
+/// same tables: [`server_holds`] in SQL and [`SERVER_HAS_IT`], never `NULL`.
 ///
 /// It is what tells the two ways a link stops being exact apart, which its
 /// `stale` status does not. When this holds, only the local file changed (a
@@ -30,8 +47,13 @@ use crate::error::{AppError, AppResult};
 /// files to be the same bytes, and asks for `status = 'confirmed'` instead.
 macro_rules! server_holds_sql {
     () => {
-        "coalesce(l.method = 'exact_full_hash'
-                  AND lower(l.verified_full_hash) = lower(rt.full_hash), 0)"
+        concat!(
+            "coalesce(l.method = 'exact_full_hash'
+                  AND lower(l.verified_full_hash) = lower(rt.full_hash)
+                  AND ",
+            server_has_it_sql!(),
+            ", 0)"
+        )
     };
 }
 
@@ -54,6 +76,7 @@ pub use playlists::{
 };
 
 const SERVER_HOLDS: &str = server_holds_sql!();
+const SERVER_HAS_IT: &str = server_has_it_sql!();
 
 const STATUS_CONFIRMED: &str = "confirmed";
 const STATUS_STALE: &str = "stale";

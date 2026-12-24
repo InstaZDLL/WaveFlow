@@ -18,8 +18,8 @@ use crate::remote::{
 
 use super::{
     now_ms, read_linked_files, server_holds, LinkedFile, LocalBytes, PlaylistConversionItem,
-    PlaylistConversionPreview, PlaylistConversionResult, QueuedConversion, SERVER_HOLDS,
-    STATUS_CONFIRMED, STATUS_STALE,
+    PlaylistConversionPreview, PlaylistConversionResult, QueuedConversion, SERVER_HAS_IT,
+    SERVER_HOLDS, STATUS_CONFIRMED, STATUS_STALE,
 };
 
 /// The local file changed since the link, by a rating or a tag for example.
@@ -33,24 +33,6 @@ const STATUS_FILE_MISSING: &str = "file_missing";
 const STATUS_SERVER_GONE: &str = "server_gone";
 const STATUS_UNLINKED: &str = "unlinked_or_ambiguous";
 const STATUS_DUPLICATE: &str = "duplicate";
-
-/// Whether the server's track of link `l` is known to be there, over
-/// `remote_track rt`: in the copied catalogue, or heard of since the copy,
-/// whose date is bound twice ([`catalogue_copied_at`]). See
-/// [`create_server_twin`].
-const SERVER_HAS_IT: &str = "(rt.in_catalogue = 1 OR ? IS NULL
-                       OR coalesce(rt.cached_at, l.verified_at) >= ?)";
-
-/// When every library of the catalogue had been copied, `None` while one was
-/// never copied whole, which vouches for no absence.
-async fn catalogue_copied_at(conn: &mut SqliteConnection) -> AppResult<Option<i64>> {
-    Ok(sqlx::query_scalar(
-        "SELECT CASE WHEN count(*) = count(mirrored_at) THEN min(mirrored_at) END
-           FROM remote_library",
-    )
-    .fetch_one(&mut *conn)
-    .await?)
-}
 
 /// Whether a track with this status is copied. The two that say something is
 /// off with the local file are: a playlist names a song, and the server's
@@ -161,7 +143,6 @@ async fn preview_playlist_conversion_on(
                     "smart playlists must be materialized locally before conversion".into(),
                 ));
             }
-            let copied_at = catalogue_copied_at(&mut *conn).await?;
             let rows: Vec<LocalEntry> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "SELECT pt.position, t.id AS local_track_id, t.title, t.file_path,
                         t.is_available, l.remote_track_id,
@@ -174,8 +155,6 @@ async fn preview_playlist_conversion_on(
                   WHERE pt.playlist_id = ?
                   ORDER BY pt.position, t.id",
             )))
-            .bind(copied_at)
-            .bind(copied_at)
             .bind(playlist_id)
             .fetch_all(&mut *conn)
             .await?;
@@ -221,7 +200,6 @@ async fn preview_playlist_conversion_on(
                 .fetch_optional(&mut *conn)
                 .await?
                 .ok_or_else(|| AppError::Other("server playlist not found".into()))?;
-            let copied_at = catalogue_copied_at(&mut *conn).await?;
             let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "SELECT rpt.position, rpt.track_remote_id, rt.title,
                         l.local_track_id, l.verified_full_hash,
@@ -235,8 +213,6 @@ async fn preview_playlist_conversion_on(
                   WHERE rpt.playlist_remote_id = ?
                   ORDER BY rpt.position",
             )))
-            .bind(copied_at)
-            .bind(copied_at)
             .bind(source_id)
             .fetch_all(&mut *conn)
             .await?;
@@ -462,10 +438,8 @@ impl Entry for TwinEntry {
 /// the link of a track deleted over there, and naming one such track makes the
 /// server refuse the whole playlist. So a track out of the copied catalogue is
 /// left out, but only when every library was copied since this profile last
-/// heard of it: one just sent from here is in no copy yet, and is there all the
-/// same. Heard of means its row in `remote_track`, which stays when a playlist
-/// or a favourite names the track; the link's own date speaks only where there
-/// is no row, since a reconciliation renews it from the row, not the server.
+/// heard of it ([`SERVER_HAS_IT`]): one just sent from here is in no copy yet,
+/// has no row to compare a digest with, and is there all the same.
 ///
 /// `binding` is the account ([`binding_identity`]) the user ticked the box
 /// for: with another one signed in, nothing is created
@@ -488,10 +462,11 @@ pub async fn create_server_twin(
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::Other("local playlist not found".into()))?;
-    let copied_at = catalogue_copied_at(&mut tx).await?;
     let tracks: Vec<TwinEntry> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT pt.track_id, t.is_available,
-                CASE WHEN {SERVER_HOLDS} AND {SERVER_HAS_IT}
+                CASE WHEN {SERVER_HOLDS}
+                       OR (rt.remote_id IS NULL AND l.status = 'confirmed'
+                           AND {SERVER_HAS_IT})
                      THEN l.remote_track_id END AS remote_track_id
            FROM playlist_track pt
            JOIN track t ON t.id = pt.track_id
@@ -500,8 +475,6 @@ pub async fn create_server_twin(
           WHERE pt.playlist_id = ?
           ORDER BY pt.position, pt.track_id",
     )))
-    .bind(copied_at)
-    .bind(copied_at)
     .bind(playlist_id)
     .fetch_all(&mut *tx)
     .await?;
