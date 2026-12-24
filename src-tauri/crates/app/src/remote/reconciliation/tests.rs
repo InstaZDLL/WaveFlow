@@ -1261,7 +1261,8 @@ async fn a_link_the_server_no_longer_holds_still_blocks_the_copy() {
             "DELETE FROM remote_track WHERE remote_id = 'remote-1'",
             "server_gone",
         ),
-        // Deleted there, its row kept because a favourite names it.
+        // Deleted there, its row kept because a favourite or a playlist names
+        // it.
         (
             "INSERT INTO remote_library (remote_id, name, mirrored_at) VALUES ('a', 'A', 200);
              UPDATE remote_track SET in_catalogue = remote_id != 'remote-1'",
@@ -1282,18 +1283,34 @@ async fn a_link_the_server_no_longer_holds_still_blocks_the_copy() {
         let pool = pool().await;
         let dir = tempfile::tempdir().unwrap();
         linked_playlist(&pool, dir.path()).await;
+        sqlx::raw_sql(
+            "INSERT INTO remote_playlist (remote_id, name) VALUES ('there', 'Server mix');
+             INSERT INTO remote_playlist_track VALUES
+                 ('there', 0, 'remote-3'), ('there', 1, 'remote-1'), ('there', 2, 'remote-2');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        // A changed local file excuses nothing on the server's side.
+        fs::write(dir.path().join("1.flac"), "bytes of 1, rated").unwrap();
         sqlx::raw_sql(change).execute(&pool).await.unwrap();
 
-        let preview = preview_playlist_conversion(&pool, "local_to_server", "10", None)
-            .await
-            .unwrap();
+        for (direction, source) in [("local_to_server", "10"), ("server_to_local", "there")] {
+            let preview = preview_playlist_conversion(&pool, direction, source, None)
+                .await
+                .unwrap();
 
-        assert_eq!(preview.items[1].status, status);
-        assert!(!preview.can_convert && preview.blocked_tracks == 1);
-        assert!(confirm(&pool, "local_to_server", "10", None).await.is_err());
+            assert_eq!(preview.items[1].status, status, "{direction}");
+            assert!(!preview.can_convert && preview.blocked_tracks == 1);
+            assert!(confirm(&pool, direction, source, None).await.is_err());
+        }
         assert!(strings(&pool, "SELECT operation_id FROM remote_mutation")
             .await
             .is_empty());
+        assert_eq!(
+            strings(&pool, "SELECT name FROM playlist").await,
+            ["Local mix"]
+        );
     }
 }
 

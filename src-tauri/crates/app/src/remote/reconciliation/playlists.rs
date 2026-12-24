@@ -221,11 +221,12 @@ async fn preview_playlist_conversion_on(
                 .fetch_optional(&mut *conn)
                 .await?
                 .ok_or_else(|| AppError::Other("server playlist not found".into()))?;
-            let rows = sqlx::query(
+            let copied_at = catalogue_copied_at(&mut *conn).await?;
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "SELECT rpt.position, rpt.track_remote_id, rt.title,
                         l.local_track_id, l.verified_full_hash,
                         rt.full_hash AS remote_full_hash, t.file_path,
-                        rt.remote_id IS NOT NULL AS remote_visible,
+                        (rt.remote_id IS NOT NULL AND {SERVER_HAS_IT}) AS remote_visible,
                         t.id IS NOT NULL AND t.is_available = 1 AS local_visible
                    FROM remote_playlist_track rpt
                    LEFT JOIN remote_track rt ON rt.remote_id = rpt.track_remote_id
@@ -233,7 +234,9 @@ async fn preview_playlist_conversion_on(
                    LEFT JOIN track t ON t.id = l.local_track_id
                   WHERE rpt.playlist_remote_id = ?
                   ORDER BY rpt.position",
-            )
+            )))
+            .bind(copied_at)
+            .bind(copied_at)
             .bind(source_id)
             .fetch_all(&mut *conn)
             .await?;
