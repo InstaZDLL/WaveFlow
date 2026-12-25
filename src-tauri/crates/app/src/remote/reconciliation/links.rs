@@ -243,7 +243,7 @@ pub async fn copy_favorite(
     local_track_id: i64,
     direction: &str,
 ) -> AppResult<Option<bool>> {
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     let (remote_id, local, remote, _, _) = copyable_link_on(&mut tx, local_track_id).await?;
     let local_changed = match direction {
         "local_to_server" => {
@@ -274,7 +274,7 @@ pub async fn copy_favorite(
 }
 
 pub async fn copy_rating(pool: &SqlitePool, local_track_id: i64, direction: &str) -> AppResult<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     let (remote_id, _, _, local, remote) = copyable_link_on(&mut tx, local_track_id).await?;
     match direction {
         "local_to_server" => {

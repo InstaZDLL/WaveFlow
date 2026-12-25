@@ -1,7 +1,9 @@
 //! Converting a playlist of server tracks into one of their linked local
 //! copies.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::Arc;
 
 use sqlx::{Row, SqliteConnection, SqlitePool};
 use waveflow_core::repository::{
@@ -17,9 +19,9 @@ use crate::remote::{
 };
 
 use super::{
-    now_ms, read_linked_files, server_holds, LinkedFile, LocalBytes, PlaylistConversionItem,
-    PlaylistConversionPreview, PlaylistConversionResult, QueuedConversion, SERVER_HAS_IT,
-    SERVER_HOLDS, STATUS_CONFIRMED, STATUS_STALE,
+    now_ms, read_linked_files, server_holds, still_as_read, LinkedFile, LocalBytes,
+    PlaylistConversionItem, PlaylistConversionPreview, PlaylistConversionResult, QueuedConversion,
+    ReadFile, SERVER_HAS_IT, SERVER_HOLDS, STATUS_CONFIRMED, STATUS_STALE,
 };
 
 /// The local file changed since the link, by a rating or a tag for example.
@@ -85,8 +87,71 @@ pub async fn preview_playlist_conversion(
     source_id: &str,
     order: Option<&[i64]>,
 ) -> AppResult<PlaylistConversionPreview> {
-    let mut conn = pool.acquire().await?;
-    preview_playlist_conversion_on(&mut conn, direction, source_id, order).await
+    let linked = {
+        let mut conn = pool.acquire().await?;
+        linked_tracks_on(&mut conn, direction, source_id, order).await?
+    };
+    let read = read_linked_files(linked.files.clone()).await?;
+    linked.judged(direction, source_id, &read)
+}
+
+/// The tracks of a playlist to convert, judged on everything but the bytes of
+/// their local files, which are read with no transaction open.
+struct LinkedPlaylist {
+    name: String,
+    tracks: Vec<LinkedTrack>,
+    files: Vec<LinkedFile>,
+}
+
+struct LinkedTrack {
+    position: i64,
+    title: String,
+    local_track_id: Option<i64>,
+    remote_track_id: Option<String>,
+    /// `None` for a pair whose file, among [`LinkedPlaylist::files`], has the
+    /// last word.
+    status: Option<&'static str>,
+}
+
+impl LinkedPlaylist {
+    fn judged(
+        self,
+        direction: &str,
+        source_id: &str,
+        read: &HashMap<i64, ReadFile>,
+    ) -> AppResult<PlaylistConversionPreview> {
+        let items: Vec<_> = self
+            .tracks
+            .into_iter()
+            .map(|track| {
+                let status = track.status.unwrap_or_else(|| {
+                    let file = track.local_track_id.and_then(|id| read.get(&id));
+                    local_status(file.map(|file| file.bytes))
+                });
+                PlaylistConversionItem {
+                    position: track.position,
+                    title: track.title,
+                    local_track_id: track.local_track_id,
+                    remote_track_id: track.remote_track_id,
+                    status: status.to_string(),
+                }
+            })
+            .collect();
+        let total_tracks = items.len();
+        let convertible_tracks = items.iter().filter(|item| copied(&item.status)).count();
+        let blocked_tracks = total_tracks.saturating_sub(convertible_tracks);
+        Ok(PlaylistConversionPreview {
+            direction: direction.to_string(),
+            source_id: source_id.to_string(),
+            total_tracks,
+            convertible_tracks,
+            blocked_tracks,
+            can_convert: blocked_tracks == 0,
+            fingerprint: fingerprint(direction, source_id, &self.name, &items)?,
+            source_name: self.name,
+            items,
+        })
+    }
 }
 
 /// A local playlist's track with its link, before the link is judged.
@@ -122,13 +187,13 @@ impl Entry for LocalEntry {
     }
 }
 
-async fn preview_playlist_conversion_on(
+async fn linked_tracks_on(
     conn: &mut SqliteConnection,
     direction: &str,
     source_id: &str,
     order: Option<&[i64]>,
-) -> AppResult<PlaylistConversionPreview> {
-    let (source_name, items): (String, Vec<PlaylistConversionItem>) = match direction {
+) -> AppResult<LinkedPlaylist> {
+    match direction {
         "local_to_server" => {
             let playlist_id = source_id
                 .parse::<i64>()
@@ -170,29 +235,32 @@ async fn preview_playlist_conversion_on(
                     })
                 })
                 .collect();
-            let read = read_linked_files(files).await?;
-            let items = rows
+            let tracks = rows
                 .into_iter()
                 .map(|row| {
                     let status = if row.remote_track_id.is_none() {
-                        STATUS_UNLINKED
+                        Some(STATUS_UNLINKED)
                     } else if !row.remote_visible {
-                        STATUS_SERVER_GONE
+                        Some(STATUS_SERVER_GONE)
                     } else if !row.server_holds() {
-                        STATUS_STALE
+                        Some(STATUS_STALE)
                     } else {
-                        local_status(read.get(&row.local_track_id).copied())
+                        None
                     };
-                    PlaylistConversionItem {
+                    LinkedTrack {
                         position: row.position,
                         title: row.title,
                         local_track_id: Some(row.local_track_id),
                         remote_track_id: row.remote_track_id,
-                        status: status.to_string(),
+                        status,
                     }
                 })
-                .collect::<Vec<_>>();
-            (row.try_get("name")?, items)
+                .collect();
+            Ok(LinkedPlaylist {
+                name: row.try_get("name")?,
+                tracks,
+                files,
+            })
         }
         "server_to_local" => {
             let row = sqlx::query("SELECT name FROM remote_playlist WHERE remote_id = ?")
@@ -232,58 +300,44 @@ async fn preview_playlist_conversion_on(
                     });
                 }
             }
-            let read = read_linked_files(files).await?;
             let mut seen_local = HashSet::new();
-            let items = rows
+            let tracks = rows
                 .into_iter()
                 .map(|row| {
                     let local_track_id: Option<i64> = row.try_get("local_track_id")?;
                     let remote_visible = row.try_get::<i64, _>("remote_visible")? != 0;
                     let local_visible = row.try_get::<i64, _>("local_visible")? != 0;
                     let status = match local_track_id {
-                        _ if !remote_visible => STATUS_SERVER_GONE,
-                        None => STATUS_UNLINKED,
-                        Some(_) if !holds(&row)? => STATUS_STALE,
-                        Some(_) if !local_visible => STATUS_FILE_MISSING,
-                        Some(id) if !seen_local.insert(id) => STATUS_DUPLICATE,
-                        Some(id) => local_status(read.get(&id).copied()),
+                        _ if !remote_visible => Some(STATUS_SERVER_GONE),
+                        None => Some(STATUS_UNLINKED),
+                        Some(_) if !holds(&row)? => Some(STATUS_STALE),
+                        Some(_) if !local_visible => Some(STATUS_FILE_MISSING),
+                        Some(id) if !seen_local.insert(id) => Some(STATUS_DUPLICATE),
+                        Some(_) => None,
                     };
                     let remote_track_id: String = row.try_get("track_remote_id")?;
                     let title = row
                         .try_get::<Option<String>, _>("title")?
                         .unwrap_or_else(|| remote_track_id.clone());
-                    Ok(PlaylistConversionItem {
+                    Ok(LinkedTrack {
                         position: row.try_get("position")?,
                         title,
                         local_track_id,
                         remote_track_id: Some(remote_track_id),
-                        status: status.to_string(),
+                        status,
                     })
                 })
                 .collect::<AppResult<Vec<_>>>()?;
-            (row.try_get("name")?, items)
+            Ok(LinkedPlaylist {
+                name: row.try_get("name")?,
+                tracks,
+                files,
+            })
         }
-        _ => {
-            return Err(AppError::Other(
-                "invalid playlist conversion direction".into(),
-            ))
-        }
-    };
-
-    let total_tracks = items.len();
-    let convertible_tracks = items.iter().filter(|item| copied(&item.status)).count();
-    let blocked_tracks = total_tracks.saturating_sub(convertible_tracks);
-    Ok(PlaylistConversionPreview {
-        direction: direction.to_string(),
-        source_id: source_id.to_string(),
-        total_tracks,
-        convertible_tracks,
-        blocked_tracks,
-        can_convert: blocked_tracks == 0,
-        fingerprint: fingerprint(direction, source_id, &source_name, &items)?,
-        source_name,
-        items,
-    })
+        _ => Err(AppError::Other(
+            "invalid playlist conversion direction".into(),
+        )),
+    }
 }
 
 fn preview_changed() -> AppError {
@@ -295,10 +349,15 @@ fn preview_changed() -> AppError {
 
 /// Execute a playlist conversion the user confirmed on its preview, whose
 /// [`PlaylistConversionPreview::fingerprint`] is `previewed`. The preview is
-/// rebuilt inside the transaction, before the write and after it, and one that
-/// no longer says the same refuses the copy: a track added, a link that moved,
-/// a file changed since and so never named to the user. `order` is the
-/// previewed one: a sort changed since does not change what was confirmed.
+/// made again, and one that no longer says the same refuses the copy: a track
+/// added, a link that moved, a file changed since and so never named to the
+/// user. `order` is the previewed one: a sort changed since does not change
+/// what was confirmed.
+///
+/// The files are read first, with no transaction open: a thousand FLAC tracks
+/// take minutes, during which a listen or a heart must go on being written.
+/// The rows are then read again under the write lock, and the files are only
+/// asked their size and date, which must be those they had when read.
 pub async fn convert_playlist(
     pool: &SqlitePool,
     direction: &str,
@@ -306,22 +365,37 @@ pub async fn convert_playlist(
     order: Option<&[i64]>,
     previewed: &str,
 ) -> AppResult<PlaylistConversionResult> {
-    convert_playlist_with_post_validation(pool, direction, source_id, order, previewed, || {}).await
+    convert_playlist_with(pool, direction, source_id, order, previewed, async {}).await
 }
 
-pub(super) async fn convert_playlist_with_post_validation<F>(
+/// [`convert_playlist`], with `once_read` awaited between the reading of the
+/// files and the write lock.
+pub(super) async fn convert_playlist_with<F>(
     pool: &SqlitePool,
     direction: &str,
     source_id: &str,
     order: Option<&[i64]>,
     previewed: &str,
-    post_validation: F,
+    once_read: F,
 ) -> AppResult<PlaylistConversionResult>
 where
-    F: FnOnce(),
+    F: Future<Output = ()>,
 {
-    let mut tx = pool.begin().await?;
-    let preview = preview_playlist_conversion_on(&mut tx, direction, source_id, order).await?;
+    let files = {
+        let mut conn = pool.acquire().await?;
+        linked_tracks_on(&mut conn, direction, source_id, order)
+            .await?
+            .files
+    };
+    let read = Arc::new(read_linked_files(files.clone()).await?);
+    once_read.await;
+
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
+    let linked = linked_tracks_on(&mut tx, direction, source_id, order).await?;
+    if linked.files != files || !still_as_read(files, Arc::clone(&read)).await? {
+        return Err(preview_changed());
+    }
+    let preview = linked.judged(direction, source_id, &read)?;
     if preview.fingerprint != previewed {
         return Err(preview_changed());
     }
@@ -331,8 +405,6 @@ where
             preview.blocked_tracks
         )));
     }
-    post_validation();
-
     let mut queued = None;
     let destination_id = match direction {
         "local_to_server" => {
@@ -369,11 +441,6 @@ where
         }
         _ => unreachable!("direction validated by preview"),
     };
-    let final_preview =
-        preview_playlist_conversion_on(&mut tx, direction, source_id, order).await?;
-    if final_preview.fingerprint != previewed {
-        return Err(preview_changed());
-    }
     tx.commit().await?;
     Ok(PlaylistConversionResult {
         direction: direction.to_string(),
@@ -425,12 +492,11 @@ impl Entry for TwinEntry {
 /// told. A track counts as the server's on its link alone:
 ///
 /// - no file is read. The conversion hashes every file again, which for a
-///   thousand FLAC tracks is tens of gigabytes and minutes, held under the
-///   write lock. A playlist names a song, its bytes are not what
-///   travels, and a file retagged since it was linked is still that song. So
-///   a link counts while the server holds the bytes it was proved on
-///   ([`SERVER_HOLDS`]), whatever its status, and is left out once it does
-///   not;
+///   thousand FLAC tracks is tens of gigabytes and minutes. A playlist names
+///   a song, its bytes are not what travels, and a file retagged since it was
+///   linked is still that song. So a link counts while the server holds the
+///   bytes it was proved on ([`SERVER_HOLDS`]), whatever its status, and is
+///   left out once it does not;
 /// - a file that is not there at the moment does not count against it: the
 ///   server's copy is the one its playlist plays.
 ///
@@ -439,7 +505,9 @@ impl Entry for TwinEntry {
 /// server refuse the whole playlist. So a track out of the copied catalogue is
 /// left out, but only when every library was copied since this profile last
 /// heard of it ([`SERVER_HAS_IT`]): one just sent from here is in no copy yet,
-/// has no row to compare a digest with, and is there all the same.
+/// has no row to compare a digest with, and is there all the same. The feed
+/// takes the date off the link of a track it deleted
+/// ([`crate::remote::mirror::forget_track`]).
 ///
 /// `binding` is the account ([`binding_identity`]) the user ticked the box
 /// for: with another one signed in, nothing is created
@@ -466,7 +534,7 @@ pub async fn create_server_twin(
         "SELECT pt.track_id, t.is_available,
                 CASE WHEN {SERVER_HOLDS}
                        OR (rt.remote_id IS NULL AND l.status = 'confirmed'
-                           AND {SERVER_HAS_IT})
+                           AND l.verified_at > 0 AND {SERVER_HAS_IT})
                      THEN l.remote_track_id END AS remote_track_id
            FROM playlist_track pt
            JOIN track t ON t.id = pt.track_id

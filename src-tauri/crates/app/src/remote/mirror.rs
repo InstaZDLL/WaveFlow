@@ -159,6 +159,14 @@ pub(super) async fn forget_track(
         .bind(remote_id)
         .execute(&mut *conn)
         .await?;
+    // The link's date speaks for the track once its row is gone
+    // (`reconciliation::SERVER_HAS_IT`), so it goes too. Its status stays: it
+    // says what the bytes were, the server announces a track whose file it
+    // merely misses as deleted, and one that comes back is still the same.
+    sqlx::query("UPDATE remote_track_link SET verified_at = 0 WHERE remote_track_id = ?")
+        .bind(remote_id)
+        .execute(&mut *conn)
+        .await?;
     let deleted = sqlx::query(DELETE_VANISHED)
         .bind(remote_id)
         .execute(&mut *conn)

@@ -395,8 +395,9 @@ async fn apply(
             report.applied += 1;
         }
         ("track", "delete") => {
-            let mut conn = pool.acquire().await?;
-            mirror::forget_track(&mut conn, &event.entity_id).await?;
+            let mut tx = pool.begin().await?;
+            mirror::forget_track(&mut tx, &event.entity_id).await?;
+            tx.commit().await?;
             report.applied += 1;
         }
         ("album", _) => {

@@ -10,6 +10,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use chrono::Utc;
 use serde::Serialize;
@@ -192,6 +194,8 @@ struct RemoteTrack {
     album: Option<String>,
     size: i64,
     full_hash: String,
+    /// [`SERVER_HAS_ROW`]: whether the server is known to have it still.
+    on_server: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -300,7 +304,7 @@ struct ExistingLink {
 }
 
 /// A linked local file and the digest its link was proved on.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct LinkedFile {
     local_track_id: i64,
     file_path: String,
@@ -313,6 +317,15 @@ enum LocalBytes {
     Same,
     Changed,
     Unreadable,
+}
+
+/// A linked local file as [`read_linked_files`] found it.
+#[derive(Debug)]
+struct ReadFile {
+    bytes: LocalBytes,
+    /// Its size and date just before its bytes were read, `None` when it had
+    /// none to give.
+    stamp: Option<(u64, SystemTime)>,
 }
 
 fn now_ms() -> i64 {
@@ -505,12 +518,13 @@ async fn discover_inner(
 }
 
 async fn load_remote_tracks(pool: &SqlitePool) -> AppResult<Vec<RemoteTrack>> {
-    let rows = sqlx::query(
-        "SELECT remote_id, title, artist, album, size, full_hash
-           FROM remote_track
-          WHERE size IS NOT NULL AND size >= 0 AND full_hash IS NOT NULL
-          ORDER BY remote_id",
-    )
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT rt.remote_id, rt.title, rt.artist, rt.album, rt.size, rt.full_hash,
+                {SERVER_HAS_ROW} AS on_server
+           FROM remote_track rt
+          WHERE rt.size IS NOT NULL AND rt.size >= 0 AND rt.full_hash IS NOT NULL
+          ORDER BY rt.remote_id",
+    )))
     .fetch_all(pool)
     .await?;
 
@@ -527,6 +541,7 @@ async fn load_remote_tracks(pool: &SqlitePool) -> AppResult<Vec<RemoteTrack>> {
             album: row.try_get("album")?,
             size: row.try_get("size")?,
             full_hash: full_hash.to_ascii_lowercase(),
+            on_server: row.try_get("on_server")?,
         });
     }
     Ok(tracks)
@@ -692,13 +707,19 @@ fn server_holds(verified_full_hash: Option<&str>, remote_full_hash: Option<&str>
 /// and the question is what the file contains now — an entry that is valid for
 /// its `(size, mtime)` cannot answer that, since the one rewrite that pair
 /// cannot see is exactly the one this guards against.
-async fn read_linked_files(files: Vec<LinkedFile>) -> AppResult<HashMap<i64, LocalBytes>> {
+///
+/// It takes minutes for a long playlist, so never with a transaction open: a
+/// conversion reads first, then asks [`still_as_read`] under the write lock.
+async fn read_linked_files(files: Vec<LinkedFile>) -> AppResult<HashMap<i64, ReadFile>> {
     tokio::task::spawn_blocking(move || {
         let mut read = HashMap::new();
         for file in files {
             if read.contains_key(&file.local_track_id) {
                 continue;
             }
+            // Before the bytes: a file written while it is read no longer has
+            // the date it is asked for afterwards.
+            let stamp = file_stamp(&file.file_path);
             let bytes = match waveflow_core::scanner::hash_file_full(Path::new(&file.file_path)) {
                 Ok(current) if current.eq_ignore_ascii_case(&file.proof) => LocalBytes::Same,
                 Ok(_) => LocalBytes::Changed,
@@ -711,12 +732,33 @@ async fn read_linked_files(files: Vec<LinkedFile>) -> AppResult<HashMap<i64, Loc
                     LocalBytes::Unreadable
                 }
             };
-            read.insert(file.local_track_id, bytes);
+            read.insert(file.local_track_id, ReadFile { bytes, stamp });
         }
         read
     })
     .await
     .map_err(|err| AppError::Other(format!("reconciliation hash task failed: {err}")))
+}
+
+fn file_stamp(path: &str) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// Whether every file still has the size and date it was `read` with. Opens
+/// none of them, so it can be asked with the write lock held.
+async fn still_as_read(
+    files: Vec<LinkedFile>,
+    read: Arc<HashMap<i64, ReadFile>>,
+) -> AppResult<bool> {
+    tokio::task::spawn_blocking(move || {
+        files.iter().all(|file| {
+            read.get(&file.local_track_id)
+                .is_some_and(|then| then.stamp == file_stamp(&file.file_path))
+        })
+    })
+    .await
+    .map_err(|err| AppError::Other(format!("reconciliation stat task failed: {err}")))
 }
 
 async fn reconcile(
@@ -741,6 +783,11 @@ async fn reconcile(
     let mut remote_by_id = HashMap::new();
     for remote in remote_tracks {
         remote_by_id.insert(remote.id.clone(), remote.clone());
+        // A track the server deleted keeps its row while a playlist or a
+        // favourite names it: its link is still checked, no new one is made.
+        if !remote.on_server {
+            continue;
+        }
         remote_by_hash
             .entry(remote.full_hash.clone())
             .or_default()

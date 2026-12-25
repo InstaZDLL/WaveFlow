@@ -1,4 +1,4 @@
-use super::playlists::convert_playlist_with_post_validation;
+use super::playlists::convert_playlist_with;
 use super::*;
 use crate::error::ShownKind;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -621,6 +621,18 @@ async fn confirm(
     convert_playlist(pool, direction, source_id, order, &preview.fingerprint).await
 }
 
+/// Write a file of the same size at a date of its own, which two writes in one
+/// tick of the disk's clock would not have.
+fn rewrite(path: &Path, bytes: &[u8]) {
+    fs::write(path, bytes).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .unwrap();
+}
+
 fn is_shown<T>(result: AppResult<T>, expected: ShownKind) -> bool {
     matches!(result, Err(AppError::Shown { kind, .. }) if kind == expected)
 }
@@ -689,13 +701,13 @@ async fn local_playlist_conversion_blocks_until_every_track_is_linked() {
         .unwrap();
     assert!(ready.can_convert);
 
-    let raced = convert_playlist_with_post_validation(
+    let raced = convert_playlist_with(
         &pool,
         "local_to_server",
         "10",
         None,
         &ready.fingerprint,
-        || fs::write(&first, b"other bytes").unwrap(),
+        async { rewrite(&first, b"other bytes") },
     )
     .await;
     assert!(is_shown(raced, ShownKind::PlaylistPreviewChanged));
@@ -800,13 +812,13 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
     let ready = preview_playlist_conversion(&pool, "server_to_local", "valid", None)
         .await
         .unwrap();
-    let raced = convert_playlist_with_post_validation(
+    let raced = convert_playlist_with(
         &pool,
         "server_to_local",
         "valid",
         None,
         &ready.fingerprint,
-        || fs::write(&first, b"other bytes").unwrap(),
+        async { rewrite(&first, b"other bytes") },
     )
     .await;
     assert!(is_shown(raced, ShownKind::PlaylistPreviewChanged));
@@ -1420,4 +1432,207 @@ async fn a_changed_file_is_never_played_for_the_servers_nor_the_other_way() {
         preferred_local_playback(&pool, "remote-1").await.unwrap(),
         None
     );
+}
+
+/// A profile database on disk with the pool the app opens on it, and a
+/// playlist of three linked tracks: what another writer needs to exist beside
+/// a conversion.
+async fn shared_playlist(dir: &Path) -> SqlitePool {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(4)
+        .after_connect(|conn, _meta| Box::pin(crate::db::lock_waiters::install(conn)))
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(dir.join("data.db"))
+                .create_if_missing(true)
+                .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+                .foreign_keys(true),
+        )
+        .await
+        .unwrap();
+    sqlx::migrate!("../../migrations/profile")
+        .run(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO library (id, name, created_at, updated_at) VALUES (1, 'Test', 0, 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    linked_playlist(&pool, dir).await;
+    pool
+}
+
+/// A listen or a heart written while the files are read is no reason to refuse
+/// the copy, nor for the copy to fail on a snapshot it took before.
+#[tokio::test]
+async fn another_writer_commits_while_a_conversion_reads_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = shared_playlist(dir.path()).await;
+    let ready = preview_playlist_conversion(&pool, "local_to_server", "10", None)
+        .await
+        .unwrap();
+
+    let result = convert_playlist_with(
+        &pool,
+        "local_to_server",
+        "10",
+        None,
+        &ready.fingerprint,
+        async {
+            sqlx::query("INSERT INTO liked_track (track_id, liked_at) VALUES (1, 1)")
+                .execute(&pool)
+                .await
+                .unwrap();
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.converted_tracks, 3);
+}
+
+/// One that touches the playlist meanwhile does refuse it, by name.
+#[tokio::test]
+async fn a_track_added_while_a_conversion_reads_its_files_refuses_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = shared_playlist(dir.path()).await;
+    let ready = preview_playlist_conversion(&pool, "local_to_server", "10", None)
+        .await
+        .unwrap();
+
+    let refused = convert_playlist_with(
+        &pool,
+        "local_to_server",
+        "10",
+        None,
+        &ready.fingerprint,
+        async {
+            sqlx::query(
+                "INSERT INTO playlist_track (playlist_id, track_id, position, added_at)
+                     VALUES (10, 1, 3, 1)",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+        },
+    )
+    .await;
+
+    assert!(is_shown(refused, ShownKind::PlaylistPreviewChanged));
+    assert!(strings(&pool, "SELECT name FROM remote_playlist")
+        .await
+        .is_empty());
+}
+
+/// With the test above, whose other writer gets the lock once the files are
+/// read, what says the lock is never held over a read: no file is opened after
+/// that point, so one swapped there under the same size and date goes unseen.
+#[tokio::test]
+async fn a_conversion_reads_no_file_once_it_asks_for_the_write_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = shared_playlist(dir.path()).await;
+    let ready = preview_playlist_conversion(&pool, "local_to_server", "10", None)
+        .await
+        .unwrap();
+    let path = dir.path().join("1.flac");
+    let date = fs::metadata(&path).unwrap().modified().unwrap();
+
+    let result = convert_playlist_with(
+        &pool,
+        "local_to_server",
+        "10",
+        None,
+        &ready.fingerprint,
+        async {
+            rewrite(&path, b"BYTES OF 1");
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(date)
+                .unwrap();
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.converted_tracks, 3, "the bytes were not read again");
+
+    let again = preview_playlist_conversion(&pool, "local_to_server", "10", None)
+        .await
+        .unwrap();
+    assert_ne!(
+        again.fingerprint, ready.fingerprint,
+        "a preview does see them"
+    );
+}
+
+/// The feed deletes a track nothing here names: its row goes, and its link,
+/// proved after the last whole copy, must not pass for a track just sent. The
+/// copy that would have settled it may not have reached its end, nor even been
+/// made once.
+#[tokio::test]
+async fn a_twin_leaves_out_a_track_whose_row_the_feed_took() {
+    for library in [
+        "INSERT INTO remote_library (remote_id, name, mirrored_at) VALUES ('a', 'A', 50)",
+        "INSERT INTO remote_library (remote_id, name) VALUES ('a', 'A')",
+    ] {
+        let pool = pool().await;
+        seed_playlist(&pool, &[(1, Some("confirmed")), (2, Some("confirmed"))]).await;
+        sqlx::query(library).execute(&pool).await.unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        assert!(crate::remote::mirror::forget_track(&mut conn, "remote-2")
+            .await
+            .unwrap());
+        drop(conn);
+
+        let twin = create_server_twin(&pool, 10, &account(&pool).await, None)
+            .await
+            .unwrap();
+
+        assert_eq!(twin_tracks(&pool, &twin).await, ["remote-1"]);
+        assert_eq!(
+            strings(&pool, "SELECT status FROM remote_track_link").await,
+            ["confirmed", "confirmed"],
+            "a track that comes back is still the same bytes"
+        );
+    }
+}
+
+/// A row a playlist or a favourite keeps after the server deleted its track is
+/// not a track to match with: alone it links nothing, and beside a living one
+/// it leaves nothing to choose.
+#[tokio::test]
+async fn a_track_gone_from_the_server_is_matched_with_nothing() {
+    let pool = pool().await;
+    let dir = tempfile::tempdir().unwrap();
+    for (id, bytes) in [(1, &b"alone"[..]), (2, &b"beside another"[..])] {
+        let path = dir.path().join(format!("{id}.flac"));
+        fs::write(&path, bytes).unwrap();
+        insert_local(&pool, id, &path, "Same title").await;
+        insert_remote(&pool, &format!("gone-{id}"), bytes, "Same title").await;
+    }
+    insert_remote(&pool, "living-2", b"beside another", "Same title").await;
+    sqlx::raw_sql(
+        "UPDATE remote_track SET in_catalogue = 1 WHERE remote_id = 'living-2';
+         INSERT INTO remote_library (remote_id, name, mirrored_at) VALUES ('a', 'A', 200);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let report = discover(&pool).await.unwrap();
+
+    assert_eq!((report.auto_linked, report.candidates.len()), (1, 0));
+    assert_eq!(
+        strings(&pool, "SELECT remote_track_id FROM remote_track_link").await,
+        ["living-2"]
+    );
+
+    // A link already made is still checked against it.
+    sqlx::query("UPDATE remote_track SET in_catalogue = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+    rewrite(&dir.path().join("2.flac"), b"BESIDE ANOTHER");
+    assert_eq!(discover(&pool).await.unwrap().stale_links, 1);
 }
