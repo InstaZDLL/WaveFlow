@@ -71,12 +71,16 @@ pub async fn list(
     conn: &mut SqliteConnection,
     profile_id: i64,
 ) -> AppResult<Vec<OvertakenPlaylist>> {
+    // One read transaction, never written in: a sign-in to another account
+    // between the notices and the names could tell of its playlist, which the
+    // two list under one identifier when it is public.
+    let mut read = sqlx::Connection::begin(&mut *conn).await?;
     let mut told = Vec::new();
-    for Noted { playlist, notice } in noted(conn).await? {
+    for Noted { playlist, notice } in noted(&mut read).await? {
         let name: Option<String> =
             sqlx::query_scalar("SELECT name FROM remote_playlist WHERE remote_id = ?")
                 .bind(&playlist)
-                .fetch_optional(&mut *conn)
+                .fetch_optional(&mut *read)
                 .await?;
         told.extend(name.map(|name| OvertakenPlaylist {
             profile_id,

@@ -41,8 +41,6 @@ export function ServerPlaylistToast() {
   // In order: one that needs attention is never replaced by the next.
   const [notices, setNotices] = useState<Entry[]>([]);
   const shown = notices.find(({ notice }) => notice.profileId === profileId);
-  // Closed here, and maybe not yet where a read of them looks.
-  const closing = useRef(new Set<string>());
   const asked = useRef(0);
   const answered = useRef(0);
 
@@ -60,12 +58,10 @@ export function ServerPlaylistToast() {
     }
     if (read <= answered.current) return;
     answered.current = read;
-    const told = playlists
-      .filter(({ noticeId }) => !closing.current.has(noticeId))
-      .map((playlist): Entry => ({
-        notice: { kind: "overtaken", ...playlist },
-        key: `overtaken:${playlist.profileId}:${playlist.id}`,
-      }));
+    const told = playlists.map((playlist): Entry => ({
+      notice: { kind: "overtaken", ...playlist },
+      key: `overtaken:${playlist.profileId}:${playlist.id}`,
+    }));
     // What the backend no longer tells of goes, the rest keeps its turn, under
     // the name the playlist has now.
     setNotices((kept) => {
@@ -81,17 +77,26 @@ export function ServerPlaylistToast() {
 
   const dismiss = useCallback(
     async ({ key, notice }: Entry) => {
-      setNotices((kept) => kept.filter((entry) => entry.key !== key));
-      if (notice.kind !== "overtaken") return;
-      closing.current.add(notice.noticeId);
-      try {
-        await remoteDismissOvertakenPlaylist(notice.profileId, notice.noticeId);
-      } catch (err) {
-        console.error("[ServerPlaylistToast] notice not dismissed", err);
+      if (notice.kind !== "overtaken") {
+        setNotices((kept) => kept.filter((entry) => entry.key !== key));
+        return;
       }
-      closing.current.delete(notice.noticeId);
+      const { profileId, noticeId } = notice;
+      try {
+        await remoteDismissOvertakenPlaylist(profileId, noticeId);
+      } catch (err) {
+        // Still to tell, so still on screen.
+        console.error("[ServerPlaylistToast] notice not dismissed", err);
+        return;
+      }
+      setNotices((kept) =>
+        kept.filter(
+          ({ notice: other }) =>
+            other.kind !== "overtaken" || other.noticeId !== noticeId,
+        ),
+      );
       // Those out may have been made before the notice was closed. The next one
-      // brings it back if it is still to tell, or the one that replaced it.
+      // tells of the one that replaced it, if any.
       answered.current = asked.current;
       void readOvertaken();
     },
@@ -122,9 +127,14 @@ export function ServerPlaylistToast() {
     );
     void Promise.all(heard).then(read);
     // Another account, or none any more, and what this page renames or deletes.
-    window.addEventListener("waveflow:remote-changed", read);
+    // Those out may have been asked of the account before.
+    const reread = () => {
+      answered.current = asked.current;
+      read();
+    };
+    window.addEventListener("waveflow:remote-changed", reread);
     return () => {
-      window.removeEventListener("waveflow:remote-changed", read);
+      window.removeEventListener("waveflow:remote-changed", reread);
       for (const listening of heard) void listening.then((stop) => stop());
     };
   }, [profileId, readOvertaken]);

@@ -1918,6 +1918,52 @@ async fn an_overtaken_playlist_is_told_until_it_is_dismissed() {
         .await
         .unwrap();
     assert!(told(&bench).await.is_empty());
+
+    // It was not read either: a playlist that comes back, its deletion refused
+    // or the list rebuilt from the server, brings its notice with it.
+    let snapshot = serde_json::from_value(serde_json::json!({
+        "cursor": 1, "playlists": [{ "id": "server-playlist", "name": "Mix" }],
+    }))
+    .unwrap();
+    projection::apply_snapshot(&mut conn, &snapshot)
+        .await
+        .unwrap();
+    assert_eq!(told(&bench).await, ["Mix"]);
+}
+
+/// Two accounts can list one playlist, which is public on the server. A notice
+/// is told under the name its own account knows, however close the next one
+/// signs in.
+#[tokio::test]
+async fn a_notice_is_never_told_of_the_next_accounts_playlist() {
+    let bench = Bench::on(axum::Router::new()).await;
+    let pool = bench.pool.clone();
+    // As the app opens it: a reader and a writer do not wait for each other.
+    sqlx::query("PRAGMA journal_mode = WAL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let switching = tokio::spawn(async move {
+        for turn in 0..=400 {
+            let mut tx = pool.begin().await.unwrap();
+            overtaken::clear(&mut tx).await.unwrap();
+            sqlx::query("INSERT OR REPLACE INTO remote_playlist (remote_id, name) VALUES ('p', ?)")
+                .bind(if turn % 2 == 0 { "mine" } else { "theirs" })
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            if turn % 2 == 0 {
+                overtaken::note(&mut tx, "p", "o1").await.unwrap();
+            }
+            tx.commit().await.unwrap();
+        }
+    });
+    while !switching.is_finished() {
+        let told = told(&bench).await;
+        assert!(told.iter().all(|name| name == "mine"), "{told:?}");
+    }
+    switching.await.unwrap();
+    assert_eq!(told(&bench).await, ["mine"]);
 }
 
 /// The edits behind the one that was overtaken, in the pass that had read them
