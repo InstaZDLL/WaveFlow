@@ -47,6 +47,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use tauri::{AppHandle, Emitter};
+use waveflow_core::error::one_line;
 
 use super::reconciliation::{ExactLink, SERVER_HAS_ROW};
 use crate::{
@@ -784,7 +785,10 @@ async fn upload_one(
         // A verdict added after this build. Treated as a refusal rather than
         // as an acceptance: guessing that an unknown answer meant "go ahead"
         // is how a client spends a transfer against a server that said no.
-        other => return Ok(Sent::Unrecognised(other.chars().take(40).collect())),
+        other => {
+            let said: String = other.chars().take(40).collect();
+            return Ok(Sent::Unrecognised(one_line(&said)));
+        }
     }
 
     let mut session = verdict

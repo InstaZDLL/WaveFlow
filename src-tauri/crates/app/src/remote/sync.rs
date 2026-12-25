@@ -291,8 +291,8 @@ pub async fn catch_up(
                     // kept and the cursor does not move.
                     tracing::warn!(
                         cursor = change.cursor,
-                        entity = %change.entity_type,
-                        action = %change.action,
+                        entity = ?change.entity_type,
+                        action = ?change.action,
                         error = %error,
                         "a known event could not be applied; taking a fresh snapshot"
                     );

@@ -33,7 +33,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::sync::Mutex;
-use waveflow_core::error::describe_http_error;
+use waveflow_core::error::{describe_http_error, one_line};
 
 use crate::{
     error::{AppError, AppResult},
@@ -124,7 +124,7 @@ pub fn classify_status(status: u16) -> Option<FailureKind> {
 }
 
 /// A failed call, with enough context to be actionable in a log or a
-/// diagnostics panel.
+/// diagnostics panel. What the server said in it is on one line ([`one_line`]).
 #[derive(Debug, Clone)]
 pub struct RemoteFailure {
     pub kind: FailureKind,
@@ -627,7 +627,10 @@ impl<'a> RemoteClient<'a> {
             None => Ok(response),
             Some(kind) => {
                 let (code, message) = match response.json::<ErrorBody>().await {
-                    Ok(body) => (Some(body.code), body.reason.unwrap_or(body.message)),
+                    Ok(body) => (
+                        Some(one_line(&body.code)),
+                        one_line(&body.reason.unwrap_or(body.message)),
+                    ),
                     Err(_) => (None, "no error body".to_string()),
                 };
                 Err(RemoteFailure {

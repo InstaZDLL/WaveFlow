@@ -323,7 +323,7 @@ async fn a_verdict_about_one_file_does_not_stop_the_others() {
 async fn the_log_names_reasons_and_tracks_and_nothing_private() {
     let _slot = SLOT.lock().await;
     let (bench, _server, music) = bench(
-        &["too_large", "too_large", "http_500", "http_500", "soon"],
+        &["too_large", "too_large", "http_500", "http_500", "so\non"],
         &[1, 2, 3, 4, 5, 6],
     )
     .await;
@@ -337,7 +337,7 @@ async fn the_log_names_reasons_and_tracks_and_nothing_private() {
     assert!(lines[0].contains("local tracks [1, 2]"));
     assert!(lines[1].contains("2 track(s) not sent, Failed"));
     assert!(lines[1].contains("local tracks [3, 4]"));
-    assert!(lines[2].contains("UnknownVerdict (soon); local tracks [5]"));
+    assert!(lines[2].contains("UnknownVerdict (so on); local tracks [5]"));
     assert!(lines[3].contains("the file could not be read"));
     let said = lines.join("\n");
     for private in [

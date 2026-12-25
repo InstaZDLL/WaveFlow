@@ -293,3 +293,12 @@ fn redact_urls_keeps_the_origin_and_the_prose_around_it() {
         "line\nhttps://h.example\tend"
     );
 }
+
+/// What a server answers cannot pass for a line of this app's log.
+#[test]
+fn one_line_keeps_the_words_and_no_control_character() {
+    assert_eq!(
+        super::one_line("no\r\n2026-12-25T08:00:00 ERROR forged\u{1b}[31m\u{85}é"),
+        "no  2026-12-25T08:00:00 ERROR forged [31m é"
+    );
+}
