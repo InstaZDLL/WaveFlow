@@ -85,7 +85,7 @@ pub use links::{
     preferred_local_playback, reject_exact, remove_link, server_first_remote_track,
     set_playback_preference,
 };
-pub(in crate::remote) use links::{link_exact, ExactLink};
+pub(in crate::remote) use links::{link_exact, link_exact_through, ExactLink};
 pub use playlists::{
     convert_playlist, create_server_twin, preview_playlist_conversion, ServerTwin,
 };

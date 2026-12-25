@@ -49,6 +49,7 @@ use sqlx::{Row, SqlitePool};
 use tauri::{AppHandle, Emitter};
 use waveflow_core::error::one_line;
 
+use super::client::RemoteClient;
 use super::reconciliation::{ExactLink, SERVER_HAS_ROW};
 use crate::{
     error::{AppError, AppResult, ShownKind},
@@ -534,20 +535,20 @@ async fn sweep(
                 ..progress.clone()
             });
         };
-        let sent = upload_one(state, pool, profile_id, library_id, *track_id, &sending).await;
-        let on_server = match &sent {
-            Ok(Sent::Uploaded(entry)) => Some(entry.remote_track_id.as_str()),
-            Ok(Sent::Present(remote_track_id)) => remote_track_id.as_deref(),
-            _ => None,
-        };
-        // The server leaves this device's own uploads out of what it tells it
-        // about, so without this only a new copy of the catalogue would bring
-        // them. The upload stands whatever this answers.
-        if let Some(remote_track_id) = on_server {
-            if let Err(error) = list_in_copy(state, pool, profile_id, remote_track_id).await {
-                outcome.unlisted += 1;
-                unlisted_cause.get_or_insert_with(|| error.to_string());
-            }
+        let mut unlisted = None;
+        let sent = upload_one(
+            state,
+            pool,
+            profile_id,
+            library_id,
+            *track_id,
+            &sending,
+            &mut unlisted,
+        )
+        .await;
+        if let Some(error) = unlisted {
+            outcome.unlisted += 1;
+            unlisted_cause.get_or_insert_with(|| error.to_string());
         }
         let reason = match sent {
             Ok(Sent::Uploaded(entry)) => {
@@ -665,10 +666,13 @@ fn refusal_lines(swept: &Swept) -> Vec<String> {
 
 /// Put a track the server has just taken, or already had, in the copy of its
 /// catalogue, unless the copy lists it.
+///
+/// Read through the `client` that sent it, so for the account it was sent to:
+/// one built since would read that identifier on whatever server the profile
+/// signed in to meanwhile.
 async fn list_in_copy(
-    state: &AppState,
+    client: &RemoteClient<'_>,
     pool: &SqlitePool,
-    profile_id: i64,
     remote_track_id: &str,
 ) -> AppResult<()> {
     let listed: bool = sqlx::query_scalar(
@@ -680,10 +684,7 @@ async fn list_in_copy(
     if listed {
         return Ok(());
     }
-    let client = super::client::RemoteClient::try_build_for(state, profile_id)
-        .await?
-        .ok_or_else(|| AppError::Other("not signed in to a remote server".into()))?;
-    super::mirror::mirror_track(&client, pool, remote_track_id).await
+    super::mirror::mirror_track(client, pool, remote_track_id).await
 }
 
 enum Sent {
@@ -699,6 +700,18 @@ enum Sent {
     Cancelled,
 }
 
+/// A file as it is offered.
+struct Offered {
+    track_id: i64,
+    path: String,
+    size: i64,
+    extension: String,
+    full_hash: String,
+}
+
+/// Offer one track, send it if the server wants it, and put it in the copy of
+/// the catalogue once it is over there. `unlisted` says why that last step
+/// failed, which takes nothing from the upload.
 async fn upload_one(
     state: &AppState,
     pool: &SqlitePool,
@@ -706,6 +719,7 @@ async fn upload_one(
     library_id: &str,
     track_id: i64,
     sending: &(dyn Fn(Sending) + Send + Sync),
+    unlisted: &mut Option<AppError>,
 ) -> AppResult<Sent> {
     let row = sqlx::query(
         "SELECT file_path, file_size, file_modified FROM track
@@ -728,9 +742,44 @@ async fn upload_one(
         return Err(AppError::Other("the file could not be read".into()));
     };
 
-    let client = super::client::RemoteClient::try_build_for(state, profile_id)
+    let client = RemoteClient::try_build_for(state, profile_id)
         .await?
         .ok_or_else(|| AppError::Other("not signed in to a remote server".into()))?;
+    let offered = Offered {
+        track_id,
+        path,
+        size,
+        extension,
+        full_hash,
+    };
+    let sent = transfer(&client, pool, library_id, offered, sending).await?;
+    let on_server = match &sent {
+        Sent::Uploaded(entry) => Some(entry.remote_track_id.as_str()),
+        Sent::Present(remote_track_id) => remote_track_id.as_deref(),
+        _ => None,
+    };
+    // The server leaves this device's own uploads out of what it tells it
+    // about, so without this only a new copy of the catalogue would bring them.
+    if let Some(remote_track_id) = on_server {
+        *unlisted = list_in_copy(&client, pool, remote_track_id).await.err();
+    }
+    Ok(sent)
+}
+
+async fn transfer(
+    client: &RemoteClient<'_>,
+    pool: &SqlitePool,
+    library_id: &str,
+    offered: Offered,
+    sending: &(dyn Fn(Sending) + Send + Sync),
+) -> AppResult<Sent> {
+    let Offered {
+        track_id,
+        path,
+        size,
+        extension,
+        full_hash,
+    } = offered;
     let negotiated: NegotiateResponse = client
         .send_json(
             client
@@ -763,9 +812,14 @@ async fn upload_one(
             // The server already holds these bytes. The identifier it hands
             // back is what saves a catalogue sweep to find our own file.
             if let Some(remote_track_id) = verdict.track_id.as_deref() {
-                let link =
-                    super::reconciliation::link_exact(pool, track_id, remote_track_id, &full_hash)
-                        .await;
+                let link = super::reconciliation::link_exact_through(
+                    client,
+                    pool,
+                    track_id,
+                    remote_track_id,
+                    &full_hash,
+                )
+                .await;
                 if !matches!(link, Ok(ExactLink::Written)) {
                     tracing::warn!(
                         track = track_id,
@@ -872,8 +926,14 @@ async fn upload_one(
             "upload: server hashed track {track_id} differently"
         )));
     }
-    let link =
-        super::reconciliation::link_exact(pool, track_id, &committed.track_id, &full_hash).await;
+    let link = super::reconciliation::link_exact_through(
+        client,
+        pool,
+        track_id,
+        &committed.track_id,
+        &full_hash,
+    )
+    .await;
     if !matches!(link, Ok(ExactLink::Written)) {
         // The file is on the server and the catalogue has it. Only the local
         // link failed, and a reconciliation pass would establish it later.

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
 use crate::error::{AppError, AppResult, ShownKind};
+use crate::remote::client::RemoteClient;
 
 use super::bulk::{default_preference, popm_to_stars, stars_to_popm};
 use super::{now_ms, valid_full_hash, PreferredLocalPlayback, SERVER_HAS_ROW, SERVER_HOLDS};
@@ -89,12 +90,50 @@ pub(in crate::remote) async fn link_exact(
     remote_track_id: &str,
     full_hash: &str,
 ) -> AppResult<ExactLink> {
+    write_exact_link(None, pool, local_track_id, remote_track_id, full_hash).await
+}
+
+/// [`link_exact`], for an identifier the server has just answered to `client`:
+/// written only while the profile is still bound to the account that asked.
+/// Under another one it names another track, or none.
+pub(in crate::remote) async fn link_exact_through(
+    client: &RemoteClient<'_>,
+    pool: &SqlitePool,
+    local_track_id: i64,
+    remote_track_id: &str,
+    full_hash: &str,
+) -> AppResult<ExactLink> {
+    write_exact_link(
+        Some(client),
+        pool,
+        local_track_id,
+        remote_track_id,
+        full_hash,
+    )
+    .await
+}
+
+async fn write_exact_link(
+    asked_by: Option<&RemoteClient<'_>>,
+    pool: &SqlitePool,
+    local_track_id: i64,
+    remote_track_id: &str,
+    full_hash: &str,
+) -> AppResult<ExactLink> {
     if !valid_full_hash(full_hash) {
         return Err(AppError::Other("link proof is not a full digest".into()));
     }
     let normalized_hash = full_hash.to_ascii_lowercase();
     let now = now_ms();
     let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
+    if let Some(client) = asked_by {
+        if !client.still_bound(&mut tx).await? {
+            return Err(AppError::shown(
+                crate::error::ShownKind::RemoteAccountChanged,
+                "another server account signed in: the track was not linked",
+            ));
+        }
+    }
     // A new link plays from the side the profile chose for new links; an
     // existing one keeps its own (the `ON CONFLICT` below leaves it alone).
     let preference = default_preference(&mut tx).await?;
