@@ -342,7 +342,9 @@ pub async fn clear_account_state(conn: &mut SqliteConnection) -> AppResult<()> {
     sqlx::query("UPDATE remote_track_link SET status = 'stale' WHERE status = 'confirmed'")
         .execute(&mut *conn)
         .await?;
-    Ok(())
+    // Signing in to the same account again brings its playlists back under the
+    // same identifiers, and would bring back old news of them.
+    super::overtaken::clear(conn).await
 }
 
 #[cfg(test)]

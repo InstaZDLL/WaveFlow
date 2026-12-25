@@ -39,8 +39,13 @@ pub async fn dismiss(conn: &mut SqliteConnection, playlist_id: &str) -> AppResul
     write(conn, &ids).await
 }
 
-/// What there is to tell. A playlist this device no longer has, deleted or of
-/// an account it left, is nobody's news.
+/// Forget them all, with the account they belong to.
+pub async fn clear(conn: &mut SqliteConnection) -> AppResult<()> {
+    write(conn, &[]).await
+}
+
+/// What there is to tell. A playlist this device no longer has is nobody's
+/// news.
 pub async fn list(
     conn: &mut SqliteConnection,
     profile_id: i64,

@@ -362,3 +362,22 @@ async fn advancing_a_subsonic_binding_is_a_no_op() {
     assert_eq!(binding.identity.cursor(), None);
     assert_eq!(binding.bootstrapped_at, None);
 }
+
+/// Signing in again brings the playlist back under the same identifier, and
+/// not what there was to tell of it.
+#[tokio::test]
+async fn clearing_account_state_forgets_the_overtaken_playlists() {
+    use crate::remote::overtaken;
+
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let playlist = "INSERT INTO remote_playlist (remote_id, name) VALUES ('p1', 'P')";
+    sqlx::query(playlist).execute(&mut *conn).await.unwrap();
+    overtaken::note(&mut conn, "p1").await.unwrap();
+    assert_eq!(overtaken::list(&mut conn, 1).await.unwrap().len(), 1);
+
+    clear_account_state(&mut conn).await.unwrap();
+    sqlx::query(playlist).execute(&mut *conn).await.unwrap();
+
+    assert!(overtaken::list(&mut conn, 1).await.unwrap().is_empty());
+}

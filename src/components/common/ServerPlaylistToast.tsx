@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
@@ -40,12 +40,17 @@ export function ServerPlaylistToast() {
   // In order: one that needs attention is never replaced by the next.
   const [notices, setNotices] = useState<Entry[]>([]);
   const shown = notices.find(({ notice }) => notice.profileId === profileId);
+  // Closed here, and maybe not yet where a read of them looks.
+  const closing = useRef(new Set<string>());
   const dismiss = useCallback(({ key, notice }: Entry) => {
     setNotices((kept) => kept.filter((entry) => entry.key !== key));
     if (notice.kind !== "overtaken") return;
-    remoteDismissOvertakenPlaylist(notice.id).catch((err) =>
-      console.error("[ServerPlaylistToast] notice not dismissed", err),
-    );
+    closing.current.add(key);
+    remoteDismissOvertakenPlaylist(notice.profileId, notice.id)
+      .catch((err) =>
+        console.error("[ServerPlaylistToast] notice not dismissed", err),
+      )
+      .finally(() => closing.current.delete(key));
   }, []);
 
   useEffect(() => {
@@ -67,22 +72,34 @@ export function ServerPlaylistToast() {
       remoteListOvertakenPlaylists().then(
         (playlists) => {
           if (stale) return;
-          setNotices((kept) => {
-            const known = new Set(kept.map(({ key }) => key));
-            const told = playlists.map((playlist): Entry => ({
+          const told = playlists
+            .map((playlist): Entry => ({
               notice: { kind: "overtaken", ...playlist },
               key: `overtaken:${playlist.profileId}:${playlist.id}`,
-            }));
-            return [...kept, ...told.filter(({ key }) => !known.has(key))];
+            }))
+            .filter(({ key }) => !closing.current.has(key));
+          // What the backend no longer tells of goes, the rest keeps its turn.
+          setNotices((kept) => {
+            const still = kept.filter(
+              ({ notice, key }) =>
+                notice.kind !== "overtaken" ||
+                told.some((entry) => entry.key === key),
+            );
+            const known = new Set(still.map(({ key }) => key));
+            return [...still, ...told.filter(({ key }) => !known.has(key))];
           });
         },
-        // A build without a server source has no such command.
+        // A build without a server source has no such command. A read that
+        // failed otherwise is made again at the next event.
         () => {},
       );
     const settled = listen(PLAYLISTS_SETTLED_EVENT, read);
     void settled.then(read);
+    // Another account, or none any more.
+    window.addEventListener("waveflow:remote-changed", read);
     return () => {
       stale = true;
+      window.removeEventListener("waveflow:remote-changed", read);
       void settled.then((stop) => stop());
     };
   }, [profileId]);

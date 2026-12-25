@@ -227,9 +227,13 @@ export function remoteListOvertakenPlaylists(): Promise<OvertakenPlaylist[]> {
 
 /** The user has read the notice about it. */
 export function remoteDismissOvertakenPlaylist(
+  expectedProfileId: number,
   playlistId: string,
 ): Promise<void> {
-  return invoke("remote_dismiss_overtaken_playlist", { playlistId });
+  return invoke("remote_dismiss_overtaken_playlist", {
+    expectedProfileId,
+    playlistId,
+  });
 }
 
 export interface CreatedPlaylist {
