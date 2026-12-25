@@ -88,9 +88,12 @@ export function RemoteSourceProvider({ children }: { children: ReactNode }) {
     // A playlist's creation left, or was refused, after the gesture that
     // queued it was answered.
     const settled = listen(PLAYLISTS_SETTLED_EVENT, onChange);
+    // Another device renamed or made one, or the journal settled a change.
+    const synced = listen("remote:synced", onChange);
     return () => {
       window.removeEventListener("waveflow:remote-changed", onChange);
       void settled.then((stop) => stop());
+      void synced.then((stop) => stop());
     };
   }, [refresh]);
 

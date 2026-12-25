@@ -363,19 +363,48 @@ pub async fn update_playlist_in_tx(
     Ok(())
 }
 
-/// Remove the tracks at `indexes` (positions in the current order) from a
+/// Remove the track at `index` (its position in the current order) from a
 /// playlist. The projection is compacted to match, and an `UpdatePlaylist`
 /// carrying `remove_indexes` is queued for the server.
-pub async fn remove_playlist_tracks(
+///
+/// `track_id` is the one listed at `index` when the user pointed at it. Answers
+/// `false`, with nothing done, when another is there now.
+pub async fn remove_playlist_track(
     state: &AppState,
     playlist_id: &str,
-    indexes: &[usize],
-) -> AppResult<()> {
+    index: usize,
+    track_id: &str,
+) -> AppResult<bool> {
     let pool = lease(state).await?;
     let mut tx = pool.begin().await?;
-    remove_playlist_tracks_in_tx(&mut tx, playlist_id, indexes).await?;
+    if !still_listed_at(&mut tx, playlist_id, index, track_id).await? {
+        return Ok(false);
+    }
+    remove_playlist_tracks_in_tx(&mut tx, playlist_id, &[index]).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(true)
+}
+
+/// Whether `playlist_id` lists `track_id` at `index`.
+///
+/// The page names a track by where it is, and the list can have changed under
+/// it: a sync, an answer or a refusal rewrote it a moment ago. The same
+/// position is then another track, here and on the server.
+pub async fn still_listed_at(
+    conn: &mut SqliteConnection,
+    playlist_id: &str,
+    index: usize,
+    track_id: &str,
+) -> AppResult<bool> {
+    let listed: Option<String> = sqlx::query_scalar(
+        "SELECT track_remote_id FROM remote_playlist_track
+          WHERE playlist_remote_id = ? ORDER BY position LIMIT 1 OFFSET ?",
+    )
+    .bind(playlist_id)
+    .bind(index as i64)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(listed.as_deref() == Some(track_id))
 }
 
 /// `indexes` are positions in the playlist's **current** order, which is
@@ -500,18 +529,22 @@ pub async fn add_playlist_tracks_in_tx(
 
 /// Move the track at `from` to `to` within a playlist (positions in the
 /// current order). The projection is rewritten and the whole new order is
-/// sent to the server.
+/// sent to the server. `track_id` as for [`remove_playlist_track`].
 pub async fn reorder_playlist(
     state: &AppState,
     playlist_id: &str,
     from: usize,
     to: usize,
-) -> AppResult<()> {
+    track_id: &str,
+) -> AppResult<bool> {
     let pool = lease(state).await?;
     let mut tx = pool.begin().await?;
+    if !still_listed_at(&mut tx, playlist_id, from, track_id).await? {
+        return Ok(false);
+    }
     reorder_playlist_in_tx(&mut tx, playlist_id, from, to).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 /// The server's playlist mutation has no move / insert-at-index — it

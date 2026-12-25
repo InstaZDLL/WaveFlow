@@ -42,6 +42,7 @@ import {
   type Playlist,
   type PlaylistPlaceholder,
 } from "../../lib/tauri/playlist";
+import { listen } from "@tauri-apps/api/event";
 import {
   remoteAddPlaylistTracks,
   remoteDeletePlaylist,
@@ -51,6 +52,7 @@ import {
   remoteGetPlayQueue,
   remoteListPlaylists,
   remoteListPlaylistTracks,
+  PLAYLISTS_SETTLED_EVENT,
   remotePlayPlaylist,
   remotePlayTracks,
   remoteRemovePlaylistTrack,
@@ -112,6 +114,19 @@ const REMOTE_SORT_MODES: ReadonlyArray<PlaylistSortMode> = [
   "duration_ms",
 ];
 
+const rowIds = new Map<string, number>();
+
+/** A row's id, the same at every read: its track, and which of its copies in
+ *  the list `seen` is counting. */
+function rowIdOf(trackId: string, seen: Map<string, number>): number {
+  const copy = seen.get(trackId) ?? 0;
+  seen.set(trackId, copy + 1);
+  const key = `${copy}:${trackId}`;
+  const id = rowIds.get(key) ?? -(rowIds.size + 1);
+  rowIds.set(key, id);
+  return id;
+}
+
 /**
  * A server playlist's tracks in the shape the table already speaks.
  *
@@ -121,6 +136,7 @@ const REMOTE_SORT_MODES: ReadonlyArray<PlaylistSortMode> = [
  * which is what those fields already mean locally before enrichment.
  */
 function toPlaylistTracks(rows: RemoteTrack[]): PlaylistTrack[] {
+  const seen = new Map<string, number>();
   return rows.map((row, index) => ({
     source: "remote" as const,
     remote_id: row.id,
@@ -130,8 +146,9 @@ function toPlaylistTracks(rows: RemoteTrack[]): PlaylistTrack[] {
     remote_starred: row.starred,
     // Negative so a leak is obvious rather than colliding with a real
     // rowid, and distinct per row so drag-and-drop keeps a stable handle
-    // even when the server holds the same track twice in one playlist.
-    id: -(index + 1),
+    // even when the server holds the same track twice in one playlist, or
+    // the list is read again while a row is held.
+    id: rowIdOf(row.id, seen),
     library_id: -1,
     title: row.title ?? "",
     album_id: null,
@@ -540,7 +557,13 @@ export function PlaylistView({
       if (remotePlaylistId != null) setRemoteError(null);
       const rollback = (err: unknown) => {
         console.error("[PlaylistView] reorder failed", err);
-        if (remotePlaylistId != null) setRemoteError(backendErrorText(err, t));
+        if (remotePlaylistId != null) {
+          setRemoteError(backendErrorText(err, t));
+          // Read again rather than moved back: the list may have been read
+          // since the drop.
+          setRefetchKey((k) => k + 1);
+          return;
+        }
         setTracks((prev) => arrayMove(prev, toIdx, fromIdx));
       };
       if (remotePlaylistId != null) {
@@ -549,8 +572,18 @@ export function PlaylistView({
         // (track, destination). The server keys entries by position and
         // may hold the same track twice, so there is no id to name one by
         // — the move travels as (from, to). Same gesture, two writes.
-        remoteReorderPlaylistTrack(remotePlaylistId, fromIdx, toIdx)
-          .then(() => notifyRemoteChanged())
+        remoteReorderPlaylistTrack(
+          remotePlaylistId,
+          fromIdx,
+          toIdx,
+          moved.remote_id ?? "",
+        )
+          .then(() => {
+            notifyRemoteChanged();
+            // The list may have been read before the move was written, or
+            // have changed so that nothing was moved.
+            setRefetchKey((k) => k + 1);
+          })
           .catch(rollback);
         return;
       }
@@ -607,11 +640,14 @@ export function PlaylistView({
    *  position, which is why this is offered in the curated order only. */
   const handleRemoveRemoteAt = useCallback(
     async (index: number) => {
-      if (remotePlaylistId == null) return;
+      const trackId = tracksRef.current[index]?.remote_id;
+      if (remotePlaylistId == null || !trackId) return;
       setRemoteBusy(true);
       setRemoteError(null);
       try {
-        await remoteRemovePlaylistTrack(remotePlaylistId, index);
+        // Nothing is removed when another device's edit put another track
+        // there: the page then only catches up.
+        await remoteRemovePlaylistTrack(remotePlaylistId, index, trackId);
         notifyRemoteChanged();
         setRefetchKey((k) => k + 1);
       } catch (err) {
@@ -709,6 +745,18 @@ export function PlaylistView({
   // concern it. Its own refreshes travel through `refetchKey`.
   const refreshSignature = remotePlaylistId ?? playlistsSignature;
   useTrackUpdated(useCallback(() => setRefetchKey((k) => k + 1), []));
+
+  // A server playlist changes under an open page: another device edited it,
+  // or the server refused an edit made here.
+  useEffect(() => {
+    if (remotePlaylistId == null) return;
+    const stops = ["remote:synced", PLAYLISTS_SETTLED_EVENT].map((event) =>
+      listen(event, () => setRefetchKey((k) => k + 1)),
+    );
+    return () => {
+      for (const stop of stops) void stop.then((unlisten) => unlisten());
+    };
+  }, [remotePlaylistId]);
 
   /**
    * Which playlist the snapshot below belongs to.
@@ -1637,7 +1685,8 @@ export function PlaylistView({
           interleavePlaceholders={isCustomOrder}
           placeholderLabels={placeholderLabels}
           onRemovePlaceholder={handleRemovePlaceholder}
-          isLoading={isLoading}
+          // A server playlist is read again at every sync: no dimming then.
+          isLoading={isLoading && !(remote && loadedKey === playlistKey)}
           remote={remote}
           showRating={ratingColumn}
           currentTrackId={currentTrack?.id ?? null}

@@ -383,17 +383,22 @@ pub async fn remote_update_playlist(
 
 /// Remove the track at `index` (its position in the current order) from a
 /// remote playlist. Applies locally at once and queues the change for the
-/// server.
+/// server. `false`, and nothing done, when `track_id` is no longer there: the
+/// page shows an older list.
 #[tauri::command]
 pub async fn remote_remove_playlist_track(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     playlist_id: String,
     index: usize,
-) -> AppResult<()> {
-    crate::remote::write::remove_playlist_tracks(&state, &playlist_id, &[index]).await?;
-    crate::remote::drain::spawn(app);
-    Ok(())
+    track_id: String,
+) -> AppResult<bool> {
+    let removed =
+        crate::remote::write::remove_playlist_track(&state, &playlist_id, index, &track_id).await?;
+    if removed {
+        crate::remote::drain::spawn(app);
+    }
+    Ok(removed)
 }
 
 /// Search the remote server's catalogue for tracks matching `query`. A
@@ -464,10 +469,14 @@ pub async fn remote_reorder_playlist_track(
     playlist_id: String,
     from: usize,
     to: usize,
-) -> AppResult<()> {
-    crate::remote::write::reorder_playlist(&state, &playlist_id, from, to).await?;
-    crate::remote::drain::spawn(app);
-    Ok(())
+    track_id: String,
+) -> AppResult<bool> {
+    let moved =
+        crate::remote::write::reorder_playlist(&state, &playlist_id, from, to, &track_id).await?;
+    if moved {
+        crate::remote::drain::spawn(app);
+    }
+    Ok(moved)
 }
 
 /// Delete a remote playlist.
