@@ -3899,7 +3899,7 @@
       "conversionPreview": "Vorschau",
       "conversionConfirm": "Kopieren bestätigen",
       "conversionBlockedHint": "Solange ein Titel blockiert, wird nichts übertragen. Bei einem nicht verknüpften Titel starte „Übereinstimmungen finden“ oder lade ihn auf den Server hoch; fehlt er in der Kopie des Katalogs, kopiere den Katalog erneut; hat sich die Datei auf dem Server geändert, trenne den Titel zuerst. Sonst nimm ihn aus der Playlist.",
-      "conversionBlockedHintLocal": "Solange ein Titel blockiert, wird nichts übertragen. Importiere einen Titel, den du nicht hast, in die Bibliothek; hast du ihn schon, starte „Übereinstimmungen finden“; hat sich die Datei auf dem Server geändert, trenne den Titel zuerst. Sonst nimm ihn aus der Playlist.",
+      "conversionBlockedHintLocal": "Solange ein Titel blockiert, wird nichts übertragen. Importiere einen Titel, den du nicht hast, in die Bibliothek; hast du ihn schon, starte „Übereinstimmungen finden“; fehlt er in der Kopie des Katalogs, kopiere den Katalog erneut; hat sich die Datei auf dem Server geändert, trenne den Titel zuerst. Sonst nimm ihn aus der Playlist.",
       "itemStatusConfirmed": "bestätigt",
       "itemStatusLocalChanged": "die lokale Datei hat sich seit der Verknüpfung geändert (etwa durch eine Bewertung oder ein Tag): wird trotzdem übertragen",
       "itemStatusFileUnreadable": "die lokale Datei ist nicht lesbar: wird trotzdem übertragen",

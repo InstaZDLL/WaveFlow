@@ -3899,7 +3899,7 @@
       "conversionPreview": "Önizleme",
       "conversionConfirm": "Kopyalamayı onayla",
       "conversionBlockedHint": "Engelleyen bir parça varken hiçbir şey kopyalanmaz. Bağlantısı olmayan bir parça için “Eşleşmeleri bul”u çalıştırın veya parçayı sunucuya yükleyin; katalog kopyasında yoksa kataloğu yeniden kopyalayın; sunucudaki dosya değiştiyse önce parçanın bağlantısını kaldırın. Aksi hâlde parçayı çalma listesinden çıkarın.",
-      "conversionBlockedHintLocal": "Engelleyen bir parça varken hiçbir şey kopyalanmaz. Sizde olmayan bir parçayı kütüphaneye içe aktarın; zaten varsa “Eşleşmeleri bul”u çalıştırın; sunucudaki dosya değiştiyse önce parçanın bağlantısını kaldırın. Aksi hâlde parçayı çalma listesinden çıkarın.",
+      "conversionBlockedHintLocal": "Engelleyen bir parça varken hiçbir şey kopyalanmaz. Sizde olmayan bir parçayı kütüphaneye içe aktarın; zaten varsa “Eşleşmeleri bul”u çalıştırın; katalog kopyasında yoksa kataloğu yeniden kopyalayın; sunucudaki dosya değiştiyse önce parçanın bağlantısını kaldırın. Aksi hâlde parçayı çalma listesinden çıkarın.",
       "itemStatusConfirmed": "onaylandı",
       "itemStatusLocalChanged": "yerel dosya bağlantıdan bu yana değişti (örneğin bir puan veya etiket yüzünden): yine de kopyalanır",
       "itemStatusFileUnreadable": "yerel dosya okunamıyor: yine de kopyalanır",

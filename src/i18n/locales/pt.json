@@ -3989,7 +3989,7 @@
       "conversionPreview": "Pré-visualização",
       "conversionConfirm": "Confirmar cópia",
       "conversionBlockedHint": "Nada é copiado enquanto uma faixa bloquear a cópia. Se não estiver ligada, execute «Encontrar correspondências» ou envie-a para o servidor; se não estiver na cópia do catálogo, copie o catálogo de novo; se o ficheiro do servidor mudou, desvincule primeiro a faixa. Caso contrário, retire-a da playlist.",
-      "conversionBlockedHintLocal": "Nada é copiado enquanto uma faixa bloquear a cópia. Importe para a biblioteca uma faixa que não tenha; se já a tiver, execute «Encontrar correspondências»; se o ficheiro do servidor mudou, desvincule primeiro a faixa. Caso contrário, retire-a da playlist.",
+      "conversionBlockedHintLocal": "Nada é copiado enquanto uma faixa bloquear a cópia. Importe para a biblioteca uma faixa que não tenha; se já a tiver, execute «Encontrar correspondências»; se não estiver na cópia do catálogo, copie o catálogo de novo; se o ficheiro do servidor mudou, desvincule primeiro a faixa. Caso contrário, retire-a da playlist.",
       "itemStatusConfirmed": "confirmado",
       "itemStatusLocalChanged": "o ficheiro local mudou desde a ligação (por uma classificação ou uma etiqueta, por exemplo): copiado mesmo assim",
       "itemStatusFileUnreadable": "não é possível ler o ficheiro local: copiado mesmo assim",

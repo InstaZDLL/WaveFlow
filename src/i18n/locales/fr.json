@@ -3988,7 +3988,7 @@
       "conversionPreview": "Aperçu",
       "conversionConfirm": "Confirmer la copie",
       "conversionBlockedHint": "Rien n'est copié tant qu'un titre bloque. Pour un titre non lié, lancez « Trouver les correspondances » ou envoyez-le au serveur ; s'il est absent de la copie du catalogue, copiez le catalogue de nouveau ; si le fichier du serveur a changé, déliez le titre d'abord. Sinon, retirez-le de la playlist.",
-      "conversionBlockedHintLocal": "Rien n'est copié tant qu'un titre bloque. Importez dans la bibliothèque un titre que vous n'avez pas ; si vous l'avez déjà, lancez « Trouver les correspondances » ; si le fichier du serveur a changé, déliez le titre d'abord. Sinon, retirez-le de la playlist.",
+      "conversionBlockedHintLocal": "Rien n'est copié tant qu'un titre bloque. Importez dans la bibliothèque un titre que vous n'avez pas ; si vous l'avez déjà, lancez « Trouver les correspondances » ; s'il est absent de la copie du catalogue, copiez le catalogue de nouveau ; si le fichier du serveur a changé, déliez le titre d'abord. Sinon, retirez-le de la playlist.",
       "itemStatusConfirmed": "confirmé",
       "itemStatusLocalChanged": "le fichier local a changé depuis le lien (une note ou un tag, par exemple) : copié quand même",
       "itemStatusFileUnreadable": "le fichier local est illisible : copié quand même",

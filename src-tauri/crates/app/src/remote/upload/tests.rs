@@ -373,6 +373,40 @@ fn a_long_refusal_is_cut_into_lines_of_a_hundred() {
     assert!(lines[2].ends_with("250]"));
 }
 
+/// Deleted on the server, its row kept by a favourite: the file is offered
+/// again, not taken for one the server has.
+#[tokio::test]
+async fn a_file_the_server_deleted_is_offered_again() {
+    let _slot = SLOT.lock().await;
+    let (bench, _server, _music) = bench(&["accepted"], &[1]).await;
+    sqlx::query("DELETE FROM remote_library")
+        .execute(&bench.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO remote_library (remote_id, name, mirrored_at) VALUES ('a', 'A', 200)")
+        .execute(&bench.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at, in_catalogue)
+         VALUES ('r1', 'T', 10, ?, 100, 0)",
+    )
+    .bind(blake3::hash(b"bytes of 1").to_hex().to_string())
+    .execute(&bench.pool)
+    .await
+    .unwrap();
+
+    let gone = plan(&bench.pool, &|_| {}).await.unwrap();
+    sqlx::query("UPDATE remote_track SET in_catalogue = 1")
+        .execute(&bench.pool)
+        .await
+        .unwrap();
+    let there = plan(&bench.pool, &|_| {}).await.unwrap();
+
+    assert_eq!((gone.linked_offline, gone.candidates.len()), (0, 1));
+    assert_eq!((there.linked_offline, there.candidates.len()), (1, 0));
+}
+
 /// Two local copies of one file, one of them linked: the other is on the
 /// server and is not linked, whatever the number of surveys.
 #[tokio::test]

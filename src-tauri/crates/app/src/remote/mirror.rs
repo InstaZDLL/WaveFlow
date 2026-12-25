@@ -152,8 +152,10 @@ pub(super) async fn forget_track(
     remote_id: &str,
 ) -> AppResult<bool> {
     // Cleared first: it is what makes the row stop counting as catalogue,
-    // whether or not the delete below can fire.
-    sqlx::query("UPDATE remote_track SET in_catalogue = 0 WHERE remote_id = ?")
+    // whether or not the delete below can fire. Its date goes with it: a row
+    // read since the last whole copy otherwise passes for a track the copy has
+    // not seen yet, until the next one (`reconciliation::SERVER_HAS_ROW`).
+    sqlx::query("UPDATE remote_track SET in_catalogue = 0, cached_at = 0 WHERE remote_id = ?")
         .bind(remote_id)
         .execute(&mut *conn)
         .await?;

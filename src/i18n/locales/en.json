@@ -3899,7 +3899,7 @@
       "conversionPreview": "Preview",
       "conversionConfirm": "Confirm copy",
       "conversionBlockedHint": "Nothing is copied while a track blocks. For an unlinked track, run “Find matches” or upload it to the server; if it is not in the copy of the catalogue, copy the catalogue again; if the server's file changed, unlink the track first. Otherwise, take it out of the playlist.",
-      "conversionBlockedHintLocal": "Nothing is copied while a track blocks. Import a track you do not have into the library; if you already have it, run “Find matches”; if the server's file changed, unlink the track first. Otherwise, take it out of the playlist.",
+      "conversionBlockedHintLocal": "Nothing is copied while a track blocks. Import a track you do not have into the library; if you already have it, run “Find matches”; if it is not in the copy of the catalogue, copy the catalogue again; if the server's file changed, unlink the track first. Otherwise, take it out of the playlist.",
       "itemStatusConfirmed": "confirmed",
       "itemStatusLocalChanged": "the local file changed since the link (a rating or a tag, for example): copied anyway",
       "itemStatusFileUnreadable": "the local file cannot be read: copied anyway",

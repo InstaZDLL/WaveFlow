@@ -200,7 +200,6 @@ pub enum LinkScope {
     All,
 }
 
-/// One link, as a row of the details list.
 /// The server's half of a link.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -214,6 +213,7 @@ pub enum ServerSide {
     Absent,
 }
 
+/// One link, as a row of the details list.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LinkRow {
     pub local_track_id: i64,

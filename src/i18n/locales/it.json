@@ -3991,7 +3991,7 @@
       "conversionPreview": "Anteprima",
       "conversionConfirm": "Conferma copia",
       "conversionBlockedHint": "Non viene copiato nulla finché un brano blocca la copia. Se non è collegato, avvia «Trova corrispondenze» o caricalo sul server; se non è nella copia del catalogo, copia di nuovo il catalogo; se il file sul server è cambiato, prima scollega il brano. Altrimenti toglilo dalla playlist.",
-      "conversionBlockedHintLocal": "Non viene copiato nulla finché un brano blocca la copia. Importa nella libreria un brano che non hai; se lo hai già, avvia «Trova corrispondenze»; se il file sul server è cambiato, prima scollega il brano. Altrimenti toglilo dalla playlist.",
+      "conversionBlockedHintLocal": "Non viene copiato nulla finché un brano blocca la copia. Importa nella libreria un brano che non hai; se lo hai già, avvia «Trova corrispondenze»; se non è nella copia del catalogo, copia di nuovo il catalogo; se il file sul server è cambiato, prima scollega il brano. Altrimenti toglilo dalla playlist.",
       "itemStatusConfirmed": "confermato",
       "itemStatusLocalChanged": "il file locale è cambiato dopo il collegamento (per una valutazione o un tag, ad esempio): copiato comunque",
       "itemStatusFileUnreadable": "il file locale non è leggibile: copiato comunque",

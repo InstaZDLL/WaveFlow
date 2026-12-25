@@ -3988,7 +3988,7 @@
       "conversionPreview": "Vista previa",
       "conversionConfirm": "Confirmar copia",
       "conversionBlockedHint": "No se copia nada mientras haya una pista que lo impida. Si no está vinculada, ejecuta «Buscar coincidencias» o súbela al servidor; si no está en la copia del catálogo, vuelve a copiarlo; si cambió el archivo del servidor, desvincula antes la pista. Si no, quítala de la lista.",
-      "conversionBlockedHintLocal": "No se copia nada mientras haya una pista que lo impida. Importa a la biblioteca la pista que no tengas; si ya la tienes, ejecuta «Buscar coincidencias»; si cambió el archivo del servidor, desvincula antes la pista. Si no, quítala de la lista.",
+      "conversionBlockedHintLocal": "No se copia nada mientras haya una pista que lo impida. Importa a la biblioteca la pista que no tengas; si ya la tienes, ejecuta «Buscar coincidencias»; si no está en la copia del catálogo, vuelve a copiarlo; si cambió el archivo del servidor, desvincula antes la pista. Si no, quítala de la lista.",
       "itemStatusConfirmed": "confirmado",
       "itemStatusLocalChanged": "el archivo local cambió desde que se vinculó (por una valoración o una etiqueta, por ejemplo): se copia igualmente",
       "itemStatusFileUnreadable": "no se puede leer el archivo local: se copia igualmente",

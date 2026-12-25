@@ -48,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
 use tauri::{AppHandle, Emitter};
 
-use super::reconciliation::ExactLink;
+use super::reconciliation::{ExactLink, SERVER_HAS_ROW};
 use crate::{
     error::{AppError, AppResult, ShownKind},
     state::AppState,
@@ -369,12 +369,16 @@ async fn plan(
 
         // The mirror is the cheap half of the deduplication: a digest already
         // in the catalogue is a file the server has, and the answer is a link
-        // rather than a transfer.
-        let known: Option<String> =
-            sqlx::query_scalar("SELECT remote_id FROM remote_track WHERE full_hash = ? LIMIT 1")
-                .bind(&full_hash)
-                .fetch_optional(pool)
-                .await?;
+        // rather than a transfer. Not one a favourite or a playlist alone
+        // still names: the server has deleted that file, and sending it is
+        // what brings it back.
+        let known: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT rt.remote_id FROM remote_track rt
+              WHERE rt.full_hash = ? AND {SERVER_HAS_ROW} LIMIT 1"
+        )))
+        .bind(&full_hash)
+        .fetch_optional(pool)
+        .await?;
         if let Some(remote_track_id) = known {
             match super::reconciliation::link_exact(pool, track_id, &remote_track_id, &full_hash)
                 .await

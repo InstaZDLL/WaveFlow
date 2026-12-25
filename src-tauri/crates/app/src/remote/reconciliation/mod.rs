@@ -18,21 +18,30 @@ use tauri::{AppHandle, Emitter};
 
 use crate::error::{AppError, AppResult};
 
-/// Whether the server is known to have the track of link `l`, over
-/// `remote_track_link l` left-joined to `remote_track rt`: in the copied
-/// catalogue, or heard of since the copy.
+/// Whether the server is known to have a track, over `remote_track rt`: in the
+/// copied catalogue, or heard of since the copy, at the date `$heard`.
 ///
 /// A track deleted over there keeps its row while a playlist, a favourite or a
 /// rating names it, so the row alone proves nothing. A library that was never
-/// copied whole vouches for no absence, and everything is taken as there. The
-/// link's own date speaks only where there is no row: a reconciliation renews
-/// it from the row, not from the server.
+/// copied whole vouches for no absence, and everything is taken as there.
+macro_rules! server_has_sql {
+    ($heard:literal) => {
+        concat!(
+            "(rt.in_catalogue = 1
+              OR (SELECT count(*) > count(mirrored_at) OR count(*) = 0 FROM remote_library)
+              OR ",
+            $heard,
+            " >= (SELECT min(mirrored_at) FROM remote_library))"
+        )
+    };
+}
+
+/// The same of the track of link `l`, left-joined to `rt`. The link's own date
+/// speaks only where there is no row: a reconciliation renews it from the row,
+/// not from the server.
 macro_rules! server_has_it_sql {
     () => {
-        "(rt.in_catalogue = 1
-          OR (SELECT count(*) > count(mirrored_at) OR count(*) = 0 FROM remote_library)
-          OR coalesce(rt.cached_at, l.verified_at)
-             >= (SELECT min(mirrored_at) FROM remote_library))"
+        server_has_sql!("coalesce(rt.cached_at, l.verified_at)")
     };
 }
 
@@ -77,6 +86,8 @@ pub use playlists::{
 
 const SERVER_HOLDS: &str = server_holds_sql!();
 const SERVER_HAS_IT: &str = server_has_it_sql!();
+/// [`server_has_sql`] of a row alone, for a track no link names.
+pub(in crate::remote) const SERVER_HAS_ROW: &str = server_has_sql!("rt.cached_at");
 
 const STATUS_CONFIRMED: &str = "confirmed";
 const STATUS_STALE: &str = "stale";

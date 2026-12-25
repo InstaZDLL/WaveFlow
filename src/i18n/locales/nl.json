@@ -3899,7 +3899,7 @@
       "conversionPreview": "Voorbeeld",
       "conversionConfirm": "Kopie bevestigen",
       "conversionBlockedHint": "Er wordt niets gekopieerd zolang een nummer dat blokkeert. Start voor een niet-gekoppeld nummer ‘Overeenkomsten zoeken’ of upload het naar de server; staat het niet in de kopie van de catalogus, kopieer de catalogus dan opnieuw; is het bestand op de server gewijzigd, ontkoppel het nummer dan eerst. Haal het anders uit de afspeellijst.",
-      "conversionBlockedHintLocal": "Er wordt niets gekopieerd zolang een nummer dat blokkeert. Importeer een nummer dat je niet hebt in de bibliotheek; heb je het al, start dan ‘Overeenkomsten zoeken’; is het bestand op de server gewijzigd, ontkoppel het nummer dan eerst. Haal het anders uit de afspeellijst.",
+      "conversionBlockedHintLocal": "Er wordt niets gekopieerd zolang een nummer dat blokkeert. Importeer een nummer dat je niet hebt in de bibliotheek; heb je het al, start dan ‘Overeenkomsten zoeken’; staat het niet in de kopie van de catalogus, kopieer de catalogus dan opnieuw; is het bestand op de server gewijzigd, ontkoppel het nummer dan eerst. Haal het anders uit de afspeellijst.",
       "itemStatusConfirmed": "bevestigd",
       "itemStatusLocalChanged": "het lokale bestand is sinds de koppeling gewijzigd (door een beoordeling of een tag, bijvoorbeeld): toch gekopieerd",
       "itemStatusFileUnreadable": "het lokale bestand is niet leesbaar: toch gekopieerd",

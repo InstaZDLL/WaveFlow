@@ -196,6 +196,35 @@ async fn a_vanished_track_is_unflagged_before_it_is_deleted() {
     assert_eq!(rows, vec![("t-liked".to_string(), 0)]);
 }
 
+/// The feed's word outweighs a read made before it: a row kept for a favourite
+/// does not go on passing for a track newer than the last whole copy.
+#[tokio::test]
+async fn a_track_the_feed_deleted_is_no_longer_a_recent_one() {
+    let pool = pool().await;
+    mirrored_track(&pool, "t-liked").await;
+    sqlx::raw_sql(
+        "INSERT INTO remote_library (remote_id, name, mirrored_at) VALUES ('a', 'A', 200);
+         UPDATE remote_track SET cached_at = 300;
+         INSERT INTO remote_favorite (entity_type, entity_id, starred_at)
+             VALUES ('track', 't-liked', 1);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(!forget_track(&mut conn, "t-liked").await.unwrap());
+
+    let there: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT rt.remote_id FROM remote_track rt WHERE {}",
+        crate::remote::reconciliation::SERVER_HAS_ROW
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    assert!(there.is_empty());
+}
+
 /// Uploaded while the sweep was listing: on none of its pages, and not gone.
 #[tokio::test]
 async fn a_track_copied_during_the_sweep_is_not_taken_for_vanished() {

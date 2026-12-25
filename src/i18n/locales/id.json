@@ -3896,7 +3896,7 @@
       "conversionPreview": "Pratinjau",
       "conversionConfirm": "Konfirmasi salinan",
       "conversionBlockedHint": "Tidak ada yang disalin selama masih ada lagu yang menghalangi. Untuk lagu yang belum tertaut, jalankan “Cari kecocokan” atau unggah ke server; jika tidak ada dalam salinan katalog, salin katalog lagi; jika berkas di server berubah, lepas tautan lagunya dulu. Jika tidak, keluarkan dari playlist.",
-      "conversionBlockedHintLocal": "Tidak ada yang disalin selama masih ada lagu yang menghalangi. Impor lagu yang belum Anda miliki ke pustaka; jika sudah punya, jalankan “Cari kecocokan”; jika berkas di server berubah, lepas tautan lagunya dulu. Jika tidak, keluarkan dari playlist.",
+      "conversionBlockedHintLocal": "Tidak ada yang disalin selama masih ada lagu yang menghalangi. Impor lagu yang belum Anda miliki ke pustaka; jika sudah punya, jalankan “Cari kecocokan”; jika tidak ada dalam salinan katalog, salin katalog lagi; jika berkas di server berubah, lepas tautan lagunya dulu. Jika tidak, keluarkan dari playlist.",
       "itemStatusConfirmed": "terkonfirmasi",
       "itemStatusLocalChanged": "berkas lokal berubah sejak ditautkan (misalnya karena rating atau tag): tetap disalin",
       "itemStatusFileUnreadable": "berkas lokal tidak bisa dibaca: tetap disalin",
