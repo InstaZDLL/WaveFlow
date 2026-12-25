@@ -656,6 +656,9 @@ struct Playlists {
     /// This many reads of the playlist find another device at work: it adds
     /// `x` right after, and this profile hears of it before the answer.
     crossed: Mutex<Option<(sqlx::SqlitePool, usize)>>,
+    /// While the next change is out, once: another device takes out the first
+    /// track, and this profile takes a snapshot before the answer comes.
+    snapshotted: Mutex<Option<&'static AppState>>,
     /// What goes wrong with the requests to come, in their order.
     hiccups: Mutex<std::collections::VecDeque<Option<Hiccup>>>,
     refuse_adds: bool,
@@ -770,27 +773,41 @@ async fn playlists(
     if !creation && server.refuse_adds {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let mut told = server.told.lock().unwrap();
-    if !told.iter().any(|(done, _)| *done == operation) {
-        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        let named = |key: &str| -> Vec<String> {
-            serde_json::from_value(body.get(key).cloned().unwrap_or(serde_json::json!([]))).unwrap()
-        };
-        let mut removed: Vec<usize> = serde_json::from_value(
-            body.get("remove_indexes")
-                .cloned()
-                .unwrap_or(serde_json::json!([])),
-        )
-        .unwrap();
-        removed.sort_unstable();
-        let mut held = server.held.lock().unwrap();
-        for position in removed.into_iter().rev() {
-            held.remove(position);
+    {
+        let mut told = server.told.lock().unwrap();
+        if !told.iter().any(|(done, _)| *done == operation) {
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let named = |key: &str| -> Vec<String> {
+                serde_json::from_value(body.get(key).cloned().unwrap_or(serde_json::json!([])))
+                    .unwrap()
+            };
+            let mut removed: Vec<usize> = serde_json::from_value(
+                body.get("remove_indexes")
+                    .cloned()
+                    .unwrap_or(serde_json::json!([])),
+            )
+            .unwrap();
+            removed.sort_unstable();
+            let mut held = server.held.lock().unwrap();
+            for position in removed.into_iter().rev() {
+                held.remove(position);
+            }
+            held.extend(named(if creation { "track_ids" } else { "add" }));
+            told.push((operation, held.clone()));
         }
-        held.extend(named(if creation { "track_ids" } else { "add" }));
-        told.push((operation, held.clone()));
     }
-    drop(told);
+    let snapshotted = server.snapshotted.lock().unwrap().take();
+    if let Some(state) = snapshotted {
+        let answer = server.answer();
+        server.elsewhere(|held| {
+            held.remove(0);
+        });
+        let client = RemoteClient::try_build_for(state, PROFILE).await.unwrap();
+        crate::remote::sync::bootstrap(state, PROFILE, &client.unwrap())
+            .await
+            .unwrap();
+        return answer;
+    }
     if hiccup == Some(Hiccup::AnswerLost) {
         return StatusCode::BAD_GATEWAY.into_response();
     }
@@ -1279,6 +1296,162 @@ async fn a_snapshot_holding_an_unanswered_edit_lists_it_once() {
     assert_eq!(server.holds(), ["b", "c"]);
     assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
     assert!(bench.queued().await.is_empty());
+}
+
+/// The same, with the server gone again before it can be asked: the list
+/// counts the edit twice, so no position of it is taken. It mends by itself as
+/// soon as the edit is out of the queue, taken or refused.
+#[tokio::test]
+async fn no_position_is_taken_from_a_list_that_counts_an_edit_twice() {
+    use crate::remote::write::{remove_playlist_track, reorder_playlist};
+    for (next, failed) in [
+        (None, 0),
+        (Some(Hiccup::Terse), 0),
+        (Some(Hiccup::Refused), 1),
+    ] {
+        let (bench, server) = settled_abc().await;
+        fail_next(&server, [Hiccup::AnswerLost, Hiccup::Down]);
+        remove(&bench, 0).await;
+        // A clock put back after the removal changes nothing.
+        sqlx::query("UPDATE remote_mutation SET created_at = created_at + 3600000")
+            .execute(&bench.pool)
+            .await
+            .unwrap();
+        crate::remote::sync::sync_now(bench.state, None)
+            .await
+            .unwrap();
+        assert_eq!(server.holds(), ["b", "c"]);
+        assert_eq!(shown(&bench, "server-playlist").await, ["c"]);
+
+        let removed = remove_playlist_track(bench.state, "server-playlist", 0, "c").await;
+        add(&bench, "d").await;
+        let moved = reorder_playlist(bench.state, "server-playlist", 0, 1, "c").await;
+        for refused in [removed, moved] {
+            let error = serde_json::to_value(refused.unwrap_err()).unwrap();
+            assert_eq!(error["kind"], "playlist_changed");
+        }
+
+        fail_next(&server, next);
+        assert_eq!(push(&bench).await.failed, failed);
+        assert_eq!(server.holds(), ["b", "c", "d"]);
+        assert_eq!(shown(&bench, "server-playlist").await, ["b", "c", "d"]);
+        let removed = remove_playlist_track(bench.state, "server-playlist", 1, "c").await;
+        assert!(removed.unwrap());
+        push(&bench).await;
+        assert_eq!(server.holds(), ["b", "d"]);
+    }
+}
+
+/// An answer that says nothing of the playlist does not end the doubt when
+/// the playlist cannot be read either.
+#[tokio::test]
+async fn a_list_in_doubt_waits_for_what_the_server_holds() {
+    let (bench, server) = settled_abc().await;
+    fail_next(&server, [Hiccup::AnswerLost, Hiccup::Down]);
+    remove(&bench, 0).await;
+    crate::remote::sync::sync_now(bench.state, None)
+        .await
+        .unwrap();
+
+    fail_next(&server, [Hiccup::Garbled, Hiccup::Garbled]);
+    let report = push(&bench).await;
+    assert_eq!((report.sent, report.stopped_early), (0, true));
+    push(&bench).await;
+
+    assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
+}
+
+/// A creation whose answer was lost, then a snapshot, then no server: the page
+/// has two copies of the playlist, and neither shows what is asked of the
+/// other. With no such copy, the placeholder's list is right and takes edits.
+#[tokio::test]
+async fn no_position_is_taken_from_either_copy_of_an_unanswered_creation() {
+    use crate::remote::write::remove_playlist_track;
+    let tracks = ["a", "b", "c"].map(str::to_owned);
+    for taken in [false, true] {
+        let (bench, server) = playlist_bench(false).await;
+        let made = queue_playlist(&bench, &tracks).await;
+        let first = if taken {
+            Hiccup::AnswerLost
+        } else {
+            Hiccup::Down
+        };
+        fail_next(&server, [first, Hiccup::Down]);
+        crate::remote::sync::sync_now(bench.state, None)
+            .await
+            .unwrap();
+        if !taken {
+            sqlx::query("DELETE FROM remote_playlist WHERE remote_id = 'server-playlist'")
+                .execute(&bench.pool)
+                .await
+                .unwrap();
+        }
+
+        let here = remove_playlist_track(bench.state, &made.local_id, 0, "a").await;
+        assert_eq!(here.is_err(), taken);
+        if taken {
+            let there = remove_playlist_track(bench.state, "server-playlist", 0, "a").await;
+            assert!(there.is_err());
+            // Telling the two apart by a name does not end the doubt.
+            crate::remote::write::update_playlist(
+                bench.state,
+                "server-playlist",
+                Some("The other".into()),
+                None,
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+            let there = remove_playlist_track(bench.state, "server-playlist", 0, "a").await;
+            assert!(there.is_err());
+        }
+        push(&bench).await;
+        let left: &[&str] = if taken { &["a", "b", "c"] } else { &["b", "c"] };
+        assert_eq!(shown(&bench, "server-playlist").await, left);
+        assert_eq!(server.holds(), left);
+    }
+}
+
+/// A snapshot written while a request is out is newer than its answer, which
+/// would bring back what another device took out.
+#[tokio::test]
+async fn an_answer_older_than_a_snapshot_does_not_undo_it() {
+    let (bench, server) = settled_abc().await;
+    *server.snapshotted.lock().unwrap() = Some(bench.state);
+    add(&bench, "d").await;
+    assert_eq!(push(&bench).await.sent, 1);
+    assert_eq!(shown(&bench, "server-playlist").await, ["b", "c", "d"]);
+
+    let (bench, server) = playlist_bench(false).await;
+    *server.snapshotted.lock().unwrap() = Some(bench.state);
+    queue_playlist(&bench, &["a", "b", "c"].map(str::to_owned)).await;
+    assert_eq!(push(&bench).await.sent, 1);
+    assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
+}
+
+/// A refused change waits for its playlist to be read, and so does what is
+/// queued behind it for the same one. The rest of the queue does not.
+#[tokio::test]
+async fn a_playlist_that_cannot_be_read_holds_only_its_own_changes() {
+    let (bench, server) = settled_abc().await;
+    fail_next(&server, [Hiccup::Refused, Hiccup::Garbled]);
+    remove(&bench, 0).await;
+    add(&bench, "d").await;
+    queue_favorite(&bench.pool, "a").await;
+
+    assert!(push(&bench).await.stopped_early);
+
+    let mut conn = bench.pool.acquire().await.unwrap();
+    let left = mutation::pending(&mut conn, 10).await.unwrap();
+    drop(conn);
+    assert_eq!(left.len(), 2);
+    assert!(left
+        .iter()
+        .all(|entry| entry.mutation.edited_playlist() == Some("server-playlist")));
+    push(&bench).await;
+    assert_eq!(server.holds(), ["b", "c", "d"]);
+    assert_eq!(shown(&bench, "server-playlist").await, ["b", "c", "d"]);
 }
 
 /// The server takes a change, its answer is lost, and it says no when asked

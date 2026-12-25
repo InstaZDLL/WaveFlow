@@ -651,12 +651,12 @@ export function PlaylistView({
         notifyRemoteChanged();
         setRefetchKey((k) => k + 1);
       } catch (err) {
-        setRemoteError(String(err));
+        setRemoteError(backendErrorText(err, t));
       } finally {
         setRemoteBusy(false);
       }
     },
-    [remotePlaylistId],
+    [remotePlaylistId, t],
   );
 
   /**

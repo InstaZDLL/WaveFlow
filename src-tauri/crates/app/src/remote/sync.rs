@@ -131,7 +131,8 @@ pub async fn sync_now(state: &AppState, app: Option<&tauri::AppHandle>) -> AppRe
 
     // A snapshot names no operation, unlike the journal: a playlist change
     // whose answer was lost is in it and in the queue, and listed twice. Asked
-    // again, its answer says what the playlist holds.
+    // again, its answer says what the playlist holds. Until then no position
+    // of that list is taken from the page (`mutation::list_in_doubt`).
     if report.resnapshotted {
         let mut pushed = crate::remote::drain::DrainReport::default();
         if let Err(error) = crate::remote::drain::drain(state, &mut pushed).await {

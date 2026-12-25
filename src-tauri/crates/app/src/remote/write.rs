@@ -368,7 +368,8 @@ pub async fn update_playlist_in_tx(
 /// carrying `remove_indexes` is queued for the server.
 ///
 /// `track_id` is the one listed at `index` when the user pointed at it. Answers
-/// `false`, with nothing done, when another is there now.
+/// `false`, with nothing done, when another is there now, and refuses while the
+/// list itself is in doubt ([`still_listed_at`]).
 pub async fn remove_playlist_track(
     state: &AppState,
     playlist_id: &str,
@@ -390,12 +391,22 @@ pub async fn remove_playlist_track(
 /// The page names a track by where it is, and the list can have changed under
 /// it: a sync, an answer or a refusal rewrote it a moment ago. The same
 /// position is then another track, here and on the server.
+///
+/// An error while the list may count a change twice
+/// ([`mutation::list_in_doubt`]): the track is then where the page shows it,
+/// and somewhere else on the server.
 pub async fn still_listed_at(
     conn: &mut SqliteConnection,
     playlist_id: &str,
     index: usize,
     track_id: &str,
 ) -> AppResult<bool> {
+    if mutation::list_in_doubt(conn, playlist_id).await? {
+        return Err(AppError::shown(
+            crate::error::ShownKind::PlaylistChanged,
+            "the playlist changed meanwhile: nothing was written, try again",
+        ));
+    }
     let listed: Option<String> = sqlx::query_scalar(
         "SELECT track_remote_id FROM remote_playlist_track
           WHERE playlist_remote_id = ? ORDER BY position LIMIT 1 OFFSET ?",

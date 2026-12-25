@@ -261,11 +261,21 @@ pub async fn advance_cursor(conn: &mut SqliteConnection, cursor: i64) -> AppResu
 /// discarded. That case is exactly the recovery path — a client that
 /// could not apply a known event throws its projection away and starts
 /// again from a fresh snapshot.
+///
+/// The stamp is never earlier than a change already queued, even if the clock
+/// went back: [`mutation::list_in_doubt`] tells by it what the snapshot may
+/// hold. Nor is it ever the one before, which tells a push that a snapshot was
+/// written while its request was out.
+///
+/// [`mutation::list_in_doubt`]: crate::remote::mutation::list_in_doubt
 pub async fn mark_bootstrapped(conn: &mut SqliteConnection, cursor: i64) -> AppResult<()> {
     let now = now_ms();
     sqlx::query(
         "UPDATE remote_binding
-            SET cursor = ?, bootstrapped_at = ?, updated_at = ?
+            SET cursor = ?, updated_at = ?,
+                bootstrapped_at =
+                    MAX(?, COALESCE(bootstrapped_at, 0) + 1,
+                        COALESCE((SELECT MAX(created_at) FROM remote_mutation), 0))
           WHERE id = 1 AND flavour = 'waveflow'",
     )
     .bind(cursor)

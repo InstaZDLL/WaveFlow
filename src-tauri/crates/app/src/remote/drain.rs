@@ -13,6 +13,8 @@
 //! and the drain moves on — otherwise one bad request would deadlock
 //! every later change behind it, forever.
 
+use std::collections::HashSet;
+
 use sqlx::{Sqlite, Transaction};
 
 use crate::{
@@ -337,6 +339,9 @@ async fn run_pass(
         batch.entries
     };
 
+    // The playlists that could not be read back: what else is queued for them
+    // waits with the change they are read for, and nothing else does.
+    let mut waiting = HashSet::new();
     for read in queued {
         // Read after the batch, so the first check also vouches for what
         // the batch read; then before every later request, since a sign-in
@@ -345,9 +350,33 @@ async fn run_pass(
         let Some(entry) = owed(client, &mut *pool.acquire().await?, &read).await? else {
             continue;
         };
+        let edited = entry.mutation.edited_playlist();
+        if edited.is_some_and(|playlist_id| waiting.contains(playlist_id)) {
+            continue;
+        }
+        let snapshot = snapshot_taken(&mut *pool.acquire().await?).await?;
         match send(client, &entry).await {
             Ok(echo) => {
                 let mut tx = pool.begin().await?;
+                let mut read = None;
+                if let Some(playlist_id) =
+                    outdated(&mut tx, &entry.mutation, echo.as_ref(), &snapshot).await?
+                {
+                    drop(tx);
+                    match read_current(client, &pool, playlist_id).await? {
+                        Ok(current) => (tx, read) = current,
+                        Err(unread) => {
+                            put_off(&pool, &entry, &unread, report).await?;
+                            // What follows a creation names its placeholder,
+                            // and would be refused as never created.
+                            let Some(playlist_id) = edited else {
+                                return Ok(());
+                            };
+                            waiting.insert(playlist_id.to_owned());
+                            continue;
+                        }
+                    }
+                }
                 // The reply is the old account's once another signed in
                 // while the request was out: its identifier or its track
                 // would land in the new account's projection.
@@ -392,12 +421,19 @@ async fn run_pass(
                             ..
                         })),
                     ) => {
-                        let held = songs.iter().map(|song| song.id.clone()).collect();
+                        let held = read
+                            .unwrap_or_else(|| songs.iter().map(|song| song.id.clone()).collect());
                         relisted = projection::list_playlist(&mut tx, id, held).await?;
                     }
-                    (Mutation::UpdatePlaylist { playlist_id, .. }, Some(Echo::Playlist(held))) => {
-                        relisted =
-                            projection::list_playlist(&mut tx, playlist_id, held.clone()).await?;
+                    (Mutation::UpdatePlaylist { playlist_id, .. }, echo) => {
+                        let held = read.or_else(|| match echo {
+                            Some(Echo::Playlist(held)) => Some(held.clone()),
+                            _ => None,
+                        });
+                        if let Some(held) = held {
+                            relisted =
+                                projection::list_playlist(&mut tx, playlist_id, held).await?;
+                        }
                     }
                     _ => {}
                 }
@@ -416,7 +452,6 @@ async fn run_pass(
             }
             Err(failure) => match failure.kind {
                 FailureKind::Permanent => {
-                    let edited = entry.mutation.edited_playlist();
                     // What it changed is on screen here and nowhere else. The
                     // server's list is read before anything is written, so a
                     // read that fails leaves the entry to be asked, and
@@ -426,10 +461,9 @@ async fn run_pass(
                             match read_current(client, &pool, playlist_id).await? {
                                 Ok(read) => read,
                                 Err(unread) => {
-                                    let mut conn = pool.acquire().await?;
-                                    mutation::record_attempt(&mut conn, entry.id, &unread).await?;
-                                    report.stopped_early = true;
-                                    return Ok(());
+                                    put_off(&pool, &entry, &unread, report).await?;
+                                    waiting.insert(playlist_id.to_owned());
+                                    continue;
                                 }
                             }
                         }
@@ -467,9 +501,7 @@ async fn run_pass(
                     report.playlists_settled |= entry.mutation.playlist_body().is_some();
                 }
                 FailureKind::Transient | FailureKind::Unauthorized => {
-                    let mut conn = pool.acquire().await?;
-                    mutation::record_attempt(&mut conn, entry.id, &failure.to_string()).await?;
-                    report.stopped_early = true;
+                    put_off(&pool, &entry, &failure.to_string(), report).await?;
                     return Ok(());
                 }
             },
@@ -477,6 +509,53 @@ async fn run_pass(
     }
 
     Ok(())
+}
+
+/// Leave `entry` in the queue for a later pass, saying why.
+async fn put_off(
+    pool: &ProfilePool,
+    entry: &QueuedMutation,
+    why: &str,
+    report: &mut DrainReport,
+) -> AppResult<()> {
+    let mut conn = pool.acquire().await?;
+    mutation::record_attempt(&mut conn, entry.id, why).await?;
+    report.stopped_early = true;
+    Ok(())
+}
+
+/// When the last snapshot was written, which no two share.
+async fn snapshot_taken(conn: &mut sqlx::SqliteConnection) -> AppResult<Option<i64>> {
+    let binding = super::binding::read(conn).await?;
+    Ok(binding.and_then(|binding| binding.bootstrapped_at))
+}
+
+/// The playlist `mutation` is about, when `echo` is no account of what it holds
+/// now and the server has to be asked.
+///
+/// A snapshot written since the request left (`sent_under` is the one before)
+/// may be newer than the answer, and nothing in the journal would come after to
+/// say it. An event of the journal is no such case: one that settles the entry
+/// is seen, and any other came before the change. And an answer that names no
+/// track leaves the list as shown, which will not do for one in doubt: the
+/// entry leaving the queue is what ends the doubt.
+async fn outdated<'a>(
+    conn: &mut sqlx::SqliteConnection,
+    mutation: &'a Mutation,
+    echo: Option<&'a Echo>,
+    sent_under: &Option<i64>,
+) -> AppResult<Option<&'a str>> {
+    let playlist_id = match (mutation, echo) {
+        (Mutation::CreatePlaylist { .. }, Some(Echo::Created(created))) => created.id.as_str(),
+        _ => match mutation.edited_playlist() {
+            Some(playlist_id) => playlist_id,
+            None => return Ok(None),
+        },
+    };
+    let unsaid = !matches!(echo, Some(Echo::Playlist(_) | Echo::Created(_)));
+    let asked = snapshot_taken(conn).await? != *sent_under
+        || unsaid && mutation::list_in_doubt(conn, playlist_id).await?;
+    Ok(asked.then_some(playlist_id))
 }
 
 /// The entry read as `read`, if `client` may still send it or write its
