@@ -13,15 +13,19 @@
 //! and the drain moves on — otherwise one bad request would deadlock
 //! every later change behind it, forever.
 
+use std::collections::HashSet;
+
+use sqlx::{Sqlite, Transaction};
+
 use crate::{
     error::{AppError, AppResult},
     offline,
     remote::{
         client::{FailureKind, RemoteClient, RemoteFailure},
-        mutation::{self, Mutation, QueuedMutation},
+        mutation::{self, Mutation, QueuedMutation, Standing},
         projection,
     },
-    state::AppState,
+    state::{AppState, ProfilePool},
 };
 
 /// Entries attempted per pass. A bound rather than a policy: the loop
@@ -52,6 +56,11 @@ const BATCH: i64 = 100;
 /// would wait for the next unrelated gesture.
 static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Held by the push that runs pass after pass ([`spawn_from`]), so that a
+/// gesture or a sync starts no second one beside it. It keeps the profile whose
+/// last one was stopped from the status bar.
+static SERIES: tokio::sync::Mutex<Option<i64>> = tokio::sync::Mutex::const_new(None);
+
 /// Names the `clear` array accepts, spelled once.
 ///
 /// A name the server does not recognize is **rejected with 422** rather
@@ -59,20 +68,78 @@ static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// hears that nothing happened instead of being told all is well. That
 /// makes these three strings load-bearing, and worth having in exactly
 /// one place rather than inline at each call site.
-const FIELD_COMMENT: &str = "comment";
+pub(super) const FIELD_COMMENT: &str = "comment";
 const FIELD_DESCRIPTION: &str = "description";
 const FIELD_EXPIRES_AT: &str = "expires_at";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DrainReport {
     pub sent: usize,
     /// Entries that can never succeed and were marked as such.
     pub failed: usize,
-    /// `true` when the pass stopped early on something retryable.
+    /// `true` when the pass stopped on something retryable, a server that does
+    /// not answer for one: nothing behind it goes now.
     pub stopped_early: bool,
+    /// A playlist that could not be read back keeps its changes queued. What is
+    /// behind them goes on.
+    pub waiting: bool,
     /// `true` when the queue read stopped at a row this build cannot read
     /// (set aside as failed): entries may still wait behind it.
     pub interrupted: bool,
+    /// `true` when a playlist reached the server, was refused something there
+    /// or holds something else than what was listed: what the interface says of
+    /// it is out of date.
+    pub playlists_settled: bool,
+    /// The pass read as many entries as one takes: more may wait.
+    pub full: bool,
+    /// The playlists the server created, under the identifiers it gave them.
+    pub created: Vec<CreatedPlaylist>,
+}
+
+impl DrainReport {
+    /// More may wait behind what the pass read, and may go now: it read a full
+    /// batch, or up to an unreadable row it set aside.
+    fn more(&self) -> bool {
+        !self.stopped_early && (self.interrupted || self.full)
+    }
+}
+
+/// Where a series of passes stands in the queue.
+#[derive(Debug, Default)]
+struct Reached {
+    /// The last entry read. What is before it was settled, or waits.
+    id: i64,
+    /// The playlists that could not be read back: what else is queued for them
+    /// waits with the change they are read for, and nothing else does.
+    waiting: HashSet<String>,
+}
+
+/// A placeholder the server's identifier has replaced everywhere: a page open
+/// on it has to follow.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct CreatedPlaylist {
+    pub placeholder: String,
+    pub id: String,
+}
+
+/// Tell the interface what a push settled about playlists, if anything. The
+/// server says nothing of a change it refused, so no sync would.
+///
+/// Told of a pass that ended on an error too: what it settled before is no
+/// longer in the queue, so no later one would say it.
+pub(super) fn tell_playlists(handle: &tauri::AppHandle, report: &DrainReport) {
+    use tauri::Emitter;
+    if report.playlists_settled {
+        let _ = handle.emit("remote:playlists-settled", &report.created);
+    }
+}
+
+/// [`tell_playlists`], for creations the journal told of.
+pub(super) fn tell_created(handle: &tauri::AppHandle, created: &[CreatedPlaylist]) {
+    use tauri::Emitter;
+    if !created.is_empty() {
+        let _ = handle.emit("remote:playlists-settled", created);
+    }
 }
 
 /// What a creation's reply carries that we must keep.
@@ -86,23 +153,60 @@ struct Created {
     id: String,
     #[serde(default)]
     url: Option<String>,
+    /// What a playlist holds. A share's answer names its tracks otherwise,
+    /// and none of them is kept.
+    #[serde(default)]
+    songs: Option<Vec<Listed>>,
+}
+
+/// A playlist as the answer to a change of it, or a read of it, tells it.
+#[derive(Debug, serde::Deserialize)]
+struct Answered {
+    songs: Vec<Listed>,
+}
+
+/// One track of a playlist, of which only the identifier is read.
+#[derive(Debug, serde::Deserialize)]
+struct Listed {
+    id: String,
+}
+
+fn track_ids(songs: Vec<Listed>) -> Vec<String> {
+    songs.into_iter().map(|song| song.id).collect()
 }
 
 /// What a reply carries that has to be written down before the entry
 /// leaves the queue.
 ///
-/// Both variants exist for the same reason: the reply is the only place
+/// The variants exist for the same reason: the reply is the only place
 /// the value can be learnt. A creation's identifier cannot be derived
 /// locally, and a metadata patch's result cannot be *predicted* locally
 /// — removing a correction hands back whatever the file's tag says, and
 /// this device has never seen that value, only the corrected one that
-/// was masking it.
+/// was masking it. Nor can what a playlist holds, which another device may
+/// have changed too.
 #[derive(Debug)]
 enum Echo {
     Created(Created),
     /// The track as it stands after the patch, merged corrections
     /// included.
     Track(Box<super::dto::SongItem>),
+    /// What the playlist holds, this change and those before it included.
+    Playlist(Vec<String>),
+}
+
+impl Echo {
+    /// What the playlist it is about holds, if it says it.
+    fn tracks(&self) -> Option<Vec<String>> {
+        match self {
+            Self::Created(created) => created
+                .songs
+                .as_ref()
+                .map(|songs| songs.iter().map(|song| song.id.clone()).collect()),
+            Self::Playlist(held) => Some(held.clone()),
+            Self::Track(_) => None,
+        }
+    }
 }
 
 /// Kick a pass without waiting for it.
@@ -114,11 +218,36 @@ enum Echo {
 pub fn spawn(handle: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
-        let state = handle.state::<AppState>();
-        if let Err(error) = drain(state.inner()).await {
-            tracing::debug!(%error, "could not push the queue after a local change");
-        }
+        push(handle.state::<AppState>().inner(), Some(&handle), true).await;
     });
+}
+
+/// One pass, and the interface told of it through `app`, `None` in a test.
+///
+/// The next one would start over from a playlist that waits, and see nothing
+/// else once a hundred changes do: what is behind them is handed to a push of
+/// its own, unless one is under way or the last was stopped. Only a gesture
+/// (`asked`) starts one again after a stop: the server tells of each change it
+/// is sent, and the sync that follows would undo it.
+pub(super) async fn push(state: &AppState, app: Option<&tauri::AppHandle>, asked: bool) {
+    let Ok(profile_id) = state.require_profile_id().await else {
+        return;
+    };
+    let mut reached = Reached::default();
+    let mut report = DrainReport::default();
+    if let Err(error) = drain_profile(state, profile_id, &mut reached, &mut report).await {
+        report.stopped_early = true;
+        tracing::debug!(%error, "could not push the outbound queue");
+    }
+    let Some(app) = app else { return };
+    tell_playlists(app, &report);
+    if report.waiting && report.more() {
+        if let Ok(series) = SERIES.try_lock() {
+            if asked || *series != Some(profile_id) {
+                spawn_from(app.clone(), profile_id, reached, Some(series));
+            }
+        }
+    }
 }
 
 /// [`spawn`], for a gesture that queued more than one pass holds.
@@ -140,77 +269,110 @@ pub fn spawn(handle: tauri::AppHandle) {
 /// Every pass drains the queue of `profile_id`, the profile the copy wrote
 /// into: once another one is active, the push ends, and that queue waits
 /// on disk for its own profile's next gesture or sync.
-pub fn spawn_until_settled(handle: tauri::AppHandle, profile_id: i64) {
+///
+/// The push goes on by itself whether or not the returned handle is awaited.
+pub fn spawn_until_settled(
+    handle: tauri::AppHandle,
+    profile_id: i64,
+) -> tauri::async_runtime::JoinHandle<()> {
+    spawn_from(
+        handle,
+        profile_id,
+        Reached::default(),
+        SERIES.try_lock().ok(),
+    )
+}
+
+/// [`spawn_until_settled`], from where an earlier pass stopped. `series` is
+/// [`SERIES`], `None` when another push holds it.
+fn spawn_from(
+    handle: tauri::AppHandle,
+    profile_id: i64,
+    reached: Reached,
+    series: Option<tokio::sync::MutexGuard<'static, Option<i64>>>,
+) -> tauri::async_runtime::JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
         let state = handle.state::<AppState>();
-        let mut task: Option<crate::tasks::TaskHandle> = None;
-        let mut passes = 0_u32;
+        let announce = || {
+            crate::tasks::start(
+                &handle,
+                crate::tasks::TaskKind::ServerPush,
+                0,
+                crate::tasks::Cancellation::Flag,
+            )
+        };
+        // Behind an earlier pass, the first one here is the second already.
+        let mut task = (reached.id > 0).then(announce).flatten();
         let mut pushed = 0_u64;
-        loop {
-            if task.as_ref().is_some_and(|task| task.is_cancelling()) {
-                return;
+        let ended = push_on(state.inner(), profile_id, reached, |report| {
+            tell_playlists(&handle, report);
+            if !report.more() {
+                return false;
             }
-            match drain_profile(state.inner(), Some(profile_id)).await {
-                // A full batch, or a read that stopped at an unreadable
-                // row it set aside: more may wait. Never after a stop on
-                // something retryable, which the next trigger retries.
-                Ok(report)
-                    if !report.stopped_early
-                        && (report.interrupted
-                            || (report.sent + report.failed) as i64 >= BATCH) =>
-                {
-                    passes += 1;
-                    pushed += (report.sent + report.failed) as u64;
-                    if passes == 1 {
-                        task = crate::tasks::start(
-                            &handle,
-                            crate::tasks::TaskKind::ServerPush,
-                            0,
-                            crate::tasks::Cancellation::Flag,
-                        );
-                    }
-                    if let Some(task) = &task {
-                        task.progress(pushed, 0);
-                    }
-                }
-                Ok(_) => return,
-                Err(error) => {
-                    tracing::debug!(%error, "could not push the queue after a bulk change");
-                    return;
-                }
+            pushed += (report.sent + report.failed) as u64;
+            if task.is_none() {
+                task = announce();
             }
+            let Some(task) = &task else { return true };
+            task.progress(pushed, 0);
+            !task.is_cancelling()
+        })
+        .await;
+        if let Some(mut series) = series {
+            let stopped = task.is_some_and(|task| task.is_cancelling());
+            *series = stopped.then_some(profile_id);
         }
-    });
+        if let Err(error) = ended {
+            tracing::debug!(%error, "could not push the queue after a bulk change");
+        }
+    })
 }
 
-/// Push what is queued. Does nothing, successfully, when there is
-/// nothing to push or nowhere to push it.
-pub async fn drain(state: &AppState) -> AppResult<DrainReport> {
-    drain_profile(state, None).await
-}
-
-/// [`drain`], for the queue of `profile` when one is given: another profile
-/// active by then answers `ProfileChanged` and sends nothing.
-async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<DrainReport> {
-    let report = DrainReport::default();
-    if offline::is_offline() {
-        return Ok(report);
+/// Pass after pass from `reached`, each going on where the one before stopped,
+/// while more may go and `go_on`, told of every pass, says so.
+async fn push_on(
+    state: &AppState,
+    profile_id: i64,
+    mut reached: Reached,
+    mut go_on: impl FnMut(&DrainReport) -> bool,
+) -> AppResult<()> {
+    loop {
+        let mut report = DrainReport::default();
+        let pass = drain_profile(state, profile_id, &mut reached, &mut report).await;
+        report.stopped_early |= pass.is_err();
+        let go_on = go_on(&report);
+        pass?;
+        if !go_on || !report.more() {
+            return Ok(());
+        }
     }
-    // Capture the profile once and pin BOTH the client and the pool to it,
-    // so the whole pass reads tokens and writes the queue for the same
-    // profile even if a switch lands mid-drain.
-    let profile_id = match profile {
-        Some(profile_id) => profile_id,
-        None => state.require_profile_id().await?,
-    };
-    let Some(client) = RemoteClient::try_build_for(state, profile_id).await? else {
-        return Ok(report);
-    };
-    pass(state, profile_id, &client).await
 }
 
-/// One pass of `profile_id`'s queue through `client`, built for it.
+/// Push what `profile_id` has queued behind `reached`. Does nothing,
+/// successfully, when there is nothing to push or nowhere to push it. `report`
+/// says what was done, up to the error if it ends on one. Another profile
+/// active by then answers `ProfileChanged` and sends nothing.
+async fn drain_profile(
+    state: &AppState,
+    profile_id: i64,
+    reached: &mut Reached,
+    report: &mut DrainReport,
+) -> AppResult<()> {
+    if offline::is_offline() {
+        return Ok(());
+    }
+    // Both the client and the pool are pinned to the one profile, so the whole
+    // pass reads tokens and writes the queue for the same one even if a switch
+    // lands mid-drain.
+    let Some(client) = RemoteClient::try_build_for(state, profile_id).await? else {
+        return Ok(());
+    };
+    run_pass(state, profile_id, &client, reached, report).await
+}
+
+/// One pass of `profile_id`'s queue through `client`, built for it: a batch of
+/// what is behind `reached`, which moves on.
 ///
 /// The queue belongs to the account that wrote it, and a sign-in to another
 /// account empties it (`binding::clear_account_state`) in the transaction
@@ -222,12 +384,16 @@ async fn drain_profile(state: &AppState, profile: Option<i64>) -> AppResult<Drai
 /// another binding, or an entry gone, it stops with nothing more sent, the
 /// entries it already read included — they are the old account's, and what
 /// is queued now is the new one's, which its own client sends.
-async fn pass(
+///
+/// An entry a sync settled meanwhile, its own event read in the journal, is
+/// passed over: nothing more is owed for it.
+async fn run_pass(
     state: &AppState,
     profile_id: i64,
     client: &RemoteClient<'_>,
-) -> AppResult<DrainReport> {
-    let mut report = DrainReport::default();
+    reached: &mut Reached,
+    report: &mut DrainReport,
+) -> AppResult<()> {
     // Resolve the leased pool once and keep the handle bound for the whole
     // pass — re-resolving per entry both churns the lease and risks a
     // profile swap landing mid-drain, applying one profile's queue against
@@ -257,27 +423,57 @@ async fn pass(
 
     let queued = {
         let mut conn = pool.acquire().await?;
-        let batch = mutation::pending_batch(&mut conn, BATCH).await?;
+        let batch = mutation::pending_batch(&mut conn, reached.id, BATCH).await?;
         report.interrupted = batch.interrupted;
+        report.full = batch.entries.len() as i64 >= BATCH;
         batch.entries
     };
+    if let Some(last) = queued.last() {
+        reached.id = last.id;
+    }
 
-    for entry in queued {
+    for read in queued {
         // Read after the batch, so the first check also vouches for what
         // the batch read; then before every later request, since a sign-in
-        // can land while one is out.
-        if !holds(client, &mut *pool.acquire().await?, entry.id).await? {
-            return Err(account_changed());
+        // can land while one is out, and an answer can rename or give up
+        // what waits behind it.
+        let Some(entry) = owed(client, &mut *pool.acquire().await?, &read).await? else {
+            continue;
+        };
+        let edited = entry.mutation.edited_playlist();
+        if edited.is_some_and(|playlist_id| reached.waiting.contains(playlist_id)) {
+            continue;
         }
+        let snapshot = snapshot_taken(&mut *pool.acquire().await?).await?;
         match send(client, &entry).await {
             Ok(echo) => {
                 let mut tx = pool.begin().await?;
+                let mut held = echo.as_ref().and_then(Echo::tracks);
+                if let Some(playlist_id) =
+                    outdated(&mut tx, &entry.mutation, echo.as_ref(), &snapshot).await?
+                {
+                    drop(tx);
+                    match read_current(client, &pool, playlist_id).await? {
+                        Ok(current) => (tx, held) = current,
+                        Err(unread) => {
+                            put_off(&pool, &entry, &unread).await?;
+                            // What follows a creation names its placeholder,
+                            // and would be refused as never created.
+                            if matches!(entry.mutation, Mutation::CreatePlaylist { .. }) {
+                                report.stopped_early = true;
+                                return Ok(());
+                            }
+                            report.waiting = true;
+                            reached.waiting.insert(playlist_id.to_owned());
+                            continue;
+                        }
+                    }
+                }
                 // The reply is the old account's once another signed in
                 // while the request was out: its identifier or its track
                 // would land in the new account's projection.
-                if !holds(client, &mut tx, entry.id).await? {
-                    tx.rollback().await?;
-                    return Err(account_changed());
+                if owed(client, &mut tx, &entry).await?.is_none() {
+                    continue;
                 }
                 // Whatever the reply taught us and the entry's removal
                 // commit together. Resolving without removing would
@@ -303,19 +499,59 @@ async fn pass(
                     }
                     _ => {}
                 }
-                mutation::remove(&mut tx, entry.id).await?;
+                mutation::accept(&mut tx, entry.id, &entry.operation_id).await?;
+                // Once the entry is out of the queue and those behind it bear
+                // the playlist's name: what the server holds, and what it is
+                // still owed on top.
+                let mut relisted = false;
+                let changed = match (&entry.mutation, &echo) {
+                    (Mutation::CreatePlaylist { .. }, Some(Echo::Created(created))) => {
+                        Some(&created.id)
+                    }
+                    (Mutation::UpdatePlaylist { playlist_id, .. }, _) => Some(playlist_id),
+                    _ => None,
+                };
+                if let (Some(playlist_id), Some(held)) = (changed, held) {
+                    relisted = projection::list_playlist(&mut tx, playlist_id, held).await?;
+                }
                 tx.commit().await?;
                 report.sent += 1;
+                report.playlists_settled |= relisted;
+                if let (Mutation::CreatePlaylist { local_id, .. }, Some(Echo::Created(created))) =
+                    (entry.mutation, echo)
+                {
+                    report.playlists_settled = true;
+                    report.created.push(CreatedPlaylist {
+                        placeholder: local_id,
+                        id: created.id,
+                    });
+                }
             }
             Err(failure) => match failure.kind {
                 FailureKind::Permanent => {
+                    // What it changed is on screen here and nowhere else. The
+                    // server's list is read before anything is written, so a
+                    // read that fails leaves the entry to be asked, and
+                    // refused, again.
+                    let (mut tx, held) = match edited {
+                        Some(playlist_id) => {
+                            match read_current(client, &pool, playlist_id).await? {
+                                Ok(read) => read,
+                                Err(unread) => {
+                                    put_off(&pool, &entry, &unread).await?;
+                                    report.waiting = true;
+                                    reached.waiting.insert(playlist_id.to_owned());
+                                    continue;
+                                }
+                            }
+                        }
+                        None => (pool.begin().await?, None),
+                    };
                     // Set aside only while the refused entry is the one the
                     // pass read: purged while the request was out, there is
                     // nothing left to mark nor to count.
-                    let mut tx = pool.begin().await?;
-                    if !holds(client, &mut tx, entry.id).await? {
-                        tx.rollback().await?;
-                        return Err(account_changed());
+                    if owed(client, &mut tx, &entry).await?.is_none() {
+                        continue;
                     }
                     tracing::warn!(
                         operation = %entry.operation_id,
@@ -324,33 +560,147 @@ async fn pass(
                         "a queued change was refused and will not be retried"
                     );
                     mutation::mark_failed(&mut tx, entry.id, &failure.to_string()).await?;
-                    tx.commit().await?;
                     report.failed += 1;
+                    if let Some(playlist_id) = edited {
+                        let given_up =
+                            mutation::give_up_positions(&mut tx, entry.id, playlist_id).await?;
+                        if given_up > 0 {
+                            tracing::warn!(
+                                given_up,
+                                "changes made on top of the refused one are not sent"
+                            );
+                        }
+                        report.failed += given_up as usize;
+                        if let Some(held) = held {
+                            projection::list_playlist(&mut tx, playlist_id, held).await?;
+                        }
+                    }
+                    tx.commit().await?;
+                    report.playlists_settled |= entry.mutation.playlist_body().is_some();
                 }
                 FailureKind::Transient | FailureKind::Unauthorized => {
-                    let mut conn = pool.acquire().await?;
-                    mutation::record_attempt(&mut conn, entry.id, &failure.to_string()).await?;
+                    put_off(&pool, &entry, &failure.to_string()).await?;
                     report.stopped_early = true;
-                    return Ok(report);
+                    return Ok(());
                 }
             },
         }
     }
 
-    Ok(report)
+    Ok(())
 }
 
-/// Whether `client` may still send entry `id`, or write its reply: the
-/// binding is still the one `client` was built from, and the entry is still
-/// queued. The identity alone does not vouch for the entry: a server
-/// forgotten and signed in again under the same account and device binds the
-/// same identity, over a queue its forgetting emptied.
-async fn holds(
+/// Leave `entry` in the queue for a later pass, saying why.
+async fn put_off(pool: &ProfilePool, entry: &QueuedMutation, why: &str) -> AppResult<()> {
+    let mut conn = pool.acquire().await?;
+    mutation::record_attempt(&mut conn, entry.id, why).await
+}
+
+/// When the last snapshot was written, which no two share.
+async fn snapshot_taken(conn: &mut sqlx::SqliteConnection) -> AppResult<Option<i64>> {
+    let binding = super::binding::read(conn).await?;
+    Ok(binding.and_then(|binding| binding.bootstrapped_at))
+}
+
+/// The playlist `mutation` is about, when `echo` is no account of what it holds
+/// now and the server has to be asked.
+///
+/// A snapshot written since the request left (`sent_under` is the one before)
+/// may be newer than the answer, and nothing in the journal would come after to
+/// say it. That goes for a new name too, whose answer lists the tracks. An event of the journal is no such case: one that settles the entry
+/// is seen, and any other came before the change. And an answer that names no
+/// track leaves the list as shown, which will not do for one in doubt: the
+/// entry leaving the queue is what ends the doubt.
+async fn outdated<'a>(
+    conn: &mut sqlx::SqliteConnection,
+    mutation: &'a Mutation,
+    echo: Option<&'a Echo>,
+    sent_under: &Option<i64>,
+) -> AppResult<Option<&'a str>> {
+    let (playlist_id, lists) = match (mutation, echo) {
+        (Mutation::CreatePlaylist { .. }, Some(Echo::Created(created))) => (&created.id, true),
+        (Mutation::UpdatePlaylist { playlist_id, .. }, _) => {
+            (playlist_id, mutation.edited_playlist().is_some())
+        }
+        _ => return Ok(None),
+    };
+    let asked = if echo.and_then(Echo::tracks).is_some() {
+        snapshot_taken(conn).await? != *sent_under
+    } else {
+        lists && mutation::list_in_doubt(conn, playlist_id).await?
+    };
+    Ok(asked.then_some(playlist_id.as_str()))
+}
+
+/// The entry read as `read`, if `client` may still send it or write its
+/// reply: the binding is still the one `client` was built from, and the entry
+/// is still queued. `None` for one that was settled meanwhile. The identity
+/// alone does not vouch for the entry: a server forgotten and signed in again
+/// under the same account and device binds the same identity, over a queue its
+/// forgetting emptied.
+async fn owed(
     client: &RemoteClient<'_>,
     conn: &mut sqlx::SqliteConnection,
-    id: i64,
-) -> AppResult<bool> {
-    Ok(client.still_bound(&mut *conn).await? && mutation::is_queued(conn, id).await?)
+    read: &QueuedMutation,
+) -> AppResult<Option<QueuedMutation>> {
+    if !client.still_bound(&mut *conn).await? {
+        return Err(account_changed());
+    }
+    match mutation::standing(conn, read).await? {
+        Standing::Owed(entry) => Ok(Some(entry)),
+        Standing::Settled => Ok(None),
+        Standing::Purged => Err(account_changed()),
+    }
+}
+
+/// How far the journal was read, `None` when nothing is bound.
+async fn heard(conn: &mut sqlx::SqliteConnection) -> AppResult<Option<i64>> {
+    let binding = super::binding::read(conn).await?;
+    Ok(binding.and_then(|binding| binding.identity.cursor()))
+}
+
+/// How many times [`read_current`] asks before it leaves it for later.
+const READS: usize = 5;
+
+/// [`read_playlist`], with the write lock to list it under. Read again when
+/// the journal moved meanwhile: what a sync wrote may be newer than it. The
+/// inner error says why it could not be read this time.
+async fn read_current(
+    client: &RemoteClient<'_>,
+    pool: &ProfilePool,
+    playlist_id: &str,
+) -> AppResult<Result<(Transaction<'static, Sqlite>, Option<Vec<String>>), String>> {
+    for _ in 0..READS {
+        let from = heard(&mut *pool.acquire().await?).await?;
+        let held = match read_playlist(client, playlist_id).await {
+            Ok(held) => held,
+            Err(unread) => return Ok(Err(unread.to_string())),
+        };
+        let mut tx = pool.begin().await?;
+        if held.is_none() || heard(&mut tx).await? == from {
+            return Ok(Ok((tx, held)));
+        }
+    }
+    Ok(Err("the journal kept moving while it was read".into()))
+}
+
+/// What the server holds in `playlist_id`, `None` when it knows no such
+/// playlist, or none this account may see. Any other refusal is a failure, as
+/// is an answer that cannot be read: neither says that the playlist is gone.
+async fn read_playlist(
+    client: &RemoteClient<'_>,
+    playlist_id: &str,
+) -> Result<Option<Vec<String>>, RemoteFailure> {
+    // No route names it, so no request ever will.
+    let Ok(id) = super::client::segment(playlist_id) else {
+        return Ok(None);
+    };
+    let path = format!("/api/v2/playlists/{id}");
+    match client.send_json::<Answered>(client.get(&path)).await {
+        Ok(playlist) => Ok(Some(track_ids(playlist.songs))),
+        Err(failure) if matches!(failure.status, Some(404 | 410)) => Ok(None),
+        Err(failure) => Err(failure),
+    }
 }
 
 fn account_changed() -> AppError {
@@ -449,28 +799,18 @@ async fn send(
             Ok(None)
         }
 
-        Mutation::CreatePlaylist {
-            name, track_ids, ..
-        } => {
+        Mutation::CreatePlaylist { .. } => {
             let created: Created = client
                 .send_json(
                     client
                         .mutate(reqwest::Method::POST, "/api/v2/playlists", op)
-                        .json(&serde_json::json!({ "name": name, "track_ids": track_ids })),
+                        .json(&entry.mutation.playlist_body()),
                 )
                 .await?;
             created_outside_placeholders(created)
         }
 
-        Mutation::UpdatePlaylist {
-            playlist_id,
-            name,
-            comment,
-            public,
-            add,
-            remove_indexes,
-            clear_comment,
-        } => {
+        Mutation::UpdatePlaylist { playlist_id, .. } => {
             if mutation::is_placeholder(playlist_id) {
                 // The creation this depends on never landed, so the
                 // server has no such playlist and never will under this
@@ -485,36 +825,17 @@ async fn send(
                 });
             }
             let path = format!("/api/v2/playlists/{}", super::client::segment(playlist_id)?);
-            let mut body = serde_json::Map::new();
-            // Only the keys that carry an intent. Sending `null` would
-            // mean the same thing to this server — it coalesces — but
-            // omitting them keeps the request honest about what changed.
-            if let Some(name) = name {
-                body.insert("name".into(), serde_json::json!(name));
-            }
-            if let Some(comment) = comment {
-                body.insert("comment".into(), serde_json::json!(comment));
-            }
-            if let Some(public) = public {
-                body.insert("public".into(), serde_json::json!(public));
-            }
-            if !add.is_empty() {
-                body.insert("add".into(), serde_json::json!(add));
-            }
-            if !remove_indexes.is_empty() {
-                body.insert("remove_indexes".into(), serde_json::json!(remove_indexes));
-            }
-            if *clear_comment {
-                body.insert("clear".into(), serde_json::json!([FIELD_COMMENT]));
-            }
-            client
-                .send_ok(
+            let answer = client
+                .send_bytes(
                     client
                         .mutate(reqwest::Method::PATCH, &path, op)
-                        .json(&serde_json::Value::Object(body)),
+                        .json(&entry.mutation.playlist_body()),
                 )
                 .await?;
-            Ok(None)
+            // The change is made whatever the answer says: one that names no
+            // track leaves the list as it is shown.
+            let playlist = serde_json::from_slice::<Answered>(&answer).ok();
+            Ok(playlist.map(|playlist| Echo::Playlist(track_ids(playlist.songs))))
         }
 
         Mutation::DeletePlaylist { playlist_id } => {
@@ -686,4 +1007,4 @@ async fn send(
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

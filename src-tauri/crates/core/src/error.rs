@@ -128,6 +128,15 @@ pub fn describe_error_without_urls(err: &dyn std::error::Error) -> String {
     redact_urls(&describe_error(err))
 }
 
+/// `text` with every control character turned into a space.
+///
+/// For what another machine said, before it goes into a log line: a line
+/// break in it would start a line of its own, which reads as one this app
+/// wrote, and an escape sequence would act on the terminal that shows it.
+pub fn one_line(text: &str) -> String {
+    text.replace(char::is_control, " ")
+}
+
 /// Cut every URL in `text` down to its origin. A URL is a run of
 /// non-whitespace holding `://`; trailing punctuation that wraps it in
 /// prose (`)`, `,`, …) is kept outside. A run that does not parse is

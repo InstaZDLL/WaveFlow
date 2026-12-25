@@ -30,6 +30,7 @@ mod notifications;
 mod offline;
 mod paths;
 mod player_actions;
+mod playlist_order;
 mod plugin_attention;
 mod podcast;
 mod power;
@@ -601,7 +602,7 @@ pub fn run() {
             #[cfg(feature = "sync_v2")]
             commands::remote_auth::remote_discard_failed_changes,
             #[cfg(feature = "sync_v2")]
-            commands::remote_auth::remote_create_playlist,
+            commands::remote_auth::remote_create_playlist_from_local,
             #[cfg(feature = "sync_v2")]
             commands::remote_auth::remote_update_playlist,
             #[cfg(feature = "sync_v2")]

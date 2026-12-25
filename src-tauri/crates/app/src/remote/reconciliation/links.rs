@@ -6,12 +6,11 @@ use std::path::PathBuf;
 
 use sqlx::{Row, SqliteConnection, SqlitePool};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ShownKind};
+use crate::remote::client::RemoteClient;
 
 use super::bulk::{default_preference, popm_to_stars, stars_to_popm};
-use super::{
-    now_ms, playlist_link_freshness, valid_full_hash, PlaylistLinkProof, PreferredLocalPlayback,
-};
+use super::{now_ms, valid_full_hash, PreferredLocalPlayback, SERVER_HAS_ROW, SERVER_HOLDS};
 
 /// Confirm one exact pair from an ambiguous group. The local file is re-read
 /// immediately before the transaction so a stale UI cannot confirm old bytes.
@@ -20,13 +19,13 @@ pub async fn confirm_exact(
     local_track_id: i64,
     remote_track_id: &str,
 ) -> AppResult<()> {
-    let row = sqlx::query(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT t.file_path, t.file_size, t.file_modified,
                 rt.size AS remote_size, rt.full_hash
            FROM track t
            JOIN remote_track rt ON rt.remote_id = ?
-          WHERE t.id = ? AND t.is_available = 1",
-    )
+          WHERE t.id = ? AND t.is_available = 1 AND {SERVER_HAS_ROW}",
+    )))
     .bind(remote_track_id)
     .bind(local_track_id)
     .fetch_optional(pool)
@@ -56,7 +55,22 @@ pub async fn confirm_exact(
         return Err(AppError::Other("track contents no longer match".into()));
     }
 
-    link_exact(pool, local_track_id, remote_track_id, &remote_hash).await
+    match link_exact(pool, local_track_id, remote_track_id, &remote_hash).await? {
+        ExactLink::Written => Ok(()),
+        ExactLink::TakenElsewhere => Err(AppError::Other(
+            "one of these tracks is already linked elsewhere".into(),
+        )),
+    }
+}
+
+/// What [`link_exact`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+pub(in crate::remote) enum ExactLink {
+    Written,
+    /// One of the two tracks is linked to another, and nothing was written:
+    /// usually a second local copy of a file already linked.
+    TakenElsewhere,
 }
 
 /// Write one exact link, in its own transaction.
@@ -67,19 +81,59 @@ pub async fn confirm_exact(
 /// stops the two callers from drifting on the guard below: a link is refused
 /// when either side is already linked elsewhere, because `remote_track_link`
 /// is one-to-one in both directions and an `ON CONFLICT` on `local_track_id`
-/// alone would silently steal a remote track from another local row.
+/// alone would silently steal a remote track from another local row. That
+/// answer ([`ExactLink::TakenElsewhere`]) is not an error: a caller that
+/// counts what it linked has to tell it from a write that failed.
 pub(in crate::remote) async fn link_exact(
     pool: &SqlitePool,
     local_track_id: i64,
     remote_track_id: &str,
     full_hash: &str,
-) -> AppResult<()> {
+) -> AppResult<ExactLink> {
+    write_exact_link(None, pool, local_track_id, remote_track_id, full_hash).await
+}
+
+/// [`link_exact`], for an identifier the server has just answered to `client`:
+/// written only while the profile is still bound to the account that asked.
+/// Under another one it names another track, or none.
+pub(in crate::remote) async fn link_exact_through(
+    client: &RemoteClient<'_>,
+    pool: &SqlitePool,
+    local_track_id: i64,
+    remote_track_id: &str,
+    full_hash: &str,
+) -> AppResult<ExactLink> {
+    write_exact_link(
+        Some(client),
+        pool,
+        local_track_id,
+        remote_track_id,
+        full_hash,
+    )
+    .await
+}
+
+async fn write_exact_link(
+    asked_by: Option<&RemoteClient<'_>>,
+    pool: &SqlitePool,
+    local_track_id: i64,
+    remote_track_id: &str,
+    full_hash: &str,
+) -> AppResult<ExactLink> {
     if !valid_full_hash(full_hash) {
         return Err(AppError::Other("link proof is not a full digest".into()));
     }
     let normalized_hash = full_hash.to_ascii_lowercase();
     let now = now_ms();
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
+    if let Some(client) = asked_by {
+        if !client.same_account(&mut tx).await? {
+            return Err(AppError::shown(
+                crate::error::ShownKind::RemoteAccountChanged,
+                "another server account signed in: the track was not linked",
+            ));
+        }
+    }
     // A new link plays from the side the profile chose for new links; an
     // existing one keeps its own (the `ON CONFLICT` below leaves it alone).
     let preference = default_preference(&mut tx).await?;
@@ -95,9 +149,7 @@ pub(in crate::remote) async fn link_exact(
     .fetch_optional(&mut *tx)
     .await?;
     if conflict.is_some() {
-        return Err(AppError::Other(
-            "one of these tracks is already linked elsewhere".into(),
-        ));
+        return Ok(ExactLink::TakenElsewhere);
     }
 
     sqlx::query(
@@ -131,7 +183,7 @@ pub(in crate::remote) async fn link_exact(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(ExactLink::Written)
 }
 
 /// Hide an exact candidate until its proof changes.
@@ -178,13 +230,20 @@ pub async fn reject_exact(
     Ok(())
 }
 
-async fn confirmed_link_on(
+/// The link of a local track whose favourite or rating is about to be copied,
+/// with both sides' values: `(remote id, local favourite, remote favourite,
+/// local rating, remote rating)`.
+///
+/// No file is read. What travels is a heart or some stars, never bytes, and
+/// the track the user has just rated is precisely the one whose file changed:
+/// the rating was written into it. So the link is judged on its server half
+/// ([`SERVER_HOLDS`]), whatever its status says of the local file.
+pub(super) async fn copyable_link_on(
     conn: &mut SqliteConnection,
     local_track_id: i64,
 ) -> AppResult<(String, bool, bool, Option<i64>, Option<i64>)> {
-    let row = sqlx::query(
-        "SELECT l.remote_track_id, t.file_path, l.verified_full_hash,
-                rt.full_hash AS remote_full_hash,
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT l.remote_track_id,
                 EXISTS(SELECT 1 FROM liked_track f WHERE f.track_id = t.id) AS local_favorite,
                 EXISTS(SELECT 1 FROM remote_favorite f
                         WHERE f.entity_type = 'track' AND f.entity_id = l.remote_track_id) AS remote_favorite,
@@ -194,22 +253,18 @@ async fn confirmed_link_on(
            FROM remote_track_link l
            JOIN track t ON t.id = l.local_track_id AND t.is_available = 1
            JOIN remote_track rt ON rt.remote_id = l.remote_track_id
-          WHERE l.local_track_id = ? AND l.status = 'confirmed'",
-    )
+          WHERE l.local_track_id = ? AND {SERVER_HOLDS}",
+    )))
     .bind(local_track_id)
     .fetch_optional(&mut *conn)
     .await?
-    .ok_or_else(|| AppError::Other("confirmed visible reconciliation link not found".into()))?;
-    let freshness = playlist_link_freshness(vec![PlaylistLinkProof {
-        local_track_id,
-        file_path: row.try_get("file_path")?,
-        verified_full_hash: row.try_get("verified_full_hash")?,
-        remote_full_hash: row.try_get("remote_full_hash")?,
-    }])
-    .await?;
-    if freshness.get(&local_track_id) != Some(&true) {
-        return Err(AppError::Other("reconciliation link is stale".into()));
-    }
+    .ok_or_else(|| {
+        AppError::shown(
+            ShownKind::ReconciliationLinkBroken,
+            "the link no longer holds: the server's track changed or is gone, or the local \
+             file is missing",
+        )
+    })?;
     Ok((
         row.try_get("remote_track_id")?,
         row.try_get::<i64, _>("local_favorite")? != 0,
@@ -227,8 +282,8 @@ pub async fn copy_favorite(
     local_track_id: i64,
     direction: &str,
 ) -> AppResult<Option<bool>> {
-    let mut tx = pool.begin().await?;
-    let (remote_id, local, remote, _, _) = confirmed_link_on(&mut tx, local_track_id).await?;
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
+    let (remote_id, local, remote, _, _) = copyable_link_on(&mut tx, local_track_id).await?;
     let local_changed = match direction {
         "local_to_server" => {
             crate::remote::write::set_favorite_in_tx(&mut tx, "track", &remote_id, local).await?;
@@ -258,8 +313,8 @@ pub async fn copy_favorite(
 }
 
 pub async fn copy_rating(pool: &SqlitePool, local_track_id: i64, direction: &str) -> AppResult<()> {
-    let mut tx = pool.begin().await?;
-    let (remote_id, _, _, local, remote) = confirmed_link_on(&mut tx, local_track_id).await?;
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
+    let (remote_id, _, _, local, remote) = copyable_link_on(&mut tx, local_track_id).await?;
     match direction {
         "local_to_server" => {
             // The conversion the bulk copy uses, so a rating copied one
@@ -451,7 +506,7 @@ pub async fn preferred_local_playback(
 }
 
 pub async fn remove_link(pool: &SqlitePool, local_track_id: i64) -> AppResult<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     // Capture the link's matching evidence before deleting it and record a
     // rejection for the same pair — otherwise the next `discover` would just
     // auto-recreate the exact link the user manually removed. Same proof

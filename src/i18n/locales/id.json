@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} lagu",
       "playlistSubtextPending_zero": "0 lagu · belum dikirim",
       "playlistSubtextPending_one": "{{count}} lagu · belum dikirim",
-      "playlistSubtextPending_other": "{{count}} lagu · belum dikirim"
+      "playlistSubtextPending_other": "{{count}} lagu · belum dikirim",
+      "playlistSubtextRefused_zero": "0 lagu · ditolak",
+      "playlistSubtextRefused_one": "{{count}} lagu · ditolak",
+      "playlistSubtextRefused_other": "{{count}} lagu · ditolak"
     },
     "pins": {
       "title": "Disematkan",
@@ -1327,6 +1330,7 @@
     "export": {
       "dialogTitle": "Ekspor daftar putar sebagai M3U"
     },
+    "order": "Urutan: {{order}}",
     "emptyTitle": "Daftar putar ini kosong",
     "emptyDescription": "Tambahkan lagu dari pustakamu dengan tombol + di setiap baris.",
     "noneTitle": "Belum ada daftar putar yang dipilih",
@@ -3854,7 +3858,11 @@
       "keepingProgress": "Mengunduh untuk diputar luring… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} tersedia luring",
       "keptOffline_other": "{{count}} tersedia luring",
-      "keptOffline_zero": "tidak ada yang tersedia luring"
+      "keptOffline_zero": "tidak ada yang tersedia luring",
+      "refused": {
+        "creation": "ditolak server: hanya ada di sini",
+        "change": "server menolak salah satu perubahannya"
+      }
     },
     "reconciliation": {
       "title": "Pencocokan lokal ↔ server",
@@ -3870,13 +3878,16 @@
       "copyFavoriteServerToLocal": "Favorit server → lokal",
       "copyRatingLocalToServer": "Penilaian lokal → server",
       "copyRatingServerToLocal": "Penilaian server → lokal",
-      "statusStale": "usang",
+      "linkLocalChanged": "Berkas lokal berubah sejak ditautkan (misalnya karena rating atau tag), atau tautan belum diperiksa sejak terakhir kali Anda masuk: “Cari kecocokan” yang melakukannya. Favorit, rating, dan playlist tetap disalin; tiap sisi memutar berkasnya sendiri.",
+      "linkServerChanged": "Berkas di server berubah sejak ditautkan: tidak ada lagi yang bisa disalin lewat tautan ini. Lepas tautannya, lalu jalankan “Cari kecocokan”.",
+      "linkServerAbsent": "Lagu ini tidak ada dalam salinan katalog server: sudah dihapus di sana, atau salinannya belum diperbarui. Salin katalog lagi; jika masih tidak ada, lepas tautannya.",
+      "linkFileMissing": "Berkas lokal tidak ada: tidak ada yang disalin sampai berkas itu kembali.",
       "localFirst": "Lokal dulu",
       "serverFirst": "Server dulu",
       "playbackPreference": "Preferensi pemutaran untuk {{title}}",
       "unlink": "Lepas tautan {{title}}",
       "conversionTitle": "Penyalinan daftar putar dengan konfirmasi",
-      "conversionSubtitle": "Pratinjau harus mengonfirmasi setiap tautan identitas. Tidak ada yang digabung atau dilewati diam-diam.",
+      "conversionSubtitle": "Pratinjau lebih dulu menampilkan apa yang akan disalin dan apa yang menghalanginya. Tidak ada yang digabung atau dilewati diam-diam.",
       "conversionDirection": "Arah salin daftar putar",
       "conversionLocalToServer": "Lokal → server",
       "conversionServerToLocal": "Server → lokal",
@@ -3884,8 +3895,14 @@
       "conversionNoPlaylists": "Tidak ada daftar putar",
       "conversionPreview": "Pratinjau",
       "conversionConfirm": "Konfirmasi salinan",
+      "conversionBlockedHint": "Tidak ada yang disalin selama masih ada lagu yang menghalangi. Untuk lagu yang belum tertaut, jalankan “Cari kecocokan” atau unggah ke server; jika tidak ada dalam salinan katalog, salin katalog lagi; jika berkas di server berubah, lepas tautan lagunya dulu. Jika tidak, keluarkan dari playlist.",
+      "conversionBlockedHintLocal": "Tidak ada yang disalin selama masih ada lagu yang menghalangi. Impor lagu yang belum Anda miliki ke pustaka; jika sudah punya, jalankan “Cari kecocokan”; jika tidak ada dalam salinan katalog, salin katalog lagi; jika berkas di server berubah, lepas tautan lagunya dulu. Jika tidak, keluarkan dari playlist.",
       "itemStatusConfirmed": "terkonfirmasi",
-      "itemStatusStale": "usang",
+      "itemStatusLocalChanged": "berkas lokal berubah sejak ditautkan (misalnya karena rating atau tag): tetap disalin",
+      "itemStatusFileUnreadable": "berkas lokal tidak bisa dibaca: tetap disalin",
+      "itemStatusFileMissing": "berkas lokal tidak ada",
+      "itemStatusServerGone": "tidak ada dalam salinan katalog server",
+      "itemStatusStale": "berkas di server berubah sejak ditautkan",
       "itemStatusUnlinkedOrAmbiguous": "tak tertaut atau ambigu",
       "itemStatusDuplicate": "duplikat",
       "candidateHeading": "Salinan identik perlu konfirmasi",
@@ -3902,22 +3919,22 @@
       "summaryLinked_other": "{{count}} tertaut otomatis",
       "summaryGroups_one": "{{count}} grup perlu keputusan",
       "summaryGroups_other": "{{count}} grup perlu keputusan",
-      "summaryStale_one": " · {{count}} usang",
-      "summaryStale_other": " · {{count}} usang",
+      "summaryStale_one": " · {{count}} tautan yang tidak cocok lagi",
+      "summaryStale_other": " · {{count}} tautan yang tidak cocok lagi",
       "summaryUnreadable_one": " · {{count}} tak terbaca",
       "summaryUnreadable_other": " · {{count}} tak terbaca",
       "conversionSourceOption_one": "{{name}} · {{count}} lagu",
       "conversionSourceOption_other": "{{name}} · {{count}} lagu",
-      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} lagu punya tautan terkonfirmasi",
-      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} lagu punya tautan terkonfirmasi",
-      "conversionBlocked_one": " · {{count}} tanpa tautan terkonfirmasi",
-      "conversionBlocked_other": " · {{count}} tanpa tautan terkonfirmasi",
+      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} lagu bisa disalin",
+      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} lagu bisa disalin",
+      "conversionBlocked_one": " · {{count}} menghalangi penyalinan",
+      "conversionBlocked_other": " · {{count}} menghalangi penyalinan",
       "conversionSuccessServer_one": "{{count}} lagu disalin ke server.",
       "conversionSuccessServer_other": "{{count}} lagu disalin ke server.",
       "conversionSuccessLocal_one": "{{count}} lagu disalin ke pustaka lokal.",
       "conversionSuccessLocal_other": "{{count}} lagu disalin ke pustaka lokal.",
       "bulkTitle": "Tindakan untuk semua tautan",
-      "bulkHint": "Memakai tautan seperti yang ditinggalkan “Cari kecocokan” terakhir: tidak ada berkas yang dibaca ulang, dan penyalinan melewati tautan usang. Setiap tindakan menampilkan apa yang akan berubah sebelum diterapkan.",
+      "bulkHint": "Memakai tautan seperti yang ditinggalkan “Cari kecocokan” terakhir: tidak ada berkas yang dibaca ulang. Penyalinan melewati tautan yang berkasnya di server berubah atau sudah tidak ada. Setiap tindakan menampilkan apa yang akan berubah sebelum diterapkan.",
       "favoritesLabel": "Favorit",
       "ratingsLabel": "Penilaian",
       "playbackLabel": "Pemutaran",
@@ -3926,7 +3943,7 @@
       "ratingFillGaps": "Isi yang kosong saja",
       "ratingOverwrite": "Timpa",
       "defaultPreferenceLabel": "Sumber pemutaran tautan baru",
-      "applyToAll": "Terapkan ke semua tautan, termasuk yang usang",
+      "applyToAll": "Terapkan ke semua tautan, termasuk yang tidak cocok lagi",
       "bulkCounting": "Menghitung…",
       "bulkConfirm": "Terapkan",
       "previewServer": "Di server: {{changes}}",
@@ -3946,8 +3963,8 @@
       "reasonPreference": "diputar dari sisi lain",
       "statLinks_one": "{{count}} tautan terkonfirmasi",
       "statLinks_other": "{{count}} tautan terkonfirmasi",
-      "statStale_one": "{{count}} usang",
-      "statStale_other": "{{count}} usang",
+      "statStale_one": "{{count}} tautan yang tidak cocok lagi",
+      "statStale_other": "{{count}} tautan yang tidak cocok lagi",
       "statGroups_one": "{{count}} grup perlu keputusan",
       "statGroups_other": "{{count}} grup perlu keputusan",
       "statFavorites_one": "{{count}} favorit berbeda",
@@ -3964,7 +3981,7 @@
       "previewRemove_other": "{{count}} akan dihapus",
       "previewLinks_one": "{{count}} tautan akan berubah",
       "previewLinks_other": "{{count}} tautan akan berubah",
-      "previewIncludesStale": "Tautan usang ikut disertakan.",
+      "previewIncludesStale": "Tautan yang tidak cocok lagi ikut disertakan.",
       "bulkDone_one": "Selesai: {{count}} tautan diperbarui.",
       "bulkDone_other": "Selesai: {{count}} tautan diperbarui.",
       "bulkStopped_one": "Dihentikan: {{count}} tautan diperbarui sebelum berhenti.",
@@ -4050,11 +4067,21 @@
         "unsupported_format": "Format yang ditolak server: {{count}}",
         "too_large": "Terlalu besar: {{count}}",
         "quota_exceeded": "Ruang server habis: {{count}}",
-        "library_closed": "Pustaka menolak unggahan: {{count}}",
         "too_many_sessions": "Terlalu banyak unggahan sekaligus: {{count}}",
         "unknown_verdict": "Jawaban server tidak dikenali: {{count}}",
         "failed": "Gagal: {{count}}"
-      }
+      },
+      "statDuplicates": "Salinan berkas yang sudah ditautkan",
+      "sending": "Lagu terunggah: {{done}} dari {{total}}",
+      "asking": "Menunggu jawaban server…",
+      "notSent": "Tidak terunggah: {{count}}",
+      "closed": "Pustaka “{{library}}” tidak menerima unggahan.",
+      "closedHelp": "Untuk membukanya, di situs web server: Settings → Admin → “Name, folder and deletion” → “Accept uploads”.",
+      "closedDocker": "Jika server berjalan dengan Docker, folder musiknya juga harus bisa ditulisi (tanpa :ro).",
+      "failedHelp": "Penyebab kegagalan ada di log WaveFlow.",
+      "nothingSent": "Tidak ada yang terunggah",
+      "interrupted": "Unggahan terputus",
+      "unlisted": "Terunggah, tetapi belum ada di salinan katalog: {{count}}. Klik “Salin” di “Katalog server”, tepat di atas."
     },
     "tags": {
       "action": "Perbaiki metadata",
@@ -4094,7 +4121,8 @@
       "reconcile_bulk": "Menyalin melalui tautan server",
       "server_push": "Mengirim perubahan ke server",
       "server_copy": "Menyalin lagu berikutnya dari server"
-    }
+    },
+    "refused": "Ditolak: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "seluruh pustaka",
@@ -5059,7 +5087,12 @@
     "reconciliation_profile_changed": "Profil lain menjadi aktif: tidak ada yang disalin.",
     "reconciliation_binding_changed": "Akun server lain telah masuk: penyalinan berhenti, yang sudah disalin tetap ada.",
     "reconciliation_link_profile_changed": "Profil lain menjadi aktif: tidak ada yang diubah.",
-    "remote_account_changed": "Sementara itu akun server lain telah masuk: operasi berhenti."
+    "remote_account_changed": "Sementara itu akun server lain telah masuk: operasi berhenti.",
+    "upload_running": "Pemindaian atau unggahan ke server sedang berjalan.",
+    "server_playlist_too_long_to_reorder": "Playlist ini terlalu panjang untuk diubah urutannya di server.",
+    "playlist_changed": "Playlist berubah sementara itu: tidak ada yang ditulis. Coba lagi.",
+    "playlist_preview_changed": "Isi yang ditampilkan pratinjau sudah berubah: tidak ada yang disalin. Minta pratinjau baru.",
+    "reconciliation_link_broken": "Tidak ada yang disalin: lagu di server berubah atau sudah tidak ada dalam salinan katalog, atau berkas lokal tidak ada. Kalimat di bawah tautan ini, dalam daftar, menjelaskan apa yang harus dilakukan."
   },
   "wavesync": {
     "menu": {
@@ -5152,5 +5185,19 @@
     "notice": {
       "addedSkipped": "Ditambahkan ke WaveSync: {{count}} · tidak bisa dibagikan: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Playlist dibuat di server",
+    "waiting": "Playlist akan dikirim begitu server menjawab",
+    "refused": "Server menolak playlist ini",
+    "partial": "Server hanya menerima sebagian playlist",
+    "added": "Lagu yang masuk ke playlist server: {{n}}",
+    "missing": "Lagu yang belum tertaut ke server: {{n}}",
+    "missingHelp": "Jadi lagu itu tidak ada di playlist server. Untuk menautkan atau mengunggahnya: Pengaturan → Koneksi.",
+    "refusedHelp": "Di sini playlist tetap dibuat. Penolakannya ditampilkan di Pengaturan → Koneksi.",
+    "failed": "Playlist tidak dibuat di server",
+    "failedHelp": "Di sini playlist tetap dibuat. Penyebabnya ada di log WaveFlow.",
+    "noAccount": "Di sini playlist tetap dibuat, tetapi tidak ada akun server yang masuk.",
+    "notFilled": "Lagu tidak bisa ditambahkan ke playlist di sini."
   }
 }

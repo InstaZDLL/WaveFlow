@@ -300,7 +300,11 @@
       "playlistSubtextPending_zero": "0 faixas · ainda não enviada",
       "playlistSubtextPending_one": "{{count}} faixa · ainda não enviada",
       "playlistSubtextPending_other": "{{count}} faixas · ainda não enviada",
-      "playlistSubtextPending_many": "{{count}} faixas · ainda não enviada"
+      "playlistSubtextPending_many": "{{count}} faixas · ainda não enviada",
+      "playlistSubtextRefused_zero": "0 faixas · recusada",
+      "playlistSubtextRefused_one": "{{count}} faixa · recusada",
+      "playlistSubtextRefused_other": "{{count}} faixas · recusada",
+      "playlistSubtextRefused_many": "{{count}} faixas · recusada"
     },
     "pins": {
       "title": "Afixados",
@@ -1380,6 +1384,7 @@
     "export": {
       "dialogTitle": "Exportar a lista de reprodução em M3U"
     },
+    "order": "Ordem: {{order}}",
     "emptyTitle": "Esta lista de reprodução está vazia",
     "emptyDescription": "Adiciona faixas das tuas bibliotecas através do botão + em cada linha.",
     "noneTitle": "Nenhuma lista de reprodução selecionada",
@@ -3946,7 +3951,11 @@
       "keptOffline_one": "{{count}} disponível offline",
       "keptOffline_other": "{{count}} disponíveis offline",
       "keptOffline_many": "{{count}} disponíveis offline",
-      "keptOffline_zero": "nenhuma disponível offline"
+      "keptOffline_zero": "nenhuma disponível offline",
+      "refused": {
+        "creation": "recusada pelo servidor: só existe aqui",
+        "change": "o servidor recusou uma das suas alterações"
+      }
     },
     "reconciliation": {
       "title": "Correspondência local ↔ servidor",
@@ -3962,13 +3971,16 @@
       "copyFavoriteServerToLocal": "Favorito servidor → local",
       "copyRatingLocalToServer": "Classificação local → servidor",
       "copyRatingServerToLocal": "Classificação servidor → local",
-      "statusStale": "obsoleto",
+      "linkLocalChanged": "O ficheiro local mudou desde a ligação (por uma classificação ou uma etiqueta, por exemplo), ou a ligação não foi verificada desde a última vez que iniciou sessão: «Encontrar correspondências» trata disso. Os favoritos, as classificações e as playlists são copiados em ambos os casos; cada lado reproduz o seu próprio ficheiro.",
+      "linkServerChanged": "O ficheiro do servidor mudou desde a ligação: já nada pode ser copiado por ela. Desvincule-a e depois execute «Encontrar correspondências».",
+      "linkServerAbsent": "Esta faixa não está na cópia do catálogo do servidor: foi eliminada lá, ou a cópia não está atualizada. Copie o catálogo de novo; se continuar em falta, desvincule-a.",
+      "linkFileMissing": "Falta o ficheiro local: nada é copiado até que volte.",
       "localFirst": "Local primeiro",
       "serverFirst": "Servidor primeiro",
       "playbackPreference": "Preferência de reprodução para {{title}}",
       "unlink": "Desvincular {{title}}",
       "conversionTitle": "Cópia explícita de lista",
-      "conversionSubtitle": "Uma pré-visualização tem de confirmar cada ligação de identidade. Nada é fundido nem omitido silenciosamente.",
+      "conversionSubtitle": "Uma pré-visualização mostra primeiro o que será copiado e o que o bloqueia. Nada é fundido nem omitido silenciosamente.",
       "conversionDirection": "Sentido da cópia de lista",
       "conversionLocalToServer": "Local → servidor",
       "conversionServerToLocal": "Servidor → local",
@@ -3976,8 +3988,14 @@
       "conversionNoPlaylists": "Sem listas",
       "conversionPreview": "Pré-visualização",
       "conversionConfirm": "Confirmar cópia",
+      "conversionBlockedHint": "Nada é copiado enquanto uma faixa bloquear a cópia. Se não estiver ligada, execute «Encontrar correspondências» ou envie-a para o servidor; se não estiver na cópia do catálogo, copie o catálogo de novo; se o ficheiro do servidor mudou, desvincule primeiro a faixa. Caso contrário, retire-a da playlist.",
+      "conversionBlockedHintLocal": "Nada é copiado enquanto uma faixa bloquear a cópia. Importe para a biblioteca uma faixa que não tenha; se já a tiver, execute «Encontrar correspondências»; se não estiver na cópia do catálogo, copie o catálogo de novo; se o ficheiro do servidor mudou, desvincule primeiro a faixa. Caso contrário, retire-a da playlist.",
       "itemStatusConfirmed": "confirmado",
-      "itemStatusStale": "obsoleto",
+      "itemStatusLocalChanged": "o ficheiro local mudou desde a ligação (por uma classificação ou uma etiqueta, por exemplo): copiado mesmo assim",
+      "itemStatusFileUnreadable": "não é possível ler o ficheiro local: copiado mesmo assim",
+      "itemStatusFileMissing": "falta o ficheiro local",
+      "itemStatusServerGone": "não está na cópia do catálogo do servidor",
+      "itemStatusStale": "o ficheiro do servidor mudou desde a ligação",
       "itemStatusUnlinkedOrAmbiguous": "não ligado ou ambíguo",
       "itemStatusDuplicate": "duplicado",
       "candidateHeading": "Cópias idênticas requerem confirmação",
@@ -3997,21 +4015,21 @@
       "summaryGroups_one": "{{count}} grupo precisa de decisão",
       "summaryGroups_other": "{{count}} grupos precisam de decisão",
       "summaryGroups_many": "{{count}} grupos precisam de decisão",
-      "summaryStale_one": " · {{count}} obsoleto",
-      "summaryStale_other": " · {{count}} obsoletos",
-      "summaryStale_many": " · {{count}} obsoletos",
+      "summaryStale_one": " · {{count}} ligação que já não corresponde",
+      "summaryStale_other": " · {{count}} ligações que já não correspondem",
+      "summaryStale_many": " · {{count}} ligações que já não correspondem",
       "summaryUnreadable_one": " · {{count}} ilegível",
       "summaryUnreadable_other": " · {{count}} ilegíveis",
       "summaryUnreadable_many": " · {{count}} ilegíveis",
       "conversionSourceOption_one": "{{name}} · {{count}} faixa",
       "conversionSourceOption_other": "{{name}} · {{count}} faixas",
       "conversionSourceOption_many": "{{name}} · {{count}} faixas",
-      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} faixa tem uma ligação confirmada",
-      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} faixas têm ligações confirmadas",
-      "conversionPreviewSummary_many": "{{name}}: {{convertible}}/{{total}} faixas têm ligações confirmadas",
-      "conversionBlocked_one": " · {{count}} sem ligação confirmada",
-      "conversionBlocked_other": " · {{count}} sem ligação confirmada",
-      "conversionBlocked_many": " · {{count}} sem ligação confirmada",
+      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} faixa pode ser copiada",
+      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} faixas podem ser copiadas",
+      "conversionPreviewSummary_many": "{{name}}: {{convertible}}/{{total}} faixas podem ser copiadas",
+      "conversionBlocked_one": " · {{count}} bloqueia a cópia",
+      "conversionBlocked_other": " · {{count}} bloqueiam a cópia",
+      "conversionBlocked_many": " · {{count}} bloqueiam a cópia",
       "conversionSuccessServer_one": "{{count}} faixa copiada para o servidor.",
       "conversionSuccessServer_other": "{{count}} faixas copiadas para o servidor.",
       "conversionSuccessServer_many": "{{count}} faixas copiadas para o servidor.",
@@ -4019,7 +4037,7 @@
       "conversionSuccessLocal_other": "{{count}} faixas copiadas para a biblioteca local.",
       "conversionSuccessLocal_many": "{{count}} faixas copiadas para a biblioteca local.",
       "bulkTitle": "Ações em todas as ligações",
-      "bulkHint": "Usa as ligações tal como o último «Encontrar correspondências» as deixou: nenhum ficheiro é lido de novo e as cópias ignoram as ligações obsoletas. Cada ação mostra o que vai mudar antes de ser aplicada.",
+      "bulkHint": "Usa as ligações tal como o último «Encontrar correspondências» as deixou: nenhum ficheiro é lido de novo. As cópias ignoram as ligações cujo ficheiro do servidor mudou ou já não existe. Cada ação mostra o que vai mudar antes de ser aplicada.",
       "favoritesLabel": "Favoritos",
       "ratingsLabel": "Classificações",
       "playbackLabel": "Reprodução",
@@ -4028,7 +4046,7 @@
       "ratingFillGaps": "Só preencher em falta",
       "ratingOverwrite": "Substituir",
       "defaultPreferenceLabel": "De onde tocam as novas ligações",
-      "applyToAll": "Aplicar a todas as ligações, incluindo as obsoletas",
+      "applyToAll": "Aplicar a todas as ligações, mesmo às que já não correspondem",
       "bulkCounting": "A contar…",
       "bulkConfirm": "Aplicar",
       "previewServer": "No servidor: {{changes}}",
@@ -4049,9 +4067,9 @@
       "statLinks_many": "{{count}} ligações confirmadas",
       "statLinks_one": "{{count}} ligação confirmada",
       "statLinks_other": "{{count}} ligações confirmadas",
-      "statStale_many": "{{count}} obsoletas",
-      "statStale_one": "{{count}} obsoleta",
-      "statStale_other": "{{count}} obsoletas",
+      "statStale_many": "{{count}} ligações que já não correspondem",
+      "statStale_one": "{{count}} ligação que já não corresponde",
+      "statStale_other": "{{count}} ligações que já não correspondem",
       "statGroups_many": "{{count}} grupos por decidir",
       "statGroups_one": "{{count}} grupo por decidir",
       "statGroups_other": "{{count}} grupos por decidir",
@@ -4076,7 +4094,7 @@
       "previewLinks_many": "{{count}} ligações vão mudar",
       "previewLinks_one": "{{count}} ligação vai mudar",
       "previewLinks_other": "{{count}} ligações vão mudar",
-      "previewIncludesStale": "As ligações obsoletas estão incluídas.",
+      "previewIncludesStale": "As ligações que já não correspondem estão incluídas.",
       "bulkDone_many": "Concluído: {{count}} ligações atualizadas.",
       "bulkDone_one": "Concluído: {{count}} ligação atualizada.",
       "bulkDone_other": "Concluído: {{count}} ligações atualizadas.",
@@ -4168,11 +4186,21 @@
         "unsupported_format": "Formato recusado pelo servidor: {{count}}",
         "too_large": "Demasiado grandes: {{count}}",
         "quota_exceeded": "Sem espaço no servidor: {{count}}",
-        "library_closed": "Biblioteca fechada a envios: {{count}}",
         "too_many_sessions": "Envios simultâneos a mais: {{count}}",
         "unknown_verdict": "Resposta do servidor não reconhecida: {{count}}",
         "failed": "Falharam: {{count}}"
-      }
+      },
+      "statDuplicates": "Cópias de um ficheiro já ligado",
+      "sending": "Faixas enviadas: {{done}} de {{total}}",
+      "asking": "A aguardar a resposta do servidor…",
+      "notSent": "Não enviadas: {{count}}",
+      "closed": "A biblioteca «{{library}}» não aceita envios.",
+      "closedHelp": "Para a abrir, no site do servidor: Settings → Admin → «Name, folder and deletion» → «Accept uploads».",
+      "closedDocker": "Se o servidor funcionar com Docker, a pasta de música também tem de permitir escrita (sem :ro).",
+      "failedHelp": "A causa das falhas está no registo do WaveFlow.",
+      "nothingSent": "Nada foi enviado",
+      "interrupted": "O envio foi interrompido",
+      "unlisted": "Enviadas, mas ainda não estão na cópia do catálogo: {{count}}. Clica em «Copiar» em «Catálogo do servidor», logo acima."
     },
     "tags": {
       "action": "Corrigir os metadados",
@@ -4213,7 +4241,8 @@
       "reconcile_bulk": "Cópia nas ligações ao servidor",
       "server_push": "Envio das alterações para o servidor",
       "server_copy": "Cópia da faixa seguinte a partir do servidor"
-    }
+    },
+    "refused": "Recusadas: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "toda a biblioteca",
@@ -5219,7 +5248,12 @@
     "reconciliation_profile_changed": "Outro perfil ficou ativo: nada foi copiado.",
     "reconciliation_binding_changed": "Iniciou sessão outra conta do servidor: a cópia parou e o que já foi copiado mantém-se.",
     "reconciliation_link_profile_changed": "Outro perfil ficou ativo: nada foi alterado.",
-    "remote_account_changed": "Entretanto, iniciou sessão outra conta do servidor: a operação parou."
+    "remote_account_changed": "Entretanto, iniciou sessão outra conta do servidor: a operação parou.",
+    "upload_running": "Já está em curso uma análise ou um envio para o servidor.",
+    "server_playlist_too_long_to_reorder": "Esta playlist é demasiado longa para mudar a ordem das faixas no servidor.",
+    "playlist_changed": "A playlist mudou entretanto: nada foi escrito. Tente novamente.",
+    "playlist_preview_changed": "O que a pré-visualização mostrava mudou: nada foi copiado. Peça uma nova pré-visualização.",
+    "reconciliation_link_broken": "Nada foi copiado: a faixa do servidor mudou ou já não está na cópia do catálogo, ou falta o ficheiro local. A frase por baixo desta ligação, na lista, diz o que fazer."
   },
   "wavesync": {
     "menu": {
@@ -5312,5 +5346,19 @@
     "notice": {
       "addedSkipped": "Adicionadas ao WaveSync: {{count}} · impossíveis de partilhar: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Playlist criada no servidor",
+    "waiting": "A playlist seguirá para o servidor assim que ele responder",
+    "refused": "O servidor recusou a playlist",
+    "partial": "O servidor só aceitou uma parte da playlist",
+    "added": "Faixas colocadas na playlist do servidor: {{n}}",
+    "missing": "Faixas sem ligação ao servidor: {{n}}",
+    "missingHelp": "Por isso faltam na playlist dele. Para as ligar ou enviar: Definições → Ligações.",
+    "refusedHelp": "Aqui foi criada na mesma. A recusa aparece em Definições → Ligações.",
+    "failed": "A playlist não foi criada no servidor",
+    "failedHelp": "Aqui foi criada na mesma. A causa está no registo do WaveFlow.",
+    "noAccount": "Aqui foi criada na mesma, mas não há nenhuma conta do servidor com sessão iniciada.",
+    "notFilled": "Não foi possível adicionar as faixas à playlist daqui."
   }
 }

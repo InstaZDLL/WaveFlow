@@ -20,7 +20,16 @@ import {
 } from "lucide-react";
 import { interfaceIsRtl } from "../../../lib/direction";
 import { backendErrorText } from "../../../lib/backendError";
+import { notifyRemoteChanged } from "../../../hooks/useRemoteSource";
 import { listPlaylists, type Playlist } from "../../../lib/tauri/playlist";
+import {
+  inShownOrder,
+  isPlaylistChanged,
+  isPlaylistPreviewChanged,
+  playlistSortLabel,
+  readPlaylistSortMode,
+  type PlaylistSortMode,
+} from "../../../lib/playlistOrder";
 import {
   remoteApplyReconciliationBulk,
   remoteCancelReconcileScan,
@@ -82,15 +91,24 @@ const SUMMARY: KeptMemory<ReconciliationSummary | null> = {
 /** Maps a playlist-conversion item status (a backend enum) to its i18n key. */
 const REMOTE_ITEM_STATUS_KEYS: Record<string, string> = {
   confirmed: "remote.reconciliation.itemStatusConfirmed",
+  local_changed: "remote.reconciliation.itemStatusLocalChanged",
+  file_unreadable: "remote.reconciliation.itemStatusFileUnreadable",
+  file_missing: "remote.reconciliation.itemStatusFileMissing",
+  server_gone: "remote.reconciliation.itemStatusServerGone",
   stale: "remote.reconciliation.itemStatusStale",
   unlinked_or_ambiguous: "remote.reconciliation.itemStatusUnlinkedOrAmbiguous",
   duplicate: "remote.reconciliation.itemStatusDuplicate",
 };
 
+/** Item statuses copied all the same, and named in the preview. */
+const COPIED_ANYWAY = new Set(["local_changed", "file_unreadable"]);
+
 /** Links asked of the backend per page of the details list. */
 const DETAILS_PAGE = 200;
 /** Height a details row starts from before it is measured. */
 const DETAILS_ROW_ESTIMATE = 96;
+/** The same for a track a playlist's preview names. */
+const NAMED_ROW_ESTIMATE = 40;
 /** Links asked per call when the loaded rows are read again (the backend cap). */
 const DETAILS_RELOAD_PAGE = 500;
 
@@ -908,7 +926,7 @@ function BulkPreviewText({
   includesStale,
 }: {
   counts: ReconciliationBulkCounts;
-  /** The playback preference goes to stale links too, unlike the copies. */
+  /** The playback preference goes to every link, unlike the copies. */
   includesStale: boolean;
 }) {
   const { t } = useTranslation();
@@ -1315,12 +1333,21 @@ function LinkRowView({
   const ratingDiffers =
     link.actionable && link.local_stars !== link.remote_stars;
   const reasons = [
-    link.status === "stale" && t("remote.reconciliation.statusStale"),
     favoriteDiffers && t("remote.reconciliation.reasonFavorite"),
     ratingDiffers && t("remote.reconciliation.reasonRating"),
     link.playback_preference !== defaultPreference &&
       t("remote.reconciliation.reasonPreference"),
   ].filter((reason): reason is string => Boolean(reason));
+  const stale =
+    link.server_side === "changed"
+      ? t("remote.reconciliation.linkServerChanged")
+      : link.server_side === "absent"
+        ? t("remote.reconciliation.linkServerAbsent")
+        : link.status !== "stale"
+          ? null
+          : link.actionable
+            ? t("remote.reconciliation.linkLocalChanged")
+            : t("remote.reconciliation.linkFileMissing");
 
   const copies: Array<
     ["favorite" | "rating", PlaylistConversionDirection, string]
@@ -1378,6 +1405,11 @@ function LinkRowView({
         {reasons.length > 0 && (
           <p className="text-[10px] font-medium text-amber-600 dark:text-amber-400 mt-0.5">
             {reasons.join(" · ")}
+          </p>
+        )}
+        {stale && (
+          <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-0.5">
+            {stale}
           </p>
         )}
         {copies.length > 0 && (
@@ -1463,6 +1495,61 @@ function LinkRowView({
   );
 }
 
+/** The tracks a playlist's preview has something to say about, driven by the
+ *  page's scroller: a playlist has no natural bound. */
+function NamedTracks({ items }: { items: PlaylistConversionPreview["items"] }) {
+  const { t } = useTranslation();
+  const { parentRef, virtualizer, scrollMargin } = usePageVirtualizer({
+    count: items.length,
+    estimateSize: () => NAMED_ROW_ESTIMATE,
+    getItemKey: (index) => items[index].position,
+  });
+  return (
+    <div
+      ref={parentRef}
+      style={{
+        height: `${virtualizer.getTotalSize()}px`,
+        position: "relative",
+      }}
+    >
+      {virtualizer.getVirtualItems().map((row) => {
+        const item = items[row.index];
+        return (
+          <div
+            key={row.key}
+            data-index={row.index}
+            ref={virtualizer.measureElement}
+            className="text-[11px] pb-1.5"
+            style={{
+              position: "absolute",
+              top: 0,
+              insetInlineStart: 0,
+              width: "100%",
+              transform: `translateY(${row.start - scrollMargin}px)`,
+            }}
+          >
+            <p className="truncate text-zinc-800 dark:text-zinc-100">
+              {item.title}
+            </p>
+            <p
+              className={
+                COPIED_ANYWAY.has(item.status)
+                  ? "text-zinc-500 dark:text-zinc-400"
+                  : "text-amber-600 dark:text-amber-400"
+              }
+            >
+              {t(
+                REMOTE_ITEM_STATUS_KEYS[item.status] ??
+                  "remote.reconciliation.itemStatusUnlinkedOrAmbiguous",
+              )}
+            </p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function PlaylistConversion() {
   const { t } = useTranslation();
   const [direction, setDirection] =
@@ -1475,6 +1562,10 @@ function PlaylistConversion() {
   const [preview, setPreview] = useState<PlaylistConversionPreview | null>(
     null,
   );
+  // The order a local playlist was previewed in, the one its page shows it
+  // in. Kept with the preview: what is confirmed is what was announced, even
+  // if the sort changes in between.
+  const [previewSort, setPreviewSort] = useState<PlaylistSortMode | null>(null);
   // The profile the preview was read on, which the conversion names.
   const [previewProfileId, setPreviewProfileId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1535,9 +1626,19 @@ function PlaylistConversion() {
     setError(null);
     setSuccess(null);
     try {
+      const sort =
+        direction === "local_to_server"
+          ? await readPlaylistSortMode(Number(selectedSourceId))
+          : null;
       setPreview(
-        await remotePreviewPlaylistConversion(direction, selectedSourceId),
+        await inShownOrder(
+          Number(selectedSourceId),
+          sort ?? "custom",
+          (order) =>
+            remotePreviewPlaylistConversion(direction, selectedSourceId, order),
+        ),
       );
+      setPreviewSort(sort);
       setPreviewProfileId(profileId);
     } catch (err) {
       setError(backendErrorText(err, t));
@@ -1557,19 +1658,33 @@ function PlaylistConversion() {
         direction,
         selectedSourceId,
         previewProfileId,
+        previewSort === null || previewSort === "custom"
+          ? null
+          : preview.items.flatMap((item) => item.local_track_id ?? []),
+        preview.fingerprint,
       );
-      setSuccess(
-        direction === "local_to_server"
-          ? t("remote.reconciliation.conversionSuccessServer", {
-              count: result.converted_tracks,
-            })
-          : t("remote.reconciliation.conversionSuccessLocal", {
-              count: result.converted_tracks,
-            }),
-      );
+      // Before the message, which this clears: the sidebar has a playlist more.
+      notifyRemoteChanged();
+      if (result.push === "refused" || result.push === "partial") {
+        setError(t(`serverPlaylist.${result.push}`));
+      } else if (result.push === "waiting") {
+        setSuccess(t("serverPlaylist.waiting"));
+      } else {
+        setSuccess(
+          t(
+            direction === "local_to_server"
+              ? "remote.reconciliation.conversionSuccessServer"
+              : "remote.reconciliation.conversionSuccessLocal",
+            { count: result.converted_tracks },
+          ),
+        );
+      }
       setPreview(null);
       await loadPlaylists();
     } catch (err) {
+      // The preview no longer describes the playlist: it is to be asked again.
+      if (isPlaylistChanged(err) || isPlaylistPreviewChanged(err))
+        setPreview(null);
       setError(backendErrorText(err, t));
     } finally {
       setBusy(false);
@@ -1577,11 +1692,20 @@ function PlaylistConversion() {
   }, [
     direction,
     loadPlaylists,
-    preview?.can_convert,
+    preview,
     previewProfileId,
+    previewSort,
     selectedSourceId,
     t,
   ]);
+
+  // What the preview has something to say about, what blocks the copy first.
+  const unconfirmed =
+    preview?.items.filter((item) => item.status !== "confirmed") ?? [];
+  const named = [
+    ...unconfirmed.filter((item) => !COPIED_ANYWAY.has(item.status)),
+    ...unconfirmed.filter((item) => COPIED_ANYWAY.has(item.status)),
+  ];
 
   return (
     <div className="border-t border-zinc-200 dark:border-zinc-800 pt-4 space-y-3">
@@ -1671,25 +1795,21 @@ function PlaylistConversion() {
                 })
               : ""}
           </p>
+          {previewSort !== null && (
+            <p className="text-xs text-zinc-600 dark:text-zinc-300">
+              {t("playlistView.order", {
+                order: playlistSortLabel(previewSort, t),
+              })}
+            </p>
+          )}
           {preview.blocked_tracks > 0 && (
-            <div className="max-h-40 overflow-auto space-y-1">
-              {preview.items
-                .filter((item) => item.status !== "confirmed")
-                .map((item) => (
-                  <div
-                    key={`${item.position}:${item.remote_track_id ?? item.local_track_id}`}
-                    className="flex items-center justify-between gap-3 text-[11px]"
-                  >
-                    <span className="truncate">{item.title}</span>
-                    <span className="shrink-0 text-amber-600 dark:text-amber-400">
-                      {t(
-                        REMOTE_ITEM_STATUS_KEYS[item.status] ??
-                          "remote.reconciliation.itemStatusStale",
-                      )}
-                    </span>
-                  </div>
-                ))}
-            </div>
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {t(
+                direction === "local_to_server"
+                  ? "remote.reconciliation.conversionBlockedHint"
+                  : "remote.reconciliation.conversionBlockedHintLocal",
+              )}
+            </p>
           )}
           <button
             type="button"
@@ -1699,6 +1819,8 @@ function PlaylistConversion() {
           >
             {t("remote.reconciliation.conversionConfirm")}
           </button>
+          {/* Below the button: it can run to thousands of rows. */}
+          {named.length > 0 && <NamedTracks items={named} />}
         </div>
       )}
 

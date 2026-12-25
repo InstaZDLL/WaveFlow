@@ -1983,29 +1983,19 @@ export function LibraryView({
         }}
         onCreate={async (data) => {
           try {
-            const created = await createFromModal(data);
             const pending = pendingSourceForCreate;
-            if (pending && created?.id != null) {
-              try {
-                if (pending.kind === "tracks") {
-                  await addTracksToPlaylist(created.id, pending.ids);
-                } else {
-                  await addSourceToPlaylist(
-                    created.id,
-                    pending.kind,
-                    pending.id,
-                  );
-                }
-              } catch (err) {
-                // The playlist already exists. Return its id so the modal
-                // does not offer a retry that would create a duplicate.
-                console.error(
-                  "[LibraryView] add tracks to new playlist failed",
-                  err,
-                );
-              }
-            }
-            return created;
+            return await createFromModal(
+              data,
+              pending &&
+                ((playlistId) =>
+                  pending.kind === "tracks"
+                    ? addTracksToPlaylist(playlistId, pending.ids)
+                    : addSourceToPlaylist(
+                        playlistId,
+                        pending.kind,
+                        pending.id,
+                      )),
+            );
           } catch (err) {
             // The source stays pending until the dialog closes: a retry
             // after a failed create still fills the playlist, and the

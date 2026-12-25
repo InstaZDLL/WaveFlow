@@ -43,6 +43,49 @@ use crate::{
     state::AppState,
 };
 
+/// The largest body the server reads on its playlist routes.
+///
+/// Past it the answer is 413, which no retry changes. A track costs 39 bytes
+/// there (a quoted UUID and its comma), so about 420 titles fill it, while the
+/// playlist itself may hold ten thousand. What does not fit in one request
+/// travels as several, sent in the queue's order.
+const PLAYLIST_BODY_LIMIT: usize = 16 * 1024;
+
+/// How many of `items` fit in the body of `request` beside what it carries.
+///
+/// Measured on the JSON that will leave, name and all, rather than counted in
+/// tracks. At least one, or a list would never end; a request that is over on
+/// its own is for the server to refuse.
+fn fitting<T: serde::Serialize>(request: &Mutation, items: &[T]) -> usize {
+    let mut len = json_len(&request.playlist_body());
+    let count = items
+        .iter()
+        .take_while(|item| {
+            // And its comma.
+            len += json_len(item) + 1;
+            len <= PLAYLIST_BODY_LIMIT
+        })
+        .count();
+    count.max(1).min(items.len())
+}
+
+fn json_len<T: serde::Serialize>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(0, |json| json.len())
+}
+
+/// An edit of `playlist_id` that only touches what it holds.
+fn track_edit(playlist_id: &str, add: Vec<String>, remove_indexes: Vec<usize>) -> Mutation {
+    Mutation::UpdatePlaylist {
+        playlist_id: playlist_id.to_string(),
+        name: None,
+        comment: None,
+        public: None,
+        add,
+        remove_indexes,
+        clear_comment: false,
+    }
+}
+
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -160,29 +203,26 @@ pub async fn set_rating_in_tx(
     Ok(())
 }
 
+/// A playlist just written to the projection, and what will carry it to the
+/// server.
+pub struct QueuedPlaylist {
+    /// The `local:` identifier the projection shows it under. A caller
+    /// holding it re-reads rather than assumes it survives, since the
+    /// server's replaces it.
+    pub local_id: String,
+    /// The operation identifiers queued for it, in the order they go out.
+    pub operations: Vec<String>,
+}
+
 /// Create a playlist the server has never heard of.
 ///
 /// It gets a `local:` identifier so the projection can key on it like
 /// any other, which is what makes it visible and editable straight away.
-/// Returns that identifier — a caller holding it should re-read rather
-/// than assume it survives, since the server's replaces it.
-pub async fn create_playlist(
-    state: &AppState,
-    name: &str,
-    track_ids: &[String],
-) -> AppResult<String> {
-    let pool = lease(state).await?;
-    let mut tx = pool.begin().await?;
-    let id = create_playlist_in_tx(&mut tx, name, track_ids).await?;
-    tx.commit().await?;
-    Ok(id)
-}
-
 pub async fn create_playlist_in_tx(
     conn: &mut SqliteConnection,
     name: &str,
     track_ids: &[String],
-) -> AppResult<String> {
+) -> AppResult<QueuedPlaylist> {
     let name = name.trim();
     if name.is_empty() {
         return Err(AppError::Other("a playlist needs a name".into()));
@@ -213,16 +253,37 @@ pub async fn create_playlist_in_tx(
         .await?;
     }
 
-    mutation::enqueue(
-        conn,
-        &Mutation::CreatePlaylist {
-            local_id: local_id.clone(),
-            name: name.to_string(),
-            track_ids: track_ids.to_vec(),
-        },
-    )
-    .await?;
-    Ok(local_id)
+    let creation = |track_ids: &[String]| Mutation::CreatePlaylist {
+        local_id: local_id.clone(),
+        name: name.to_string(),
+        track_ids: track_ids.to_vec(),
+    };
+    let (first, rest) = track_ids.split_at(fitting(&creation(&[]), track_ids));
+    let mut operations = vec![mutation::enqueue(conn, &creation(first)).await?];
+    operations.extend(enqueue_added_tracks(conn, &local_id, rest).await?);
+    Ok(QueuedPlaylist {
+        local_id,
+        operations,
+    })
+}
+
+/// Queue `track_ids` as appends to `playlist_id`, as many as it takes.
+async fn enqueue_added_tracks(
+    conn: &mut SqliteConnection,
+    playlist_id: &str,
+    track_ids: &[String],
+) -> AppResult<Vec<String>> {
+    // A list of one empty name, for the body to count its key.
+    let empty = track_edit(playlist_id, vec![String::new()], Vec::new());
+    let mut operations = Vec::new();
+    let mut left = track_ids;
+    while !left.is_empty() {
+        let (batch, rest) = left.split_at(fitting(&empty, left));
+        let edit = track_edit(playlist_id, batch.to_vec(), Vec::new());
+        operations.push(mutation::enqueue(conn, &edit).await?);
+        left = rest;
+    }
+    Ok(operations)
 }
 
 /// Rename a playlist, set or empty its comment, change its visibility.
@@ -302,18 +363,65 @@ pub async fn update_playlist_in_tx(
     Ok(())
 }
 
-/// Remove the tracks at `indexes` (positions in the current order) from a
+/// Remove the track at `index` (its position in the current order) from a
 /// playlist. The projection is compacted to match, and an `UpdatePlaylist`
 /// carrying `remove_indexes` is queued for the server.
-pub async fn remove_playlist_tracks(
+///
+/// `track_id` is the one listed at `index` when the user pointed at it. Answers
+/// `false`, with nothing done, when another is there now, and refuses while the
+/// list itself is in doubt ([`still_listed_at`]).
+pub async fn remove_playlist_track(
     state: &AppState,
     playlist_id: &str,
-    indexes: &[usize],
-) -> AppResult<()> {
+    index: usize,
+    track_id: &str,
+) -> AppResult<bool> {
     let pool = lease(state).await?;
     let mut tx = pool.begin().await?;
-    remove_playlist_tracks_in_tx(&mut tx, playlist_id, indexes).await?;
+    if !still_listed_at(&mut tx, playlist_id, index, track_id).await? {
+        return Ok(false);
+    }
+    remove_playlist_tracks_in_tx(&mut tx, playlist_id, &[index]).await?;
     tx.commit().await?;
+    Ok(true)
+}
+
+/// Whether `playlist_id` lists `track_id` at `index`.
+///
+/// The page names a track by where it is, and the list can have changed under
+/// it: a sync, an answer or a refusal rewrote it a moment ago. The same
+/// position is then another track, here and on the server.
+///
+/// An error while the list may count a change twice
+/// ([`mutation::list_in_doubt`]): the track is then where the page shows it,
+/// and somewhere else on the server.
+pub async fn still_listed_at(
+    conn: &mut SqliteConnection,
+    playlist_id: &str,
+    index: usize,
+    track_id: &str,
+) -> AppResult<bool> {
+    refuse_in_doubt(conn, playlist_id).await?;
+    let listed: Option<String> = sqlx::query_scalar(
+        "SELECT track_remote_id FROM remote_playlist_track
+          WHERE playlist_remote_id = ? ORDER BY position LIMIT 1 OFFSET ?",
+    )
+    .bind(playlist_id)
+    .bind(index as i64)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(listed.as_deref() == Some(track_id))
+}
+
+/// An error the user is shown while `playlist_id` lists what the server may not
+/// hold ([`mutation::list_in_doubt`]).
+pub async fn refuse_in_doubt(conn: &mut SqliteConnection, playlist_id: &str) -> AppResult<()> {
+    if mutation::list_in_doubt(conn, playlist_id).await? {
+        return Err(AppError::shown(
+            crate::error::ShownKind::PlaylistChanged,
+            "the playlist changed meanwhile: nothing was written, try again",
+        ));
+    }
     Ok(())
 }
 
@@ -369,19 +477,17 @@ pub async fn remove_playlist_tracks_in_tx(
         .execute(&mut *conn)
         .await?;
 
-    mutation::enqueue(
-        conn,
-        &Mutation::UpdatePlaylist {
-            playlist_id: playlist_id.to_string(),
-            name: None,
-            comment: None,
-            public: None,
-            add: Vec::new(),
-            remove_indexes: indexes.to_vec(),
-            clear_comment: false,
-        },
-    )
-    .await?;
+    // The highest positions first: a request then leaves those the next ones
+    // name where they were, and one the server refuses shifts none of them.
+    let mut indexes: Vec<usize> = drop.into_iter().collect();
+    indexes.sort_unstable_by(|a, b| b.cmp(a));
+    let empty = track_edit(playlist_id, Vec::new(), vec![0]);
+    let mut left = indexes.as_slice();
+    while !left.is_empty() {
+        let (batch, rest) = left.split_at(fitting(&empty, left));
+        mutation::enqueue(conn, &track_edit(playlist_id, Vec::new(), batch.to_vec())).await?;
+        left = rest;
+    }
     Ok(())
 }
 
@@ -435,36 +541,28 @@ pub async fn add_playlist_tracks_in_tx(
         .execute(&mut *conn)
         .await?;
 
-    mutation::enqueue(
-        conn,
-        &Mutation::UpdatePlaylist {
-            playlist_id: playlist_id.to_string(),
-            name: None,
-            comment: None,
-            public: None,
-            add: track_ids.to_vec(),
-            remove_indexes: Vec::new(),
-            clear_comment: false,
-        },
-    )
-    .await?;
+    enqueue_added_tracks(conn, playlist_id, track_ids).await?;
     Ok(())
 }
 
 /// Move the track at `from` to `to` within a playlist (positions in the
 /// current order). The projection is rewritten and the whole new order is
-/// sent to the server.
+/// sent to the server. `track_id` as for [`remove_playlist_track`].
 pub async fn reorder_playlist(
     state: &AppState,
     playlist_id: &str,
     from: usize,
     to: usize,
-) -> AppResult<()> {
+    track_id: &str,
+) -> AppResult<bool> {
     let pool = lease(state).await?;
     let mut tx = pool.begin().await?;
+    if !still_listed_at(&mut tx, playlist_id, from, track_id).await? {
+        return Ok(false);
+    }
     reorder_playlist_in_tx(&mut tx, playlist_id, from, to).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 /// The server's playlist mutation has no move / insert-at-index — it
@@ -472,7 +570,11 @@ pub async fn reorder_playlist(
 /// remove every current position, then add the tracks back in the new
 /// order. `remove_indexes` lines up with the server because the projection
 /// mirrors every pending mutation, so its length equals the server's when
-/// this one is applied. Fine for the small playlists a projection holds.
+/// this one is applied.
+///
+/// It goes in one request or not at all. Cut into several, a push stopped
+/// between two would leave the server with part of the playlist, so one too
+/// long for a request is refused here, before anything changes.
 pub async fn reorder_playlist_in_tx(
     conn: &mut SqliteConnection,
     playlist_id: &str,
@@ -498,6 +600,16 @@ pub async fn reorder_playlist_in_tx(
     }
     let moved = ordered.remove(from);
     ordered.insert(to, moved);
+    let replacement = track_edit(playlist_id, ordered, (0..len).collect());
+    if json_len(&replacement.playlist_body()) > PLAYLIST_BODY_LIMIT {
+        return Err(AppError::shown(
+            crate::error::ShownKind::ServerPlaylistTooLongToReorder,
+            "this playlist is too long for its order to be changed on the server",
+        ));
+    }
+    let Mutation::UpdatePlaylist { add: ordered, .. } = &replacement else {
+        unreachable!("track_edit builds an update");
+    };
 
     sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
         .bind(playlist_id)
@@ -520,19 +632,7 @@ pub async fn reorder_playlist_in_tx(
         .execute(&mut *conn)
         .await?;
 
-    mutation::enqueue(
-        conn,
-        &Mutation::UpdatePlaylist {
-            playlist_id: playlist_id.to_string(),
-            name: None,
-            comment: None,
-            public: None,
-            add: ordered,
-            remove_indexes: (0..len).collect(),
-            clear_comment: false,
-        },
-    )
-    .await?;
+    mutation::enqueue(conn, &replacement).await?;
     Ok(())
 }
 
@@ -967,6 +1067,10 @@ pub async fn set_track_metadata(
 /// they filled in, and a deliberate blank for one they cleared — and
 /// the drain overwrites it with the server's reply, which is the only
 /// place the underlying tag can be learnt.
+///
+/// The row keeps its date (`cached_at`), which says when the server was last
+/// known to have the track, and 0 once it said it deleted it: nothing here
+/// comes from the server.
 pub async fn set_track_metadata_in_tx(
     conn: &mut SqliteConnection,
     track_id: &str,
@@ -993,8 +1097,7 @@ pub async fn set_track_metadata_in_tx(
                 year        = ?,
                 track_no    = ?,
                 disc_no     = ?,
-                sort_artist = ?,
-                cached_at   = ?
+                sort_artist = ?
           WHERE remote_id = ?",
     )
     // NOT NULL, and the same fallback the mirror's upsert uses: an
@@ -1012,7 +1115,6 @@ pub async fn set_track_metadata_in_tx(
             .as_deref()
             .map(waveflow_core::metadata::name_match::normalize_name),
     )
-    .bind(now_ms())
     .bind(track_id)
     .execute(&mut *conn)
     .await?;

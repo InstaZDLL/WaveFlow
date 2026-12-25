@@ -128,7 +128,7 @@ async fn copy_pool(
 
 /// [`pinned_pool`], for a decision on a link: confirming, refusing, its
 /// playback preference, removing it (`ReconciliationLinkProfileChanged`).
-async fn link_pool(
+pub(super) async fn link_pool(
     state: &AppState,
     expected_profile_id: i64,
 ) -> AppResult<crate::state::ProfilePool> {
@@ -311,22 +311,41 @@ pub async fn remote_copy_reconciliation_rating(
 
 /// Preview an explicit playlist conversion. No rows are written; every source
 /// position is returned with its reconciliation status so the UI can require a
-/// deliberate confirmation.
+/// deliberate confirmation. `order` is the order a local playlist's page shows
+/// its tracks in, absent for the stored one.
 #[tauri::command]
 pub async fn remote_preview_playlist_conversion(
     state: tauri::State<'_, AppState>,
     direction: String,
     source_id: String,
+    order: Option<Vec<i64>>,
 ) -> AppResult<crate::remote::reconciliation::PlaylistConversionPreview> {
     let pool = state.require_profile_pool().await?;
-    crate::remote::reconciliation::preview_playlist_conversion(&pool, &direction, &source_id).await
+    crate::remote::reconciliation::preview_playlist_conversion(
+        &pool,
+        &direction,
+        &source_id,
+        order.as_deref(),
+    )
+    .await
 }
 
-/// Convert a playlist only when every source row still has a confirmed link.
-/// The backend rebuilds the preview inside the write transaction so a stale
-/// browser confirmation cannot silently omit tracks. `expected_profile_id` is
+/// What a conversion wrote, and where it stands on the server when that is
+/// where it goes.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ConvertedPlaylist {
+    #[serde(flatten)]
+    result: crate::remote::reconciliation::PlaylistConversionResult,
+    push: Option<super::projection::PlaylistPush>,
+}
+
+/// Convert a playlist the user confirmed on its preview. The backend rebuilds
+/// the preview inside the write transaction and refuses the copy
+/// (`PlaylistPreviewChanged`) when its `fingerprint` is no longer
+/// `previewed`, so what is copied is what was shown. `expected_profile_id` is
 /// the profile the preview was read on: another one active answers
-/// `ReconciliationProfileChanged` and converts nothing.
+/// `ReconciliationProfileChanged` and converts nothing. `order` is the one
+/// that was previewed.
 #[tauri::command]
 pub async fn remote_convert_playlist(
     app: tauri::AppHandle,
@@ -334,12 +353,35 @@ pub async fn remote_convert_playlist(
     direction: String,
     source_id: String,
     expected_profile_id: i64,
-) -> AppResult<crate::remote::reconciliation::PlaylistConversionResult> {
+    order: Option<Vec<i64>>,
+    previewed: String,
+) -> AppResult<ConvertedPlaylist> {
     let pool = copy_pool(&state, expected_profile_id).await?;
-    let result =
-        crate::remote::reconciliation::convert_playlist(&pool, &direction, &source_id).await?;
-    if direction == "local_to_server" {
-        crate::remote::drain::spawn(app);
+    let result = crate::remote::reconciliation::convert_playlist(
+        &pool,
+        &direction,
+        &source_id,
+        order.as_deref(),
+        &previewed,
+    )
+    .await;
+    // A server playlist whose list is in doubt is one the queue settles.
+    if result.is_err() && direction == "server_to_local" {
+        crate::remote::drain::spawn(app.clone());
+    }
+    let result = result?;
+    let mut push = None;
+    if let Some(queued) = &result.queued {
+        push = Some(
+            super::projection::push_playlist(
+                app,
+                &pool,
+                expected_profile_id,
+                queued.binding.as_deref().unwrap_or_default(),
+                &queued.operations,
+            )
+            .await?,
+        );
     } else if let Ok(playlist_id) = result.destination_id.parse::<i64>() {
         crate::commands::playlist_cover::maybe_regen_auto_cover(
             &pool,
@@ -349,5 +391,5 @@ pub async fn remote_convert_playlist(
         )
         .await;
     }
-    Ok(result)
+    Ok(ConvertedPlaylist { result, push })
 }

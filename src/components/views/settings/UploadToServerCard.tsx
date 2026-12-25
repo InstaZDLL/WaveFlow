@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { useProfile } from "../../../hooks/useProfile";
 import { listen } from "@tauri-apps/api/event";
-import { Loader2, Search, Upload, X } from "lucide-react";
+import { AlertTriangle, Loader2, Search, Upload, X } from "lucide-react";
 import {
   remoteCancelUpload,
   remoteGetStatus,
@@ -16,6 +22,7 @@ import {
   type UploadSurveyProgress,
 } from "../../../lib/tauri/remoteServer";
 import { backendErrorText } from "../../../lib/backendError";
+import { notifyRemoteChanged } from "../../../hooks/useRemoteSource";
 import { useKeptState, type KeptMemory } from "../../../hooks/useKeptSetting";
 
 const VISIBLE: KeptMemory<boolean> = {
@@ -27,6 +34,27 @@ const LIBRARIES: KeptMemory<UploadLibrary[]> = {
   name: "upload libraries",
   scope: "profile",
   initial: [],
+};
+
+/** How the last upload ended: its outcome, or the error that cut it. */
+interface LastUpload {
+  /** The library it was for, by id: another account's is not on screen. */
+  libraryId: string;
+  libraryName: string;
+  outcome: UploadOutcome | null;
+  error: unknown;
+}
+
+/**
+ * Kept until the next upload or a profile switch, a survey and a visit to
+ * another page included: a library that takes no uploads refuses the next one
+ * too, and a survey that wiped the reason left "34 missing" on screen with
+ * nothing to say why they still were.
+ */
+const LAST_UPLOAD: KeptMemory<LastUpload | null> = {
+  name: "last upload",
+  scope: "profile",
+  initial: null,
 };
 
 /**
@@ -57,7 +85,7 @@ export function UploadToServerCard() {
   const [listed, setListed] = useState(false);
   const readSeqRef = useRef(0);
   const [plan, setPlan] = useState<UploadPlan | null>(null);
-  const [outcome, setOutcome] = useState<UploadOutcome | null>(null);
+  const [last, setLast, askLast] = useKeptState(LAST_UPLOAD);
   const [surveyProgress, setSurveyProgress] =
     useState<UploadSurveyProgress | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(
@@ -168,7 +196,6 @@ export function UploadToServerCard() {
     setPicked(null);
     setListed(false);
     setPlan(null);
-    setOutcome(null);
     // Including the busy flag: the in-flight call's `finally` now belongs to
     // the previous generation and will decline to clear it, which would leave
     // the card disabled for good.
@@ -218,50 +245,61 @@ export function UploadToServerCard() {
       mountedRef.current && generationRef.current === generation;
     setBusy("survey");
     setError(null);
-    setOutcome(null);
     setSurveyProgress(null);
     try {
       const next = await remoteUploadSurvey();
       if (current()) setPlan(next);
     } catch (err) {
-      if (current()) setError(String(err));
+      if (current()) setError(backendErrorText(err, t));
     } finally {
       if (current()) {
         setBusy(null);
         setSurveyProgress(null);
       }
     }
-  }, []);
+  }, [t]);
 
   const upload = useCallback(async () => {
     if (!picked || !plan || plan.candidates.length === 0) return;
     const generation = generationRef.current;
     const current = () =>
       mountedRef.current && generationRef.current === generation;
+    const target = {
+      libraryId: picked,
+      libraryName:
+        libraries.find((library) => library.library_id === picked)?.name ?? "",
+    };
     setBusy("upload");
     setError(null);
+    setLast(null);
+    // Kept whether or not the page is still open when the upload ends, but
+    // not across a switch to another profile, even one that came back.
+    const answered = askLast();
     setUploadProgress(null);
     try {
-      const next = await remoteUploadTracks(
+      const outcome = await remoteUploadTracks(
         picked,
         plan.candidates.map((candidate) => candidate.track_id),
       );
+      answered({ ...target, outcome, error: null });
+      // The copy of the catalogue lists what was sent: what was read from it
+      // before (a playlist's preview) is out of date.
+      notifyRemoteChanged();
       if (current()) {
-        setOutcome(next);
         // Whatever was sent is linked now, so the plan on screen describes a
         // library that no longer exists. Re-surveying is cheap after the
         // first pass — the digests are cached — but it is the user's call.
         setPlan(null);
       }
     } catch (err) {
-      if (current()) setError(backendErrorText(err, t));
+      answered({ ...target, outcome: null, error: err });
     } finally {
       if (current()) {
         setBusy(null);
         setUploadProgress(null);
       }
     }
-  }, [picked, plan, t]);
+  }, [picked, plan, libraries, setLast, askLast]);
 
   const cancel = useCallback(() => {
     void remoteCancelUpload().catch(() => {});
@@ -270,17 +308,16 @@ export function UploadToServerCard() {
   if (!visible) return null;
 
   const running = busy !== null;
-  const pct =
-    uploadProgress && uploadProgress.total > 0
-      ? Math.min(
-          100,
-          Math.round((uploadProgress.sent / uploadProgress.total) * 100),
-        )
+  // Only once something really goes: a sweep the server refuses, or one still
+  // waiting for its first answer, has no bar to show.
+  const moving =
+    uploadProgress !== null &&
+    (uploadProgress.uploaded > 0 || uploadProgress.sending !== null);
+  const pct = moving ? uploadPercent(uploadProgress) : 0;
+  const shown =
+    last && libraries.some((library) => library.library_id === last.libraryId)
+      ? last
       : null;
-  const refusals = new Map<string, number>();
-  for (const skipped of outcome?.skipped ?? []) {
-    refusals.set(skipped.reason, (refusals.get(skipped.reason) ?? 0) + 1);
-  }
 
   return (
     <div className="settings-block">
@@ -340,7 +377,7 @@ export function UploadToServerCard() {
 
           {plan && (
             <div className="space-y-3">
-              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+              <dl className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-sm">
                 <div>
                   <dt className="text-xs text-zinc-500 dark:text-zinc-400">
                     {t("remote.upload.statMissing")}
@@ -355,6 +392,14 @@ export function UploadToServerCard() {
                   </dt>
                   <dd className="tabular-nums text-zinc-900 dark:text-zinc-100">
                     {plan.linked_offline}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {t("remote.upload.statDuplicates")}
+                  </dt>
+                  <dd className="tabular-nums text-zinc-900 dark:text-zinc-100">
+                    {plan.duplicates}
                   </dd>
                 </div>
                 <div>
@@ -432,35 +477,129 @@ export function UploadToServerCard() {
           )}
 
           {busy === "upload" && (
-            <div className="h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-700 overflow-hidden">
-              <div
-                className="h-full bg-emerald-500 transition-[width]"
-                style={{ width: pct === null ? "35%" : `${pct}%` }}
-              />
+            <div className="space-y-1.5" role="status">
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                {moving
+                  ? t("remote.upload.sending", {
+                      done: uploadProgress.uploaded,
+                      total: uploadProgress.tracks - uploadProgress.present,
+                    })
+                  : t("remote.upload.asking")}
+                {uploadProgress !== null &&
+                  uploadProgress.refused > 0 &&
+                  ` · ${t("remote.upload.notSent", {
+                    count: uploadProgress.refused,
+                  })}`}
+              </p>
+              {moving && (
+                <div className="h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-700 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 transition-[width]"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              )}
             </div>
           )}
 
-          {outcome && !running && (
-            <div className="space-y-1">
-              <p className="text-xs text-zinc-600 dark:text-zinc-300">
-                {t("remote.upload.sent", { count: outcome.uploaded.length })}
-                {outcome.cancelled && ` · ${t("remote.upload.stopped")}`}
-              </p>
-              {[...refusals.entries()].map(([reason, count]) => (
-                <p
-                  key={reason}
-                  className="text-xs text-zinc-500 dark:text-zinc-400"
-                >
-                  {t(`remote.upload.refusal.${reason}`, { count })}
-                </p>
-              ))}
-            </div>
-          )}
+          {shown && busy !== "upload" && <LastUploadReport last={shown} />}
 
           {error && (
             <p className="text-xs text-red-600 dark:text-red-400">{error}</p>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** How far an upload is, over the tracks it has to send: a track the server
+ *  turned out to have is not one of them. A refused one never counts. */
+function uploadPercent(progress: UploadProgress): number {
+  const { sending } = progress;
+  const tracks = progress.tracks - progress.present;
+  if (tracks === 0) return 0;
+  const partial =
+    sending && sending.total > 0 ? sending.sent / sending.total : 0;
+  const done = progress.uploaded + partial;
+  return Math.min(100, Math.round((done / tracks) * 100));
+}
+
+/** How the last upload ended, and what to do about it when it was refused. */
+function LastUploadReport({ last }: { last: LastUpload }) {
+  const { t } = useTranslation();
+  const { outcome } = last;
+  if (!outcome) {
+    return (
+      <Notice title={t("remote.upload.interrupted")}>
+        <p>{backendErrorText(last.error, t)}</p>
+      </Notice>
+    );
+  }
+  const reasons = new Map<string, number>();
+  for (const { reason } of outcome.skipped) {
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  }
+  const present = reasons.get("present") ?? 0;
+  const closed = reasons.has("library_closed");
+  const notSent = outcome.skipped.length - present + outcome.unasked;
+  const lines = (
+    <>
+      {[...reasons.entries()]
+        // The closed library is one answer for all that was left, said in
+        // full below rather than counted as one track's.
+        .filter(([reason]) => reason !== "library_closed")
+        .map(([reason, count]) => (
+          <p key={reason}>{t(`remote.upload.refusal.${reason}`, { count })}</p>
+        ))}
+      {closed && (
+        <>
+          <p>
+            {t("remote.upload.closed", { library: last.libraryName })}{" "}
+            {t("remote.upload.notSent", { count: notSent })}
+          </p>
+          <p>{t("remote.upload.closedHelp")}</p>
+          <p>{t("remote.upload.closedDocker")}</p>
+        </>
+      )}
+      {reasons.has("failed") && <p>{t("remote.upload.failedHelp")}</p>}
+      {outcome.unlisted > 0 && (
+        <p>{t("remote.upload.unlisted", { count: outcome.unlisted })}</p>
+      )}
+    </>
+  );
+  const sent =
+    (outcome.uploaded.length === 0 && notSent > 0
+      ? t("remote.upload.nothingSent")
+      : t("remote.upload.sent", { count: outcome.uploaded.length })) +
+    (outcome.cancelled ? ` · ${t("remote.upload.stopped")}` : "");
+  if (notSent > 0 || outcome.unlisted > 0)
+    return <Notice title={sent}>{lines}</Notice>;
+  return (
+    <div className="space-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+      <p className="text-zinc-600 dark:text-zinc-300">{sent}</p>
+      {lines}
+    </div>
+  );
+}
+
+/** Something did not go through, and the user has to be able to see it. */
+function Notice({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div
+      role="status"
+      className="flex items-start gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3"
+    >
+      <AlertTriangle
+        size={16}
+        className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-500"
+        aria-hidden="true"
+      />
+      <div className="min-w-0 space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
+        <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+          {title}
+        </p>
+        {children}
       </div>
     </div>
   );

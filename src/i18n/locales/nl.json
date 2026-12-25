@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} nummers",
       "playlistSubtextPending_zero": "0 nummers · nog niet verstuurd",
       "playlistSubtextPending_one": "{{count}} nummer · nog niet verstuurd",
-      "playlistSubtextPending_other": "{{count}} nummers · nog niet verstuurd"
+      "playlistSubtextPending_other": "{{count}} nummers · nog niet verstuurd",
+      "playlistSubtextRefused_zero": "0 nummers · geweigerd",
+      "playlistSubtextRefused_one": "{{count}} nummer · geweigerd",
+      "playlistSubtextRefused_other": "{{count}} nummers · geweigerd"
     },
     "pins": {
       "title": "Vastgezet",
@@ -1330,6 +1333,7 @@
     "export": {
       "dialogTitle": "Afspeellijst als M3U exporteren"
     },
+    "order": "Volgorde: {{order}}",
     "emptyTitle": "Deze afspeellijst is leeg",
     "emptyDescription": "Voeg nummers uit je bibliotheken toe met de +-knop op elke rij.",
     "noneTitle": "Geen afspeellijst geselecteerd",
@@ -3857,7 +3861,11 @@
       "keepingProgress": "Downloaden voor offline gebruik… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} offline beschikbaar",
       "keptOffline_other": "{{count}} offline beschikbaar",
-      "keptOffline_zero": "niets offline beschikbaar"
+      "keptOffline_zero": "niets offline beschikbaar",
+      "refused": {
+        "creation": "geweigerd door de server: hij bestaat alleen hier",
+        "change": "de server heeft een van de wijzigingen geweigerd"
+      }
     },
     "reconciliation": {
       "title": "Lokaal ↔ server-koppeling",
@@ -3873,13 +3881,16 @@
       "copyFavoriteServerToLocal": "Favoriet server → lokaal",
       "copyRatingLocalToServer": "Beoordeling lokaal → server",
       "copyRatingServerToLocal": "Beoordeling server → lokaal",
-      "statusStale": "verouderd",
+      "linkLocalChanged": "Het lokale bestand is sinds de koppeling gewijzigd (door een beoordeling of een tag, bijvoorbeeld), of de koppeling is niet gecontroleerd sinds je je voor het laatst aanmeldde: daar zorgt ‘Overeenkomsten zoeken’ voor. Favorieten, beoordelingen en afspeellijsten worden hoe dan ook gekopieerd; elke kant speelt zijn eigen bestand.",
+      "linkServerChanged": "Het bestand op de server is sinds de koppeling gewijzigd: via deze koppeling kan niets meer worden gekopieerd. Ontkoppel het en start daarna ‘Overeenkomsten zoeken’.",
+      "linkServerAbsent": "Dit nummer staat niet in de kopie van de servercatalogus: het is daar verwijderd, of de kopie is niet bijgewerkt. Kopieer de catalogus opnieuw; ontbreekt het nog steeds, ontkoppel het dan.",
+      "linkFileMissing": "Het lokale bestand ontbreekt: er wordt niets gekopieerd tot het terug is.",
       "localFirst": "Lokaal eerst",
       "serverFirst": "Server eerst",
       "playbackPreference": "Afspeelvoorkeur voor {{title}}",
       "unlink": "{{title}} ontkoppelen",
       "conversionTitle": "Expliciete afspeellijstkopie",
-      "conversionSubtitle": "Een voorbeeld moet elke identiteitskoppeling bevestigen. Er wordt niets stilzwijgend samengevoegd of weggelaten.",
+      "conversionSubtitle": "Een voorbeeld toont eerst wat er wordt gekopieerd en wat dat blokkeert. Er wordt niets stilzwijgend samengevoegd of weggelaten.",
       "conversionDirection": "Kopieerrichting afspeellijst",
       "conversionLocalToServer": "Lokaal → server",
       "conversionServerToLocal": "Server → lokaal",
@@ -3887,8 +3898,14 @@
       "conversionNoPlaylists": "Geen afspeellijsten",
       "conversionPreview": "Voorbeeld",
       "conversionConfirm": "Kopie bevestigen",
+      "conversionBlockedHint": "Er wordt niets gekopieerd zolang een nummer dat blokkeert. Start voor een niet-gekoppeld nummer ‘Overeenkomsten zoeken’ of upload het naar de server; staat het niet in de kopie van de catalogus, kopieer de catalogus dan opnieuw; is het bestand op de server gewijzigd, ontkoppel het nummer dan eerst. Haal het anders uit de afspeellijst.",
+      "conversionBlockedHintLocal": "Er wordt niets gekopieerd zolang een nummer dat blokkeert. Importeer een nummer dat je niet hebt in de bibliotheek; heb je het al, start dan ‘Overeenkomsten zoeken’; staat het niet in de kopie van de catalogus, kopieer de catalogus dan opnieuw; is het bestand op de server gewijzigd, ontkoppel het nummer dan eerst. Haal het anders uit de afspeellijst.",
       "itemStatusConfirmed": "bevestigd",
-      "itemStatusStale": "verouderd",
+      "itemStatusLocalChanged": "het lokale bestand is sinds de koppeling gewijzigd (door een beoordeling of een tag, bijvoorbeeld): toch gekopieerd",
+      "itemStatusFileUnreadable": "het lokale bestand is niet leesbaar: toch gekopieerd",
+      "itemStatusFileMissing": "lokaal bestand ontbreekt",
+      "itemStatusServerGone": "niet in de kopie van de servercatalogus",
+      "itemStatusStale": "het bestand op de server is sinds de koppeling gewijzigd",
       "itemStatusUnlinkedOrAmbiguous": "niet gekoppeld of dubbelzinnig",
       "itemStatusDuplicate": "duplicaat",
       "candidateHeading": "Identieke kopieën vereisen bevestiging",
@@ -3905,22 +3922,22 @@
       "summaryLinked_other": "{{count}} automatisch gekoppeld",
       "summaryGroups_one": "{{count}} groep vereist een keuze",
       "summaryGroups_other": "{{count}} groepen vereisen een keuze",
-      "summaryStale_one": " · {{count}} verouderd",
-      "summaryStale_other": " · {{count}} verouderd",
+      "summaryStale_one": " · {{count}} koppeling die niet meer klopt",
+      "summaryStale_other": " · {{count}} koppelingen die niet meer kloppen",
       "summaryUnreadable_one": " · {{count}} onleesbaar",
       "summaryUnreadable_other": " · {{count}} onleesbaar",
       "conversionSourceOption_one": "{{name}} · {{count}} nummer",
       "conversionSourceOption_other": "{{name}} · {{count}} nummers",
-      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} nummer heeft een bevestigde koppeling",
-      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} nummers hebben bevestigde koppelingen",
-      "conversionBlocked_one": " · {{count}} zonder bevestigde koppeling",
-      "conversionBlocked_other": " · {{count}} zonder bevestigde koppeling",
+      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} nummer kan worden gekopieerd",
+      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} nummers kunnen worden gekopieerd",
+      "conversionBlocked_one": " · {{count}} blokkeert de kopie",
+      "conversionBlocked_other": " · {{count}} blokkeren de kopie",
       "conversionSuccessServer_one": "{{count}} nummer naar de server gekopieerd.",
       "conversionSuccessServer_other": "{{count}} nummers naar de server gekopieerd.",
       "conversionSuccessLocal_one": "{{count}} nummer naar de lokale bibliotheek gekopieerd.",
       "conversionSuccessLocal_other": "{{count}} nummers naar de lokale bibliotheek gekopieerd.",
       "bulkTitle": "Acties voor alle koppelingen",
-      "bulkHint": "Gebruikt de koppelingen zoals de laatste ‘Overeenkomsten zoeken’ ze achterliet: er wordt geen bestand opnieuw gelezen en de kopieën slaan verouderde koppelingen over. Elke actie toont eerst wat ze verandert.",
+      "bulkHint": "Gebruikt de koppelingen zoals de laatste ‘Overeenkomsten zoeken’ ze achterliet: er wordt geen bestand opnieuw gelezen. De kopieën slaan koppelingen over waarvan het bestand op de server is gewijzigd of verdwenen. Elke actie toont eerst wat ze verandert.",
       "favoritesLabel": "Favorieten",
       "ratingsLabel": "Beoordelingen",
       "playbackLabel": "Afspelen",
@@ -3929,7 +3946,7 @@
       "ratingFillGaps": "Alleen lege aanvullen",
       "ratingOverwrite": "Overschrijven",
       "defaultPreferenceLabel": "Waarvandaan nieuwe koppelingen afspelen",
-      "applyToAll": "Op alle koppelingen toepassen, verouderde inbegrepen",
+      "applyToAll": "Op alle koppelingen toepassen, ook op die welke niet meer kloppen",
       "bulkCounting": "Tellen…",
       "bulkConfirm": "Toepassen",
       "previewServer": "Op de server: {{changes}}",
@@ -3949,8 +3966,8 @@
       "reasonPreference": "speelt van de andere kant",
       "statLinks_one": "{{count}} bevestigde koppeling",
       "statLinks_other": "{{count}} bevestigde koppelingen",
-      "statStale_one": "{{count}} verouderd",
-      "statStale_other": "{{count}} verouderd",
+      "statStale_one": "{{count}} koppeling die niet meer klopt",
+      "statStale_other": "{{count}} koppelingen die niet meer kloppen",
       "statGroups_one": "{{count}} groep te beslissen",
       "statGroups_other": "{{count}} groepen te beslissen",
       "statFavorites_one": "{{count}} afwijkende favoriet",
@@ -3967,7 +3984,7 @@
       "previewRemove_other": "{{count}} te verwijderen",
       "previewLinks_one": "{{count}} koppeling wordt gewijzigd",
       "previewLinks_other": "{{count}} koppelingen worden gewijzigd",
-      "previewIncludesStale": "Verouderde koppelingen zijn inbegrepen.",
+      "previewIncludesStale": "Koppelingen die niet meer kloppen zijn inbegrepen.",
       "bulkDone_one": "Klaar: {{count}} koppeling bijgewerkt.",
       "bulkDone_other": "Klaar: {{count}} koppelingen bijgewerkt.",
       "bulkStopped_one": "Gestopt: {{count}} koppeling bijgewerkt vóór het stoppen.",
@@ -4053,11 +4070,21 @@
         "unsupported_format": "Indeling die de server weigert: {{count}}",
         "too_large": "Te groot: {{count}}",
         "quota_exceeded": "Geen ruimte meer op de server: {{count}}",
-        "library_closed": "Bibliotheek accepteert geen uploads: {{count}}",
         "too_many_sessions": "Te veel uploads tegelijk: {{count}}",
         "unknown_verdict": "Onbekend antwoord van de server: {{count}}",
         "failed": "Mislukt: {{count}}"
-      }
+      },
+      "statDuplicates": "Kopieën van een gekoppeld bestand",
+      "sending": "Geüploade nummers: {{done}} van {{total}}",
+      "asking": "Wachten op antwoord van de server…",
+      "notSent": "Niet geüpload: {{count}}",
+      "closed": "De bibliotheek ‘{{library}}’ accepteert geen uploads.",
+      "closedHelp": "Openzetten doe je op de website van de server: Settings → Admin → ‘Name, folder and deletion’ → ‘Accept uploads’.",
+      "closedDocker": "Draait de server in Docker, dan moet ook de muziekmap beschrijfbaar zijn (zonder :ro).",
+      "failedHelp": "De oorzaak van de fouten staat in het logboek van WaveFlow.",
+      "nothingSent": "Er is niets geüpload",
+      "interrupted": "De upload is onderbroken",
+      "unlisted": "Geüpload, maar nog niet in de kopie van de catalogus: {{count}}. Klik hierboven op ‘Kopiëren’ bij ‘Servercatalogus’."
     },
     "tags": {
       "action": "Metadata corrigeren",
@@ -4097,7 +4124,8 @@
       "reconcile_bulk": "Kopiëren via serverkoppelingen",
       "server_push": "Wijzigingen naar de server sturen",
       "server_copy": "Volgend nummer kopiëren van de server"
-    }
+    },
+    "refused": "Geweigerd: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "de hele bibliotheek",
@@ -5065,7 +5093,12 @@
     "reconciliation_profile_changed": "Een ander profiel werd actief: er is niets gekopieerd.",
     "reconciliation_binding_changed": "Er is een ander serveraccount aangemeld: de kopie is gestopt, wat al gekopieerd was blijft behouden.",
     "reconciliation_link_profile_changed": "Een ander profiel werd actief: er is niets gewijzigd.",
-    "remote_account_changed": "Intussen is er een ander serveraccount aangemeld: de bewerking is gestopt."
+    "remote_account_changed": "Intussen is er een ander serveraccount aangemeld: de bewerking is gestopt.",
+    "upload_running": "Er loopt al een analyse of een upload naar de server.",
+    "server_playlist_too_long_to_reorder": "Deze afspeellijst is te lang om de volgorde op de server te wijzigen.",
+    "playlist_changed": "De afspeellijst is intussen gewijzigd: er is niets weggeschreven. Probeer het opnieuw.",
+    "playlist_preview_changed": "Wat het voorbeeld liet zien is gewijzigd: er is niets gekopieerd. Vraag een nieuw voorbeeld op.",
+    "reconciliation_link_broken": "Er is niets gekopieerd: het nummer op de server is gewijzigd of staat niet meer in de kopie van de catalogus, of het lokale bestand ontbreekt. De zin onder deze koppeling in de lijst zegt wat je kunt doen."
   },
   "wavesync": {
     "menu": {
@@ -5158,5 +5191,19 @@
     "notice": {
       "addedSkipped": "Toegevoegd aan WaveSync: {{count}} · niet te delen: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Afspeellijst aangemaakt op de server",
+    "waiting": "De afspeellijst gaat naar de server zodra die antwoordt",
+    "refused": "De server heeft de afspeellijst geweigerd",
+    "partial": "De server heeft maar een deel van de afspeellijst overgenomen",
+    "added": "Nummers in de afspeellijst van de server: {{n}}",
+    "missing": "Nummers zonder koppeling met de server: {{n}}",
+    "missingHelp": "Ze ontbreken dus in die afspeellijst. Koppelen of uploaden: Instellingen → Verbindingen.",
+    "refusedHelp": "Hier is hij wel aangemaakt. De weigering staat in Instellingen → Verbindingen.",
+    "failed": "De afspeellijst is niet aangemaakt op de server",
+    "failedHelp": "Hier is hij wel aangemaakt. De oorzaak staat in het logboek van WaveFlow.",
+    "noAccount": "Hier is hij wel aangemaakt, maar er is geen serveraccount aangemeld.",
+    "notFilled": "De nummers konden niet aan de afspeellijst hier worden toegevoegd."
   }
 }

@@ -33,7 +33,6 @@ import { useMultiSelect } from "../../hooks/useMultiSelect";
 import { useSelectAllShortcut } from "../../hooks/useSelectAllShortcut";
 import { listLikedTrackIds, toggleLikeTrack } from "../../lib/tauri/track";
 import {
-  exportPlaylistM3u,
   getPlaylist,
   listPlaylistPlaceholders,
   removePlaylistPlaceholder,
@@ -43,6 +42,7 @@ import {
   type Playlist,
   type PlaylistPlaceholder,
 } from "../../lib/tauri/playlist";
+import { listen } from "@tauri-apps/api/event";
 import {
   remoteAddPlaylistTracks,
   remoteDeletePlaylist,
@@ -52,6 +52,7 @@ import {
   remoteGetPlayQueue,
   remoteListPlaylists,
   remoteListPlaylistTracks,
+  PLAYLISTS_SETTLED_EVENT,
   remotePlayPlaylist,
   remotePlayTracks,
   remoteRemovePlaylistTrack,
@@ -71,7 +72,10 @@ import { PlaylistIcon } from "../../lib/PlaylistIcon";
 import { RemoteArtwork } from "../common/RemoteArtwork";
 import { resolveArtwork, resolveRemoteImage } from "../../lib/tauri/artwork";
 import { isRemoteTrack } from "../../lib/playerSources";
-import { notifyRemoteChanged } from "../../hooks/useRemoteSource";
+import {
+  notifyRemoteChanged,
+  useRemoteSource,
+} from "../../hooks/useRemoteSource";
 import { useSortMemory } from "../../hooks/useSortMemory";
 import { useCreatePlaylistFromModal } from "../../hooks/useCreatePlaylistFromModal";
 import { useRemoteArtworkSrc } from "../../hooks/useRemoteArtworkSrc";
@@ -81,23 +85,19 @@ import {
 } from "../../hooks/usePlaylistAccent";
 import { formatPlaylistDuration } from "../../lib/playlistDuration";
 import {
+  exportDialogTitle,
+  exportPlaylistAsShown,
+  playlistSortContext,
+  playlistSortMode,
+  sortPlaylistTracks,
+  PLAYLIST_SORT_MODES,
   type PlaylistSortMode,
-  type PlaylistTrack,
-} from "./playlist/playlistTypes";
+} from "../../lib/playlistOrder";
+import { type PlaylistTrack } from "./playlist/playlistTypes";
 import { PlaylistTrackTable } from "./playlist/PlaylistTrackTable";
 import { PlaylistSortMenu } from "./playlist/PlaylistSortMenu";
 import { PlaylistSkeleton } from "./playlist/PlaylistSkeleton";
 import { backendErrorText } from "../../lib/backendError";
-
-const PLAYLIST_SORT_MODES: ReadonlyArray<PlaylistSortMode> = [
-  "custom",
-  "title",
-  "artist",
-  "album",
-  "added_at",
-  "duration_ms",
-  "filename",
-];
 
 /**
  * The subset a server playlist can actually back. `added_at` and
@@ -114,6 +114,19 @@ const REMOTE_SORT_MODES: ReadonlyArray<PlaylistSortMode> = [
   "duration_ms",
 ];
 
+const rowIds = new Map<string, number>();
+
+/** A row's id, the same at every read: its track, and which of its copies in
+ *  the list `seen` is counting. */
+function rowIdOf(trackId: string, seen: Map<string, number>): number {
+  const copy = seen.get(trackId) ?? 0;
+  seen.set(trackId, copy + 1);
+  const key = `${copy}:${trackId}`;
+  const id = rowIds.get(key) ?? -(rowIds.size + 1);
+  rowIds.set(key, id);
+  return id;
+}
+
 /**
  * A server playlist's tracks in the shape the table already speaks.
  *
@@ -123,6 +136,7 @@ const REMOTE_SORT_MODES: ReadonlyArray<PlaylistSortMode> = [
  * which is what those fields already mean locally before enrichment.
  */
 function toPlaylistTracks(rows: RemoteTrack[]): PlaylistTrack[] {
+  const seen = new Map<string, number>();
   return rows.map((row, index) => ({
     source: "remote" as const,
     remote_id: row.id,
@@ -132,8 +146,9 @@ function toPlaylistTracks(rows: RemoteTrack[]): PlaylistTrack[] {
     remote_starred: row.starred,
     // Negative so a leak is obvious rather than colliding with a real
     // rowid, and distinct per row so drag-and-drop keeps a stable handle
-    // even when the server holds the same track twice in one playlist.
-    id: -(index + 1),
+    // even when the server holds the same track twice in one playlist, or
+    // the list is read again while a row is held.
+    id: rowIdOf(row.id, seen),
     library_id: -1,
     title: row.title ?? "",
     album_id: null,
@@ -206,20 +221,6 @@ function keptMixTrackIds(tracks: PlaylistTrack[]): number[] {
     .map((track) => track.id);
 }
 
-/** Cross-platform basename — handles both Windows (`\`) and POSIX
- *  (`/`) separators since profiles can ship libraries scanned on
- *  either OS, and an imported `.waveflow` archive may cross
- *  platforms. */
-function basename(path: string): string {
-  const slash = path.lastIndexOf("/");
-  const back = path.lastIndexOf("\\");
-  return path.slice(Math.max(slash, back) + 1);
-}
-
-function isPlaylistSortMode(value: string): value is PlaylistSortMode {
-  return (PLAYLIST_SORT_MODES as readonly string[]).includes(value);
-}
-
 interface PlaylistViewProps {
   playlistId: number | null;
   /** Set instead of `playlistId` when the playlist is the bound server's.
@@ -280,7 +281,13 @@ export function PlaylistView({
   // in their place, never played, never counted as tracks.
   const [placeholders, setPlaceholders] = useState<PlaylistPlaceholder[]>([]);
   /** Remote only: created here and never sent to the server yet. */
-  const [remotePending, setRemotePending] = useState(false);
+  // From the sidebar's list, which is read again when a push ends: a page
+  // left open must not go on saying "not sent yet" of a playlist the server
+  // has just taken or refused.
+  const { playlists: remotePlaylists } = useRemoteSource();
+  const remoteSummary = remotePlaylists.find(
+    (entry) => entry.id === remotePlaylistId,
+  );
   // Init `true` so the skeleton paints on first render — the
   // not-found EmptyState (`playlist == null && !isLoading` early return
   // a few lines down) is also predicated on this flag, so leaving it
@@ -295,7 +302,7 @@ export function PlaylistView({
   const sortContextKey = remote
     ? `playlist:remote:${remotePlaylistId}`
     : playlistId != null
-      ? `playlist:${playlistId}`
+      ? playlistSortContext(playlistId)
       : "playlist:none";
   const playlistSort = useSortMemory(sortContextKey, {
     orderBy: "custom",
@@ -306,11 +313,7 @@ export function PlaylistView({
   // union — or a server playlist could restore a sort its menu no longer
   // offers and show a mode nothing selects.
   const sortModes = remote ? REMOTE_SORT_MODES : PLAYLIST_SORT_MODES;
-  const rawSortMode = playlistSort.sort.orderBy;
-  const sortMode: PlaylistSortMode =
-    isPlaylistSortMode(rawSortMode) && sortModes.includes(rawSortMode)
-      ? rawSortMode
-      : "custom";
+  const sortMode = playlistSortMode(playlistSort.sort.orderBy, sortModes);
   const setSortMode = useCallback(
     (mode: PlaylistSortMode) => {
       playlistSort.setSort({ orderBy: mode, direction: "asc" });
@@ -366,52 +369,12 @@ export function PlaylistView({
     tracksRef.current = tracks;
   }, [tracks]);
 
-  // Client-side sort. "custom" preserves the stored order verbatim;
-  // every other mode is a stable JS sort by the relevant field. The
-  // comparator picks an axis-appropriate direction (alphabetical for
-  // title/artist/album, most-recent-first for added_at, longest-first
-  // for duration) so the dropdown stays single-axis — the screen we
-  // mirror (Spotify) doesn't expose a direction toggle either.
-  const displayTracks = useMemo<PlaylistTrack[]>(() => {
-    if (sortMode === "custom") return tracks;
-    const collator = new Intl.Collator(undefined, {
-      numeric: true,
-      sensitivity: "base",
-    });
-    const sorted = [...tracks];
-    switch (sortMode) {
-      case "title":
-        sorted.sort((a, b) => collator.compare(a.title, b.title));
-        break;
-      case "artist":
-        sorted.sort((a, b) =>
-          collator.compare(a.artist_name ?? "", b.artist_name ?? ""),
-        );
-        break;
-      case "album":
-        sorted.sort((a, b) =>
-          collator.compare(a.album_title ?? "", b.album_title ?? ""),
-        );
-        break;
-      case "added_at":
-        sorted.sort((a, b) => (b.added_at ?? 0) - (a.added_at ?? 0));
-        break;
-      case "duration_ms":
-        sorted.sort((a, b) => (b.duration_ms ?? 0) - (a.duration_ms ?? 0));
-        break;
-      case "filename":
-        // Numeric collator gives a natural order on "1 …", "2 …",
-        // "10 …" filenames — the most common manual-numbering scheme
-        // (matches Explorer / Finder behaviour). Sorted on the basename
-        // only so users grouping by parent folder still see filename
-        // order, not full-path lexicographic order.
-        sorted.sort((a, b) =>
-          collator.compare(basename(a.file_path), basename(b.file_path)),
-        );
-        break;
-    }
-    return sorted;
-  }, [tracks, sortMode]);
+  // What the user sees, and what a copy or an export made of this playlist
+  // follows: one rule, in `playlistOrder`.
+  const displayTracks = useMemo<PlaylistTrack[]>(
+    () => sortPlaylistTracks(tracks, sortMode),
+    [tracks, sortMode],
+  );
   const displayTracksRef = useRef<PlaylistTrack[]>(displayTracks);
   useEffect(() => {
     displayTracksRef.current = displayTracks;
@@ -530,15 +493,15 @@ export function PlaylistView({
     const dest = await pickSaveFile(
       `${safeName}.m3u8`,
       ["m3u8", "m3u"],
-      t("playlistView.export.dialogTitle"),
+      exportDialogTitle(sortMode, t),
     );
     if (!dest) return;
     try {
-      await exportPlaylistM3u(playlist.id, dest);
+      await exportPlaylistAsShown(playlist.id, sortMode, dest);
     } catch (err) {
       console.error("[PlaylistView] export m3u failed", err);
     }
-  }, [playlist, t]);
+  }, [playlist, sortMode, t]);
 
   // A track moved or removed moves the placeholders beside it, on the
   // backend, in the same write: read them again rather than re-deriving
@@ -591,8 +554,16 @@ export function PlaylistView({
       // Optimistic local reorder so the row settles in place before
       // the round-trip; on failure both sides roll the move back.
       setTracks((prev) => arrayMove(prev, fromIdx, toIdx));
+      if (remotePlaylistId != null) setRemoteError(null);
       const rollback = (err: unknown) => {
         console.error("[PlaylistView] reorder failed", err);
+        if (remotePlaylistId != null) {
+          setRemoteError(backendErrorText(err, t));
+          // Read again rather than moved back: the list may have been read
+          // since the drop.
+          setRefetchKey((k) => k + 1);
+          return;
+        }
         setTracks((prev) => arrayMove(prev, toIdx, fromIdx));
       };
       if (remotePlaylistId != null) {
@@ -601,8 +572,18 @@ export function PlaylistView({
         // (track, destination). The server keys entries by position and
         // may hold the same track twice, so there is no id to name one by
         // — the move travels as (from, to). Same gesture, two writes.
-        remoteReorderPlaylistTrack(remotePlaylistId, fromIdx, toIdx)
-          .then(() => notifyRemoteChanged())
+        remoteReorderPlaylistTrack(
+          remotePlaylistId,
+          fromIdx,
+          toIdx,
+          moved.remote_id ?? "",
+        )
+          .then(() => {
+            notifyRemoteChanged();
+            // The list may have been read before the move was written, or
+            // have changed so that nothing was moved.
+            setRefetchKey((k) => k + 1);
+          })
           .catch(rollback);
         return;
       }
@@ -611,7 +592,7 @@ export function PlaylistView({
         .then(() => reloadPlaceholders(playlistId))
         .catch(rollback);
     },
-    [playlistId, remotePlaylistId, reloadPlaceholders],
+    [playlistId, remotePlaylistId, reloadPlaceholders, t],
   );
 
   const isCustomOrder = sortMode === "custom";
@@ -659,20 +640,23 @@ export function PlaylistView({
    *  position, which is why this is offered in the curated order only. */
   const handleRemoveRemoteAt = useCallback(
     async (index: number) => {
-      if (remotePlaylistId == null) return;
+      const trackId = tracksRef.current[index]?.remote_id;
+      if (remotePlaylistId == null || !trackId) return;
       setRemoteBusy(true);
       setRemoteError(null);
       try {
-        await remoteRemovePlaylistTrack(remotePlaylistId, index);
+        // Nothing is removed when another device's edit put another track
+        // there: the page then only catches up.
+        await remoteRemovePlaylistTrack(remotePlaylistId, index, trackId);
         notifyRemoteChanged();
         setRefetchKey((k) => k + 1);
       } catch (err) {
-        setRemoteError(String(err));
+        setRemoteError(backendErrorText(err, t));
       } finally {
         setRemoteBusy(false);
       }
     },
-    [remotePlaylistId],
+    [remotePlaylistId, t],
   );
 
   /**
@@ -762,6 +746,18 @@ export function PlaylistView({
   const refreshSignature = remotePlaylistId ?? playlistsSignature;
   useTrackUpdated(useCallback(() => setRefetchKey((k) => k + 1), []));
 
+  // A server playlist changes under an open page: another device edited it,
+  // or the server refused an edit made here.
+  useEffect(() => {
+    if (remotePlaylistId == null) return;
+    const stops = ["remote:synced", PLAYLISTS_SETTLED_EVENT].map((event) =>
+      listen(event, () => setRefetchKey((k) => k + 1)),
+    );
+    return () => {
+      for (const stop of stops) void stop.then((unlisten) => unlisten());
+    };
+  }, [remotePlaylistId]);
+
   /**
    * Which playlist the snapshot below belongs to.
    *
@@ -815,7 +811,6 @@ export function PlaylistView({
           );
           setTracks(summary ? toPlaylistTracks(rows) : []);
           setPlaceholders([]);
-          setRemotePending(summary?.pending_creation ?? false);
         } else if (playlistId != null) {
           const [pl, items, waiting] = await Promise.all([
             getPlaylist(playlistId),
@@ -831,7 +826,6 @@ export function PlaylistView({
           setPlaylist(pl);
           setTracks(items);
           setPlaceholders(waiting);
-          setRemotePending(false);
         }
         if (!cancelled) setLoadedKey(playlistKey);
       } catch (err) {
@@ -1369,12 +1363,24 @@ export function PlaylistView({
                         </span>
                       </>
                     )}
-                    {remote && remotePending && (
+                    {remote && remoteSummary?.refusal && (
                       <>
                         <span>·</span>
-                        <span>{t("remote.playlist.notSent")}</span>
+                        <span className="text-amber-600 dark:text-amber-400">
+                          {t(
+                            `remote.playlist.refused.${remoteSummary.refusal}`,
+                          )}
+                        </span>
                       </>
                     )}
+                    {remote &&
+                      remoteSummary?.pending_creation &&
+                      !remoteSummary.refusal && (
+                        <>
+                          <span>·</span>
+                          <span>{t("remote.playlist.notSent")}</span>
+                        </>
+                      )}
                   </div>
                 </div>
               </div>
@@ -1679,7 +1685,8 @@ export function PlaylistView({
           interleavePlaceholders={isCustomOrder}
           placeholderLabels={placeholderLabels}
           onRemovePlaceholder={handleRemovePlaceholder}
-          isLoading={isLoading}
+          // A server playlist is read again at every sync: no dimming then.
+          isLoading={isLoading && !(remote && loadedKey === playlistKey)}
           remote={remote}
           showRating={ratingColumn}
           currentTrackId={currentTrack?.id ?? null}
@@ -1766,17 +1773,10 @@ export function PlaylistView({
           // Read before the create, at the moment the preview's count
           // was taken: the mix may be rebuilt while it runs.
           const ids = keptMixTrackIds(displayTracksRef.current);
-          const created = await createFromModal(data);
-          if (created?.id != null && ids.length > 0) {
-            try {
-              await addTracksToPlaylist(created.id, ids);
-            } catch (err) {
-              // The playlist exists; returning it keeps the modal from
-              // offering a retry that would create a duplicate.
-              console.error("[PlaylistView] keep mix tracks failed", err);
-            }
-          }
-          return created;
+          return createFromModal(
+            data,
+            ids.length > 0 ? (id) => addTracksToPlaylist(id, ids) : null,
+          );
         }}
       />
 

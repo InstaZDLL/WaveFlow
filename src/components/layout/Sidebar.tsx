@@ -250,10 +250,8 @@ export function Sidebar({
 
   const handleCreatePlaylistSubmit = async (data: CreatePlaylistModalData) => {
     try {
-      // Local create + best-effort server mirror, both in one place so the
-      // other eight mounts of the modal cannot honour the checkbox by
-      // halves. See `createPlaylistFromModal`.
-      const created = await createFromModal(data);
+      // Empty on purpose, here and on the server.
+      const created = await createFromModal(data, null);
       navigateToPlaylist(created.id);
       return created;
     } catch (err) {
@@ -783,13 +781,17 @@ export function Sidebar({
                     : handleSelectPlaylist(Number(pl.id))
                 }
                 subtext={
-                  pl.pending_creation
-                    ? t("sidebar.myLibrary.playlistSubtextPending", {
+                  pl.refusal === "creation"
+                    ? t("sidebar.myLibrary.playlistSubtextRefused", {
                         count: pl.track_count,
                       })
-                    : t("sidebar.myLibrary.playlistSubtext", {
-                        count: pl.track_count,
-                      })
+                    : pl.pending_creation
+                      ? t("sidebar.myLibrary.playlistSubtextPending", {
+                          count: pl.track_count,
+                        })
+                      : t("sidebar.myLibrary.playlistSubtext", {
+                          count: pl.track_count,
+                        })
                 }
                 onContextMenu={(e) =>
                   playlistMenu.open(e, {

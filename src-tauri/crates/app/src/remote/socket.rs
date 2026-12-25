@@ -237,7 +237,7 @@ async fn catch_up_and_notify(
         Ok(active) if active == profile_id => {}
         _ => return Ok(false),
     }
-    let report = sync::sync_now(state).await?;
+    let report = sync::sync_now(state, Some(handle)).await?;
     // Only wake the UI when something actually changed. Emitting on every
     // empty page would re-render the library on a timer for no reason.
     if report.applied > 0 || report.resnapshotted {

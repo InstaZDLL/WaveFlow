@@ -137,6 +137,13 @@ function TaskRow({
               </span>
             </span>
           )}
+          {/* Beside the count and never in it: the bar would fill all the
+              same if what was refused counted as done. */}
+          {task.refused > 0 && (
+            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-500 shrink-0 tabular-nums">
+              {t("tasks.refused", { n: task.refused })}
+            </span>
+          )}
         </div>
         <div
           className="mt-1 h-1 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden"

@@ -36,7 +36,9 @@ use crate::{
     remote::{
         binding::{self, RemoteBinding},
         client::RemoteClient,
-        dto::{SongItem, SyncPage, SyncSnapshot},
+        drain::CreatedPlaylist,
+        dto::{SongItem, SyncChange, SyncPage, SyncSnapshot},
+        mutation,
         projection::{self, Outcome},
     },
     state::AppState,
@@ -76,7 +78,9 @@ pub struct SyncReport {
 ///
 /// The entry point for every trigger: sign-in, app start, the socket
 /// wake-up and the periodic pass all call this.
-pub async fn sync_now(state: &AppState) -> AppResult<SyncReport> {
+///
+/// `app` is told what the push it starts with settled; `None` in a test.
+pub async fn sync_now(state: &AppState, app: Option<&tauri::AppHandle>) -> AppResult<SyncReport> {
     // Capture the profile once and build the client for it: an id re-read
     // after the client could name a profile switched to meanwhile, and the
     // pass would write one server's journal into the other's projection.
@@ -93,31 +97,39 @@ pub async fn sync_now(state: &AppState) -> AppResult<SyncReport> {
     // anything still queued should have had its chance to become server
     // state first. A failure here is not fatal: the queue keeps its
     // entries and the read half still runs.
-    if let Err(error) = crate::remote::drain::drain(state).await {
-        tracing::debug!(%error, "could not push the outbound queue before syncing");
-    }
+    crate::remote::drain::push(state, app, false).await;
 
     let binding = read_binding(state, profile_id).await?;
 
-    match binding.bootstrapped_at {
+    let report = match binding.bootstrapped_at {
         None => {
             let cursor = bootstrap(state, profile_id, &client).await?;
-            Ok(SyncReport {
+            SyncReport {
                 cursor,
                 resnapshotted: true,
                 ..Default::default()
-            })
+            }
         }
         Some(_) => {
             catch_up(
                 state,
+                app,
                 profile_id,
                 &client,
                 binding.identity.cursor().unwrap_or(0),
             )
-            .await
+            .await?
         }
+    };
+
+    // A snapshot names no operation, unlike the journal: a playlist change
+    // whose answer was lost is in it and in the queue, and listed twice. Asked
+    // again, its answer says what the playlist holds. Until then no position
+    // of that list is taken from the page (`mutation::list_in_doubt`).
+    if report.resnapshotted {
+        crate::remote::drain::push(state, app, false).await;
     }
+    Ok(report)
 }
 
 async fn read_binding(state: &AppState, profile_id: i64) -> AppResult<RemoteBinding> {
@@ -167,9 +179,26 @@ pub async fn bootstrap(
     Ok(cursor)
 }
 
+/// Apply one event of the journal, once the queued change it tells of, if any,
+/// has left the queue: what is listed is what the event says with the changes
+/// still queued on top.
+///
+/// Adds to `created` the playlist of ours the event says was created.
+pub(super) async fn apply_told(
+    conn: &mut sqlx::SqliteConnection,
+    change: &SyncChange,
+    created: &mut Vec<CreatedPlaylist>,
+) -> AppResult<Outcome> {
+    created.extend(mutation::settle_told(conn, change).await?);
+    projection::apply_change(conn, change).await
+}
+
 /// Walk the journal from `after` to its end.
+///
+/// `app` is told of the playlists of ours it says were created.
 pub async fn catch_up(
     state: &AppState,
+    app: Option<&tauri::AppHandle>,
     profile_id: i64,
     client: &RemoteClient<'_>,
     after: i64,
@@ -271,8 +300,9 @@ pub async fn catch_up(
         }
 
         let mut failed = false;
+        let mut created = Vec::new();
         for change in &page.changes {
-            match projection::apply_change(&mut tx, change).await {
+            match apply_told(&mut tx, change, &mut created).await {
                 Ok(Outcome::Applied) => report.applied += 1,
                 Ok(Outcome::Ignored) => report.ignored += 1,
                 Err(error) => {
@@ -281,8 +311,8 @@ pub async fn catch_up(
                     // kept and the cursor does not move.
                     tracing::warn!(
                         cursor = change.cursor,
-                        entity = %change.entity_type,
-                        action = %change.action,
+                        entity = ?change.entity_type,
+                        action = ?change.action,
                         error = %error,
                         "a known event could not be applied; taking a fresh snapshot"
                     );
@@ -309,6 +339,9 @@ pub async fn catch_up(
         binding::advance_cursor(&mut tx, next_cursor).await?;
         tx.commit().await?;
         report.cursor = next_cursor;
+        if let Some(app) = app {
+            crate::remote::drain::tell_created(app, &created);
+        }
 
         if !has_more {
             break;

@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} Titel",
       "playlistSubtextPending_zero": "0 Titel · noch nicht gesendet",
       "playlistSubtextPending_one": "{{count}} Titel · noch nicht gesendet",
-      "playlistSubtextPending_other": "{{count}} Titel · noch nicht gesendet"
+      "playlistSubtextPending_other": "{{count}} Titel · noch nicht gesendet",
+      "playlistSubtextRefused_zero": "0 Titel · abgelehnt",
+      "playlistSubtextRefused_one": "{{count}} Titel · abgelehnt",
+      "playlistSubtextRefused_other": "{{count}} Titel · abgelehnt"
     },
     "pins": {
       "title": "Angeheftet",
@@ -1330,6 +1333,7 @@
     "export": {
       "dialogTitle": "Playlist als M3U exportieren"
     },
+    "order": "Reihenfolge: {{order}}",
     "emptyTitle": "Diese Playlist ist leer",
     "emptyDescription": "Füge Titel aus deinen Bibliotheken über den +-Button in jeder Zeile hinzu.",
     "noneTitle": "Keine Playlist ausgewählt",
@@ -3857,7 +3861,11 @@
       "keepingProgress": "Wird für Offline-Nutzung geladen… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} offline verfügbar",
       "keptOffline_other": "{{count}} offline verfügbar",
-      "keptOffline_zero": "nichts offline verfügbar"
+      "keptOffline_zero": "nichts offline verfügbar",
+      "refused": {
+        "creation": "vom Server abgelehnt: Sie existiert nur hier",
+        "change": "der Server hat eine ihrer Änderungen abgelehnt"
+      }
     },
     "reconciliation": {
       "title": "Abgleich lokal ↔ Server",
@@ -3873,13 +3881,16 @@
       "copyFavoriteServerToLocal": "Server-Favorit → lokal",
       "copyRatingLocalToServer": "Lokale Bewertung → Server",
       "copyRatingServerToLocal": "Server-Bewertung → lokal",
-      "statusStale": "veraltet",
+      "linkLocalChanged": "Die lokale Datei hat sich seit der Verknüpfung geändert (etwa durch eine Bewertung oder ein Tag), oder die Verknüpfung wurde seit deiner letzten Anmeldung nicht geprüft: Das erledigt „Übereinstimmungen finden“. Favoriten, Bewertungen und Playlists werden so oder so übertragen; jede Seite spielt ihre eigene Datei.",
+      "linkServerChanged": "Die Datei auf dem Server hat sich seit der Verknüpfung geändert: Über sie lässt sich nichts mehr übertragen. Trenne sie und starte dann „Übereinstimmungen finden“.",
+      "linkServerAbsent": "Dieser Titel ist nicht in der Kopie des Serverkatalogs: Er wurde dort gelöscht, oder die Kopie ist veraltet. Kopiere den Katalog erneut; fehlt er dann immer noch, trenne ihn.",
+      "linkFileMissing": "Die lokale Datei fehlt: Es wird nichts übertragen, bis sie wieder da ist.",
       "localFirst": "Lokal zuerst",
       "serverFirst": "Server zuerst",
       "playbackPreference": "Wiedergabepräferenz für {{title}}",
       "unlink": "{{title}} trennen",
       "conversionTitle": "Explizites Kopieren der Playlist",
-      "conversionSubtitle": "Eine Vorschau muss jede Identitätsverknüpfung bestätigen. Nichts wird stillschweigend zusammengeführt oder ausgelassen.",
+      "conversionSubtitle": "Eine Vorschau zeigt zuerst, was übertragen wird und was blockiert. Nichts wird stillschweigend zusammengeführt oder ausgelassen.",
       "conversionDirection": "Kopierrichtung der Playlist",
       "conversionLocalToServer": "Lokal → Server",
       "conversionServerToLocal": "Server → lokal",
@@ -3887,8 +3898,14 @@
       "conversionNoPlaylists": "Keine Playlists",
       "conversionPreview": "Vorschau",
       "conversionConfirm": "Kopieren bestätigen",
+      "conversionBlockedHint": "Solange ein Titel blockiert, wird nichts übertragen. Bei einem nicht verknüpften Titel starte „Übereinstimmungen finden“ oder lade ihn auf den Server hoch; fehlt er in der Kopie des Katalogs, kopiere den Katalog erneut; hat sich die Datei auf dem Server geändert, trenne den Titel zuerst. Sonst nimm ihn aus der Playlist.",
+      "conversionBlockedHintLocal": "Solange ein Titel blockiert, wird nichts übertragen. Importiere einen Titel, den du nicht hast, in die Bibliothek; hast du ihn schon, starte „Übereinstimmungen finden“; fehlt er in der Kopie des Katalogs, kopiere den Katalog erneut; hat sich die Datei auf dem Server geändert, trenne den Titel zuerst. Sonst nimm ihn aus der Playlist.",
       "itemStatusConfirmed": "bestätigt",
-      "itemStatusStale": "veraltet",
+      "itemStatusLocalChanged": "die lokale Datei hat sich seit der Verknüpfung geändert (etwa durch eine Bewertung oder ein Tag): wird trotzdem übertragen",
+      "itemStatusFileUnreadable": "die lokale Datei ist nicht lesbar: wird trotzdem übertragen",
+      "itemStatusFileMissing": "lokale Datei fehlt",
+      "itemStatusServerGone": "nicht in der Kopie des Serverkatalogs",
+      "itemStatusStale": "die Datei auf dem Server hat sich seit der Verknüpfung geändert",
       "itemStatusUnlinkedOrAmbiguous": "nicht verknüpft oder mehrdeutig",
       "itemStatusDuplicate": "Duplikat",
       "candidateHeading": "Identische Kopien müssen bestätigt werden",
@@ -3905,22 +3922,22 @@
       "summaryLinked_other": "{{count}} automatisch verknüpft",
       "summaryGroups_one": "{{count}} Gruppe braucht eine Entscheidung",
       "summaryGroups_other": "{{count}} Gruppen brauchen eine Entscheidung",
-      "summaryStale_one": " · {{count}} veraltet",
-      "summaryStale_other": " · {{count}} veraltet",
+      "summaryStale_one": " · {{count}} Verknüpfung passt nicht mehr",
+      "summaryStale_other": " · {{count}} Verknüpfungen passen nicht mehr",
       "summaryUnreadable_one": " · {{count}} unlesbar",
       "summaryUnreadable_other": " · {{count}} unlesbar",
       "conversionSourceOption_one": "{{name}} · {{count}} Titel",
       "conversionSourceOption_other": "{{name}} · {{count}} Titel",
-      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} Titel hat eine bestätigte Verknüpfung",
-      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} Titel haben bestätigte Verknüpfungen",
-      "conversionBlocked_one": " · {{count}} ohne bestätigte Verknüpfung",
-      "conversionBlocked_other": " · {{count}} ohne bestätigte Verknüpfung",
+      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} Titel kann übertragen werden",
+      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} Titel können übertragen werden",
+      "conversionBlocked_one": " · {{count}} blockiert die Übertragung",
+      "conversionBlocked_other": " · {{count}} blockieren die Übertragung",
       "conversionSuccessServer_one": "{{count}} Titel auf den Server kopiert.",
       "conversionSuccessServer_other": "{{count}} Titel auf den Server kopiert.",
       "conversionSuccessLocal_one": "{{count}} Titel in die lokale Bibliothek kopiert.",
       "conversionSuccessLocal_other": "{{count}} Titel in die lokale Bibliothek kopiert.",
       "bulkTitle": "Aktionen für alle Verknüpfungen",
-      "bulkHint": "Nutzt die Verknüpfungen so, wie das letzte „Übereinstimmungen finden“ sie hinterlassen hat: Keine Datei wird erneut gelesen, und die Übertragungen überspringen veraltete Verknüpfungen. Jede Aktion zeigt vor dem Anwenden, was sie ändert.",
+      "bulkHint": "Nutzt die Verknüpfungen so, wie das letzte „Übereinstimmungen finden“ sie hinterlassen hat: Keine Datei wird erneut gelesen. Die Übertragungen überspringen Verknüpfungen, deren Datei auf dem Server sich geändert hat oder fehlt. Jede Aktion zeigt vor dem Anwenden, was sie ändert.",
       "favoritesLabel": "Favoriten",
       "ratingsLabel": "Bewertungen",
       "playbackLabel": "Wiedergabe",
@@ -3929,7 +3946,7 @@
       "ratingFillGaps": "Nur Lücken füllen",
       "ratingOverwrite": "Überschreiben",
       "defaultPreferenceLabel": "Wovon neue Verknüpfungen abspielen",
-      "applyToAll": "Auf alle Verknüpfungen anwenden, veraltete eingeschlossen",
+      "applyToAll": "Auf alle Verknüpfungen anwenden, auch auf nicht mehr passende",
       "bulkCounting": "Wird gezählt…",
       "bulkConfirm": "Anwenden",
       "previewServer": "Auf dem Server: {{changes}}",
@@ -3949,8 +3966,8 @@
       "reasonPreference": "spielt von der anderen Seite",
       "statLinks_one": "{{count}} bestätigte Verknüpfung",
       "statLinks_other": "{{count}} bestätigte Verknüpfungen",
-      "statStale_one": "{{count}} veraltet",
-      "statStale_other": "{{count}} veraltet",
+      "statStale_one": "{{count}} Verknüpfung passt nicht mehr",
+      "statStale_other": "{{count}} Verknüpfungen passen nicht mehr",
       "statGroups_one": "{{count}} Gruppe zu entscheiden",
       "statGroups_other": "{{count}} Gruppen zu entscheiden",
       "statFavorites_one": "{{count}} abweichender Favorit",
@@ -3967,7 +3984,7 @@
       "previewRemove_other": "{{count}} zu entfernen",
       "previewLinks_one": "{{count}} Verknüpfung wird geändert",
       "previewLinks_other": "{{count}} Verknüpfungen werden geändert",
-      "previewIncludesStale": "Veraltete Verknüpfungen sind eingeschlossen.",
+      "previewIncludesStale": "Nicht mehr passende Verknüpfungen sind eingeschlossen.",
       "bulkDone_one": "Fertig: {{count}} Verknüpfung aktualisiert.",
       "bulkDone_other": "Fertig: {{count}} Verknüpfungen aktualisiert.",
       "bulkStopped_one": "Angehalten: {{count}} Verknüpfung vor dem Anhalten aktualisiert.",
@@ -4053,11 +4070,21 @@
         "unsupported_format": "Vom Server abgelehntes Format: {{count}}",
         "too_large": "Zu groß: {{count}}",
         "quota_exceeded": "Kein Platz mehr auf dem Server: {{count}}",
-        "library_closed": "Bibliothek nimmt keine Dateien an: {{count}}",
         "too_many_sessions": "Zu viele Uploads gleichzeitig: {{count}}",
         "unknown_verdict": "Unbekannte Serverantwort: {{count}}",
         "failed": "Fehlgeschlagen: {{count}}"
-      }
+      },
+      "statDuplicates": "Kopien einer verknüpften Datei",
+      "sending": "Hochgeladene Titel: {{done}} von {{total}}",
+      "asking": "Warten auf die Antwort des Servers…",
+      "notSent": "Nicht hochgeladen: {{count}}",
+      "closed": "Die Bibliothek „{{library}}“ nimmt keine Uploads an.",
+      "closedHelp": "So öffnest du sie auf der Website des Servers: Einstellungen → Admin → „Name, Ordner und Löschen“ → „Uploads annehmen“.",
+      "closedDocker": "Läuft der Server mit Docker, muss auch sein Musikordner beschreibbar sein (ohne :ro).",
+      "failedHelp": "Die Ursache der Fehler steht im Protokoll von WaveFlow.",
+      "nothingSent": "Es wurde nichts hochgeladen",
+      "interrupted": "Der Upload wurde unterbrochen",
+      "unlisted": "Hochgeladen, aber noch nicht in der Kopie des Katalogs: {{count}}. Klicke oben unter „Server-Katalog“ auf „Kopieren“."
     },
     "tags": {
       "action": "Metadaten korrigieren",
@@ -4097,7 +4124,8 @@
       "reconcile_bulk": "Übertragung über Server-Verknüpfungen",
       "server_push": "Änderungen an den Server senden",
       "server_copy": "Nächsten Titel vom Server kopieren"
-    }
+    },
+    "refused": "Abgelehnt: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "die ganze Bibliothek",
@@ -5065,7 +5093,12 @@
     "reconciliation_profile_changed": "Ein anderes Profil wurde aktiv: Es wurde nichts kopiert.",
     "reconciliation_binding_changed": "Ein anderes Serverkonto hat sich angemeldet: Die Übertragung wurde angehalten, bereits Übertragenes bleibt erhalten.",
     "reconciliation_link_profile_changed": "Ein anderes Profil wurde aktiv: Es wurde nichts geändert.",
-    "remote_account_changed": "Inzwischen hat sich ein anderes Serverkonto angemeldet: Der Vorgang wurde angehalten."
+    "remote_account_changed": "Inzwischen hat sich ein anderes Serverkonto angemeldet: Der Vorgang wurde angehalten.",
+    "upload_running": "Eine Prüfung oder ein Upload zum Server läuft bereits.",
+    "server_playlist_too_long_to_reorder": "Diese Playlist ist zu lang, um ihre Reihenfolge auf dem Server zu ändern.",
+    "playlist_changed": "Die Playlist hat sich inzwischen geändert: Es wurde nichts geschrieben. Bitte versuche es erneut.",
+    "playlist_preview_changed": "Was die Vorschau zeigte, hat sich geändert: Es wurde nichts übertragen. Fordere eine neue Vorschau an.",
+    "reconciliation_link_broken": "Es wurde nichts übertragen: Der Titel auf dem Server hat sich geändert oder ist nicht mehr in der Kopie des Katalogs, oder die lokale Datei fehlt. Der Satz unter dieser Verknüpfung in der Liste sagt, was zu tun ist."
   },
   "wavesync": {
     "menu": {
@@ -5158,5 +5191,19 @@
     "notice": {
       "addedSkipped": "Zu WaveSync hinzugefügt: {{count}} · nicht teilbar: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Playlist auf dem Server erstellt",
+    "waiting": "Die Playlist wird gesendet, sobald der Server antwortet",
+    "refused": "Der Server hat die Playlist abgelehnt",
+    "partial": "Der Server hat nur einen Teil der Playlist angenommen",
+    "added": "Titel in der Playlist des Servers: {{n}}",
+    "missing": "Titel ohne Verknüpfung mit dem Server: {{n}}",
+    "missingHelp": "Sie fehlen daher in seiner Playlist. Verknüpfen oder hochladen: Einstellungen → Verbindungen.",
+    "refusedHelp": "Hier wurde sie trotzdem erstellt. Die Ablehnung wird unter Einstellungen → Verbindungen angezeigt.",
+    "failed": "Die Playlist wurde nicht auf dem Server erstellt",
+    "failedHelp": "Hier wurde sie trotzdem erstellt. Die Ursache steht im Protokoll von WaveFlow.",
+    "noAccount": "Hier wurde sie trotzdem erstellt, aber es ist kein Serverkonto angemeldet.",
+    "notFilled": "Die Titel konnten der Playlist hier nicht hinzugefügt werden."
   }
 }

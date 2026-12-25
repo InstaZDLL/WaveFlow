@@ -6,7 +6,9 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
+  PLAYLISTS_SETTLED_EVENT,
   remoteGetStatus,
   remoteListPlaylists,
 } from "../lib/tauri/remoteServer";
@@ -83,8 +85,16 @@ export function RemoteSourceProvider({ children }: { children: ReactNode }) {
     refresh();
     const onChange = () => refresh();
     window.addEventListener("waveflow:remote-changed", onChange);
-    return () =>
+    // A playlist's creation left, or was refused, after the gesture that
+    // queued it was answered.
+    const settled = listen(PLAYLISTS_SETTLED_EVENT, onChange);
+    // Another device renamed or made one, or the journal settled a change.
+    const synced = listen("remote:synced", onChange);
+    return () => {
       window.removeEventListener("waveflow:remote-changed", onChange);
+      void settled.then((stop) => stop());
+      void synced.then((stop) => stop());
+    };
   }, [refresh]);
 
   const value = useMemo<RemoteSourceState>(

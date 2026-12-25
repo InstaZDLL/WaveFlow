@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}}곡",
       "playlistSubtextPending_zero": "0곡 · 아직 보내지 않음",
       "playlistSubtextPending_one": "{{count}}곡 · 아직 보내지 않음",
-      "playlistSubtextPending_other": "{{count}}곡 · 아직 보내지 않음"
+      "playlistSubtextPending_other": "{{count}}곡 · 아직 보내지 않음",
+      "playlistSubtextRefused_zero": "0곡 · 거부됨",
+      "playlistSubtextRefused_one": "{{count}}곡 · 거부됨",
+      "playlistSubtextRefused_other": "{{count}}곡 · 거부됨"
     },
     "pins": {
       "title": "고정됨",
@@ -1327,6 +1330,7 @@
     "export": {
       "dialogTitle": "재생 목록을 M3U 형식으로 내보내기"
     },
+    "order": "순서: {{order}}",
     "emptyTitle": "이 재생 목록은 비어 있습니다",
     "emptyDescription": "각 행의 ‘+’ 버튼을 통해 라이브러리에서 곡을 추가하세요.",
     "noneTitle": "선택된 재생 목록이 없습니다",
@@ -3854,7 +3858,11 @@
       "keepingProgress": "오프라인용으로 다운로드 중… {{done}}/{{total}}",
       "keptOffline_one": "{{count}}곡 오프라인 재생 가능",
       "keptOffline_other": "{{count}}곡 오프라인 재생 가능",
-      "keptOffline_zero": "오프라인 재생 가능한 곡 없음"
+      "keptOffline_zero": "오프라인 재생 가능한 곡 없음",
+      "refused": {
+        "creation": "서버가 거부함: 여기에만 있습니다",
+        "change": "서버가 변경 사항 하나를 거부했습니다"
+      }
     },
     "reconciliation": {
       "title": "로컬 ↔ 서버 일치 확인",
@@ -3870,13 +3878,16 @@
       "copyFavoriteServerToLocal": "즐겨찾기 서버 → 로컬",
       "copyRatingLocalToServer": "평점 로컬 → 서버",
       "copyRatingServerToLocal": "평점 서버 → 로컬",
-      "statusStale": "유효하지 않음",
+      "linkLocalChanged": "연결한 뒤 로컬 파일이 변경되었거나(예: 평점이나 태그), 마지막으로 로그인한 뒤 연결을 아직 확인하지 않았습니다. 확인은 ‘일치 항목 찾기’로 할 수 있습니다. 어느 경우든 즐겨찾기, 평점, 재생목록은 복사되며, 재생할 때는 각자의 파일을 사용합니다.",
+      "linkServerChanged": "연결한 뒤 서버의 파일이 변경되어 이 연결로는 더 이상 아무것도 복사할 수 없습니다. 연결을 해제한 다음 ‘일치 항목 찾기’를 실행하세요.",
+      "linkServerAbsent": "이 곡은 서버 카탈로그 사본에 없습니다. 서버에서 삭제되었거나 사본이 최신이 아닙니다. 카탈로그를 다시 복사하고, 그래도 없으면 연결을 해제하세요.",
+      "linkFileMissing": "로컬 파일이 없습니다. 파일이 돌아올 때까지 아무것도 복사되지 않습니다.",
       "localFirst": "로컬 우선",
       "serverFirst": "서버 우선",
       "playbackPreference": "{{title}} 재생 기본 설정",
       "unlink": "{{title}} 연결 해제",
       "conversionTitle": "재생 목록 직접 복사",
-      "conversionSubtitle": "미리 보기에서 모든 항목의 대응 관계를 확인해야 합니다. 어떤 항목도 자동으로 병합하거나 생략하지 않습니다.",
+      "conversionSubtitle": "미리 보기에서 복사될 내용과 복사를 막는 항목을 먼저 확인합니다. 어떤 항목도 자동으로 병합하거나 생략하지 않습니다.",
       "conversionDirection": "재생 목록 복사 방향",
       "conversionLocalToServer": "로컬 → 서버",
       "conversionServerToLocal": "서버 → 로컬",
@@ -3884,8 +3895,14 @@
       "conversionNoPlaylists": "재생 목록 없음",
       "conversionPreview": "미리 보기",
       "conversionConfirm": "복사 확인",
+      "conversionBlockedHint": "복사를 막는 곡이 있으면 아무것도 복사되지 않습니다. 연결되지 않은 곡은 ‘일치 항목 찾기’를 실행하거나 서버에 업로드하세요. 카탈로그 사본에 없으면 카탈로그를 다시 복사하고, 서버의 파일이 변경되었다면 먼저 곡의 연결을 해제하세요. 그 밖의 경우에는 재생목록에서 빼세요.",
+      "conversionBlockedHintLocal": "복사를 막는 곡이 있으면 아무것도 복사되지 않습니다. 갖고 있지 않은 곡은 라이브러리로 가져오세요. 이미 있다면 ‘일치 항목 찾기’를 실행하세요. 카탈로그 사본에 없으면 카탈로그를 다시 복사하고, 서버의 파일이 변경되었다면 먼저 곡의 연결을 해제하세요. 그 밖의 경우에는 재생목록에서 빼세요.",
       "itemStatusConfirmed": "확인됨",
-      "itemStatusStale": "유효하지 않음",
+      "itemStatusLocalChanged": "연결한 뒤 로컬 파일이 변경됨(예: 평점이나 태그): 그대로 복사됩니다",
+      "itemStatusFileUnreadable": "로컬 파일을 읽을 수 없음: 그대로 복사됩니다",
+      "itemStatusFileMissing": "로컬 파일 없음",
+      "itemStatusServerGone": "서버 카탈로그 사본에 없음",
+      "itemStatusStale": "연결한 뒤 서버의 파일이 변경됨",
       "itemStatusUnlinkedOrAmbiguous": "연결 안 됨 또는 모호함",
       "itemStatusDuplicate": "중복",
       "candidateHeading": "동일한 사본은 확인이 필요합니다",
@@ -3902,22 +3919,22 @@
       "summaryLinked_other": "{{count}}개 자동 연결됨",
       "summaryGroups_one": "{{count}}개 그룹 결정 필요",
       "summaryGroups_other": "{{count}}개 그룹 결정 필요",
-      "summaryStale_one": " · {{count}}개 유효하지 않음",
-      "summaryStale_other": " · {{count}}개 유효하지 않음",
+      "summaryStale_one": " · 더 이상 일치하지 않는 연결 {{count}}개",
+      "summaryStale_other": " · 더 이상 일치하지 않는 연결 {{count}}개",
       "summaryUnreadable_one": " · {{count}}개 읽을 수 없음",
       "summaryUnreadable_other": " · {{count}}개 읽을 수 없음",
       "conversionSourceOption_one": "{{name}} · {{count}}곡",
       "conversionSourceOption_other": "{{name}} · {{count}}곡",
-      "conversionPreviewSummary_one": "{{name}}: {{total}}곡 중 {{convertible}}곡에 확인된 연결이 있습니다",
-      "conversionPreviewSummary_other": "{{name}}: {{total}}곡 중 {{convertible}}곡에 확인된 연결이 있습니다",
-      "conversionBlocked_one": " · {{count}}곡은 확인된 연결 없음",
-      "conversionBlocked_other": " · {{count}}곡은 확인된 연결 없음",
+      "conversionPreviewSummary_one": "{{name}}: {{total}}곡 중 {{convertible}}곡을 복사할 수 있습니다",
+      "conversionPreviewSummary_other": "{{name}}: {{total}}곡 중 {{convertible}}곡을 복사할 수 있습니다",
+      "conversionBlocked_one": " · {{count}}곡이 복사를 막고 있음",
+      "conversionBlocked_other": " · {{count}}곡이 복사를 막고 있음",
       "conversionSuccessServer_one": "{{count}}곡을 서버에 복사했습니다.",
       "conversionSuccessServer_other": "{{count}}곡을 서버에 복사했습니다.",
       "conversionSuccessLocal_one": "{{count}}곡을 로컬 라이브러리에 복사했습니다.",
       "conversionSuccessLocal_other": "{{count}}곡을 로컬 라이브러리에 복사했습니다.",
       "bulkTitle": "모든 연결에 대한 작업",
-      "bulkHint": "마지막 ‘일치 항목 찾기’가 남긴 연결을 그대로 사용합니다. 파일을 다시 읽지 않으며, 복사할 때는 유효하지 않은 연결을 건너뜁니다. 각 작업은 적용 전에 바뀔 내용을 보여 줍니다.",
+      "bulkHint": "마지막 ‘일치 항목 찾기’가 남긴 연결을 그대로 사용하며 파일을 다시 읽지 않습니다. 서버의 파일이 변경되었거나 사라진 연결은 복사할 때 건너뜁니다. 각 작업은 적용 전에 바뀔 내용을 보여 줍니다.",
       "favoritesLabel": "즐겨찾기",
       "ratingsLabel": "평점",
       "playbackLabel": "재생",
@@ -3926,7 +3943,7 @@
       "ratingFillGaps": "빈 곳만 채우기",
       "ratingOverwrite": "덮어쓰기",
       "defaultPreferenceLabel": "새 연결의 재생 위치",
-      "applyToAll": "유효하지 않은 연결을 포함해 모든 연결에 적용",
+      "applyToAll": "더 이상 일치하지 않는 연결을 포함해 모든 연결에 적용",
       "bulkCounting": "세는 중…",
       "bulkConfirm": "적용",
       "previewServer": "서버: {{changes}}",
@@ -3946,8 +3963,8 @@
       "reasonPreference": "반대쪽에서 재생",
       "statLinks_one": "확인된 연결 {{count}}개",
       "statLinks_other": "확인된 연결 {{count}}개",
-      "statStale_one": "{{count}}개 유효하지 않음",
-      "statStale_other": "{{count}}개 유효하지 않음",
+      "statStale_one": "더 이상 일치하지 않는 연결 {{count}}개",
+      "statStale_other": "더 이상 일치하지 않는 연결 {{count}}개",
       "statGroups_one": "{{count}}개 그룹 결정 필요",
       "statGroups_other": "{{count}}개 그룹 결정 필요",
       "statFavorites_one": "즐겨찾기 차이 {{count}}개",
@@ -3964,7 +3981,7 @@
       "previewRemove_other": "제거 {{count}}개",
       "previewLinks_one": "연결 {{count}}개가 바뀝니다",
       "previewLinks_other": "연결 {{count}}개가 바뀝니다",
-      "previewIncludesStale": "유효하지 않은 연결도 포함됩니다.",
+      "previewIncludesStale": "더 이상 일치하지 않는 연결도 포함됩니다.",
       "bulkDone_one": "완료: 연결 {{count}}개를 업데이트했습니다.",
       "bulkDone_other": "완료: 연결 {{count}}개를 업데이트했습니다.",
       "bulkStopped_one": "중지됨: 중지 전에 연결 {{count}}개를 업데이트했습니다.",
@@ -4050,11 +4067,21 @@
         "unsupported_format": "서버가 거부하는 형식: {{count}}",
         "too_large": "용량 초과: {{count}}",
         "quota_exceeded": "서버 공간 부족: {{count}}",
-        "library_closed": "라이브러리가 업로드를 받지 않음: {{count}}",
         "too_many_sessions": "동시 업로드가 너무 많음: {{count}}",
         "unknown_verdict": "인식할 수 없는 서버 응답: {{count}}",
         "failed": "실패: {{count}}"
-      }
+      },
+      "statDuplicates": "이미 연결된 파일의 사본",
+      "sending": "업로드한 곡: {{done}} / {{total}}",
+      "asking": "서버의 응답을 기다리는 중…",
+      "notSent": "보내지 않음: {{count}}",
+      "closed": "‘{{library}}’ 라이브러리는 업로드를 받지 않습니다.",
+      "closedHelp": "받도록 하려면 서버 웹사이트에서: 설정 → 관리 → ‘이름, 폴더, 삭제’ → ‘업로드 허용’.",
+      "closedDocker": "서버를 Docker로 실행한다면 음악 폴더도 쓰기가 가능해야 합니다(:ro 없이).",
+      "failedHelp": "실패 원인은 WaveFlow 로그에 있습니다.",
+      "nothingSent": "아무것도 보내지 않았습니다",
+      "interrupted": "업로드가 중단되었습니다",
+      "unlisted": "보냈지만 아직 카탈로그 복사본에 없음: {{count}}. 바로 위 ‘서버 카탈로그’에서 ‘복사’을(를) 누르세요."
     },
     "tags": {
       "action": "메타데이터 수정",
@@ -4094,7 +4121,8 @@
       "reconcile_bulk": "서버 연결 간 복사",
       "server_push": "서버로 변경 사항 전송",
       "server_copy": "서버에서 다음 곡 복사 중"
-    }
+    },
+    "refused": "거부됨: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "전체 라이브러리",
@@ -5059,7 +5087,12 @@
     "reconciliation_profile_changed": "다른 프로필이 활성화되어 아무것도 복사되지 않았습니다.",
     "reconciliation_binding_changed": "다른 서버 계정으로 로그인되어 복사가 중지되었습니다. 이미 복사된 항목은 유지됩니다.",
     "reconciliation_link_profile_changed": "다른 프로필이 활성화되어 아무것도 변경되지 않았습니다.",
-    "remote_account_changed": "그사이 다른 서버 계정으로 로그인되어 작업이 중지되었습니다."
+    "remote_account_changed": "그사이 다른 서버 계정으로 로그인되어 작업이 중지되었습니다.",
+    "upload_running": "서버 확인 또는 업로드가 이미 진행 중입니다.",
+    "server_playlist_too_long_to_reorder": "이 재생목록은 너무 길어서 서버에서 순서를 바꿀 수 없습니다.",
+    "playlist_changed": "그사이 재생목록이 변경되어 아무것도 저장되지 않았습니다. 다시 시도하세요.",
+    "playlist_preview_changed": "미리 보기에 표시된 내용이 변경되어 아무것도 복사되지 않았습니다. 미리 보기를 다시 요청하세요.",
+    "reconciliation_link_broken": "아무것도 복사되지 않았습니다. 서버의 곡이 변경되었거나 카탈로그 사본에 더 이상 없거나 로컬 파일이 없습니다. 목록에서 이 연결 아래의 문장에 해결 방법이 나와 있습니다."
   },
   "wavesync": {
     "menu": {
@@ -5152,5 +5185,19 @@
     "notice": {
       "addedSkipped": "WaveSync에 추가됨: {{count}} · 공유 불가: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "서버에 재생목록을 만들었습니다",
+    "waiting": "서버가 응답하면 재생목록을 보냅니다",
+    "refused": "서버가 재생목록을 거부했습니다",
+    "partial": "서버가 재생목록의 일부만 받았습니다",
+    "added": "서버 재생목록에 넣은 곡: {{n}}",
+    "missing": "서버와 연결되지 않은 곡: {{n}}",
+    "missingHelp": "그래서 서버 재생목록에는 없습니다. 연결하거나 보내기: 설정 → 연결.",
+    "refusedHelp": "여기에는 만들어졌습니다. 거부 내용은 설정 → 연결에 표시됩니다.",
+    "failed": "서버에 재생목록을 만들지 못했습니다",
+    "failedHelp": "여기에는 만들어졌습니다. 원인은 WaveFlow 로그에 있습니다.",
+    "noAccount": "여기에는 만들어졌지만, 로그인한 서버 계정이 없습니다.",
+    "notFilled": "이곳의 재생목록에 곡을 추가하지 못했습니다."
   }
 }

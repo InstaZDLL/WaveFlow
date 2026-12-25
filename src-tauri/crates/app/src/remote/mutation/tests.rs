@@ -116,7 +116,7 @@ async fn a_payload_this_build_cannot_read_stops_the_pass_and_is_marked_failed() 
 
     // First pass stops at the unreadable row — nothing behind it slips
     // past — and marks it failed.
-    let first = pending_batch(&mut conn, 10).await.unwrap();
+    let first = pending_batch(&mut conn, 0, 10).await.unwrap();
     assert!(
         first.entries.is_empty(),
         "the pass must stop at the unreadable row"

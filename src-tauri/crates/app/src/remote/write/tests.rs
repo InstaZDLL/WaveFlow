@@ -122,7 +122,8 @@ async fn a_new_playlist_is_visible_immediately_and_queued() {
 
     let id = create_playlist_in_tx(&mut conn, "  Offline mix  ", &["t1".into(), "t2".into()])
         .await
-        .unwrap();
+        .unwrap()
+        .local_id;
 
     assert!(mutation::is_placeholder(&id));
     let name: String = sqlx::query_scalar("SELECT name FROM remote_playlist WHERE remote_id = ?")
@@ -149,7 +150,10 @@ async fn a_nameless_playlist_is_refused() {
 async fn clearing_a_comment_wins_over_setting_one() {
     let pool = pool().await;
     let mut conn = pool.acquire().await.unwrap();
-    let id = create_playlist_in_tx(&mut conn, "Mix", &[]).await.unwrap();
+    let id = create_playlist_in_tx(&mut conn, "Mix", &[])
+        .await
+        .unwrap()
+        .local_id;
     update_playlist_in_tx(&mut conn, &id, None, Some("notes".into()), None, false)
         .await
         .unwrap();
@@ -193,7 +197,8 @@ async fn deleting_an_unsent_playlist_drops_its_queued_creation() {
     let mut conn = pool.acquire().await.unwrap();
     let id = create_playlist_in_tx(&mut conn, "Offline", &["t1".into()])
         .await
-        .unwrap();
+        .unwrap()
+        .local_id;
     assert_eq!(pending(&mut conn, 10).await.unwrap().len(), 1);
 
     delete_playlist_in_tx(&mut conn, &id).await.unwrap();
@@ -504,7 +509,10 @@ async fn every_gesture_leaves_the_projection_and_the_queue_in_step() {
         .await
         .unwrap();
     set_rating_in_tx(&mut conn, "track", "t1", 3).await.unwrap();
-    let playlist = create_playlist_in_tx(&mut conn, "Mix", &[]).await.unwrap();
+    let playlist = create_playlist_in_tx(&mut conn, "Mix", &[])
+        .await
+        .unwrap()
+        .local_id;
     update_playlist_in_tx(
         &mut conn,
         &playlist,
@@ -741,4 +749,43 @@ async fn a_placeholder_track_is_refused_before_anything_is_written() {
         0,
         "a patch that can only ever fail was left in the queue"
     );
+}
+
+/// The tag dialog can be open while the server says it deleted the track.
+/// Correcting it says nothing of the server having it again.
+#[tokio::test]
+async fn correcting_a_track_does_not_bring_it_back() {
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.unwrap();
+    mirror_track(&mut conn).await;
+    sqlx::query("UPDATE remote_track SET cached_at = 0, in_catalogue = 0")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+
+    set_track_metadata_in_tx(
+        &mut conn,
+        "t1",
+        &TrackMetadataEdit {
+            title: "Army of Me".into(),
+            artist: String::new(),
+            genre: String::new(),
+            year: None,
+            track_number: None,
+            disc_number: None,
+        },
+    )
+    .await
+    .unwrap();
+    let answer = serde_json::from_value(serde_json::json!({ "id": "t1", "title": "Army of Me" }));
+    crate::remote::projection::apply_track_metadata(&mut conn, &answer.unwrap())
+        .await
+        .unwrap();
+
+    let kept: (i64, i64) =
+        sqlx::query_as("SELECT cached_at, in_catalogue FROM remote_track WHERE remote_id = 't1'")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+    assert_eq!(kept, (0, 0));
 }

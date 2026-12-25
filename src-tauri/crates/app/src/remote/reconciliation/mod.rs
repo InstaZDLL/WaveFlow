@@ -10,6 +10,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use chrono::Utc;
 use serde::Serialize;
@@ -17,6 +19,58 @@ use sqlx::{Row, SqlitePool};
 use tauri::{AppHandle, Emitter};
 
 use crate::error::{AppError, AppResult};
+
+/// Whether the server is known to have a track, over `remote_track rt`: in the
+/// copied catalogue, or heard of since the copy, at the date `$heard`.
+///
+/// A track deleted over there keeps its row while a link, a playlist, a
+/// favourite or a rating names it, so the row alone proves nothing. A library
+/// that was never copied whole vouches for no absence, and everything is taken
+/// as there but what the server's feed said it deleted, whose date is 0.
+macro_rules! server_has_sql {
+    ($heard:literal) => {
+        concat!(
+            "(rt.in_catalogue = 1
+              OR (",
+            $heard,
+            " > 0 AND
+                  (SELECT count(*) > count(mirrored_at) OR count(*) = 0 FROM remote_library))
+              OR ",
+            $heard,
+            " >= (SELECT coalesce(min(mirrored_at), 1) FROM remote_library))"
+        )
+    };
+}
+
+/// The same of the track of link `l`, left-joined to `rt`. The link's own date
+/// speaks only where there is no row: a reconciliation renews it from the row,
+/// not from the server.
+macro_rules! server_has_it_sql {
+    () => {
+        server_has_sql!("coalesce(rt.cached_at, l.verified_at)")
+    };
+}
+
+/// Whether the server still holds the bytes link `l` was proved on, over the
+/// same tables: [`server_holds`] in SQL and [`SERVER_HAS_IT`], never `NULL`.
+///
+/// It is what tells the two ways a link stops being exact apart, which its
+/// `stale` status does not. When this holds, only the local file changed (a
+/// rating or a tag written into it): the server's track is still the one the
+/// link names, which is all that a favourite, a rating or a playlist needs.
+/// Playing one side for the other, or hiding one behind the other, needs both
+/// files to be the same bytes, and asks for `status = 'confirmed'` instead.
+macro_rules! server_holds_sql {
+    () => {
+        concat!(
+            "coalesce(l.method = 'exact_full_hash'
+                  AND lower(l.verified_full_hash) = lower(rt.full_hash)
+                  AND ",
+            server_has_it_sql!(),
+            ", 0)"
+        )
+    };
+}
 
 mod bulk;
 mod links;
@@ -26,13 +80,20 @@ pub use bulk::{
     apply_bulk, claim_slot, link_page, preview_bulk, summary, BulkAction, BulkOutcome, BulkPreview,
     LinkPage, LinkScope, ReconciliationSummary,
 };
-pub(in crate::remote) use links::link_exact;
 pub use links::{
     confirm_exact, copy_favorite, copy_rating, linked_local_file, linked_remote_track,
     preferred_local_playback, reject_exact, remove_link, server_first_remote_track,
     set_playback_preference,
 };
-pub use playlists::{convert_playlist, preview_playlist_conversion};
+pub(in crate::remote) use links::{link_exact, link_exact_through, ExactLink};
+pub use playlists::{
+    convert_playlist, create_server_twin, preview_playlist_conversion, ServerTwin,
+};
+
+const SERVER_HOLDS: &str = server_holds_sql!();
+const SERVER_HAS_IT: &str = server_has_it_sql!();
+/// [`server_has_sql`] of a row alone, for a track no link names.
+pub(in crate::remote) const SERVER_HAS_ROW: &str = server_has_sql!("rt.cached_at");
 
 const STATUS_CONFIRMED: &str = "confirmed";
 const STATUS_STALE: &str = "stale";
@@ -198,7 +259,9 @@ pub struct PlaylistConversionItem {
     pub title: String,
     pub local_track_id: Option<i64>,
     pub remote_track_id: Option<String>,
-    /// `confirmed`, `stale`, `unlinked_or_ambiguous`, or `duplicate`.
+    /// `confirmed`; `local_changed` or `file_unreadable`, copied all the same
+    /// and named in the preview; `stale`, `server_gone`, `file_missing`,
+    /// `unlinked_or_ambiguous` or `duplicate`, which block the copy.
     pub status: String,
 }
 
@@ -211,6 +274,9 @@ pub struct PlaylistConversionPreview {
     pub convertible_tracks: usize,
     pub blocked_tracks: usize,
     pub can_convert: bool,
+    /// What this preview says, handed back with the confirmation: a copy that
+    /// would no longer be the one shown is refused.
+    pub fingerprint: String,
     pub items: Vec<PlaylistConversionItem>,
 }
 
@@ -219,6 +285,17 @@ pub struct PlaylistConversionResult {
     pub direction: String,
     pub destination_id: String,
     pub converted_tracks: usize,
+    /// What carries the server's playlist to it, `None` for a local one.
+    #[serde(skip)]
+    pub queued: Option<QueuedConversion>,
+}
+
+/// The queue entries of a conversion to the server, and the account whose
+/// queue they are in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedConversion {
+    pub binding: Option<String>,
+    pub operations: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -228,12 +305,29 @@ struct ExistingLink {
     verified_full_hash: Option<String>,
 }
 
-#[derive(Debug)]
-struct PlaylistLinkProof {
+/// A linked local file and the digest its link was proved on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LinkedFile {
     local_track_id: i64,
     file_path: String,
-    verified_full_hash: Option<String>,
-    remote_full_hash: Option<String>,
+    proof: String,
+}
+
+/// What a linked local file holds now, beside its link's proof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalBytes {
+    Same,
+    Changed,
+    Unreadable,
+}
+
+/// A linked local file as [`read_linked_files`] found it.
+#[derive(Debug)]
+struct ReadFile {
+    bytes: LocalBytes,
+    /// Its size and date just before its bytes were read, `None` when it had
+    /// none to give.
+    stamp: Option<(u64, SystemTime)>,
 }
 
 fn now_ms() -> i64 {
@@ -591,51 +685,80 @@ fn cancelled_scan(
     }
 }
 
-/// Re-read every local file behind a playlist conversion and say whether its
-/// bytes still match the proof its link was written from.
+/// Whether the server still holds the bytes a link was proved on: its track's
+/// digest is the link's proof. Says nothing of the local file, which a rating
+/// or a tag written into it is enough to change. [`SERVER_HOLDS`] is the same
+/// answer in SQL.
+fn server_holds(verified_full_hash: Option<&str>, remote_full_hash: Option<&str>) -> bool {
+    match (verified_full_hash, remote_full_hash) {
+        (Some(proof), Some(remote)) => {
+            valid_full_hash(proof) && valid_full_hash(remote) && proof.eq_ignore_ascii_case(remote)
+        }
+        _ => false,
+    }
+}
+
+/// Re-read the local files behind a playlist conversion and say whether each
+/// still holds the bytes its link was proved on, so the preview can name those
+/// that do not.
 ///
 /// Deliberately *not* served from [`super::hashing`]'s cache. This is a
 /// verification, not a discovery: the caller is about to convert a playlist,
 /// and the question is what the file contains now — an entry that is valid for
 /// its `(size, mtime)` cannot answer that, since the one rewrite that pair
 /// cannot see is exactly the one this guards against.
-async fn playlist_link_freshness(proofs: Vec<PlaylistLinkProof>) -> AppResult<HashMap<i64, bool>> {
+///
+/// It takes minutes for a long playlist, so never with a transaction open: a
+/// conversion reads first, then asks [`still_as_read`] under the write lock.
+async fn read_linked_files(files: Vec<LinkedFile>) -> AppResult<HashMap<i64, ReadFile>> {
     tokio::task::spawn_blocking(move || {
-        let mut freshness = HashMap::new();
-        for proof in proofs {
-            if freshness.contains_key(&proof.local_track_id) {
+        let mut read = HashMap::new();
+        for file in files {
+            if read.contains_key(&file.local_track_id) {
                 continue;
             }
-            let expected = proof
-                .verified_full_hash
-                .as_deref()
-                .filter(|value| valid_full_hash(value));
-            let remote = proof
-                .remote_full_hash
-                .as_deref()
-                .filter(|value| valid_full_hash(value));
-            let fresh = match (expected, remote) {
-                (Some(expected), Some(remote)) if expected.eq_ignore_ascii_case(remote) => {
-                    match waveflow_core::scanner::hash_file_full(Path::new(&proof.file_path)) {
-                        Ok(current) => current.eq_ignore_ascii_case(expected),
-                        Err(err) => {
-                            tracing::warn!(
-                                local_track_id = proof.local_track_id,
-                                error = %err,
-                                "playlist conversion could not revalidate local track"
-                            );
-                            false
-                        }
-                    }
+            // Before the bytes: a file written while it is read no longer has
+            // the date it is asked for afterwards.
+            let stamp = file_stamp(&file.file_path);
+            let bytes = match waveflow_core::scanner::hash_file_full(Path::new(&file.file_path)) {
+                Ok(current) if current.eq_ignore_ascii_case(&file.proof) => LocalBytes::Same,
+                Ok(_) => LocalBytes::Changed,
+                Err(err) => {
+                    tracing::warn!(
+                        local_track_id = file.local_track_id,
+                        error = %err,
+                        "playlist conversion could not read a linked local file"
+                    );
+                    LocalBytes::Unreadable
                 }
-                _ => false,
             };
-            freshness.insert(proof.local_track_id, fresh);
+            read.insert(file.local_track_id, ReadFile { bytes, stamp });
         }
-        freshness
+        read
     })
     .await
     .map_err(|err| AppError::Other(format!("reconciliation hash task failed: {err}")))
+}
+
+fn file_stamp(path: &str) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// Whether every file still has the size and date it was `read` with. Asked
+/// with the write lock held, so it opens none of them.
+async fn still_as_read(
+    files: Vec<LinkedFile>,
+    read: Arc<HashMap<i64, ReadFile>>,
+) -> AppResult<bool> {
+    tokio::task::spawn_blocking(move || {
+        files.iter().all(|file| {
+            read.get(&file.local_track_id)
+                .is_some_and(|then| then.stamp == file_stamp(&file.file_path))
+        })
+    })
+    .await
+    .map_err(|err| AppError::Other(format!("reconciliation stat task failed: {err}")))
 }
 
 async fn reconcile(
@@ -656,17 +779,30 @@ async fn reconcile(
             .push(local);
     }
 
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
+    // Read here: the tracks were before the hashing, which takes minutes, and
+    // the server may have deleted one since. Such a track keeps its row while
+    // a link or a playlist names it: its link is still checked, but it is
+    // matched with nothing.
+    let on_server: HashSet<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT rt.remote_id FROM remote_track rt WHERE {SERVER_HAS_ROW}"
+    )))
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .collect();
     let mut remote_by_hash: HashMap<String, Vec<RemoteTrack>> = HashMap::new();
     let mut remote_by_id = HashMap::new();
     for remote in remote_tracks {
         remote_by_id.insert(remote.id.clone(), remote.clone());
-        remote_by_hash
-            .entry(remote.full_hash.clone())
-            .or_default()
-            .push(remote);
+        if on_server.contains(&remote.id) {
+            remote_by_hash
+                .entry(remote.full_hash.clone())
+                .or_default()
+                .push(remote);
+        }
     }
 
-    let mut tx = pool.begin().await?;
     let preference = bulk::default_preference(&mut tx).await?;
     let link_rows = sqlx::query(
         "SELECT local_track_id, remote_track_id, verified_full_hash

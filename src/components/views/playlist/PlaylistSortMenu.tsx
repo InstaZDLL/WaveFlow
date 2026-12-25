@@ -1,4 +1,7 @@
-import { type PlaylistSortMode } from "./playlistTypes";
+import {
+  playlistSortLabel,
+  type PlaylistSortMode,
+} from "../../../lib/playlistOrder";
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpDown, Check } from "lucide-react";
@@ -47,20 +50,6 @@ export function PlaylistSortMenu({
     };
   }, [isOpen]);
 
-  // i18n labels with inline fallbacks so the menu works in every locale
-  // without forcing a 17-file translation pass for keys most users
-  // never see. The fallback strings stay in English so the option set
-  // is at least intelligible if a translation drops a key.
-  const labels: Record<PlaylistSortMode, string> = {
-    custom: t("sort.customOrder", "Custom order"),
-    title: t("sort.title"),
-    artist: t("sort.artist"),
-    album: t("sort.album"),
-    added_at: t("sort.recentlyAdded", "Recently added"),
-    duration_ms: t("sort.duration"),
-    filename: t("sort.filename"),
-  };
-
   return (
     <div ref={containerRef} className="relative">
       <button
@@ -71,7 +60,7 @@ export function PlaylistSortMenu({
         className="flex items-center space-x-2 px-3 py-1.5 rounded-lg border border-zinc-200 bg-white text-sm font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700 transition-colors"
       >
         <ArrowUpDown size={14} />
-        <span>{labels[current]}</span>
+        <span>{playlistSortLabel(current, t)}</span>
       </button>
       {isOpen && (
         <ul
@@ -102,7 +91,7 @@ export function PlaylistSortMenu({
                       : "text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-700/30"
                   }`}
                 >
-                  <span>{labels[mode]}</span>
+                  <span>{playlistSortLabel(mode, t)}</span>
                   {isSelected && <Check size={14} />}
                 </button>
               </li>

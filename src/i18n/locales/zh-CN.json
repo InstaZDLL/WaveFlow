@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} 首曲目",
       "playlistSubtextPending_zero": "0 首曲目 · 尚未发送",
       "playlistSubtextPending_one": "{{count}} 首曲目 · 尚未发送",
-      "playlistSubtextPending_other": "{{count}} 首曲目 · 尚未发送"
+      "playlistSubtextPending_other": "{{count}} 首曲目 · 尚未发送",
+      "playlistSubtextRefused_zero": "0 首曲目 · 已被拒绝",
+      "playlistSubtextRefused_one": "{{count}} 首曲目 · 已被拒绝",
+      "playlistSubtextRefused_other": "{{count}} 首曲目 · 已被拒绝"
     },
     "pins": {
       "title": "已固定",
@@ -1327,6 +1330,7 @@
     "export": {
       "dialogTitle": "将播放列表导出为 M3U 格式"
     },
+    "order": "顺序：{{order}}",
     "emptyTitle": "该播放列表为空",
     "emptyDescription": "通过每行中的“+”按钮，从你的音乐库中添加曲目。",
     "noneTitle": "未选择任何播放列表",
@@ -3854,7 +3858,11 @@
       "keepingProgress": "正在保存 {{done}}/{{total}}",
       "keptOffline_one": "已离线保存 {{count}} 首",
       "keptOffline_other": "已离线保存 {{count}} 首",
-      "keptOffline_zero": "无离线曲目"
+      "keptOffline_zero": "无离线曲目",
+      "refused": {
+        "creation": "被服务器拒绝：仅存在于本机",
+        "change": "服务器拒绝了它的一项更改"
+      }
     },
     "reconciliation": {
       "title": "本地 ↔ 服务器匹配",
@@ -3870,13 +3878,16 @@
       "copyFavoriteServerToLocal": "收藏 服务器 → 本地",
       "copyRatingLocalToServer": "评分 本地 → 服务器",
       "copyRatingServerToLocal": "评分 服务器 → 本地",
-      "statusStale": "已失效",
+      "linkLocalChanged": "建立关联后，本地文件已更改（例如写入了评分或标签），或者自上次登录以来尚未检查此关联：可通过“查找匹配项”检查。无论哪种情况，收藏、评分和播放列表都可复制；两边各自播放自己的文件。",
+      "linkServerChanged": "建立关联后，服务器上的文件已更改：无法再通过此关联复制任何内容。请解除关联，然后运行“查找匹配项”。",
+      "linkServerAbsent": "此曲目不在服务器曲库的副本中：可能已在服务器上删除，或者副本不是最新的。请重新复制曲库；如果仍然没有，请解除关联。",
+      "linkFileMissing": "本地文件缺失：在文件恢复之前不会复制任何内容。",
       "localFirst": "本地优先",
       "serverFirst": "服务器优先",
       "playbackPreference": "{{title}} 的播放偏好",
       "unlink": "解除 {{title}} 的关联",
       "conversionTitle": "手动复制播放列表",
-      "conversionSubtitle": "预览必须确认每一处身份关联。不会静默合并或省略任何内容。",
+      "conversionSubtitle": "预览会先显示将复制的内容以及阻止复制的曲目。不会静默合并或省略任何内容。",
       "conversionDirection": "播放列表复制方向",
       "conversionLocalToServer": "本地 → 服务器",
       "conversionServerToLocal": "服务器 → 本地",
@@ -3884,8 +3895,14 @@
       "conversionNoPlaylists": "无播放列表",
       "conversionPreview": "预览",
       "conversionConfirm": "确认复制",
+      "conversionBlockedHint": "只要有曲目阻止，就不会复制任何内容。对于未关联的曲目，请运行“查找匹配项”或将其上传到服务器；如果它不在曲库副本中，请重新复制曲库；如果服务器上的文件已更改，请先解除该曲目的关联。否则，请将其从播放列表中移除。",
+      "conversionBlockedHintLocal": "只要有曲目阻止，就不会复制任何内容。请将您没有的曲目导入音乐库；如果已有该曲目，请运行“查找匹配项”；如果它不在曲库副本中，请重新复制曲库；如果服务器上的文件已更改，请先解除该曲目的关联。否则，请将其从播放列表中移除。",
       "itemStatusConfirmed": "已确认",
-      "itemStatusStale": "已失效",
+      "itemStatusLocalChanged": "建立关联后本地文件已更改（例如写入了评分或标签）：仍会复制",
+      "itemStatusFileUnreadable": "无法读取本地文件：仍会复制",
+      "itemStatusFileMissing": "本地文件缺失",
+      "itemStatusServerGone": "不在服务器曲库的副本中",
+      "itemStatusStale": "建立关联后服务器上的文件已更改",
       "itemStatusUnlinkedOrAmbiguous": "未关联或不明确",
       "itemStatusDuplicate": "重复",
       "candidateHeading": "完全相同的副本需要确认",
@@ -3902,22 +3919,22 @@
       "summaryLinked_other": "已自动关联 {{count}} 个",
       "summaryGroups_one": "{{count}} 组需要确认",
       "summaryGroups_other": "{{count}} 组需要确认",
-      "summaryStale_one": " · {{count}} 个已失效",
-      "summaryStale_other": " · {{count}} 个已失效",
+      "summaryStale_one": " · {{count}} 个关联不再匹配",
+      "summaryStale_other": " · {{count}} 个关联不再匹配",
       "summaryUnreadable_one": " · {{count}} 个无法读取",
       "summaryUnreadable_other": " · {{count}} 个无法读取",
       "conversionSourceOption_one": "{{name}} · {{count}} 首曲目",
       "conversionSourceOption_other": "{{name}} · {{count}} 首曲目",
-      "conversionPreviewSummary_one": "{{name}}：{{convertible}}/{{total}} 首曲目已有确认关联",
-      "conversionPreviewSummary_other": "{{name}}：{{convertible}}/{{total}} 首曲目已有确认关联",
-      "conversionBlocked_one": " · {{count}} 首尚无确认关联",
-      "conversionBlocked_other": " · {{count}} 首尚无确认关联",
+      "conversionPreviewSummary_one": "{{name}}：可复制 {{convertible}}/{{total}} 首曲目",
+      "conversionPreviewSummary_other": "{{name}}：可复制 {{convertible}}/{{total}} 首曲目",
+      "conversionBlocked_one": " · {{count}} 首阻止了复制",
+      "conversionBlocked_other": " · {{count}} 首阻止了复制",
       "conversionSuccessServer_one": "已将 {{count}} 首曲目复制到服务器。",
       "conversionSuccessServer_other": "已将 {{count}} 首曲目复制到服务器。",
       "conversionSuccessLocal_one": "已将 {{count}} 首曲目复制到本地音乐库。",
       "conversionSuccessLocal_other": "已将 {{count}} 首曲目复制到本地音乐库。",
       "bulkTitle": "对所有关联的操作",
-      "bulkHint": "沿用上次“查找匹配项”留下的关联：不会重新读取任何文件，复制时会跳过已失效的关联。每个操作在应用前都会显示将要修改的内容。",
+      "bulkHint": "沿用上次“查找匹配项”留下的关联：不会重新读取任何文件。复制时会跳过服务器上的文件已更改或不存在的关联。每个操作在应用前都会显示将要修改的内容。",
       "favoritesLabel": "收藏",
       "ratingsLabel": "评分",
       "playbackLabel": "播放",
@@ -3926,7 +3943,7 @@
       "ratingFillGaps": "仅填补空缺",
       "ratingOverwrite": "覆盖",
       "defaultPreferenceLabel": "新关联的播放来源",
-      "applyToAll": "应用到所有关联（包括已失效的）",
+      "applyToAll": "应用到所有关联（包括不再匹配的）",
       "bulkCounting": "正在统计…",
       "bulkConfirm": "应用",
       "previewServer": "服务器：{{changes}}",
@@ -3946,8 +3963,8 @@
       "reasonPreference": "从另一侧播放",
       "statLinks_one": "{{count}} 个已确认的关联",
       "statLinks_other": "{{count}} 个已确认的关联",
-      "statStale_one": "{{count}} 个已失效",
-      "statStale_other": "{{count}} 个已失效",
+      "statStale_one": "{{count}} 个关联不再匹配",
+      "statStale_other": "{{count}} 个关联不再匹配",
       "statGroups_one": "{{count}} 组需要确认",
       "statGroups_other": "{{count}} 组需要确认",
       "statFavorites_one": "{{count}} 个收藏不一致",
@@ -3964,7 +3981,7 @@
       "previewRemove_other": "移除 {{count}} 个",
       "previewLinks_one": "{{count}} 个关联将被修改",
       "previewLinks_other": "{{count}} 个关联将被修改",
-      "previewIncludesStale": "已失效的关联也包括在内。",
+      "previewIncludesStale": "不再匹配的关联也包括在内。",
       "bulkDone_one": "完成：已更新 {{count}} 个关联。",
       "bulkDone_other": "完成：已更新 {{count}} 个关联。",
       "bulkStopped_one": "已停止：停止前已更新 {{count}} 个关联。",
@@ -4050,11 +4067,21 @@
         "unsupported_format": "服务器不接受的格式：{{count}}",
         "too_large": "文件过大：{{count}}",
         "quota_exceeded": "服务器空间不足：{{count}}",
-        "library_closed": "音乐库不接受上传：{{count}}",
         "too_many_sessions": "同时上传过多：{{count}}",
         "unknown_verdict": "此版本无法识别的结果：{{count}}",
         "failed": "失败：{{count}}"
-      }
+      },
+      "statDuplicates": "已关联文件的副本",
+      "sending": "已上传曲目：{{done}} / {{total}}",
+      "asking": "正在等待服务器回应…",
+      "notSent": "未上传：{{count}}",
+      "closed": "音乐库“{{library}}”不接受上传。",
+      "closedHelp": "如需开放，请在服务器网站上打开：设置 → 管理 → “名称、文件夹与删除” → “接受上传”。",
+      "closedDocker": "如果服务器使用 Docker 运行，其音乐文件夹也必须可写（不加 :ro）。",
+      "failedHelp": "失败原因记录在 WaveFlow 的日志中。",
+      "nothingSent": "没有上传任何内容",
+      "interrupted": "上传已中断",
+      "unlisted": "已上传，但尚未出现在曲库副本中：{{count}}。请在上方的“服务器曲库”中点击“复制”。"
     },
     "tags": {
       "action": "修正元数据",
@@ -4094,7 +4121,8 @@
       "reconcile_bulk": "通过服务器关联复制",
       "server_push": "向服务器发送更改",
       "server_copy": "正在从服务器复制下一首曲目"
-    }
+    },
+    "refused": "被拒绝：{{n}}"
   },
   "smartRuleSummary": {
     "everything": "整个音乐库",
@@ -5059,7 +5087,12 @@
     "reconciliation_profile_changed": "另一个配置文件已激活：未复制任何内容。",
     "reconciliation_binding_changed": "已登录另一个服务器账户：复制已停止，已复制的内容保持不变。",
     "reconciliation_link_profile_changed": "另一个配置文件已激活：未更改任何内容。",
-    "remote_account_changed": "其间已登录另一个服务器账户：操作已停止。"
+    "remote_account_changed": "其间已登录另一个服务器账户：操作已停止。",
+    "upload_running": "已有一次检查或上传正在进行。",
+    "server_playlist_too_long_to_reorder": "此播放列表太长，无法在服务器上更改顺序。",
+    "playlist_changed": "播放列表在此期间发生了变化：未写入任何内容。请重试。",
+    "playlist_preview_changed": "预览显示的内容已发生变化：未复制任何内容。请重新预览。",
+    "reconciliation_link_broken": "未复制任何内容：服务器上的曲目已更改或不在曲库副本中，或者本地文件缺失。列表中此关联下方的说明会告诉您该怎么做。"
   },
   "wavesync": {
     "menu": {
@@ -5152,5 +5185,19 @@
     "notice": {
       "addedSkipped": "已添加到 WaveSync：{{count}} · 无法共享：{{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "已在服务器上创建播放列表",
+    "waiting": "服务器一有回应，播放列表就会发送",
+    "refused": "服务器拒绝了该播放列表",
+    "partial": "服务器只接受了播放列表的一部分",
+    "added": "已放入服务器播放列表的曲目：{{n}}",
+    "missing": "未与服务器关联的曲目：{{n}}",
+    "missingHelp": "因此服务器的播放列表中没有它们。关联或上传：设置 → 连接。",
+    "refusedHelp": "本机上已创建。拒绝信息显示在 设置 → 连接。",
+    "failed": "未能在服务器上创建播放列表",
+    "failedHelp": "本机上已创建。原因记录在 WaveFlow 的日志中。",
+    "noAccount": "本机上已创建，但没有登录任何服务器账户。",
+    "notFilled": "无法将曲目添加到本机的播放列表。"
   }
 }

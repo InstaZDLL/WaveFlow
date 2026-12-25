@@ -35,6 +35,8 @@
 //! snapshot, because the local state can no longer be trusted to reflect
 //! the journal.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 use sqlx::SqliteConnection;
 use waveflow_core::metadata::name_match::normalize_name;
@@ -43,7 +45,7 @@ use crate::{
     error::AppResult,
     remote::{
         dto::{ClipField, SongItem, SyncChange, SyncSnapshot},
-        mutation::{is_reserved_for_placeholders, PLACEHOLDER_GLOB},
+        mutation::{self, is_reserved_for_placeholders, TrackEdit, PLACEHOLDER_GLOB},
     },
 };
 
@@ -82,6 +84,11 @@ fn clamp_rating(rating: i64) -> i64 {
 /// evidence that it was deleted — wiping it would silently destroy a
 /// playlist the user created offline while its creation sat in the
 /// queue.
+///
+/// A playlist with edits still queued keeps them on screen
+/// ([`list_playlist`]). A snapshot names no operation, so an edit the server
+/// took whose answer was lost shows twice until it is asked again, which the
+/// sync does first and the answer to which lists the playlist anew.
 pub async fn apply_snapshot(conn: &mut SqliteConnection, snapshot: &SyncSnapshot) -> AppResult<()> {
     for statement in [
         "DELETE FROM remote_playlist_track WHERE playlist_remote_id NOT GLOB ?",
@@ -123,19 +130,11 @@ pub async fn apply_snapshot(conn: &mut SqliteConnection, snapshot: &SyncSnapshot
         .execute(&mut *conn)
         .await?;
 
-        for (position, song) in playlist.songs.iter().enumerate() {
+        for song in &playlist.songs {
             cache_song(&mut *conn, song).await?;
-            sqlx::query(
-                "INSERT INTO remote_playlist_track
-                    (playlist_remote_id, position, track_remote_id)
-                 VALUES (?, ?, ?)",
-            )
-            .bind(&playlist.id)
-            .bind(position as i64)
-            .bind(&song.id)
-            .execute(&mut *conn)
-            .await?;
         }
+        let server = playlist.songs.iter().map(|song| song.id.clone()).collect();
+        list_playlist(conn, &playlist.id, server).await?;
     }
 
     for favorite in &snapshot.favorites {
@@ -342,7 +341,8 @@ pub async fn cache_song(conn: &mut SqliteConnection, song: &SongItem) -> AppResu
 /// So these columns are written flat. They are exactly the fields
 /// [`UpdateTrackMetadata`] can change; the rest of the row (size, hash,
 /// artwork, library) is left alone, because correcting metadata moves
-/// none of it.
+/// none of it. So is its date, `cached_at`: the server can have deleted the
+/// track since it answered, and said so already.
 ///
 /// A row that is absent is not created. The only caller patches a track
 /// the mirror already holds, and minting a row from a reply would enter
@@ -359,8 +359,7 @@ pub async fn apply_track_metadata(conn: &mut SqliteConnection, song: &SongItem) 
                 year        = ?,
                 track_no    = ?,
                 disc_no     = ?,
-                sort_artist = ?,
-                cached_at   = ?
+                sort_artist = ?
           WHERE remote_id = ?",
     )
     // Same fallback as the upsert: an untitled row still beats losing
@@ -376,7 +375,6 @@ pub async fn apply_track_metadata(conn: &mut SqliteConnection, song: &SongItem) 
     // half-updated state the unified listing's sort keys exist to
     // prevent.
     .bind(song.artist.as_deref().map(normalize_name))
-    .bind(chrono::Utc::now().timestamp_millis())
     .bind(&song.id)
     .execute(&mut *conn)
     .await?;
@@ -698,25 +696,96 @@ async fn apply_playlist_upsert(
         .await?;
 
     if let Some(ids) = payload_ids(&change.payload, "track_ids") {
-        sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
-            .bind(&id)
-            .execute(&mut *conn)
-            .await?;
-        for (position, track_id) in ids.iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO remote_playlist_track
-                    (playlist_remote_id, position, track_remote_id)
-                 VALUES (?, ?, ?)",
-            )
-            .bind(&id)
-            .bind(position as i64)
-            .bind(track_id)
-            .execute(&mut *conn)
-            .await?;
-        }
+        list_playlist(conn, &id, ids).await?;
     }
 
     Ok(Outcome::Applied)
+}
+
+/// What a playlist lists, in order.
+pub(super) async fn listed_tracks(
+    conn: &mut SqliteConnection,
+    playlist_id: &str,
+) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT track_remote_id FROM remote_playlist_track
+          WHERE playlist_remote_id = ? ORDER BY position",
+    )
+    .bind(playlist_id)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// List in `playlist_id` what the server says it holds, with the edits still
+/// queued for it on top.
+///
+/// The server's word alone would undo on screen what the user did and the
+/// server has yet to hear: a playlist sent in several requests would shrink
+/// to the first at its echo, until the last one left. And the next edit is
+/// made by position on what is listed here, so that has to be what the
+/// server will hold once it has taken the edits ahead of it.
+///
+/// None of the edits still queued may be in `server` already. The journal
+/// tells changes in the order they were made and names the operation of each,
+/// so an edit of ours leaves the queue at its own event
+/// ([`mutation::settle_told`]) and later ones find it gone; an answer comes
+/// for the first entry of the queue, before any other left.
+///
+/// Nothing is listed for a playlist this device no longer has. Answers whether
+/// the list changed.
+pub(super) async fn list_playlist(
+    conn: &mut SqliteConnection,
+    playlist_id: &str,
+    server: Vec<String>,
+) -> AppResult<bool> {
+    let kept: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM remote_playlist WHERE remote_id = ?)")
+            .bind(playlist_id)
+            .fetch_one(&mut *conn)
+            .await?;
+    if !kept {
+        return Ok(false);
+    }
+    let listed = edited(
+        server,
+        &mutation::owed_track_edits(conn, playlist_id).await?,
+    );
+    // The usual case: an answer that says what is shown already.
+    if listed == listed_tracks(conn, playlist_id).await? {
+        return Ok(false);
+    }
+    sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
+        .bind(playlist_id)
+        .execute(&mut *conn)
+        .await?;
+    for (position, track_id) in listed.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO remote_playlist_track
+                (playlist_remote_id, position, track_remote_id)
+             VALUES (?, ?, ?)",
+        )
+        .bind(playlist_id)
+        .bind(position as i64)
+        .bind(track_id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(true)
+}
+
+/// `tracks` after `edits`, the way the server applies each: the positions
+/// removed, then the tracks appended.
+fn edited(mut tracks: Vec<String>, edits: &[TrackEdit]) -> Vec<String> {
+    for edit in edits {
+        let gone: HashSet<usize> = edit.remove_indexes.iter().copied().collect();
+        let mut position = 0;
+        tracks.retain(|_| {
+            position += 1;
+            !gone.contains(&(position - 1))
+        });
+        tracks.extend_from_slice(&edit.add);
+    }
+    tracks
 }
 
 /// Share upsert. Same discipline as the playlist, and it matters here

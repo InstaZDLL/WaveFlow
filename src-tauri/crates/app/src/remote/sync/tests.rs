@@ -42,7 +42,7 @@ async fn a_journal_page_fetched_before_another_sign_in_is_not_written() {
     let bench = Bench::new(First::SwitchDuringSync, &[]).await;
     let client = bench.client().await;
 
-    let result = catch_up(bench.state, PROFILE, &client, 0).await;
+    let result = catch_up(bench.state, None, PROFILE, &client, 0).await;
 
     assert!(result.is_err(), "{result:?}");
     assert_untouched(&bound(&bench).await);
@@ -56,7 +56,9 @@ async fn a_page_after_a_refresh_that_corrected_the_device_is_kept() {
     bootstrapped(&bench).await;
     let client = bench.client().await;
 
-    let report = catch_up(bench.state, PROFILE, &client, 0).await.unwrap();
+    let report = catch_up(bench.state, None, PROFILE, &client, 0)
+        .await
+        .unwrap();
 
     assert_eq!(report.cursor, 9);
     let binding = bound(&bench).await;
@@ -77,7 +79,9 @@ async fn a_page_asked_before_the_server_was_forgotten_is_not_written() {
     bootstrapped(&bench).await;
     let client = bench.client().await;
 
-    let report = catch_up(bench.state, PROFILE, &client, 0).await.unwrap();
+    let report = catch_up(bench.state, None, PROFILE, &client, 0)
+        .await
+        .unwrap();
 
     assert_eq!(report.cursor, 0);
     let binding = bound(&bench).await;

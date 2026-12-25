@@ -689,75 +689,42 @@ pub async fn add_source_to_playlist(
 // lives in `playlist_import`. A placeholder has no file, so it has no line
 // here: an M3U entry is a path.
 
+/// One line of the export: a small projection of its own, not a repository
+/// method.
+#[derive(FromRow)]
+struct ExportRow {
+    track_id: i64,
+    is_available: bool,
+    title: String,
+    artist_name: Option<String>,
+    duration_ms: i64,
+    file_path: String,
+}
+
+impl crate::playlist_order::Entry for ExportRow {
+    fn track_id(&self) -> i64 {
+        self.track_id
+    }
+    fn available(&self) -> bool {
+        self.is_available
+    }
+}
+
 /// Write the active playlist out as a UTF-8 .m3u8 file at `dest_path`.
 /// Caller (frontend) is responsible for picking the destination via
 /// the native save dialog and supplying an absolute path.
+///
+/// `order` is the order its page shows the tracks in, `None` for the stored
+/// one ([`crate::playlist_order`]).
 #[tauri::command]
 pub async fn export_playlist_m3u(
     state: tauri::State<'_, AppState>,
     playlist_id: i64,
     dest_path: String,
+    order: Option<Vec<i64>>,
 ) -> AppResult<()> {
     let pool = state.require_profile_pool().await?;
-    let name = SqlitePlaylistRepository::new(pool.clone())
-        .get_name(playlist_id)
-        .await?
-        .ok_or_else(|| {
-            AppError::Other(format!(
-                "playlist {playlist_id} not found in active profile"
-            ))
-        })?;
-
-    // Custom projection for the export — small enough that it doesn't
-    // earn its own repository method.
-    #[derive(FromRow)]
-    struct ExportRow {
-        title: String,
-        artist_name: Option<String>,
-        duration_ms: i64,
-        file_path: String,
-    }
-
-    let rows = sqlx::query_as::<_, ExportRow>(
-        r#"
-        SELECT t.title,
-               (SELECT GROUP_CONCAT(name, ', ') FROM (
-                  SELECT ar2.name FROM track_artist ta2
-                  JOIN artist ar2 ON ar2.id = ta2.artist_id
-                  WHERE ta2.track_id = t.id
-                  ORDER BY ta2.position
-               )) AS artist_name,
-               t.duration_ms,
-               t.file_path
-          FROM playlist_track pt
-          JOIN track t ON t.id = pt.track_id
-         WHERE pt.playlist_id = ?
-           -- A locator plays nowhere but here, so it has no place in a file
-           -- another player will read.
-           AND t.file_path NOT LIKE 'wfnet://%'
-         ORDER BY pt.position ASC
-        "#,
-    )
-    .bind(playlist_id)
-    .fetch_all(&*pool)
-    .await?;
-
-    let mut out = String::with_capacity(rows.len() * 200 + 64);
-    out.push_str("#EXTM3U\n");
-    out.push_str(&format!("#PLAYLIST:{}\n", name.replace(['\r', '\n'], " ")));
-    for row in &rows {
-        let secs = (row.duration_ms / 1000).max(0);
-        let artist = row.artist_name.as_deref().unwrap_or("").trim();
-        let display = if artist.is_empty() {
-            row.title.clone()
-        } else {
-            format!("{artist} - {}", row.title)
-        };
-        let display = display.replace(['\r', '\n'], " ");
-        out.push_str(&format!("#EXTINF:{secs},{display}\n"));
-        out.push_str(&row.file_path);
-        out.push('\n');
-    }
+    let (out, tracks) = playlist_as_m3u(&pool, playlist_id, order.as_deref()).await?;
 
     // Through a partial file renamed into place, so overwriting an
     // existing playlist file that fails halfway (a full disk, a share
@@ -778,8 +745,72 @@ pub async fn export_playlist_m3u(
     tracing::info!(
         playlist_id,
         path = %dest.display(),
-        tracks = rows.len(),
+        tracks,
         "playlist exported as m3u8"
     );
     Ok(())
 }
+
+/// The playlist as the text of an M3U, and how many tracks it names.
+async fn playlist_as_m3u(
+    pool: &sqlx::SqlitePool,
+    playlist_id: i64,
+    order: Option<&[i64]>,
+) -> AppResult<(String, usize)> {
+    let name = SqlitePlaylistRepository::new(pool.clone())
+        .get_name(playlist_id)
+        .await?
+        .ok_or_else(|| {
+            AppError::Other(format!(
+                "playlist {playlist_id} not found in active profile"
+            ))
+        })?;
+
+    let rows = sqlx::query_as::<_, ExportRow>(
+        r#"
+        SELECT t.id AS track_id,
+               t.is_available,
+               t.title,
+               (SELECT GROUP_CONCAT(name, ', ') FROM (
+                  SELECT ar2.name FROM track_artist ta2
+                  JOIN artist ar2 ON ar2.id = ta2.artist_id
+                  WHERE ta2.track_id = t.id
+                  ORDER BY ta2.position
+               )) AS artist_name,
+               t.duration_ms,
+               t.file_path
+          FROM playlist_track pt
+          JOIN track t ON t.id = pt.track_id
+         WHERE pt.playlist_id = ?
+         ORDER BY pt.position ASC
+        "#,
+    )
+    .bind(playlist_id)
+    .fetch_all(pool)
+    .await?;
+    let mut rows = crate::playlist_order::in_shown_order(rows, order)?;
+    // A locator plays nowhere but here, so it has no place in a file another
+    // player will read. Dropped once the order is checked, which names it.
+    rows.retain(|row| !waveflow_core::network_locator::is_locator(&row.file_path));
+
+    let mut out = String::with_capacity(rows.len() * 200 + 64);
+    out.push_str("#EXTM3U\n");
+    out.push_str(&format!("#PLAYLIST:{}\n", name.replace(['\r', '\n'], " ")));
+    for row in &rows {
+        let secs = (row.duration_ms / 1000).max(0);
+        let artist = row.artist_name.as_deref().unwrap_or("").trim();
+        let display = if artist.is_empty() {
+            row.title.clone()
+        } else {
+            format!("{artist} - {}", row.title)
+        };
+        let display = display.replace(['\r', '\n'], " ");
+        out.push_str(&format!("#EXTINF:{secs},{display}\n"));
+        out.push_str(&row.file_path);
+        out.push('\n');
+    }
+    Ok((out, rows.len()))
+}
+
+#[cfg(test)]
+mod tests;

@@ -27,8 +27,11 @@ pub struct RemoteSyncReport {
 /// Answers an empty report when the profile is unbound, signed out, or
 /// bound to a server without a journal — all ordinary states.
 #[tauri::command]
-pub async fn remote_sync_now(state: tauri::State<'_, AppState>) -> AppResult<RemoteSyncReport> {
-    let report = crate::remote::sync::sync_now(&state).await?;
+pub async fn remote_sync_now(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> AppResult<RemoteSyncReport> {
+    let report = crate::remote::sync::sync_now(&state, Some(&app)).await?;
     Ok(RemoteSyncReport {
         applied: report.applied,
         ignored: report.ignored,
@@ -207,21 +210,165 @@ pub async fn remote_discard_failed_changes(state: tauri::State<'_, AppState>) ->
     crate::remote::mutation::discard_failed(&mut conn).await
 }
 
-/// Create a playlist on the remote account.
+/// How long a command that creates a playlist on the server waits for it
+/// before it answers that the playlist is on its way. The push goes on.
+const PLAYLIST_PUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Where a playlist created on the server stands when the command answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistPush {
+    /// The server has it, tracks included.
+    Sent,
+    /// Queued: offline, the server not answering, or a long queue ahead of
+    /// it. It goes with a later push.
+    Waiting,
+    /// The server refused it. Said by Settings too, among the refused changes.
+    Refused,
+    /// The server created it and refused some of its tracks, named in a
+    /// request of their own. Said by Settings too.
+    Partial,
+}
+
+/// What "Also create on <server>" did.
+#[derive(Debug, Clone, Serialize)]
+pub struct ServerPlaylistReport {
+    /// Tracks of the local playlist the server's one names.
+    pub added: usize,
+    /// Tracks of the local playlist with no link to a track the server has.
+    pub missing: usize,
+    pub push: PlaylistPush,
+}
+
+/// Create on the server the playlist `playlist_id`, once it is filled
+/// ([`crate::remote::reconciliation::create_server_twin`]), and say what
+/// became of it.
 ///
-/// Returns the identifier it is known by locally. That is a `local:`
-/// placeholder until the creation reaches the server, so a caller
-/// holding it should re-read rather than assume it stays valid.
+/// `expected_profile_id` is the profile the playlist was created in, whose
+/// ids mean other playlists elsewhere; `binding` the account the user chose
+/// to create it on. Another one of either answers an error, and nothing is
+/// created. `order` is the order the playlist's page shows its tracks in,
+/// absent for the stored one.
 #[tauri::command]
-pub async fn remote_create_playlist(
+pub async fn remote_create_playlist_from_local(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
-    name: String,
-    track_ids: Vec<String>,
-) -> AppResult<String> {
-    let id = crate::remote::write::create_playlist(&state, &name, &track_ids).await?;
-    crate::remote::drain::spawn(app);
-    Ok(id)
+    playlist_id: i64,
+    expected_profile_id: i64,
+    binding: String,
+    order: Option<Vec<i64>>,
+) -> AppResult<ServerPlaylistReport> {
+    let (pool, twin) = pinned_twin(
+        &state,
+        expected_profile_id,
+        playlist_id,
+        &binding,
+        order.as_deref(),
+    )
+    .await
+    .inspect_err(|error| {
+        tracing::warn!(playlist = playlist_id, %error, "no playlist created on the server");
+    })?;
+    let push = push_playlist(
+        app,
+        &pool,
+        expected_profile_id,
+        &binding,
+        &twin.queued.operations,
+    )
+    .await?;
+    tracing::info!(
+        playlist = playlist_id,
+        added = twin.added,
+        missing = twin.missing,
+        ?push,
+        "playlist created on the server"
+    );
+    Ok(ServerPlaylistReport {
+        added: twin.added,
+        missing: twin.missing,
+        push,
+    })
+}
+
+/// [`crate::remote::reconciliation::create_server_twin`] in the profile the
+/// playlist was created in, or nowhere, with the pool it was written through.
+async fn pinned_twin(
+    state: &AppState,
+    expected_profile_id: i64,
+    playlist_id: i64,
+    binding: &str,
+    order: Option<&[i64]>,
+) -> AppResult<(
+    crate::state::ProfilePool,
+    crate::remote::reconciliation::ServerTwin,
+)> {
+    let pool = super::catalogue::link_pool(state, expected_profile_id).await?;
+    let twin =
+        crate::remote::reconciliation::create_server_twin(&pool, playlist_id, binding, order)
+            .await?;
+    Ok((pool, twin))
+}
+
+/// Push a playlist just queued as `operations`, and say what became of it
+/// within [`PLAYLIST_PUSH_WAIT`].
+pub(super) async fn push_playlist(
+    app: tauri::AppHandle,
+    pool: &sqlx::SqlitePool,
+    profile_id: i64,
+    binding: &str,
+    operations: &[String],
+) -> AppResult<PlaylistPush> {
+    let push = crate::remote::drain::spawn_until_settled(app, profile_id);
+    // Bounded, and only the wait: dropping the handle leaves the push going.
+    let _ = tokio::time::timeout(PLAYLIST_PUSH_WAIT, push).await;
+    playlist_push(pool, binding, operations).await
+}
+
+/// What became of `operations`, already queued. A read that fails takes nothing
+/// off the queue on disk, and an error would have the user make a second
+/// playlist: they are waiting. An account changed since is one, its queue was
+/// emptied.
+async fn playlist_push(
+    pool: &sqlx::SqlitePool,
+    binding: &str,
+    operations: &[String],
+) -> AppResult<PlaylistPush> {
+    match read_push(pool, binding, operations).await {
+        Err(error) if !matches!(error, crate::error::AppError::Shown { .. }) => {
+            tracing::warn!(%error, "could not read what became of a playlist queued for the server");
+            Ok(PlaylistPush::Waiting)
+        }
+        read => read,
+    }
+}
+
+/// Read what became of `operations` off the queue. On another account by
+/// now, that queue was emptied with them unsent, and their absence says
+/// nothing about the server having them.
+async fn read_push(
+    pool: &sqlx::SqlitePool,
+    binding: &str,
+    operations: &[String],
+) -> AppResult<PlaylistPush> {
+    use crate::remote::mutation::GroupState;
+    let mut conn = pool.begin().await?;
+    let bound = crate::remote::binding::binding_identity(&mut conn).await?;
+    if !bound.is_some_and(|bound| crate::remote::binding::same_account(&bound, binding)) {
+        return Err(crate::error::AppError::shown(
+            crate::error::ShownKind::RemoteAccountChanged,
+            "another server account signed in while the playlist was being sent",
+        ));
+    }
+    Ok(
+        match crate::remote::mutation::group_state(&mut conn, operations).await? {
+            GroupState::Sent => PlaylistPush::Sent,
+            GroupState::Waiting => PlaylistPush::Waiting,
+            // The drain has already logged what the server said.
+            GroupState::Refused => PlaylistPush::Refused,
+            GroupState::PartlyRefused => PlaylistPush::Partial,
+        },
+    )
 }
 
 /// Rename a playlist, set or empty its comment, change its visibility.
@@ -254,17 +401,21 @@ pub async fn remote_update_playlist(
 
 /// Remove the track at `index` (its position in the current order) from a
 /// remote playlist. Applies locally at once and queues the change for the
-/// server.
+/// server. `false`, and nothing done, when `track_id` is no longer there: the
+/// page shows an older list. The queue is pushed whatever the outcome, since a
+/// removal is also refused while an earlier change waits for its answer.
 #[tauri::command]
 pub async fn remote_remove_playlist_track(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     playlist_id: String,
     index: usize,
-) -> AppResult<()> {
-    crate::remote::write::remove_playlist_tracks(&state, &playlist_id, &[index]).await?;
+    track_id: String,
+) -> AppResult<bool> {
+    let removed =
+        crate::remote::write::remove_playlist_track(&state, &playlist_id, index, &track_id).await;
     crate::remote::drain::spawn(app);
-    Ok(())
+    removed
 }
 
 /// Search the remote server's catalogue for tracks matching `query`. A
@@ -327,7 +478,7 @@ pub async fn remote_add_playlist_tracks(
 
 /// Move the track at `from` to `to` within a remote playlist (positions in
 /// the current order). Applies locally at once and queues the new order for
-/// the server.
+/// the server. Answers and refuses as [`remote_remove_playlist_track`] does.
 #[tauri::command]
 pub async fn remote_reorder_playlist_track(
     app: tauri::AppHandle,
@@ -335,10 +486,12 @@ pub async fn remote_reorder_playlist_track(
     playlist_id: String,
     from: usize,
     to: usize,
-) -> AppResult<()> {
-    crate::remote::write::reorder_playlist(&state, &playlist_id, from, to).await?;
+    track_id: String,
+) -> AppResult<bool> {
+    let moved =
+        crate::remote::write::reorder_playlist(&state, &playlist_id, from, to, &track_id).await;
     crate::remote::drain::spawn(app);
-    Ok(())
+    moved
 }
 
 /// Delete a remote playlist.
@@ -352,3 +505,7 @@ pub async fn remote_delete_playlist(
     crate::remote::drain::spawn(app);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "projection_tests.rs"]
+mod tests;

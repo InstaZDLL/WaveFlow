@@ -166,10 +166,9 @@ export function PlaylistTrackTable({
   );
   // Per-row stable IDs. Locally `track.id` is the playlist's PRIMARY KEY
   // and can't repeat (a track is in a playlist either zero or one times).
-  // A remote row's id is the projection's negative sentinel, handed out
-  // once per position at load time — distinct even when the server holds
-  // the same track twice, and stable across an optimistic reorder because
-  // the rows move rather than being re-projected.
+  // A remote row's id is a negative sentinel of its track and of which copy
+  // it is — distinct even when the server holds the same track twice, and
+  // the same when the list is read again under a row being dragged.
   const ids = useMemo(() => tracks.map((t) => String(t.id)), [tracks]);
 
   // Tracks and placeholders in display order. A track keeps its index

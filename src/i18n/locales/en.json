@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} tracks",
       "playlistSubtextPending_zero": "0 tracks · not sent yet",
       "playlistSubtextPending_one": "{{count}} track · not sent yet",
-      "playlistSubtextPending_other": "{{count}} tracks · not sent yet"
+      "playlistSubtextPending_other": "{{count}} tracks · not sent yet",
+      "playlistSubtextRefused_zero": "0 tracks · refused",
+      "playlistSubtextRefused_one": "{{count}} track · refused",
+      "playlistSubtextRefused_other": "{{count}} tracks · refused"
     },
     "pins": {
       "title": "Pinned",
@@ -1330,6 +1333,7 @@
     "export": {
       "dialogTitle": "Export the playlist as M3U"
     },
+    "order": "Order: {{order}}",
     "emptyTitle": "This playlist is empty",
     "emptyDescription": "Add tracks from your libraries using the + button on each row.",
     "noneTitle": "No playlist selected",
@@ -3857,7 +3861,11 @@
       "keepingProgress": "Downloading for offline… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} available offline",
       "keptOffline_other": "{{count}} available offline",
-      "keptOffline_zero": "none kept offline"
+      "keptOffline_zero": "none kept offline",
+      "refused": {
+        "creation": "refused by the server: it only exists here",
+        "change": "the server refused one of its changes"
+      }
     },
     "reconciliation": {
       "title": "Local ↔ server matching",
@@ -3873,13 +3881,16 @@
       "copyFavoriteServerToLocal": "Favourite server → local",
       "copyRatingLocalToServer": "Rating local → server",
       "copyRatingServerToLocal": "Rating server → local",
-      "statusStale": "stale",
+      "linkLocalChanged": "The local file changed since the link (a rating or a tag, for example), or the link has not been checked since you last signed in: “Find matches” does that. Favorites, ratings and playlists copy either way; each side plays its own file.",
+      "linkServerChanged": "The server's file changed since the link: nothing can be copied over it any more. Unlink it, then run “Find matches”.",
+      "linkServerAbsent": "This track is not in the copy of the server's catalogue: it was deleted there, or the copy is out of date. Copy the catalogue again; if it is still missing, unlink it.",
+      "linkFileMissing": "The local file is missing: nothing is copied until it is back.",
       "localFirst": "Local first",
       "serverFirst": "Server first",
       "playbackPreference": "Playback preference for {{title}}",
       "unlink": "Unlink {{title}}",
       "conversionTitle": "Explicit playlist copy",
-      "conversionSubtitle": "A preview must confirm every identity link. Nothing is merged or omitted silently.",
+      "conversionSubtitle": "A preview first shows what will be copied and what blocks it. Nothing is merged or omitted silently.",
       "conversionDirection": "Playlist copy direction",
       "conversionLocalToServer": "Local → server",
       "conversionServerToLocal": "Server → local",
@@ -3887,8 +3898,14 @@
       "conversionNoPlaylists": "No playlists",
       "conversionPreview": "Preview",
       "conversionConfirm": "Confirm copy",
+      "conversionBlockedHint": "Nothing is copied while a track blocks. For an unlinked track, run “Find matches” or upload it to the server; if it is not in the copy of the catalogue, copy the catalogue again; if the server's file changed, unlink the track first. Otherwise, take it out of the playlist.",
+      "conversionBlockedHintLocal": "Nothing is copied while a track blocks. Import a track you do not have into the library; if you already have it, run “Find matches”; if it is not in the copy of the catalogue, copy the catalogue again; if the server's file changed, unlink the track first. Otherwise, take it out of the playlist.",
       "itemStatusConfirmed": "confirmed",
-      "itemStatusStale": "stale",
+      "itemStatusLocalChanged": "the local file changed since the link (a rating or a tag, for example): copied anyway",
+      "itemStatusFileUnreadable": "the local file cannot be read: copied anyway",
+      "itemStatusFileMissing": "local file missing",
+      "itemStatusServerGone": "not in the copy of the server's catalogue",
+      "itemStatusStale": "the server's file changed since the link",
       "itemStatusUnlinkedOrAmbiguous": "unlinked or ambiguous",
       "itemStatusDuplicate": "duplicate",
       "candidateHeading": "Identical copies need confirmation",
@@ -3905,22 +3922,22 @@
       "summaryLinked_other": "{{count}} linked automatically",
       "summaryGroups_one": "{{count}} group needs a decision",
       "summaryGroups_other": "{{count}} groups need a decision",
-      "summaryStale_one": " · {{count}} stale",
-      "summaryStale_other": " · {{count}} stale",
+      "summaryStale_one": " · {{count}} link that no longer matches",
+      "summaryStale_other": " · {{count}} links that no longer match",
       "summaryUnreadable_one": " · {{count}} unreadable",
       "summaryUnreadable_other": " · {{count}} unreadable",
       "conversionSourceOption_one": "{{name}} · {{count}} track",
       "conversionSourceOption_other": "{{name}} · {{count}} tracks",
-      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} track has a confirmed link",
-      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} tracks have confirmed links",
-      "conversionBlocked_one": " · {{count}} without a confirmed link",
-      "conversionBlocked_other": " · {{count}} without a confirmed link",
+      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} track can be copied",
+      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} tracks can be copied",
+      "conversionBlocked_one": " · {{count}} blocks the copy",
+      "conversionBlocked_other": " · {{count}} block the copy",
       "conversionSuccessServer_one": "{{count}} track copied to the server.",
       "conversionSuccessServer_other": "{{count}} tracks copied to the server.",
       "conversionSuccessLocal_one": "{{count}} track copied to the local library.",
       "conversionSuccessLocal_other": "{{count}} tracks copied to the local library.",
       "bulkTitle": "Actions on every link",
-      "bulkHint": "Uses the links as the last “Find matches” left them: no file is read again, and the copies skip stale links. Each action shows what it will change before it applies.",
+      "bulkHint": "Uses the links as the last “Find matches” left them: no file is read again. The copies skip a link whose server file changed or is gone. Each action shows what it will change before it applies.",
       "favoritesLabel": "Favourites",
       "ratingsLabel": "Ratings",
       "playbackLabel": "Playback",
@@ -3929,7 +3946,7 @@
       "ratingFillGaps": "Fill gaps only",
       "ratingOverwrite": "Overwrite",
       "defaultPreferenceLabel": "Where new links play from",
-      "applyToAll": "Apply to all links, stale ones included",
+      "applyToAll": "Apply to all links, even those that no longer match",
       "bulkCounting": "Counting…",
       "bulkConfirm": "Apply",
       "previewServer": "On the server: {{changes}}",
@@ -3949,8 +3966,8 @@
       "reasonPreference": "plays from the other side",
       "statLinks_one": "{{count}} confirmed link",
       "statLinks_other": "{{count}} confirmed links",
-      "statStale_one": "{{count}} stale",
-      "statStale_other": "{{count}} stale",
+      "statStale_one": "{{count}} link that no longer matches",
+      "statStale_other": "{{count}} links that no longer match",
       "statGroups_one": "{{count}} group to decide",
       "statGroups_other": "{{count}} groups to decide",
       "statFavorites_one": "{{count}} favourite differs",
@@ -3967,7 +3984,7 @@
       "previewRemove_other": "{{count}} to remove",
       "previewLinks_one": "{{count}} link will change",
       "previewLinks_other": "{{count}} links will change",
-      "previewIncludesStale": "Stale links are included.",
+      "previewIncludesStale": "Links that no longer match are included.",
       "bulkDone_one": "Done: {{count}} link updated.",
       "bulkDone_other": "Done: {{count}} links updated.",
       "bulkStopped_one": "Stopped: {{count}} link updated before the stop.",
@@ -4053,11 +4070,21 @@
         "unsupported_format": "Format the server refuses: {{count}}",
         "too_large": "Too large: {{count}}",
         "quota_exceeded": "No room left on the server: {{count}}",
-        "library_closed": "Library closed to uploads: {{count}}",
         "too_many_sessions": "Too many uploads at once: {{count}}",
         "unknown_verdict": "Unrecognised server answer: {{count}}",
         "failed": "Failed: {{count}}"
-      }
+      },
+      "statDuplicates": "Copies of a linked file",
+      "sending": "Tracks sent: {{done}} of {{total}}",
+      "asking": "Waiting for the server's answer…",
+      "notSent": "Not sent: {{count}}",
+      "closed": "The library “{{library}}” does not accept uploads.",
+      "closedHelp": "To open it, on the server's website: Settings → Admin → “Name, folder and deletion” → “Accept uploads”.",
+      "closedDocker": "If the server runs in Docker, its music folder must be writable too (without :ro).",
+      "failedHelp": "The cause of the failures is in WaveFlow's log.",
+      "nothingSent": "Nothing was sent",
+      "interrupted": "The upload was interrupted",
+      "unlisted": "Sent, but not in the copy of the catalogue yet: {{count}}. Run “Copy” under “Server catalogue”, just above."
     },
     "tags": {
       "action": "Correct metadata",
@@ -4097,7 +4124,8 @@
       "reconcile_bulk": "Copying across server links",
       "server_push": "Sending changes to the server",
       "server_copy": "Copying the next track from the server"
-    }
+    },
+    "refused": "Refused: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "the whole library",
@@ -5065,7 +5093,12 @@
     "reconciliation_profile_changed": "Another profile became active: nothing was copied.",
     "reconciliation_binding_changed": "Another server account signed in: the copy stopped, and what was already copied stays.",
     "reconciliation_link_profile_changed": "Another profile became active: nothing was changed.",
-    "remote_account_changed": "Another server account signed in meanwhile: the operation stopped."
+    "remote_account_changed": "Another server account signed in meanwhile: the operation stopped.",
+    "upload_running": "A survey or an upload to the server is already running.",
+    "server_playlist_too_long_to_reorder": "This playlist is too long for its order to be changed on the server.",
+    "playlist_changed": "The playlist changed meanwhile: nothing was written. Try again.",
+    "playlist_preview_changed": "What the preview showed has changed: nothing was copied. Ask for a new preview.",
+    "reconciliation_link_broken": "Nothing was copied: the server's track changed or is no longer in the copy of the catalogue, or the local file is missing. The sentence under this link, in the list, says what to do."
   },
   "wavesync": {
     "menu": {
@@ -5158,5 +5191,19 @@
     "notice": {
       "addedSkipped": "Added to WaveSync: {{count}} · cannot be shared: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Playlist created on the server",
+    "waiting": "The playlist will go to the server as soon as it answers",
+    "refused": "The server refused the playlist",
+    "partial": "The server took only part of the playlist",
+    "added": "Tracks put in the server's playlist: {{n}}",
+    "missing": "Tracks not linked to the server: {{n}}",
+    "missingHelp": "So its playlist does not have them. To match or send them: Settings → Connections.",
+    "refusedHelp": "It was created here all the same. The refusal is shown in Settings → Connections.",
+    "failed": "The playlist was not created on the server",
+    "failedHelp": "It was created here all the same. The cause is in WaveFlow's log.",
+    "noAccount": "It was created here all the same, but no server account is signed in.",
+    "notFilled": "The tracks could not be added to the playlist here."
   }
 }

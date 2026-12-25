@@ -128,8 +128,16 @@ macro_rules! unreferenced {
 }
 
 /// Delete one vanished mirrored row, if nothing else points at it.
+///
+/// A link counts here, and not when the whole mirror goes: a linked track with
+/// no row passes for one sent since the last copy, which is what the row kept
+/// out of the catalogue denies (`reconciliation::SERVER_HAS_IT`). The link is
+/// left alone, since the server also announces as deleted a track whose file it
+/// merely misses, and one that comes back takes its row again.
 const DELETE_VANISHED: &str = concat!(
-    "DELETE FROM remote_track WHERE remote_id = ? AND ",
+    "DELETE FROM remote_track WHERE remote_id = ?
+        AND remote_id NOT IN (SELECT remote_track_id FROM remote_track_link)
+        AND ",
     unreferenced!()
 );
 
@@ -152,8 +160,11 @@ pub(super) async fn forget_track(
     remote_id: &str,
 ) -> AppResult<bool> {
     // Cleared first: it is what makes the row stop counting as catalogue,
-    // whether or not the delete below can fire.
-    sqlx::query("UPDATE remote_track SET in_catalogue = 0 WHERE remote_id = ?")
+    // whether or not the delete below can fire. Its date goes with it: a row
+    // read since the last whole copy otherwise passes for a track the copy has
+    // not seen yet, until the next one, and 0 says it was deleted even where
+    // no copy vouches for an absence (`reconciliation::SERVER_HAS_ROW`).
+    sqlx::query("UPDATE remote_track SET in_catalogue = 0, cached_at = 0 WHERE remote_id = ?")
         .bind(remote_id)
         .execute(&mut *conn)
         .await?;
@@ -791,7 +802,11 @@ async fn sweep_libraries(
     report: &mut MirrorReport,
 ) -> AppResult<()> {
     let mut seen: HashSet<String> = HashSet::new();
+    let sweep_started = now_ms();
     for library in libraries {
+        // When the listing started, not ended: a track uploaded while it runs
+        // may be on none of its pages, and must read as newer than the copy.
+        let started = now_ms();
         let mut offset = 0i64;
         loop {
             if cancelled() {
@@ -829,7 +844,7 @@ async fn sweep_libraries(
             offset += TRACK_PAGE;
         }
         sqlx::query("UPDATE remote_library SET mirrored_at = ? WHERE remote_id = ?")
-            .bind(now_ms())
+            .bind(started)
             .bind(&library.id)
             .execute(pool)
             .await?;
@@ -839,7 +854,7 @@ async fn sweep_libraries(
     }
 
     report.orphans_mirrored += fetch_missing(client, pool, &seen).await?;
-    report.removed += drop_vanished(pool, &seen).await?;
+    report.removed += drop_vanished(pool, &seen, sweep_started).await?;
     Ok(())
 }
 
@@ -857,17 +872,41 @@ async fn fetch_missing(
         if cancelled() {
             break;
         }
-        let song: SongItem = client
-            .send_json(client.get(&format!("/api/v2/tracks/{}", super::client::segment(&id)?)))
-            .await
-            .map_err(|err| AppError::Other(format!("track fetch failed: {err}")))?;
-        let mut tx = pool.begin().await?;
-        crate::remote::projection::cache_song(&mut tx, &song).await?;
-        mark_in_catalogue(&mut tx, &song.id).await?;
-        tx.commit().await?;
+        mirror_track(client, pool, &id).await?;
         fetched += 1;
     }
     Ok(fetched)
+}
+
+/// Read one track from the server and write it into the copy.
+///
+/// Written only while the profile is still bound to the account the track was
+/// read for: once another signed in, the copy is that one's.
+pub(super) async fn mirror_track(
+    client: &RemoteClient<'_>,
+    pool: &SqlitePool,
+    remote_id: &str,
+) -> AppResult<()> {
+    let song: SongItem = client
+        .send_json(client.get(&format!(
+            "/api/v2/tracks/{}",
+            super::client::segment(remote_id)?
+        )))
+        .await
+        .map_err(|err| AppError::Other(format!("track fetch failed: {err}")))?;
+    // Read before it is written: the lock first, or a write meeting another
+    // one fails at once instead of waiting.
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
+    if !client.same_account(&mut tx).await? {
+        return Err(AppError::shown(
+            crate::error::ShownKind::RemoteAccountChanged,
+            "another server account signed in: the track was not copied",
+        ));
+    }
+    crate::remote::projection::cache_song(&mut tx, &song).await?;
+    mark_in_catalogue(&mut tx, &song.id).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// The tracks [`fetch_missing`] reads from the server, once it has flagged
@@ -884,6 +923,14 @@ async fn fetch_missing(
 /// leaves the set. The condition on the server is what keeps that once: a
 /// server older than the field leaves every row NULL, and would otherwise have
 /// each single fetched again at every sweep.
+///
+/// A row kept for a track that had left (`cached_at = 0`, [`forget_track`]) is
+/// read again too: the track is back, perhaps with other bytes, and only a
+/// read dates its row again.
+///
+/// A row to read is flagged by [`mirror_track`], with what it read: flagged
+/// here, one whose read then fails would count as there with the digest of the
+/// file that left.
 async fn to_fetch(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<Vec<String>> {
     // Every row we hold, whatever its origin.
     let held: HashSet<String> = sqlx::query_scalar("SELECT remote_id FROM remote_track")
@@ -891,10 +938,11 @@ async fn to_fetch(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<Vec<St
         .await?
         .into_iter()
         .collect();
-    let unsaid: HashSet<String> = sqlx::query_scalar(
+    let unread: HashSet<String> = sqlx::query_scalar(
         "SELECT remote_id FROM remote_track
-          WHERE has_clip IS NULL
-            AND EXISTS (SELECT 1 FROM remote_track WHERE has_clip IS NOT NULL)",
+          WHERE cached_at = 0
+             OR (has_clip IS NULL
+                 AND EXISTS (SELECT 1 FROM remote_track WHERE has_clip IS NOT NULL))",
     )
     .fetch_all(pool)
     .await?
@@ -902,14 +950,14 @@ async fn to_fetch(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<Vec<St
     .collect();
 
     let mut tx = pool.begin().await?;
-    for id in seen.intersection(&held) {
+    for id in seen.intersection(&held).filter(|id| !unread.contains(*id)) {
         mark_in_catalogue(&mut tx, id).await?;
     }
     tx.commit().await?;
 
     Ok(seen
         .iter()
-        .filter(|id| !held.contains(*id) || unsaid.contains(*id))
+        .filter(|id| !held.contains(*id) || unread.contains(*id))
         .cloned()
         .collect())
 }
@@ -917,21 +965,36 @@ async fn to_fetch(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<Vec<St
 /// Drop mirrored rows the sweep did not list. Only rows the mirror owns are
 /// touched, and only those nothing else points at: a track a playlist still
 /// references keeps its row, it merely stops being part of the catalogue.
-async fn drop_vanished(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<i64> {
-    let mirrored: Vec<String> =
-        sqlx::query_scalar("SELECT remote_id FROM remote_track WHERE in_catalogue = 1")
-            .fetch_all(pool)
-            .await?;
+///
+/// Nor one read since the sweep `started`: a track uploaded meanwhile may be
+/// on none of the pages listed, which says nothing about whether it exists.
+async fn drop_vanished(pool: &SqlitePool, seen: &HashSet<String>, started: i64) -> AppResult<i64> {
+    let mirrored: Vec<String> = sqlx::query_scalar(
+        "SELECT remote_id FROM remote_track WHERE in_catalogue = 1 AND cached_at < ?",
+    )
+    .bind(started)
+    .fetch_all(pool)
+    .await?;
 
     let mut removed = 0i64;
     let mut tx = pool.begin().await?;
     for id in mirrored.iter().filter(|id| !seen.contains(*id)) {
         // Clear the flag first: it is what makes the row stop counting as
-        // catalogue, whether or not the delete below can fire.
-        sqlx::query("UPDATE remote_track SET in_catalogue = 0 WHERE remote_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        // catalogue, whether or not the delete below can fire, and the date
+        // with it, as in [`forget_track`].
+        // Unless it was read since the list above, which no lock covered.
+        let left = sqlx::query(
+            "UPDATE remote_track SET in_catalogue = 0, cached_at = 0
+              WHERE remote_id = ? AND cached_at < ?",
+        )
+        .bind(id)
+        .bind(started)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if left == 0 {
+            continue;
+        }
         // Count the deletions, not the visits: a track a playlist still
         // references leaves the catalogue but stays in the table, and
         // reporting it as removed would overstate what the purge did.

@@ -294,7 +294,10 @@
       "playlistSubtext_other": "{{count}} ट्रैक",
       "playlistSubtextPending_zero": "0 ट्रैक · अभी नहीं भेजी गई",
       "playlistSubtextPending_one": "{{count}} ट्रैक · अभी नहीं भेजी गई",
-      "playlistSubtextPending_other": "{{count}} ट्रैक · अभी नहीं भेजी गई"
+      "playlistSubtextPending_other": "{{count}} ट्रैक · अभी नहीं भेजी गई",
+      "playlistSubtextRefused_zero": "0 ट्रैक · अस्वीकृत",
+      "playlistSubtextRefused_one": "{{count}} ट्रैक · अस्वीकृत",
+      "playlistSubtextRefused_other": "{{count}} ट्रैक · अस्वीकृत"
     },
     "pins": {
       "title": "पिन किए गए",
@@ -1330,6 +1333,7 @@
     "export": {
       "dialogTitle": "प्लेलिस्ट को M3U फ़ाइल के रूप में निर्यात करें"
     },
+    "order": "क्रम: {{order}}",
     "emptyTitle": "यह प्लेलिस्ट खाली है",
     "emptyDescription": "प्रत्येक पंक्ति पर + बटन का उपयोग करके अपनी लाइब्रेरी से ट्रैक्स जोड़ें।",
     "noneTitle": "कोई प्लेलिस्ट चयनित नहीं है",
@@ -3857,7 +3861,11 @@
       "keepingProgress": "ऑफ़लाइन के लिए डाउनलोड हो रहा है… {{done}}/{{total}}",
       "keptOffline_one": "{{count}} ऑफ़लाइन उपलब्ध",
       "keptOffline_other": "{{count}} ऑफ़लाइन उपलब्ध",
-      "keptOffline_zero": "कुछ भी ऑफ़लाइन उपलब्ध नहीं"
+      "keptOffline_zero": "कुछ भी ऑफ़लाइन उपलब्ध नहीं",
+      "refused": {
+        "creation": "सर्वर ने अस्वीकार की: यह केवल यहीं है",
+        "change": "सर्वर ने इसका एक बदलाव अस्वीकार किया"
+      }
     },
     "reconciliation": {
       "title": "स्थानीय ↔ सर्वर मिलान",
@@ -3873,13 +3881,16 @@
       "copyFavoriteServerToLocal": "पसंदीदा सर्वर → स्थानीय",
       "copyRatingLocalToServer": "रेटिंग स्थानीय → सर्वर",
       "copyRatingServerToLocal": "रेटिंग सर्वर → स्थानीय",
-      "statusStale": "पुराना",
+      "linkLocalChanged": "लिंक होने के बाद लोकल फ़ाइल बदल गई (जैसे रेटिंग या टैग से), या आपके पिछली बार साइन इन करने के बाद से लिंक जाँचा नहीं गया: यह काम “मिलान खोजें” करता है। पसंदीदा, रेटिंग और प्लेलिस्ट दोनों स्थितियों में कॉपी होती हैं; हर तरफ़ अपनी फ़ाइल चलाई जाती है।",
+      "linkServerChanged": "लिंक होने के बाद सर्वर की फ़ाइल बदल गई: इस लिंक से अब कुछ भी कॉपी नहीं हो सकता। इसे अनलिंक करें, फिर “मिलान खोजें” चलाएँ।",
+      "linkServerAbsent": "यह ट्रैक सर्वर कैटलॉग की कॉपी में नहीं है: या तो वहाँ से हटा दिया गया है, या कॉपी पुरानी है। कैटलॉग फिर से कॉपी करें; अगर ट्रैक तब भी न मिले, तो उसे अनलिंक करें।",
+      "linkFileMissing": "लोकल फ़ाइल नहीं मिली: उसके वापस आने तक कुछ भी कॉपी नहीं होगा।",
       "localFirst": "पहले स्थानीय",
       "serverFirst": "पहले सर्वर",
       "playbackPreference": "{{title}} के लिए प्लेबैक प्राथमिकता",
       "unlink": "{{title}} अनलिंक करें",
       "conversionTitle": "पुष्टि के बाद प्लेलिस्ट कॉपी करें",
-      "conversionSubtitle": "पूर्वावलोकन में हर ट्रैक के मिलान की पुष्टि होनी चाहिए। आपकी जानकारी के बिना कुछ भी मर्ज या छोड़ा नहीं जाता।",
+      "conversionSubtitle": "पूर्वावलोकन पहले दिखाता है कि क्या कॉपी होगा और क्या उसे रोक रहा है। आपकी जानकारी के बिना कुछ भी मर्ज या छोड़ा नहीं जाता।",
       "conversionDirection": "प्लेलिस्ट कॉपी की दिशा",
       "conversionLocalToServer": "स्थानीय → सर्वर",
       "conversionServerToLocal": "सर्वर → स्थानीय",
@@ -3887,8 +3898,14 @@
       "conversionNoPlaylists": "कोई प्लेलिस्ट नहीं",
       "conversionPreview": "पूर्वावलोकन",
       "conversionConfirm": "कॉपी की पुष्टि करें",
+      "conversionBlockedHint": "जब तक कोई ट्रैक रोक रहा है, कुछ भी कॉपी नहीं होता। बिना लिंक वाले ट्रैक के लिए “मिलान खोजें” चलाएँ या उसे सर्वर पर अपलोड करें; अगर वह कैटलॉग की कॉपी में नहीं है, तो कैटलॉग फिर से कॉपी करें; अगर सर्वर की फ़ाइल बदल गई है, तो पहले ट्रैक को अनलिंक करें। नहीं तो उसे प्लेलिस्ट से हटा दें।",
+      "conversionBlockedHintLocal": "जब तक कोई ट्रैक रोक रहा है, कुछ भी कॉपी नहीं होता। जो ट्रैक आपके पास नहीं है, उसे लाइब्रेरी में आयात करें; अगर पहले से है, तो “मिलान खोजें” चलाएँ; अगर वह कैटलॉग की कॉपी में नहीं है, तो कैटलॉग फिर से कॉपी करें; अगर सर्वर की फ़ाइल बदल गई है, तो पहले ट्रैक को अनलिंक करें। नहीं तो उसे प्लेलिस्ट से हटा दें।",
       "itemStatusConfirmed": "पुष्ट",
-      "itemStatusStale": "पुराना",
+      "itemStatusLocalChanged": "लिंक होने के बाद लोकल फ़ाइल बदल गई (जैसे रेटिंग या टैग से): फिर भी कॉपी होगा",
+      "itemStatusFileUnreadable": "लोकल फ़ाइल पढ़ी नहीं जा सकी: फिर भी कॉपी होगा",
+      "itemStatusFileMissing": "लोकल फ़ाइल नहीं मिली",
+      "itemStatusServerGone": "सर्वर कैटलॉग की कॉपी में नहीं है",
+      "itemStatusStale": "लिंक होने के बाद सर्वर की फ़ाइल बदल गई",
       "itemStatusUnlinkedOrAmbiguous": "अनलिंक या अस्पष्ट",
       "itemStatusDuplicate": "डुप्लिकेट",
       "candidateHeading": "समान प्रतियों की पुष्टि आवश्यक है",
@@ -3905,22 +3922,22 @@
       "summaryLinked_other": "{{count}} स्वतः लिंक हुए",
       "summaryGroups_one": "{{count}} समूह पर निर्णय आवश्यक",
       "summaryGroups_other": "{{count}} समूहों पर निर्णय आवश्यक",
-      "summaryStale_one": " · {{count}} पुराना",
-      "summaryStale_other": " · {{count}} पुराने",
+      "summaryStale_one": " · अब मेल न खाने वाला {{count}} लिंक",
+      "summaryStale_other": " · अब मेल न खाने वाले {{count}} लिंक",
       "summaryUnreadable_one": " · {{count}} अपठनीय",
       "summaryUnreadable_other": " · {{count}} अपठनीय",
       "conversionSourceOption_one": "{{name}} · {{count}} ट्रैक",
       "conversionSourceOption_other": "{{name}} · {{count}} ट्रैक",
-      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} ट्रैक का लिंक पुष्ट है",
-      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} ट्रैक के लिंक पुष्ट हैं",
-      "conversionBlocked_one": " · {{count}} बिना पुष्ट लिंक के",
-      "conversionBlocked_other": " · {{count}} बिना पुष्ट लिंक के",
+      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} ट्रैक कॉपी हो सकता है",
+      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} ट्रैक कॉपी हो सकते हैं",
+      "conversionBlocked_one": " · {{count}} ट्रैक कॉपी रोक रहा है",
+      "conversionBlocked_other": " · {{count}} ट्रैक कॉपी रोक रहे हैं",
       "conversionSuccessServer_one": "{{count}} ट्रैक सर्वर पर कॉपी किया गया।",
       "conversionSuccessServer_other": "{{count}} ट्रैक सर्वर पर कॉपी किए गए।",
       "conversionSuccessLocal_one": "{{count}} ट्रैक स्थानीय लाइब्रेरी में कॉपी किया गया।",
       "conversionSuccessLocal_other": "{{count}} ट्रैक स्थानीय लाइब्रेरी में कॉपी किए गए।",
       "bulkTitle": "सभी लिंक पर कार्रवाइयाँ",
-      "bulkHint": "लिंक को वैसे ही इस्तेमाल करता है जैसे पिछली “मिलान खोजें” ने छोड़ा था: कोई फ़ाइल दोबारा नहीं पढ़ी जाती और कॉपी करते समय पुराने लिंक छोड़ दिए जाते हैं। हर कार्रवाई लागू होने से पहले बताती है कि क्या बदलेगा।",
+      "bulkHint": "लिंक को वैसे ही इस्तेमाल करता है जैसे पिछली “मिलान खोजें” ने छोड़ा था: कोई फ़ाइल दोबारा नहीं पढ़ी जाती। कॉपी करते समय वे लिंक छोड़ दिए जाते हैं जिनकी सर्वर फ़ाइल बदल गई या अब नहीं है। हर कार्रवाई लागू होने से पहले बताती है कि क्या बदलेगा।",
       "favoritesLabel": "पसंदीदा",
       "ratingsLabel": "रेटिंग",
       "playbackLabel": "प्लेबैक",
@@ -3929,7 +3946,7 @@
       "ratingFillGaps": "केवल खाली जगह भरें",
       "ratingOverwrite": "ओवरराइट करें",
       "defaultPreferenceLabel": "नए लिंक कहाँ से चलें",
-      "applyToAll": "पुराने लिंक सहित सभी लिंक पर लागू करें",
+      "applyToAll": "सभी लिंक पर लागू करें, अब मेल न खाने वाले भी",
       "bulkCounting": "गिनती हो रही है…",
       "bulkConfirm": "लागू करें",
       "previewServer": "सर्वर पर: {{changes}}",
@@ -3949,8 +3966,8 @@
       "reasonPreference": "दूसरी ओर से चलता है",
       "statLinks_one": "{{count}} पुष्ट लिंक",
       "statLinks_other": "{{count}} पुष्ट लिंक",
-      "statStale_one": "{{count}} पुराना",
-      "statStale_other": "{{count}} पुराने",
+      "statStale_one": "अब मेल न खाने वाला {{count}} लिंक",
+      "statStale_other": "अब मेल न खाने वाले {{count}} लिंक",
       "statGroups_one": "{{count}} समूह पर निर्णय आवश्यक",
       "statGroups_other": "{{count}} समूहों पर निर्णय आवश्यक",
       "statFavorites_one": "{{count}} पसंदीदा अलग है",
@@ -3967,7 +3984,7 @@
       "previewRemove_other": "{{count}} हटाए जाएँगे",
       "previewLinks_one": "{{count}} लिंक बदलेगा",
       "previewLinks_other": "{{count}} लिंक बदलेंगे",
-      "previewIncludesStale": "पुराने लिंक भी शामिल हैं।",
+      "previewIncludesStale": "अब मेल न खाने वाले लिंक भी शामिल हैं।",
       "bulkDone_one": "पूरा हुआ: {{count}} लिंक अपडेट हुआ।",
       "bulkDone_other": "पूरा हुआ: {{count}} लिंक अपडेट हुए।",
       "bulkStopped_one": "रोका गया: रुकने से पहले {{count}} लिंक अपडेट हुआ।",
@@ -4053,11 +4070,21 @@
         "unsupported_format": "सर्वर जिस प्रारूप को नहीं लेता: {{count}}",
         "too_large": "बहुत बड़े: {{count}}",
         "quota_exceeded": "सर्वर पर जगह नहीं: {{count}}",
-        "library_closed": "लाइब्रेरी अपलोड नहीं ले रही: {{count}}",
         "too_many_sessions": "एक साथ बहुत सारे अपलोड: {{count}}",
         "unknown_verdict": "सर्वर का अपरिचित उत्तर: {{count}}",
         "failed": "विफल: {{count}}"
-      }
+      },
+      "statDuplicates": "जुड़ी हुई फ़ाइल की प्रतियाँ",
+      "sending": "अपलोड हुए गाने: {{total}} में से {{done}}",
+      "asking": "सर्वर के जवाब का इंतज़ार…",
+      "notSent": "अपलोड नहीं हुए: {{count}}",
+      "closed": "लाइब्रेरी “{{library}}” अपलोड स्वीकार नहीं करती।",
+      "closedHelp": "इसे खोलने के लिए सर्वर की वेबसाइट पर: Settings → Admin → “Name, folder and deletion” → “Accept uploads”।",
+      "closedDocker": "अगर सर्वर Docker में चलता है, तो उसके संगीत फ़ोल्डर में लिखने की अनुमति भी होनी चाहिए (:ro के बिना)।",
+      "failedHelp": "विफलता का कारण WaveFlow के लॉग में है।",
+      "nothingSent": "कुछ भी अपलोड नहीं हुआ",
+      "interrupted": "अपलोड बीच में रुक गया",
+      "unlisted": "अपलोड हो गए, पर अभी कैटलॉग की प्रतिलिपि में नहीं हैं: {{count}}। ठीक ऊपर “सर्वर कैटलॉग” में “कॉपी करें” दबाएँ।"
     },
     "tags": {
       "action": "मेटाडेटा ठीक करें",
@@ -4097,7 +4124,8 @@
       "reconcile_bulk": "सर्वर लिंक पर कॉपी",
       "server_push": "सर्वर पर बदलाव भेजना",
       "server_copy": "सर्वर से अगला ट्रैक कॉपी हो रहा है"
-    }
+    },
+    "refused": "अस्वीकृत: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "पूरी लाइब्रेरी",
@@ -5065,7 +5093,12 @@
     "reconciliation_profile_changed": "कोई दूसरी प्रोफ़ाइल सक्रिय हो गई: कुछ भी कॉपी नहीं हुआ।",
     "reconciliation_binding_changed": "किसी दूसरे सर्वर खाते से साइन इन हुआ: कॉपी रुक गई, जो पहले से कॉपी हो चुका है वह बना रहता है।",
     "reconciliation_link_profile_changed": "कोई दूसरी प्रोफ़ाइल सक्रिय हो गई: कुछ भी नहीं बदला।",
-    "remote_account_changed": "इस बीच किसी दूसरे सर्वर खाते से साइन इन हुआ: कार्रवाई रुक गई।"
+    "remote_account_changed": "इस बीच किसी दूसरे सर्वर खाते से साइन इन हुआ: कार्रवाई रुक गई।",
+    "upload_running": "सर्वर के लिए विश्लेषण या अपलोड पहले से चल रहा है।",
+    "server_playlist_too_long_to_reorder": "यह प्लेलिस्ट इतनी लंबी है कि सर्वर पर इसका क्रम नहीं बदला जा सकता।",
+    "playlist_changed": "इस बीच प्लेलिस्ट बदल गई: कुछ भी नहीं लिखा गया। फिर से कोशिश करें।",
+    "playlist_preview_changed": "पूर्वावलोकन में दिखाई गई जानकारी बदल गई: कुछ भी कॉपी नहीं हुआ। नया पूर्वावलोकन देखें।",
+    "reconciliation_link_broken": "कुछ भी कॉपी नहीं हुआ: सर्वर का ट्रैक बदल गया या अब कैटलॉग की कॉपी में नहीं है, या लोकल फ़ाइल नहीं मिली। सूची में इस लिंक के नीचे लिखा है कि क्या करना है।"
   },
   "wavesync": {
     "menu": {
@@ -5158,5 +5191,19 @@
     "notice": {
       "addedSkipped": "WaveSync में जोड़े गए: {{count}} · साझा नहीं हो सकते: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "सर्वर पर प्लेलिस्ट बन गई",
+    "waiting": "सर्वर के जवाब देते ही प्लेलिस्ट भेज दी जाएगी",
+    "refused": "सर्वर ने प्लेलिस्ट अस्वीकार कर दी",
+    "partial": "सर्वर ने प्लेलिस्ट का केवल एक हिस्सा लिया",
+    "added": "सर्वर की प्लेलिस्ट में रखे गए गाने: {{n}}",
+    "missing": "सर्वर से न जुड़े गाने: {{n}}",
+    "missingHelp": "इसलिए वे उसकी प्लेलिस्ट में नहीं हैं। उन्हें जोड़ने या अपलोड करने के लिए: सेटिंग्स → कनेक्शन।",
+    "refusedHelp": "यहाँ यह फिर भी बन गई है। अस्वीकृति सेटिंग्स → कनेक्शन में दिखती है।",
+    "failed": "सर्वर पर प्लेलिस्ट नहीं बनी",
+    "failedHelp": "यहाँ यह फिर भी बन गई है। कारण WaveFlow के लॉग में है।",
+    "noAccount": "यहाँ यह फिर भी बन गई है, लेकिन कोई सर्वर खाता साइन इन नहीं है।",
+    "notFilled": "गाने यहाँ की प्लेलिस्ट में नहीं जोड़े जा सके।"
   }
 }

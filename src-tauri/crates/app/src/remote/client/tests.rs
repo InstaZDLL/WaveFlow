@@ -433,7 +433,7 @@ async fn offline_a_lapsed_token_sends_nothing() {
 async fn offline_syncing_with_a_lapsed_token_sends_nothing() {
     let bench = Bench::new(LAPSED).await;
     let _offline = offline::scoped_to_this_thread(true);
-    let synced = crate::remote::sync::sync_now(&bench.state).await;
+    let synced = crate::remote::sync::sync_now(&bench.state, None).await;
     assert_eq!(bench.seen(), Vec::<String>::new());
     assert!(synced.is_err());
     assert_eq!(bench.stored().await, signed_in(LAPSED));

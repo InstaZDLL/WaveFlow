@@ -183,7 +183,9 @@ async fn a_vanished_track_is_unflagged_before_it_is_deleted() {
 
     // Both left the catalogue, but only the unreferenced one was deleted —
     // `removed` counts deletions, not visits.
-    let removed = drop_vanished(&pool, &HashSet::new()).await.unwrap();
+    let removed = drop_vanished(&pool, &HashSet::new(), i64::MAX)
+        .await
+        .unwrap();
     assert_eq!(removed, 1);
 
     let rows: Vec<(String, i64)> =
@@ -194,13 +196,61 @@ async fn a_vanished_track_is_unflagged_before_it_is_deleted() {
     assert_eq!(rows, vec![("t-liked".to_string(), 0)]);
 }
 
+/// The feed's word outweighs a read made before it: a row kept for a favourite
+/// does not go on passing for a track newer than the last whole copy.
+#[tokio::test]
+async fn a_track_the_feed_deleted_is_no_longer_a_recent_one() {
+    let pool = pool().await;
+    mirrored_track(&pool, "t-liked").await;
+    sqlx::raw_sql(
+        "INSERT INTO remote_library (remote_id, name, mirrored_at) VALUES ('a', 'A', 200);
+         UPDATE remote_track SET cached_at = 300;
+         INSERT INTO remote_favorite (entity_type, entity_id, starred_at)
+             VALUES ('track', 't-liked', 1);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(!forget_track(&mut conn, "t-liked").await.unwrap());
+
+    let there: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT rt.remote_id FROM remote_track rt WHERE {}",
+        crate::remote::reconciliation::SERVER_HAS_ROW
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    assert!(there.is_empty());
+}
+
+/// Uploaded while the sweep was listing: on none of its pages, and not gone.
+#[tokio::test]
+async fn a_track_copied_during_the_sweep_is_not_taken_for_vanished() {
+    let pool = pool().await;
+    mirrored_track(&pool, "t-old").await;
+    mirrored_track(&pool, "t-new").await;
+    sqlx::query("UPDATE remote_track SET cached_at = 500 WHERE remote_id = 't-new'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(drop_vanished(&pool, &HashSet::new(), 500).await.unwrap(), 1);
+    let left: Vec<String> = sqlx::query_scalar("SELECT remote_id FROM remote_track")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, ["t-new"]);
+}
+
 #[tokio::test]
 async fn a_still_listed_track_survives_the_sweep() {
     let pool = pool().await;
     mirrored_track(&pool, "t-1").await;
     let seen: HashSet<String> = ["t-1".to_string()].into_iter().collect();
 
-    assert_eq!(drop_vanished(&pool, &seen).await.unwrap(), 0);
+    assert_eq!(drop_vanished(&pool, &seen, i64::MAX).await.unwrap(), 0);
     let flag: i64 =
         sqlx::query_scalar("SELECT in_catalogue FROM remote_track WHERE remote_id = 't-1'")
             .fetch_one(&pool)
@@ -683,4 +733,41 @@ async fn the_clip_migration_makes_every_walked_album_stale() {
         !album_is_fresh(&pool, &listed).await.unwrap(),
         "the upgrade must send it back through the walk"
     );
+}
+
+/// A linked track the sweep no longer lists keeps its row, which says it left.
+/// Listed again, it is read again: the server gives the same identifier to
+/// another file put at the same path.
+#[tokio::test]
+async fn a_linked_track_that_left_keeps_its_row_and_is_read_again_when_it_is_back() {
+    let pool = pool().await;
+    mirrored_track(&pool, "t-linked").await;
+    sqlx::raw_sql(
+        "INSERT INTO library (id, name, created_at, updated_at) VALUES (1, 'L', 0, 0);
+         INSERT INTO track (id, library_id, file_path, file_hash, file_size, file_modified,
+                            title, duration_ms, added_at)
+             VALUES (1, 1, '/t.flac', 'h', 1, 0, 'T', 0, 0);
+         INSERT INTO remote_track_link (local_track_id, remote_track_id, method,
+                                        verified_full_hash, status, confirmed_at, verified_at)
+             VALUES (1, 't-linked', 'exact_full_hash', printf('%064d', 1), 'confirmed', 1, 1);
+         UPDATE remote_track SET cached_at = 300;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(drop_vanished(&pool, &HashSet::new(), 500).await.unwrap(), 0);
+    let left: (i64, i64) = sqlx::query_as("SELECT in_catalogue, cached_at FROM remote_track")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, (0, 0));
+
+    assert_eq!(sorted_to_fetch(&pool, &["t-linked"]).await, ["t-linked"]);
+    // Not before it is read: the read can fail, and the digest is the old one.
+    let left: (i64, i64) = sqlx::query_as("SELECT in_catalogue, cached_at FROM remote_track")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, (0, 0));
 }

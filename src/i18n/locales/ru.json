@@ -306,7 +306,12 @@
       "playlistSubtextPending_one": "{{count}} трек · плейлист ещё не отправлен",
       "playlistSubtextPending_few": "{{count}} трека · плейлист ещё не отправлен",
       "playlistSubtextPending_other": "{{count}} треков · плейлист ещё не отправлен",
-      "playlistSubtextPending_many": "{{count}} треков · плейлист ещё не отправлен"
+      "playlistSubtextPending_many": "{{count}} треков · плейлист ещё не отправлен",
+      "playlistSubtextRefused_zero": "0 треков · плейлист отклонён",
+      "playlistSubtextRefused_one": "{{count}} трек · плейлист отклонён",
+      "playlistSubtextRefused_few": "{{count}} трека · плейлист отклонён",
+      "playlistSubtextRefused_other": "{{count}} треков · плейлист отклонён",
+      "playlistSubtextRefused_many": "{{count}} треков · плейлист отклонён"
     },
     "pins": {
       "title": "Закреплённые",
@@ -1427,6 +1432,7 @@
     "export": {
       "dialogTitle": "Экспорт плейлиста в M3U"
     },
+    "order": "Порядок: {{order}}",
     "emptyTitle": "Плейлист пуст",
     "emptyDescription": "Добавляйте треки из своих библиотек кнопкой + рядом с каждой строкой.",
     "noneTitle": "Плейлист не выбран",
@@ -4033,7 +4039,11 @@
       "keptOffline_many": "Доступно офлайн: {{count}}",
       "keptOffline_one": "Доступно офлайн: {{count}}",
       "keptOffline_other": "Доступно офлайн: {{count}}",
-      "keptOffline_zero": "Офлайн ничего не доступно"
+      "keptOffline_zero": "Офлайн ничего не доступно",
+      "refused": {
+        "creation": "отклонён сервером: он есть только здесь",
+        "change": "сервер отклонил одно из его изменений"
+      }
     },
     "reconciliation": {
       "title": "Локальная библиотека ↔ сервер",
@@ -4049,13 +4059,16 @@
       "copyFavoriteServerToLocal": "Любимое сервер → локально",
       "copyRatingLocalToServer": "Оценка локально → сервер",
       "copyRatingServerToLocal": "Оценка сервер → локально",
-      "statusStale": "устарело",
+      "linkLocalChanged": "Локальный файл изменился после связывания (например, из-за оценки или тега), либо связь не проверялась с вашего последнего входа: это сделает «Найти совпадения». Избранное, оценки и плейлисты копируются в любом случае; каждая сторона воспроизводит свой файл.",
+      "linkServerChanged": "Файл на сервере изменился после связывания: по этой связи больше ничего нельзя скопировать. Отвяжите трек, затем запустите «Найти совпадения».",
+      "linkServerAbsent": "Этого трека нет в копии каталога сервера: его там удалили, или копия устарела. Скопируйте каталог ещё раз; если трека по-прежнему нет, отвяжите его.",
+      "linkFileMissing": "Локальный файл отсутствует: ничего не копируется, пока он не вернётся.",
       "localFirst": "Сначала локальное",
       "serverFirst": "Сначала серверное",
       "playbackPreference": "Предпочтение воспроизведения для {{title}}",
       "unlink": "Отвязать {{title}}",
       "conversionTitle": "Явное копирование плейлиста",
-      "conversionSubtitle": "При предпросмотре необходимо подтвердить каждое соответствие. Ничего не объединяется и не пропускается без предупреждения.",
+      "conversionSubtitle": "Предпросмотр сначала показывает, что будет скопировано и что этому мешает. Ничего не объединяется и не пропускается без предупреждения.",
       "conversionDirection": "Направление копирования плейлиста",
       "conversionLocalToServer": "Локально → сервер",
       "conversionServerToLocal": "Сервер → локально",
@@ -4063,8 +4076,14 @@
       "conversionNoPlaylists": "Нет плейлистов",
       "conversionPreview": "Предпросмотр",
       "conversionConfirm": "Подтвердить копирование",
+      "conversionBlockedHint": "Пока хотя бы один трек мешает, ничего не копируется. Для несвязанного трека запустите «Найти совпадения» или загрузите его на сервер; если его нет в копии каталога, скопируйте каталог ещё раз; если изменился файл на сервере, сначала отвяжите трек. Иначе уберите его из плейлиста.",
+      "conversionBlockedHintLocal": "Пока хотя бы один трек мешает, ничего не копируется. Импортируйте в библиотеку трек, которого у вас нет; если он уже есть, запустите «Найти совпадения»; если его нет в копии каталога, скопируйте каталог ещё раз; если изменился файл на сервере, сначала отвяжите трек. Иначе уберите его из плейлиста.",
       "itemStatusConfirmed": "подтверждено",
-      "itemStatusStale": "устарело",
+      "itemStatusLocalChanged": "локальный файл изменился после связывания (например, из-за оценки или тега): всё равно копируется",
+      "itemStatusFileUnreadable": "локальный файл не читается: всё равно копируется",
+      "itemStatusFileMissing": "локальный файл отсутствует",
+      "itemStatusServerGone": "нет в копии каталога сервера",
+      "itemStatusStale": "файл на сервере изменился после связывания",
       "itemStatusUnlinkedOrAmbiguous": "не связано или неоднозначно",
       "itemStatusDuplicate": "дубликат",
       "candidateHeading": "Идентичные копии требуют подтверждения",
@@ -4087,10 +4106,10 @@
       "summaryGroups_few": "{{count}} группы требуют решения",
       "summaryGroups_many": "{{count}} групп требуют решения",
       "summaryGroups_other": "{{count}} группы требуют решения",
-      "summaryStale_one": " · Устаревших связей: {{count}}",
-      "summaryStale_few": " · Устаревших связей: {{count}}",
-      "summaryStale_many": " · Устаревших связей: {{count}}",
-      "summaryStale_other": " · Устаревших связей: {{count}}",
+      "summaryStale_one": " · {{count}} связь больше не совпадает",
+      "summaryStale_few": " · {{count}} связи больше не совпадают",
+      "summaryStale_many": " · {{count}} связей больше не совпадают",
+      "summaryStale_other": " · {{count}} связи больше не совпадают",
       "summaryUnreadable_one": " · Не удалось прочитать: {{count}}",
       "summaryUnreadable_few": " · Не удалось прочитать: {{count}}",
       "summaryUnreadable_many": " · Не удалось прочитать: {{count}}",
@@ -4099,14 +4118,14 @@
       "conversionSourceOption_few": "{{name}} · {{count}} трека",
       "conversionSourceOption_many": "{{name}} · {{count}} треков",
       "conversionSourceOption_other": "{{name}} · {{count}} трека",
-      "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} трек имеет подтверждённую связь",
-      "conversionPreviewSummary_few": "{{name}}: {{convertible}}/{{total}} трека имеют подтверждённые связи",
-      "conversionPreviewSummary_many": "{{name}}: {{convertible}}/{{total}} треков имеют подтверждённые связи",
-      "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} трека имеют подтверждённые связи",
-      "conversionBlocked_one": " · Без подтверждённой связи: {{count}}",
-      "conversionBlocked_few": " · Без подтверждённой связи: {{count}}",
-      "conversionBlocked_many": " · Без подтверждённой связи: {{count}}",
-      "conversionBlocked_other": " · Без подтверждённой связи: {{count}}",
+      "conversionPreviewSummary_one": "{{name}}: можно скопировать треков: {{convertible}}/{{total}}",
+      "conversionPreviewSummary_few": "{{name}}: можно скопировать треков: {{convertible}}/{{total}}",
+      "conversionPreviewSummary_many": "{{name}}: можно скопировать треков: {{convertible}}/{{total}}",
+      "conversionPreviewSummary_other": "{{name}}: можно скопировать треков: {{convertible}}/{{total}}",
+      "conversionBlocked_one": " · Мешают копированию: {{count}}",
+      "conversionBlocked_few": " · Мешают копированию: {{count}}",
+      "conversionBlocked_many": " · Мешают копированию: {{count}}",
+      "conversionBlocked_other": " · Мешают копированию: {{count}}",
       "conversionSuccessServer_one": "{{count}} трек скопирован на сервер.",
       "conversionSuccessServer_few": "{{count}} трека скопировано на сервер.",
       "conversionSuccessServer_many": "{{count}} треков скопировано на сервер.",
@@ -4116,7 +4135,7 @@
       "conversionSuccessLocal_many": "{{count}} треков скопировано в локальную библиотеку.",
       "conversionSuccessLocal_other": "{{count}} трека скопировано в локальную библиотеку.",
       "bulkTitle": "Действия для всех связей",
-      "bulkHint": "Использует связи в том виде, в каком их оставил последний поиск «Найти совпадения»: файлы заново не читаются, а при копировании устаревшие связи пропускаются. Перед применением каждое действие показывает, что изменится.",
+      "bulkHint": "Использует связи в том виде, в каком их оставил последний поиск «Найти совпадения»: файлы заново не читаются. При копировании пропускаются связи, чей файл на сервере изменился или исчез. Перед применением каждое действие показывает, что изменится.",
       "favoritesLabel": "Любимое",
       "ratingsLabel": "Оценки",
       "playbackLabel": "Воспроизведение",
@@ -4125,7 +4144,7 @@
       "ratingFillGaps": "Только пропуски",
       "ratingOverwrite": "Перезаписать",
       "defaultPreferenceLabel": "Откуда воспроизводить новые связи",
-      "applyToAll": "Применить ко всем связям, включая устаревшие",
+      "applyToAll": "Применить ко всем связям, даже к переставшим совпадать",
       "bulkCounting": "Подсчёт…",
       "bulkConfirm": "Применить",
       "previewServer": "На сервере: {{changes}}",
@@ -4147,10 +4166,10 @@
       "statLinks_many": "{{count}} подтверждённых связей",
       "statLinks_one": "{{count}} подтверждённая связь",
       "statLinks_other": "{{count}} подтверждённой связи",
-      "statStale_few": "Устаревших: {{count}}",
-      "statStale_many": "Устаревших: {{count}}",
-      "statStale_one": "Устаревших: {{count}}",
-      "statStale_other": "Устаревших: {{count}}",
+      "statStale_few": "{{count}} связи больше не совпадают",
+      "statStale_many": "{{count}} связей больше не совпадают",
+      "statStale_one": "{{count}} связь больше не совпадает",
+      "statStale_other": "{{count}} связи больше не совпадают",
       "statGroups_few": "{{count}} группы ждут решения",
       "statGroups_many": "{{count}} групп ждут решения",
       "statGroups_one": "{{count}} группа ждёт решения",
@@ -4183,7 +4202,7 @@
       "previewLinks_many": "Изменится связей: {{count}}",
       "previewLinks_one": "Изменится связей: {{count}}",
       "previewLinks_other": "Изменится связей: {{count}}",
-      "previewIncludesStale": "Устаревшие связи тоже включены.",
+      "previewIncludesStale": "Связи, которые больше не совпадают, тоже включены.",
       "bulkDone_few": "Готово. Обновлено связей: {{count}}.",
       "bulkDone_many": "Готово. Обновлено связей: {{count}}.",
       "bulkDone_one": "Готово. Обновлено связей: {{count}}.",
@@ -4281,11 +4300,21 @@
         "unsupported_format": "Формат отклонён сервером: {{count}}",
         "too_large": "Слишком большие: {{count}}",
         "quota_exceeded": "На сервере нет места: {{count}}",
-        "library_closed": "Библиотека закрыта для загрузок: {{count}}",
         "too_many_sessions": "Слишком много загрузок сразу: {{count}}",
         "unknown_verdict": "Нераспознанный ответ сервера: {{count}}",
         "failed": "Не удалось: {{count}}"
-      }
+      },
+      "statDuplicates": "Копии уже связанного файла",
+      "sending": "Отправлено треков: {{done}} из {{total}}",
+      "asking": "Ожидание ответа сервера…",
+      "notSent": "Не отправлено: {{count}}",
+      "closed": "Библиотека «{{library}}» не принимает загрузки.",
+      "closedHelp": "Чтобы открыть её, на сайте сервера: Settings → Admin → «Name, folder and deletion» → «Accept uploads».",
+      "closedDocker": "Если сервер работает в Docker, его папка с музыкой тоже должна быть доступна для записи (без :ro).",
+      "failedHelp": "Причина ошибок записана в журнале WaveFlow.",
+      "nothingSent": "Ничего не отправлено",
+      "interrupted": "Отправка прервана",
+      "unlisted": "Отправлены, но ещё не попали в копию каталога: {{count}}. Нажмите «Скопировать» в разделе «Каталог сервера» выше."
     },
     "tags": {
       "action": "Исправить метаданные",
@@ -4327,7 +4356,8 @@
       "server_copy": "Копирование следующего трека с сервера"
     },
     "more_few": "Ещё {{count}} задачи",
-    "more_many": "Ещё {{count}} задач"
+    "more_many": "Ещё {{count}} задач",
+    "refused": "Отклонено: {{n}}"
   },
   "smartRuleSummary": {
     "everything": "вся библиотека",
@@ -5371,7 +5401,12 @@
     "reconciliation_profile_changed": "Активным стал другой профиль: ничего не скопировано.",
     "reconciliation_binding_changed": "Выполнен вход в другую учётную запись сервера: копирование остановлено, уже скопированное сохранено.",
     "reconciliation_link_profile_changed": "Активным стал другой профиль: ничего не изменено.",
-    "remote_account_changed": "Тем временем выполнен вход в другую учётную запись сервера: операция остановлена."
+    "remote_account_changed": "Тем временем выполнен вход в другую учётную запись сервера: операция остановлена.",
+    "upload_running": "Анализ или отправка на сервер уже выполняется.",
+    "server_playlist_too_long_to_reorder": "Этот плейлист слишком длинный, чтобы менять порядок треков на сервере.",
+    "playlist_changed": "Плейлист тем временем изменился: ничего не записано. Попробуйте ещё раз.",
+    "playlist_preview_changed": "То, что показывал предпросмотр, изменилось: ничего не скопировано. Запросите новый предпросмотр.",
+    "reconciliation_link_broken": "Ничего не скопировано: трек на сервере изменился или его больше нет в копии каталога, либо отсутствует локальный файл. Что делать, сказано под этой связью в списке."
   },
   "wavesync": {
     "menu": {
@@ -5464,5 +5499,19 @@
     "notice": {
       "addedSkipped": "Добавлено в WaveSync: {{count}} · нельзя поделиться: {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Плейлист создан на сервере",
+    "waiting": "Плейлист отправится на сервер, как только тот ответит",
+    "refused": "Сервер отклонил плейлист",
+    "partial": "Сервер принял только часть плейлиста",
+    "added": "Треков в плейлисте на сервере: {{n}}",
+    "missing": "Треков без связи с сервером: {{n}}",
+    "missingHelp": "Поэтому в его плейлисте их нет. Связать или отправить их: Настройки → Подключения.",
+    "refusedHelp": "Здесь он всё равно создан. Отказ показан в разделе Настройки → Подключения.",
+    "failed": "Плейлист не создан на сервере",
+    "failedHelp": "Здесь он всё равно создан. Причина записана в журнале WaveFlow.",
+    "noAccount": "Здесь он всё равно создан, но вход в учётную запись сервера не выполнен.",
+    "notFilled": "Не удалось добавить треки в плейлист здесь."
   }
 }

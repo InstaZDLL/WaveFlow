@@ -43,13 +43,20 @@ async fn seed_link(pool: &SqlitePool, id: i64, status: &str) {
     .await
     .unwrap();
     let hash = format!("{id:064x}");
+    // A link is stale here because the server's file moved; one whose local
+    // file did is made so by `only_the_local_file_changed`.
+    let on_the_server = if status == "stale" {
+        format!("{id:0>64}", id = format!("beef{id}"))
+    } else {
+        hash.clone()
+    };
     sqlx::query(
         "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at)
-             VALUES (?, ?, 10, ?, 0)",
+             VALUES (?, ?, 10, ?, 1)",
     )
     .bind(format!("r{id}"))
     .bind(format!("Server {id:05}"))
-    .bind(&hash)
+    .bind(&on_the_server)
     .execute(pool)
     .await
     .unwrap();
@@ -410,6 +417,99 @@ async fn stale_and_unavailable_links_are_left_alone() {
     assert_eq!(queued_for_them, 0);
 }
 
+/// What a *Find matches* leaves of a link whose local file was rewritten,
+/// by a rating for one: stale, with the server still holding its proof.
+async fn only_the_local_file_changed(pool: &SqlitePool, id: i64) {
+    sqlx::query("UPDATE remote_track_link SET status = 'stale' WHERE local_track_id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_link_whose_local_file_alone_changed_is_carried_across() {
+    let pool = library().await;
+    for id in [1, 5] {
+        only_the_local_file_changed(&pool, id).await;
+    }
+    let page = link_page(&pool, LinkScope::All, "", 0, 10).await.unwrap();
+    let judged = |id: i64| {
+        let row = page.rows.iter().find(|r| r.local_track_id == id).unwrap();
+        (row.status.as_str(), row.server_side, row.actionable)
+    };
+    assert_eq!(judged(1), ("stale", ServerSide::Holds, true));
+    assert_eq!(judged(8), ("stale", ServerSide::Changed, false));
+    assert_eq!(judged(2), ("confirmed", ServerSide::Holds, true));
+
+    apply(
+        &pool,
+        BulkAction::Favorites {
+            direction: FavoriteDirection::LocalToServer,
+        },
+    )
+    .await;
+    apply(
+        &pool,
+        BulkAction::Ratings {
+            direction: CopyDirection::LocalToServer,
+            overwrite: false,
+        },
+    )
+    .await;
+
+    assert_eq!(state(&pool, 1).await, (true, true, None, None));
+    assert_eq!(state(&pool, 5).await, (false, false, Some(204), Some(4)));
+    assert_eq!(state(&pool, 8).await, (true, false, None, None));
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM remote_track_link WHERE local_track_id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "stale", "a copy proves nothing about the bytes");
+}
+
+/// A search or an album opened reads the server's new digest without the feed
+/// that would mark the link: it is confirmed still, and no longer holds.
+#[tokio::test]
+async fn a_link_not_marked_yet_is_judged_on_the_servers_digest() {
+    let pool = library().await;
+    let before = summary(&pool).await.unwrap();
+    sqlx::query("UPDATE remote_track SET full_hash = ? WHERE remote_id = 'r1'")
+        .bind("a".repeat(64))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM remote_track WHERE remote_id = 'r4'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let after = summary(&pool).await.unwrap();
+    assert_eq!(
+        (after.confirmed, after.stale),
+        (before.confirmed - 2, before.stale + 2)
+    );
+    let page = link_page(&pool, LinkScope::NeedsDecision, "", 0, 10)
+        .await
+        .unwrap();
+    let judged = |id: i64| {
+        let row = page.rows.iter().find(|r| r.local_track_id == id).unwrap();
+        (row.status.as_str(), row.server_side, row.actionable)
+    };
+    assert_eq!(judged(1), ("confirmed", ServerSide::Changed, false));
+    assert_eq!(judged(4), ("confirmed", ServerSide::Absent, false));
+
+    apply(
+        &pool,
+        BulkAction::Favorites {
+            direction: FavoriteDirection::LocalToServer,
+        },
+    )
+    .await;
+    assert_eq!(state(&pool, 1).await, (true, false, None, None));
+}
+
 #[tokio::test]
 async fn the_preference_is_set_on_every_link_stale_ones_included() {
     let pool = library().await;
@@ -726,15 +826,16 @@ async fn a_new_link_takes_the_profiles_default_preference() {
     let hash = "a".repeat(64);
     sqlx::query(
         "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at)
-             VALUES ('r1', 'X', 10, ?, 0)",
+             VALUES ('r1', 'X', 10, ?, 1)",
     )
     .bind(&hash)
     .execute(&pool)
     .await
     .unwrap();
-    super::super::link_exact(&pool, 1, "r1", &hash)
+    let link = super::super::link_exact(&pool, 1, "r1", &hash)
         .await
         .unwrap();
+    assert_eq!(link, super::super::ExactLink::Written);
     let preference: String = sqlx::query_scalar(
         "SELECT playback_preference FROM remote_track_link WHERE local_track_id = 1",
     )
@@ -823,7 +924,7 @@ async fn bulk_cost_on_fifty_thousand_links() {
         .unwrap();
         sqlx::query(
             "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at)
-                 VALUES (?, 'S', 10, ?, 0)",
+                 VALUES (?, 'S', 10, ?, 1)",
         )
         .bind(format!("r{id}"))
         .bind(&hash)

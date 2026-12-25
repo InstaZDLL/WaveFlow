@@ -406,19 +406,30 @@ impl AppState {
     /// The DLNA and MPD workers are only spawned, never started.
     #[cfg(all(test, feature = "sync_v2"))]
     pub(crate) async fn for_test(root: std::path::PathBuf, app_db: SqlitePool) -> Self {
-        // Off the async context, for the reason `init` gives.
-        let plugins = tokio::task::spawn_blocking(|| PluginRuntime::new(RuntimeConfig::default()))
+        // One set for the test process, never started: each opens files of its
+        // own, and the tests leak their states.
+        static SHARED: tokio::sync::OnceCell<(DlnaServer, MpdServer, PluginRuntime)> =
+            tokio::sync::OnceCell::const_new();
+        let (dlna, mpd, plugins) = SHARED
+            .get_or_init(|| async {
+                // Off the async context, for the reason `init` gives.
+                let plugins =
+                    tokio::task::spawn_blocking(|| PluginRuntime::new(RuntimeConfig::default()))
+                        .await
+                        .expect("plugin runtime join")
+                        .expect("plugin runtime");
+                (DlnaServer::spawn(), MpdServer::spawn(), plugins)
+            })
             .await
-            .expect("plugin runtime join")
-            .expect("plugin runtime");
+            .clone();
         Self {
             paths: AppPaths::from_root(root, None),
             cache_root_fallback: None,
             cache_move_lock: Arc::new(tokio::sync::Mutex::new(())),
             app_db,
             profile: Arc::new(RwLock::new(None)),
-            dlna: DlnaServer::spawn(),
-            mpd: MpdServer::spawn(),
+            dlna,
+            mpd,
             drain: Arc::new(crate::sync::drain::DrainHandle),
             drain_lock: Arc::new(tokio::sync::Mutex::new(())),
             backfill_lock: Arc::new(tokio::sync::Mutex::new(())),

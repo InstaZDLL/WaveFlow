@@ -3,6 +3,7 @@ import { useRemoteSource } from "./useRemoteSource";
 import type { LibrarySourceFilter } from "./useLibrarySource";
 import type { LibrarySource } from "../lib/tauri/browse";
 import type { Playlist } from "../lib/tauri/playlist";
+import type { RemotePlaylistSummary } from "../lib/tauri/remoteServer";
 
 /**
  * A playlist of the library, from either source.
@@ -28,6 +29,8 @@ export interface LibraryPlaylistRow {
   cover_path: string | null;
   /** Remote only: created here and not yet sent to the server. */
   pending_creation: boolean;
+  /** Remote only: what the server refused about it for good. */
+  refusal: RemotePlaylistSummary["refusal"];
 }
 
 /**
@@ -62,6 +65,7 @@ export function useLibraryPlaylists(
           icon_id: playlist.icon_id,
           cover_path: playlist.cover_path,
           pending_creation: false,
+          refusal: null,
         });
       }
     }
@@ -81,6 +85,7 @@ export function useLibraryPlaylists(
           icon_id: null,
           cover_path: null,
           pending_creation: playlist.pending_creation,
+          refusal: playlist.refusal,
         });
       }
     }

@@ -33,7 +33,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::sync::Mutex;
-use waveflow_core::error::describe_http_error;
+use waveflow_core::error::{describe_http_error, one_line};
 
 use crate::{
     error::{AppError, AppResult},
@@ -124,7 +124,7 @@ pub fn classify_status(status: u16) -> Option<FailureKind> {
 }
 
 /// A failed call, with enough context to be actionable in a log or a
-/// diagnostics panel.
+/// diagnostics panel. What the server said in it is on one line ([`one_line`]).
 #[derive(Debug, Clone)]
 pub struct RemoteFailure {
     pub kind: FailureKind,
@@ -467,6 +467,21 @@ impl<'a> RemoteClient<'a> {
         Ok(binding::binding_identity(conn).await?.as_deref() == Some(held.as_str()))
     }
 
+    /// Whether the profile is still bound to the account the client was built
+    /// for, under whatever device: a refresh made by another client can have
+    /// corrected it. For writing down what became of something the server has
+    /// already answered, in the transaction that writes; never for sending,
+    /// which asks [`Self::still_bound`].
+    pub async fn same_account(&self, conn: &mut sqlx::SqliteConnection) -> AppResult<bool> {
+        let (Some(held), Some(bound)) = (
+            self.binding_identity(),
+            binding::binding_identity(conn).await?,
+        ) else {
+            return Ok(false);
+        };
+        Ok(binding::same_account(&held, &bound))
+    }
+
     /// The current access token, cloned out of the shared cell. Owned
     /// rather than borrowed so a caller (the socket upgrade) isn't tied to
     /// the lock guard's lifetime.
@@ -483,16 +498,28 @@ impl<'a> RemoteClient<'a> {
         &self,
         builder: reqwest::RequestBuilder,
     ) -> Result<T, RemoteFailure> {
-        let response = self.send(builder).await?;
-        response.json::<T>().await.map_err(|err| RemoteFailure {
+        let body = self.send_bytes(builder).await?;
+        serde_json::from_slice(&body).map_err(|err| RemoteFailure {
             // A body we cannot parse is not a link problem: the server
             // answered, and its answer is not what the contract
             // promises. Retrying re-fetches the same bytes.
             kind: FailureKind::Permanent,
             status: None,
             code: None,
-            message: format!("malformed response body: {}", describe_http_error(&err)),
+            message: one_line(&format!("malformed response body: {err}")),
         })
+    }
+
+    /// Send a request and read its whole answer. A link that breaks part-way
+    /// through the answer is a broken link: taken for a refusal, it would give
+    /// up for good on a change the server has just made.
+    pub async fn send_bytes(
+        &self,
+        builder: reqwest::RequestBuilder,
+    ) -> Result<Vec<u8>, RemoteFailure> {
+        let response = self.send(builder).await?;
+        let body = response.bytes().await.map_err(RemoteFailure::transport)?;
+        Ok(body.to_vec())
     }
 
     /// Send a request, discarding a successful body. For the `204`
@@ -627,7 +654,10 @@ impl<'a> RemoteClient<'a> {
             None => Ok(response),
             Some(kind) => {
                 let (code, message) = match response.json::<ErrorBody>().await {
-                    Ok(body) => (Some(body.code), body.reason.unwrap_or(body.message)),
+                    Ok(body) => (
+                        Some(one_line(&body.code)),
+                        one_line(&body.reason.unwrap_or(body.message)),
+                    ),
                     Err(_) => (None, "no error body".to_string()),
                 };
                 Err(RemoteFailure {

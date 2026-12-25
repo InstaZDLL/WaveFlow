@@ -176,6 +176,12 @@ export interface RemotePlaylistSummary {
    * forgets this server.
    */
   pending_creation: boolean;
+  /**
+   * What the server refused for good. `creation`: it exists on this device
+   * only and will not be sent again. `change`: it is on the server, without
+   * one of the changes made here.
+   */
+  refusal: "creation" | "change" | null;
 }
 
 export interface RemoteTrack {
@@ -199,6 +205,14 @@ export interface RemoteTrack {
  * answer whether or not the server is reachable. */
 export function remoteGetOverview(): Promise<RemoteOverview> {
   return invoke<RemoteOverview>("remote_get_overview");
+}
+
+/** A push reached the server about playlists. Its payload names the ones the
+ * server created, so what still points at a placeholder can follow. */
+export const PLAYLISTS_SETTLED_EVENT = "remote:playlists-settled";
+export interface CreatedPlaylist {
+  placeholder: string;
+  id: string;
 }
 
 export function remoteListPlaylists(): Promise<RemotePlaylistSummary[]> {
@@ -466,18 +480,43 @@ export function remoteUpdateTrackTags(
   return invoke<void>("remote_update_track_tags", { trackId, edit });
 }
 
+/** Where a playlist created on the server stands. `sent`: the server has it.
+ *  `waiting`: queued, it goes later (offline, or the server does not answer).
+ *  `refused`: the server said no. `partial`: created, but it refused some of
+ *  the tracks. */
+export type PlaylistPush = "sent" | "waiting" | "refused" | "partial";
+
+/** What "Also create on <server>" did, as `ServerPlaylistReport`. */
+export interface ServerPlaylistReport {
+  /** Tracks of the local playlist the server's one names. */
+  added: number;
+  /** Tracks of the local playlist with no link to a track the server has. */
+  missing: number;
+  push: PlaylistPush;
+}
+
 /**
- * Create a remote playlist.
+ * Create on the server the local playlist `playlistId`, once it is filled:
+ * the backend reads its tracks and names those the server has.
  *
- * Resolves to the identifier it is known by locally — a temporary one
- * until the creation reaches the server, which then replaces it. Re-read
- * rather than holding on to it.
+ * `profileId` is the profile the playlist was created in, `binding` the
+ * account it is meant for ({@link RemoteStatus.binding}): another one of
+ * either rejects, and nothing is created. `order` is its tracks' ids in the
+ * order its page shows them, `null` for the stored one. Answers once the
+ * server has it, or after ten seconds at most.
  */
-export function remoteCreatePlaylist(
-  name: string,
-  trackIds: string[] = [],
-): Promise<string> {
-  return invoke<string>("remote_create_playlist", { name, trackIds });
+export function remoteCreatePlaylistFromLocal(
+  playlistId: number,
+  profileId: number,
+  binding: string,
+  order: number[] | null,
+): Promise<ServerPlaylistReport> {
+  return invoke<ServerPlaylistReport>("remote_create_playlist_from_local", {
+    playlistId,
+    expectedProfileId: profileId,
+    binding,
+    order,
+  });
 }
 
 /**
@@ -523,29 +562,37 @@ export function remoteDeletePlaylist(playlistId: string): Promise<void> {
 /**
  * Remove the track at `index` (its position in the current order) from a
  * remote playlist. Applies locally at once and queues the change for the
- * server, like the other remote gestures.
+ * server, like the other remote gestures. `false`, with nothing done, when
+ * the list changed since and `trackId` is no longer at that position.
  */
 export function remoteRemovePlaylistTrack(
   playlistId: string,
   index: number,
-): Promise<void> {
-  return invoke<void>("remote_remove_playlist_track", { playlistId, index });
+  trackId: string,
+): Promise<boolean> {
+  return invoke<boolean>("remote_remove_playlist_track", {
+    playlistId,
+    index,
+    trackId,
+  });
 }
 
 /**
  * Move the track at `from` to `to` within a remote playlist (positions in
  * the current order). Applies locally at once and queues the new order for
- * the server.
+ * the server. `false` as for {@link remoteRemovePlaylistTrack}.
  */
 export function remoteReorderPlaylistTrack(
   playlistId: string,
   from: number,
   to: number,
-): Promise<void> {
-  return invoke<void>("remote_reorder_playlist_track", {
+  trackId: string,
+): Promise<boolean> {
+  return invoke<boolean>("remote_reorder_playlist_track", {
     playlistId,
     from,
     to,
+    trackId,
   });
 }
 
@@ -726,6 +773,8 @@ export interface UploadPlan {
   candidates: UploadCandidate[];
   /** Linked without a single request: their digest was already mirrored. */
   linked_offline: number;
+  /** Second copies of a file already linked: on the server, and not linked. */
+  duplicates: number;
   unreadable: number;
   unsupported: number;
   cancelled: boolean;
@@ -757,6 +806,11 @@ export interface SkippedUpload {
 export interface UploadOutcome {
   uploaded: UploadedTrack[];
   skipped: SkippedUpload[];
+  /** Tracks never offered: the library takes no uploads, whatever the file. */
+  unasked: number;
+  /** Tracks on the server the copy of its catalogue does not list yet: they
+   *  could not be read back, so the catalogue has to be copied again. */
+  unlisted: number;
   cancelled: boolean;
 }
 
@@ -766,11 +820,17 @@ export interface UploadSurveyProgress {
   total: number;
 }
 
-/** Progress event payload (`remote:upload-progress`), one per chunk. */
+/** Progress event payload (`remote:upload-progress`), one per chunk and one
+ *  as each track ends. */
 export interface UploadProgress {
-  track_id: number;
-  sent: number;
-  total: number;
+  uploaded: number;
+  /** Tracks the server turned out to have already. */
+  present: number;
+  /** Tracks that did not go, whatever the reason. */
+  refused: number;
+  tracks: number;
+  /** The file whose bytes are moving, `null` between two of them. */
+  sending: { track_id: number; sent: number; total: number } | null;
 }
 
 /** The server libraries an upload can target. Whether one *accepts* uploads is
@@ -988,8 +1048,12 @@ export interface ReconciliationLinkRow {
   /** Both ratings in stars (0 unrated), converted as a copy would. */
   local_stars: number;
   remote_stars: number;
-  /** Whether a copy can act on it: confirmed, file present, server track
-   * in the mirror. */
+  /** The server's half: it holds the bytes the link was made on (a stale link
+   *  then has only its local file changed), another file since, or no track in
+   *  the copy of its catalogue. */
+  server_side: "holds" | "changed" | "absent";
+  /** Whether a copy can act on it: the server's half holds and the local file
+   *  is there. */
   actionable: boolean;
 }
 
@@ -1039,7 +1103,17 @@ export interface PlaylistConversionItem {
   title: string;
   local_track_id: number | null;
   remote_track_id: string | null;
-  status: "confirmed" | "stale" | "unlinked_or_ambiguous" | "duplicate";
+  /** `local_changed` and `file_unreadable` are copied all the same; the rest
+   *  but `confirmed` block the copy. */
+  status:
+    | "confirmed"
+    | "local_changed"
+    | "file_unreadable"
+    | "file_missing"
+    | "server_gone"
+    | "stale"
+    | "unlinked_or_ambiguous"
+    | "duplicate";
 }
 
 export interface PlaylistConversionPreview {
@@ -1050,6 +1124,8 @@ export interface PlaylistConversionPreview {
   convertible_tracks: number;
   blocked_tracks: number;
   can_convert: boolean;
+  /** Handed back with the confirmation: what is copied is what was shown. */
+  fingerprint: string;
   items: PlaylistConversionItem[];
 }
 
@@ -1057,6 +1133,8 @@ export interface PlaylistConversionResult {
   direction: PlaylistConversionDirection;
   destination_id: string;
   converted_tracks: number;
+  /** Where the server's playlist stands, `null` for one made here. */
+  push: PlaylistPush | null;
 }
 
 /** What the remote cover cache holds on disk. */
@@ -1282,26 +1360,35 @@ export function remoteCopyReconciliationRating(
   });
 }
 
+/** `order` is a local playlist's track ids in the order its page shows them,
+ * `null` for the stored one and for a server playlist. */
 export function remotePreviewPlaylistConversion(
   direction: PlaylistConversionDirection,
   sourceId: string,
+  order: number[] | null,
 ): Promise<PlaylistConversionPreview> {
   return invoke<PlaylistConversionPreview>(
     "remote_preview_playlist_conversion",
-    { direction, sourceId },
+    { direction, sourceId, order },
   );
 }
 
 /** Convert into `expectedProfileId`, the profile the preview was read on;
- * another one active refuses it (`reconciliation_profile_changed`). */
+ * another one active refuses it (`reconciliation_profile_changed`). `order` is
+ * the one the preview was asked in, `previewed` its fingerprint: a copy that
+ * would differ is refused (`playlist_preview_changed`). */
 export function remoteConvertPlaylist(
   direction: PlaylistConversionDirection,
   sourceId: string,
   expectedProfileId: number,
+  order: number[] | null,
+  previewed: string,
 ): Promise<PlaylistConversionResult> {
   return invoke<PlaylistConversionResult>("remote_convert_playlist", {
     direction,
     sourceId,
     expectedProfileId,
+    order,
+    previewed,
   });
 }

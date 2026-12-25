@@ -12,6 +12,25 @@ export interface UseSortMemoryResult {
   isLoaded: boolean;
 }
 
+/** The sort remembered for `contextKey`, or `null` when none is, when it does
+ *  not read as one, or when the profile does not answer. */
+export async function readSortMemory(
+  contextKey: string,
+): Promise<SortState | null> {
+  try {
+    const raw = await getProfileSetting(`sort.${contextKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SortState | null;
+    return parsed &&
+      typeof parsed.orderBy === "string" &&
+      (parsed.direction === "asc" || parsed.direction === "desc")
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function useSortMemory(
   contextKey: string,
   defaults: SortState,
@@ -32,38 +51,19 @@ export function useSortMemory(
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSortState(defaults);
     setIsLoaded(false);
-    (async () => {
-      try {
-        const raw = await getProfileSetting(fullKey);
-        if (cancelled) return;
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw) as SortState;
-            if (
-              parsed &&
-              typeof parsed.orderBy === "string" &&
-              (parsed.direction === "asc" || parsed.direction === "desc")
-            ) {
-              setSortState(parsed);
-            }
-          } catch {
-            // fall through with defaults
-          }
-        }
-      } catch {
-        // missing profile / pool → keep defaults
-      } finally {
-        if (!cancelled) setIsLoaded(true);
-      }
-    })();
+    void readSortMemory(contextKey).then((remembered) => {
+      if (cancelled) return;
+      if (remembered) setSortState(remembered);
+      setIsLoaded(true);
+    });
     return () => {
       cancelled = true;
     };
     // `defaults` is a fresh object literal each render so adding it
-    // to the dep array would loop — fullKey is the only signal we
+    // to the dep array would loop — contextKey is the only signal we
     // actually react to.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fullKey]);
+  }, [contextKey]);
 
   const setSort = (s: SortState) => {
     setSortState(s);

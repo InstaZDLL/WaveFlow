@@ -300,7 +300,11 @@
       "playlistSubtextPending_zero": "0 titres · pas encore envoyée",
       "playlistSubtextPending_one": "{{count}} titre · pas encore envoyée",
       "playlistSubtextPending_other": "{{count}} titres · pas encore envoyée",
-      "playlistSubtextPending_many": "{{count}} titres · pas encore envoyée"
+      "playlistSubtextPending_many": "{{count}} titres · pas encore envoyée",
+      "playlistSubtextRefused_zero": "0 titres · refusée",
+      "playlistSubtextRefused_one": "{{count}} titre · refusée",
+      "playlistSubtextRefused_other": "{{count}} titres · refusée",
+      "playlistSubtextRefused_many": "{{count}} titres · refusée"
     },
     "pins": {
       "title": "Épinglés",
@@ -1379,6 +1383,7 @@
     "export": {
       "dialogTitle": "Exporter la playlist en M3U"
     },
+    "order": "Ordre : {{order}}",
     "emptyTitle": "Cette playlist est vide",
     "emptyDescription": "Ajoutez des titres depuis vos bibliothèques via le bouton + de chaque ligne.",
     "noneTitle": "Aucune playlist sélectionnée",
@@ -3945,7 +3950,11 @@
       "keptOffline_one": "{{count}} titre disponible hors ligne",
       "keptOffline_other": "{{count}} titres disponibles hors ligne",
       "keptOffline_many": "{{count}} titres disponibles hors ligne",
-      "keptOffline_zero": "aucun titre hors ligne"
+      "keptOffline_zero": "aucun titre hors ligne",
+      "refused": {
+        "creation": "refusée par le serveur : elle n'existe qu'ici",
+        "change": "le serveur a refusé une de ses modifications"
+      }
     },
     "reconciliation": {
       "title": "Correspondance local ↔ serveur",
@@ -3961,13 +3970,16 @@
       "copyFavoriteServerToLocal": "Coup de cœur serveur → local",
       "copyRatingLocalToServer": "Note local → serveur",
       "copyRatingServerToLocal": "Note serveur → local",
-      "statusStale": "obsolète",
+      "linkLocalChanged": "Le fichier local a changé depuis le lien (une note ou un tag, par exemple), ou le lien n'a pas été revérifié depuis votre dernière connexion : « Trouver les correspondances » s'en charge. Favoris, notes et playlists se copient dans tous les cas ; chaque côté lit son propre fichier.",
+      "linkServerChanged": "Le fichier du serveur a changé depuis le lien : plus rien ne se copie par ce lien. Déliez-le, puis lancez « Trouver les correspondances ».",
+      "linkServerAbsent": "Ce titre n'est pas dans la copie du catalogue du serveur : il y a été supprimé, ou la copie n'est pas à jour. Copiez le catalogue de nouveau ; s'il manque toujours, déliez-le.",
+      "linkFileMissing": "Le fichier local est introuvable : rien n'est copié tant qu'il n'est pas revenu.",
       "localFirst": "Local d'abord",
       "serverFirst": "Serveur d'abord",
       "playbackPreference": "Préférence de lecture pour {{title}}",
       "unlink": "Délier {{title}}",
       "conversionTitle": "Copie explicite de playlist",
-      "conversionSubtitle": "Un aperçu doit confirmer chaque lien d'identité. Rien n'est fusionné ou omis silencieusement.",
+      "conversionSubtitle": "Un aperçu montre d'abord ce qui sera copié et ce qui bloque. Rien n'est fusionné ou omis silencieusement.",
       "conversionDirection": "Sens de copie de playlist",
       "conversionLocalToServer": "Local → serveur",
       "conversionServerToLocal": "Serveur → local",
@@ -3975,8 +3987,14 @@
       "conversionNoPlaylists": "Aucune playlist",
       "conversionPreview": "Aperçu",
       "conversionConfirm": "Confirmer la copie",
+      "conversionBlockedHint": "Rien n'est copié tant qu'un titre bloque. Pour un titre non lié, lancez « Trouver les correspondances » ou envoyez-le au serveur ; s'il est absent de la copie du catalogue, copiez le catalogue de nouveau ; si le fichier du serveur a changé, déliez le titre d'abord. Sinon, retirez-le de la playlist.",
+      "conversionBlockedHintLocal": "Rien n'est copié tant qu'un titre bloque. Importez dans la bibliothèque un titre que vous n'avez pas ; si vous l'avez déjà, lancez « Trouver les correspondances » ; s'il est absent de la copie du catalogue, copiez le catalogue de nouveau ; si le fichier du serveur a changé, déliez le titre d'abord. Sinon, retirez-le de la playlist.",
       "itemStatusConfirmed": "confirmé",
-      "itemStatusStale": "obsolète",
+      "itemStatusLocalChanged": "le fichier local a changé depuis le lien (une note ou un tag, par exemple) : copié quand même",
+      "itemStatusFileUnreadable": "le fichier local est illisible : copié quand même",
+      "itemStatusFileMissing": "fichier local introuvable",
+      "itemStatusServerGone": "absent de la copie du catalogue du serveur",
+      "itemStatusStale": "le fichier du serveur a changé depuis le lien",
       "itemStatusUnlinkedOrAmbiguous": "non lié ou ambigu",
       "itemStatusDuplicate": "doublon",
       "candidateHeading": "Des copies identiques nécessitent une confirmation",
@@ -3996,21 +4014,21 @@
       "summaryGroups_one": "{{count}} groupe nécessitant une décision",
       "summaryGroups_other": "{{count}} groupes nécessitant une décision",
       "summaryGroups_many": "{{count}} groupes nécessitant une décision",
-      "summaryStale_one": " · {{count}} obsolète",
-      "summaryStale_other": " · {{count}} obsolètes",
-      "summaryStale_many": " · {{count}} obsolètes",
+      "summaryStale_one": " · {{count}} lien qui ne correspond plus",
+      "summaryStale_other": " · {{count}} liens qui ne correspondent plus",
+      "summaryStale_many": " · {{count}} liens qui ne correspondent plus",
       "summaryUnreadable_one": " · {{count}} illisible",
       "summaryUnreadable_other": " · {{count}} illisibles",
       "summaryUnreadable_many": " · {{count}} illisibles",
       "conversionSourceOption_one": "{{name}} · {{count}} titre",
       "conversionSourceOption_other": "{{name}} · {{count}} titres",
       "conversionSourceOption_many": "{{name}} · {{count}} titres",
-      "conversionPreviewSummary_one": "{{name}} : {{convertible}}/{{total}} titre a un lien confirmé",
-      "conversionPreviewSummary_other": "{{name}} : {{convertible}}/{{total}} titres ont des liens confirmés",
-      "conversionPreviewSummary_many": "{{name}} : {{convertible}}/{{total}} titres ont des liens confirmés",
-      "conversionBlocked_one": " · {{count}} sans lien confirmé",
-      "conversionBlocked_other": " · {{count}} sans lien confirmé",
-      "conversionBlocked_many": " · {{count}} sans lien confirmé",
+      "conversionPreviewSummary_one": "{{name}} : {{convertible}}/{{total}} titre peut être copié",
+      "conversionPreviewSummary_other": "{{name}} : {{convertible}}/{{total}} titres peuvent être copiés",
+      "conversionPreviewSummary_many": "{{name}} : {{convertible}}/{{total}} titres peuvent être copiés",
+      "conversionBlocked_one": " · {{count}} bloque la copie",
+      "conversionBlocked_other": " · {{count}} bloquent la copie",
+      "conversionBlocked_many": " · {{count}} bloquent la copie",
       "conversionSuccessServer_one": "{{count}} titre copié vers le serveur.",
       "conversionSuccessServer_other": "{{count}} titres copiés vers le serveur.",
       "conversionSuccessServer_many": "{{count}} titres copiés vers le serveur.",
@@ -4018,7 +4036,7 @@
       "conversionSuccessLocal_other": "{{count}} titres copiés vers la bibliothèque locale.",
       "conversionSuccessLocal_many": "{{count}} titres copiés vers la bibliothèque locale.",
       "bulkTitle": "Actions sur tous les liens",
-      "bulkHint": "Utilise les liens tels que le dernier « Trouver les correspondances » les a laissés : aucun fichier n'est relu et les copies ignorent les liens obsolètes. Chaque action montre ce qu'elle va changer avant de s'appliquer.",
+      "bulkHint": "Utilise les liens tels que le dernier « Trouver les correspondances » les a laissés : aucun fichier n'est relu. Les copies ignorent un lien dont le fichier du serveur a changé ou a disparu. Chaque action montre ce qu'elle va changer avant de s'appliquer.",
       "favoritesLabel": "Coups de cœur",
       "ratingsLabel": "Notes",
       "playbackLabel": "Lecture",
@@ -4027,7 +4045,7 @@
       "ratingFillGaps": "Combler les manques",
       "ratingOverwrite": "Écraser",
       "defaultPreferenceLabel": "Source de lecture des nouveaux liens",
-      "applyToAll": "Appliquer à tous les liens, obsolètes compris",
+      "applyToAll": "Appliquer à tous les liens, même ceux qui ne correspondent plus",
       "bulkCounting": "Calcul…",
       "bulkConfirm": "Appliquer",
       "previewServer": "Sur le serveur : {{changes}}",
@@ -4048,9 +4066,9 @@
       "statLinks_many": "{{count}} liens confirmés",
       "statLinks_one": "{{count}} lien confirmé",
       "statLinks_other": "{{count}} liens confirmés",
-      "statStale_many": "{{count}} obsolètes",
-      "statStale_one": "{{count}} obsolète",
-      "statStale_other": "{{count}} obsolètes",
+      "statStale_many": "{{count}} liens qui ne correspondent plus",
+      "statStale_one": "{{count}} lien qui ne correspond plus",
+      "statStale_other": "{{count}} liens qui ne correspondent plus",
       "statGroups_many": "{{count}} groupes à trancher",
       "statGroups_one": "{{count}} groupe à trancher",
       "statGroups_other": "{{count}} groupes à trancher",
@@ -4075,7 +4093,7 @@
       "previewLinks_many": "{{count}} liens vont changer",
       "previewLinks_one": "{{count}} lien va changer",
       "previewLinks_other": "{{count}} liens vont changer",
-      "previewIncludesStale": "Les liens obsolètes sont compris.",
+      "previewIncludesStale": "Les liens qui ne correspondent plus sont compris.",
       "bulkDone_many": "Terminé : {{count}} liens mis à jour.",
       "bulkDone_one": "Terminé : {{count}} lien mis à jour.",
       "bulkDone_other": "Terminé : {{count}} liens mis à jour.",
@@ -4167,11 +4185,21 @@
         "unsupported_format": "Format refusé par le serveur : {{count}}",
         "too_large": "Trop volumineux : {{count}}",
         "quota_exceeded": "Plus de place sur le serveur : {{count}}",
-        "library_closed": "Bibliothèque fermée aux envois : {{count}}",
         "too_many_sessions": "Trop d'envois simultanés : {{count}}",
         "unknown_verdict": "Réponse du serveur non reconnue : {{count}}",
         "failed": "Échecs : {{count}}"
-      }
+      },
+      "statDuplicates": "Copies d'un fichier déjà relié",
+      "sending": "Titres envoyés : {{done}} sur {{total}}",
+      "asking": "En attente de la réponse du serveur…",
+      "notSent": "Non envoyés : {{count}}",
+      "closed": "La bibliothèque « {{library}} » n'accepte pas les envois.",
+      "closedHelp": "Pour l'ouvrir, sur le site du serveur : Réglages → Administration → « Nom, dossier et suppression » → « Accepter les envois ».",
+      "closedDocker": "Si le serveur tourne avec Docker, son dossier de musique doit aussi être accessible en écriture (sans :ro).",
+      "failedHelp": "La cause des échecs est dans le journal de WaveFlow.",
+      "nothingSent": "Rien n'a été envoyé",
+      "interrupted": "L'envoi s'est interrompu",
+      "unlisted": "Envoyés, mais pas encore visibles dans la copie du catalogue : {{count}}. Lancez « Recopier » dans « Catalogue du serveur », juste au-dessus."
     },
     "tags": {
       "action": "Corriger les métadonnées",
@@ -4212,7 +4240,8 @@
       "reconcile_bulk": "Copie sur les liens serveur",
       "server_push": "Envoi des modifications au serveur",
       "server_copy": "Copie du titre suivant depuis le serveur"
-    }
+    },
+    "refused": "Refusés : {{n}}"
   },
   "smartRuleSummary": {
     "everything": "toute la bibliothèque",
@@ -5218,7 +5247,12 @@
     "reconciliation_profile_changed": "Un autre profil est devenu actif : rien n'a été copié.",
     "reconciliation_binding_changed": "Un autre compte serveur s'est connecté : la copie s'est arrêtée, ce qui était déjà copié reste.",
     "reconciliation_link_profile_changed": "Un autre profil est devenu actif : rien n'a été modifié.",
-    "remote_account_changed": "Un autre compte serveur s'est connecté entre-temps : l'opération s'est arrêtée."
+    "remote_account_changed": "Un autre compte serveur s'est connecté entre-temps : l'opération s'est arrêtée.",
+    "upload_running": "Une analyse ou un envoi vers le serveur est déjà en cours.",
+    "server_playlist_too_long_to_reorder": "Cette playlist est trop longue pour changer l'ordre de ses titres sur le serveur.",
+    "playlist_changed": "La playlist a changé entre-temps : rien n'a été écrit. Réessayez.",
+    "playlist_preview_changed": "Ce que l'aperçu montrait a changé : rien n'a été copié. Demandez un nouvel aperçu.",
+    "reconciliation_link_broken": "Rien n'a été copié : le titre du serveur a changé ou n'est plus dans la copie du catalogue, ou le fichier local est introuvable. La phrase sous ce lien, dans la liste, dit quoi faire."
   },
   "wavesync": {
     "menu": {
@@ -5311,5 +5345,19 @@
     "notice": {
       "addedSkipped": "Ajoutées à WaveSync : {{count}} · impossibles à partager : {{skipped}}"
     }
+  },
+  "serverPlaylist": {
+    "sent": "Playlist créée sur le serveur",
+    "waiting": "La playlist partira vers le serveur dès qu'il répondra",
+    "refused": "Le serveur a refusé la playlist",
+    "partial": "Le serveur n'a pris qu'une partie de la playlist",
+    "added": "Titres mis dans la playlist du serveur : {{n}}",
+    "missing": "Titres sans lien avec le serveur : {{n}}",
+    "missingHelp": "Ils manquent donc à sa playlist. Pour les relier ou les envoyer : Paramètres → Connexions.",
+    "refusedHelp": "Elle est bien créée ici. Le refus est affiché dans Paramètres → Connexions.",
+    "failed": "La playlist n'a pas été créée sur le serveur",
+    "failedHelp": "Elle est bien créée ici. La cause est dans le journal de WaveFlow.",
+    "noAccount": "Elle est bien créée ici, mais aucun compte serveur n'est connecté.",
+    "notFilled": "Les titres n'ont pas pu être ajoutés à la playlist d'ici."
   }
 }
