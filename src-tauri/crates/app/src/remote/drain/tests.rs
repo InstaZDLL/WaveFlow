@@ -1402,15 +1402,11 @@ async fn no_position_is_taken_from_either_copy_of_an_unanswered_creation() {
         if taken {
             let there = remove_playlist_track(bench.state, "server-playlist", 0, "a").await;
             assert!(there.is_err());
-            // Telling the two apart by a name does not end the doubt.
-            crate::remote::write::update_playlist(
-                bench.state,
-                "server-playlist",
-                Some("The other".into()),
-                None,
-                None,
-                false,
+            // Nor does another name, given here or by another device.
+            sqlx::query(
+                "UPDATE remote_playlist SET name = 'Other' WHERE remote_id = 'server-playlist'",
             )
+            .execute(&bench.pool)
             .await
             .unwrap();
             let there = remove_playlist_track(bench.state, "server-playlist", 0, "a").await;
@@ -1629,15 +1625,29 @@ async fn an_edit_made_before_the_creation_is_answered_is_listed_once() {
     )
     .await
     .unwrap();
+    binding::mark_bootstrapped(&mut conn, 1).await.unwrap();
     drop(conn);
     add(&bench, "b").await;
     expected.push("b".into());
+    // The rest of the tracks still waits under the placeholder, and would come
+    // before `b` on the server: the position of `b` here is another track's.
+    let position = shown(&bench, "server-playlist").await.len() - 1;
+    assert!(position < expected.len() - 1);
+    let removed =
+        crate::remote::write::remove_playlist_track(bench.state, "server-playlist", position, "b");
+    assert!(removed.await.is_err());
 
     push(&bench).await;
     push(&bench).await;
 
     assert_eq!(shown(&bench, "server-playlist").await, expected);
     assert_eq!(server.holds(), expected);
+    let last = expected.len() - 1;
+    let removed =
+        crate::remote::write::remove_playlist_track(bench.state, "server-playlist", last, "b");
+    assert!(removed.await.unwrap());
+    push(&bench).await;
+    assert_eq!(server.holds(), expected[..last]);
 }
 
 /// The positions do not fit in one request either, and those of the second

@@ -630,8 +630,9 @@ pub async fn owed_track_edits(
 /// answer was lost, may be in it already. An edit is then put back on top of a
 /// list that holds it. A creation leaves the playlist twice on screen, under
 /// its placeholder and as the server's, and each copy takes edits the other
-/// does not show: a server playlist of the same name is what tells of it, or
-/// one whose new name is still queued.
+/// does not show. Nothing says which of the server's playlists it became, and
+/// a name does not either, since another device can change it: until the
+/// creation is answered, it may be any of them.
 ///
 /// It lasts until that change is out of the queue, which writes the list again
 /// from what the server holds.
@@ -647,22 +648,17 @@ pub async fn list_in_doubt(conn: &mut SqliteConnection, playlist_id: &str) -> Ap
     .await?;
     for payload in queued {
         match serde_json::from_str(&payload) {
-            Ok(Mutation::CreatePlaylist { local_id, name, .. }) => {
-                let twins: Vec<String> = sqlx::query_scalar(
-                    "SELECT remote_id FROM remote_playlist
-                      WHERE remote_id NOT GLOB ?
-                        AND (name = ? OR EXISTS(
-                            SELECT 1 FROM remote_mutation
-                             WHERE failed_at IS NULL AND kind = 'update_playlist'
-                               AND json_extract(payload, '$.playlist_id') = remote_id
-                               AND json_extract(payload, '$.name') IS NOT NULL))",
+            Ok(Mutation::CreatePlaylist { local_id, .. }) => {
+                if !playlist_id.starts_with(PLACEHOLDER_PREFIX) {
+                    return Ok(true);
+                }
+                let any_of_the_server: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM remote_playlist WHERE remote_id NOT GLOB ?)",
                 )
                 .bind(PLACEHOLDER_GLOB)
-                .bind(name)
-                .fetch_all(&mut *conn)
+                .fetch_one(&mut *conn)
                 .await?;
-                let copied = !twins.is_empty() && local_id == playlist_id;
-                if copied || twins.iter().any(|twin| twin == playlist_id) {
+                if any_of_the_server && local_id == playlist_id {
                     return Ok(true);
                 }
             }
