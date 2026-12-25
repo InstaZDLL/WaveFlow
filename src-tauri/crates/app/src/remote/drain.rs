@@ -13,6 +13,8 @@
 //! and the drain moves on — otherwise one bad request would deadlock
 //! every later change behind it, forever.
 
+use sqlx::{Sqlite, Transaction};
+
 use crate::{
     error::{AppError, AppResult},
     offline,
@@ -21,7 +23,7 @@ use crate::{
         mutation::{self, Mutation, QueuedMutation, Standing},
         projection,
     },
-    state::AppState,
+    state::{AppState, ProfilePool},
 };
 
 /// Entries attempted per pass. A bound rather than a policy: the loop
@@ -73,8 +75,9 @@ pub struct DrainReport {
     /// `true` when the queue read stopped at a row this build cannot read
     /// (set aside as failed): entries may still wait behind it.
     pub interrupted: bool,
-    /// `true` when a playlist reached the server or was refused something
-    /// there: what the interface says of it is out of date.
+    /// `true` when a playlist reached the server, was refused something there
+    /// or holds something else than what was listed: what the interface says of
+    /// it is out of date.
     pub playlists_settled: bool,
     /// The pass read as many entries as one takes: more may wait.
     pub full: bool,
@@ -379,6 +382,7 @@ async fn run_pass(
                 // Once the entry is out of the queue and those behind it bear
                 // the playlist's name: what the server holds, and what it is
                 // still owed on top.
+                let mut relisted = false;
                 match (&entry.mutation, &echo) {
                     (
                         Mutation::CreatePlaylist { .. },
@@ -389,15 +393,17 @@ async fn run_pass(
                         })),
                     ) => {
                         let held = songs.iter().map(|song| song.id.clone()).collect();
-                        projection::list_playlist(&mut tx, id, held).await?;
+                        relisted = projection::list_playlist(&mut tx, id, held).await?;
                     }
                     (Mutation::UpdatePlaylist { playlist_id, .. }, Some(Echo::Playlist(held))) => {
-                        projection::list_playlist(&mut tx, playlist_id, held.clone()).await?;
+                        relisted =
+                            projection::list_playlist(&mut tx, playlist_id, held.clone()).await?;
                     }
                     _ => {}
                 }
                 tx.commit().await?;
                 report.sent += 1;
+                report.playlists_settled |= relisted;
                 if let (Mutation::CreatePlaylist { local_id, .. }, Some(Echo::Created(created))) =
                     (entry.mutation, echo)
                 {
@@ -414,27 +420,20 @@ async fn run_pass(
                     // What it changed is on screen here and nowhere else. The
                     // server's list is read before anything is written, so a
                     // read that fails leaves the entry to be asked, and
-                    // refused, again. Read once more when the journal moved
-                    // meanwhile: what a sync wrote may be newer than it.
-                    let (mut tx, held) = loop {
-                        let from = heard(&mut *pool.acquire().await?).await?;
-                        let held = match edited {
-                            Some(playlist_id) => match read_playlist(client, playlist_id).await {
-                                Ok(held) => held,
+                    // refused, again.
+                    let (mut tx, held) = match edited {
+                        Some(playlist_id) => {
+                            match read_current(client, &pool, playlist_id).await? {
+                                Ok(read) => read,
                                 Err(unread) => {
                                     let mut conn = pool.acquire().await?;
-                                    let error = unread.to_string();
-                                    mutation::record_attempt(&mut conn, entry.id, &error).await?;
+                                    mutation::record_attempt(&mut conn, entry.id, &unread).await?;
                                     report.stopped_early = true;
                                     return Ok(());
                                 }
-                            },
-                            None => None,
-                        };
-                        let mut tx = pool.begin().await?;
-                        if held.is_none() || heard(&mut tx).await? == from {
-                            break (tx, held);
+                            }
                         }
+                        None => (pool.begin().await?, None),
                     };
                     // Set aside only while the refused entry is the one the
                     // pass read: purged while the request was out, there is
@@ -507,19 +506,48 @@ async fn heard(conn: &mut sqlx::SqliteConnection) -> AppResult<Option<i64>> {
     Ok(binding.and_then(|binding| binding.identity.cursor()))
 }
 
-/// What the server holds in `playlist_id`, `None` when it answers but not
-/// with that: the playlist is gone, or not this account's.
+/// How many times [`read_current`] asks before it leaves it for later.
+const READS: usize = 5;
+
+/// [`read_playlist`], with the write lock to list it under. Read again when
+/// the journal moved meanwhile: what a sync wrote may be newer than it. The
+/// inner error says why it could not be read this time.
+async fn read_current(
+    client: &RemoteClient<'_>,
+    pool: &ProfilePool,
+    playlist_id: &str,
+) -> AppResult<Result<(Transaction<'static, Sqlite>, Option<Vec<String>>), String>> {
+    for _ in 0..READS {
+        let from = heard(&mut *pool.acquire().await?).await?;
+        let held = match read_playlist(client, playlist_id).await {
+            Ok(held) => held,
+            Err(unread) => return Ok(Err(unread.to_string())),
+        };
+        let mut tx = pool.begin().await?;
+        if held.is_none() || heard(&mut tx).await? == from {
+            return Ok(Ok((tx, held)));
+        }
+    }
+    Ok(Err("the journal kept moving while it was read".into()))
+}
+
+/// What the server holds in `playlist_id`, `None` when it says no to the
+/// question: the playlist is gone, or not this account's. An answer that
+/// cannot be read is a failure, not a playlist gone.
 async fn read_playlist(
     client: &RemoteClient<'_>,
     playlist_id: &str,
 ) -> Result<Option<Vec<String>>, RemoteFailure> {
-    let read = async {
-        let path = format!("/api/v2/playlists/{}", super::client::segment(playlist_id)?);
-        client.send_json::<Answered>(client.get(&path)).await
+    // No route names it, so no request ever will.
+    let Ok(id) = super::client::segment(playlist_id) else {
+        return Ok(None);
     };
-    match read.await {
+    let path = format!("/api/v2/playlists/{id}");
+    match client.send_json::<Answered>(client.get(&path)).await {
         Ok(playlist) => Ok(Some(track_ids(playlist.songs))),
-        Err(failure) if failure.kind == FailureKind::Permanent => Ok(None),
+        Err(failure) if failure.kind == FailureKind::Permanent && failure.status.is_some() => {
+            Ok(None)
+        }
         Err(failure) => Err(failure),
     }
 }

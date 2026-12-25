@@ -108,14 +108,14 @@ pub async fn sync_now(state: &AppState, app: Option<&tauri::AppHandle>) -> AppRe
 
     let binding = read_binding(state, profile_id).await?;
 
-    match binding.bootstrapped_at {
+    let report = match binding.bootstrapped_at {
         None => {
             let cursor = bootstrap(state, profile_id, &client).await?;
-            Ok(SyncReport {
+            SyncReport {
                 cursor,
                 resnapshotted: true,
                 ..Default::default()
-            })
+            }
         }
         Some(_) => {
             catch_up(
@@ -125,9 +125,23 @@ pub async fn sync_now(state: &AppState, app: Option<&tauri::AppHandle>) -> AppRe
                 &client,
                 binding.identity.cursor().unwrap_or(0),
             )
-            .await
+            .await?
+        }
+    };
+
+    // A snapshot names no operation, unlike the journal: a playlist change
+    // whose answer was lost is in it and in the queue, and listed twice. Asked
+    // again, its answer says what the playlist holds.
+    if report.resnapshotted {
+        let mut pushed = crate::remote::drain::DrainReport::default();
+        if let Err(error) = crate::remote::drain::drain(state, &mut pushed).await {
+            tracing::debug!(%error, "could not push the outbound queue after a snapshot");
+        }
+        if let Some(app) = app {
+            crate::remote::drain::tell_playlists(app, &pushed);
         }
     }
+    Ok(report)
 }
 
 async fn read_binding(state: &AppState, profile_id: i64) -> AppResult<RemoteBinding> {

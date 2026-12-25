@@ -782,9 +782,10 @@ async fn correcting_a_track_does_not_bring_it_back() {
         .await
         .unwrap();
 
-    let date: i64 = sqlx::query_scalar("SELECT cached_at FROM remote_track WHERE remote_id = 't1'")
-        .fetch_one(&mut *conn)
-        .await
-        .unwrap();
-    assert_eq!(date, 0);
+    let kept: (i64, i64) =
+        sqlx::query_as("SELECT cached_at, in_catalogue FROM remote_track WHERE remote_id = 't1'")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+    assert_eq!(kept, (0, 0));
 }

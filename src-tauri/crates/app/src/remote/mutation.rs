@@ -742,6 +742,10 @@ pub async fn give_up_positions(
 /// it would be asked again for nothing and, until then, be counted twice: in
 /// the list the event carries, and among the edits put back on top of it.
 ///
+/// One marked as refused is settled too. The server can take a creation, lose
+/// the answer, and say no when asked again because another device deleted the
+/// playlist meanwhile: its journal has the last word.
+///
 /// Playlists only: what a share or a track correction leaves in the queue for
 /// is in the answer alone, and the rest is not listed by position.
 pub async fn settle_told(
@@ -756,7 +760,7 @@ pub async fn settle_told(
     }
     let queued: Option<(i64, String)> = sqlx::query_as(
         "SELECT id, payload FROM remote_mutation
-          WHERE operation_id = ? AND failed_at IS NULL
+          WHERE operation_id = ?
             AND kind IN ('create_playlist', 'update_playlist', 'delete_playlist')",
     )
     .bind(operation_id)
@@ -966,16 +970,16 @@ pub async fn discard_for_placeholder(
     Ok(())
 }
 
-/// Point every still-queued entry at the identifier the server chose.
+/// Point every entry at the identifier the server chose, the refused ones
+/// included: what is said of the playlist is read off them.
 async fn rewrite_queued_references(
     conn: &mut SqliteConnection,
     placeholder: &str,
     remote_id: &str,
 ) -> AppResult<()> {
-    let rows =
-        sqlx::query("SELECT id, payload FROM remote_mutation WHERE failed_at IS NULL ORDER BY id")
-            .fetch_all(&mut *conn)
-            .await?;
+    let rows = sqlx::query("SELECT id, payload FROM remote_mutation ORDER BY id")
+        .fetch_all(&mut *conn)
+        .await?;
     for row in rows {
         let id: i64 = row.try_get("id")?;
         let payload: String = row.try_get("payload")?;

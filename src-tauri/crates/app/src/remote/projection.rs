@@ -731,19 +731,20 @@ pub(super) async fn listed_tracks(
 /// ([`mutation::settle_told`]) and later ones find it gone; an answer comes
 /// for the first entry of the queue, before any other left.
 ///
-/// Nothing is listed for a playlist this device no longer has.
+/// Nothing is listed for a playlist this device no longer has. Answers whether
+/// the list changed.
 pub(super) async fn list_playlist(
     conn: &mut SqliteConnection,
     playlist_id: &str,
     server: Vec<String>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let kept: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM remote_playlist WHERE remote_id = ?)")
             .bind(playlist_id)
             .fetch_one(&mut *conn)
             .await?;
     if !kept {
-        return Ok(());
+        return Ok(false);
     }
     let listed = edited(
         server,
@@ -751,7 +752,7 @@ pub(super) async fn list_playlist(
     );
     // The usual case: an answer that says what is shown already.
     if listed == listed_tracks(conn, playlist_id).await? {
-        return Ok(());
+        return Ok(false);
     }
     sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
         .bind(playlist_id)
@@ -769,7 +770,7 @@ pub(super) async fn list_playlist(
         .execute(&mut *conn)
         .await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// `tracks` after `edits`, the way the server applies each: the positions

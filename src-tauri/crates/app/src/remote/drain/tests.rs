@@ -653,9 +653,9 @@ struct Playlists {
     held: Mutex<Vec<String>>,
     /// Its journal: the operation of each change made, and what it held then.
     told: Mutex<Vec<(String, Vec<String>)>>,
-    /// The next read of the playlist finds another device at work: it adds
+    /// This many reads of the playlist find another device at work: it adds
     /// `x` right after, and this profile hears of it before the answer.
-    crossed: Mutex<Option<sqlx::SqlitePool>>,
+    crossed: Mutex<Option<(sqlx::SqlitePool, usize)>>,
     /// What goes wrong with the requests to come, in their order.
     hiccups: Mutex<std::collections::VecDeque<Option<Hiccup>>>,
     refuse_adds: bool,
@@ -671,6 +671,8 @@ enum Hiccup {
     Terse,
     /// Nothing is done, and never will be.
     Refused,
+    /// The answer comes from something that is not the server.
+    Garbled,
 }
 
 impl Playlists {
@@ -686,14 +688,17 @@ impl Playlists {
         self.held.lock().unwrap().clone()
     }
 
-    fn answer(&self) -> axum::response::Response {
-        use axum::response::IntoResponse;
+    fn item(&self) -> serde_json::Value {
         let songs: Vec<_> = self
             .holds()
             .into_iter()
             .map(|id| serde_json::json!({ "id": id }))
             .collect();
-        axum::Json(serde_json::json!({ "id": "server-playlist", "songs": songs })).into_response()
+        serde_json::json!({ "id": "server-playlist", "name": "Mix", "songs": songs })
+    }
+
+    fn answer(&self) -> axum::response::Response {
+        axum::response::IntoResponse::into_response(axum::Json(self.item()))
     }
 }
 
@@ -706,6 +711,17 @@ async fn playlists(
 ) -> axum::response::Response {
     use axum::{http::StatusCode, response::IntoResponse};
     let called = format!("{} {}", request.method(), request.uri().path());
+    match called.as_str() {
+        "GET /api/v2/sync/snapshot" => {
+            let cursor = server.told.lock().unwrap().len();
+            return axum::Json(serde_json::json!({
+                "cursor": cursor, "playlists": [server.item()],
+            }))
+            .into_response();
+        }
+        _ if !called.contains("/playlists") => return StatusCode::NOT_FOUND.into_response(),
+        _ => {}
+    }
     let operation = request
         .headers()
         .get("x-waveflow-operation-id")
@@ -725,9 +741,18 @@ async fn playlists(
     if hiccup == Some(Hiccup::Refused) {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
+    if hiccup == Some(Hiccup::Garbled) {
+        return "<html>sign in to the network</html>".into_response();
+    }
     if called == "GET /api/v2/playlists/server-playlist" {
         let answer = server.answer();
-        let crossed = server.crossed.lock().unwrap().take();
+        let crossed = match server.crossed.lock().unwrap().as_mut() {
+            Some((pool, left)) if *left > 0 => {
+                *left -= 1;
+                Some(pool.clone())
+            }
+            _ => None,
+        };
         if let Some(pool) = crossed {
             server.elsewhere(|held| held.push("x".into()));
             sqlx::query("UPDATE remote_binding SET cursor = cursor + 1")
@@ -1213,6 +1238,89 @@ async fn a_track_another_device_took_out_does_not_come_back_with_a_lost_answer()
     }
 }
 
+/// The page shows `a` first and another device has just taken it out: the row
+/// pointed at is not the track there now, and nothing is removed nor moved.
+#[tokio::test]
+async fn a_row_of_an_older_list_takes_out_no_other_track() {
+    use crate::remote::write::{remove_playlist_track, reorder_playlist};
+    let (bench, server) = settled_abc().await;
+    server.elsewhere(|held| {
+        held.remove(0);
+    });
+    echo(&bench, &server).await;
+
+    let removed = remove_playlist_track(bench.state, "server-playlist", 0, "a").await;
+    let moved = reorder_playlist(bench.state, "server-playlist", 0, 1, "a").await;
+
+    assert!(!removed.unwrap() && !moved.unwrap());
+    assert!(bench.queued().await.is_empty());
+    let gone = remove_playlist_track(bench.state, "server-playlist", 2, "c").await;
+    assert!(!gone.unwrap());
+    let moved = reorder_playlist(bench.state, "server-playlist", 0, 1, "b").await;
+    let removed = remove_playlist_track(bench.state, "server-playlist", 0, "c").await;
+    assert!(moved.unwrap() && removed.unwrap());
+    push(&bench).await;
+    assert_eq!(server.holds(), ["b"]);
+}
+
+/// The server takes an edit, its answer is lost, and a snapshot comes before
+/// the journal could tell: the edit is in it and in the queue.
+#[tokio::test]
+async fn a_snapshot_holding_an_unanswered_edit_lists_it_once() {
+    let (bench, server) = settled_abc().await;
+    fail_next(&server, [Hiccup::AnswerLost]);
+    remove(&bench, 0).await;
+
+    let report = crate::remote::sync::sync_now(bench.state, None)
+        .await
+        .unwrap();
+
+    assert!(report.resnapshotted);
+    assert_eq!(server.holds(), ["b", "c"]);
+    assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
+    assert!(bench.queued().await.is_empty());
+}
+
+/// The server takes a change, its answer is lost, and it says no when asked
+/// again. Its journal says it took it, and has the last word.
+#[tokio::test]
+async fn the_journal_overrules_a_refusal() {
+    let (bench, server) = settled_abc().await;
+    fail_next(&server, [Hiccup::AnswerLost, Hiccup::Refused]);
+    add(&bench, "d").await;
+    assert!(push(&bench).await.stopped_early);
+    assert_eq!(push(&bench).await.failed, 1);
+    let refused = Some(mutation::PlaylistRefusal::Change);
+    assert_eq!(refusal_of(&bench).await, refused);
+
+    echo(&bench, &server).await;
+
+    assert_eq!(refusal_of(&bench).await, None);
+    assert_eq!(shown(&bench, "server-playlist").await, ["a", "b", "c", "d"]);
+}
+
+/// The same of a creation, whose other part was given up with it: the playlist
+/// is there after all, and says that something of it was refused.
+#[tokio::test]
+async fn a_creation_refused_after_it_was_made_reads_as_refused_in_part() {
+    let (bench, server) = playlist_bench(false).await;
+    fail_next(&server, [Hiccup::AnswerLost, Hiccup::Refused]);
+    let tracks = some_tracks(500);
+    queue_playlist(&bench, &tracks).await;
+    assert!(push(&bench).await.stopped_early);
+    assert_eq!(push(&bench).await.failed, 2);
+    let creation = Some(mutation::PlaylistRefusal::Creation);
+    assert_eq!(refusal_of(&bench).await, creation);
+
+    echo(&bench, &server).await;
+
+    let made = server.holds();
+    assert!(made.len() < tracks.len());
+    assert_eq!(shown(&bench, "server-playlist").await, made);
+    let in_part = Some(mutation::PlaylistRefusal::Change);
+    assert_eq!(refusal_of(&bench).await, in_part);
+}
+
 /// An answer that does not say what the playlist holds still settles the
 /// change it answers.
 #[tokio::test]
@@ -1264,10 +1372,24 @@ async fn a_refusal_waits_for_the_list_it_leaves() {
 
     let report = push(&bench).await;
     assert_eq!((report.failed, report.stopped_early), (0, true));
-    assert_eq!(bench.queued().await.len(), 1);
+    let mut conn = bench.pool.acquire().await.unwrap();
+    assert_eq!(mutation::pending(&mut conn, 10).await.unwrap().len(), 1);
+    drop(conn);
+
+    // An answer that says nothing of the playlist is not one that says it is
+    // gone, and a journal that never rests does not hold the queue.
+    fail_next(&server, [Hiccup::Garbled]);
+    let report = push(&bench).await;
+    assert_eq!((report.failed, report.stopped_early), (0, true));
+    *server.crossed.lock().unwrap() = Some((bench.pool.clone(), usize::MAX));
+    fail_next(&server, [Hiccup::Refused]);
+    let report = push(&bench).await;
+    assert_eq!((report.failed, report.stopped_early), (0, true));
+    server.held.lock().unwrap().truncate(3);
+    fail_next(&server, [Hiccup::Refused]);
 
     // Another device's change, told while the list is read, is in it.
-    *server.crossed.lock().unwrap() = Some(bench.pool.clone());
+    *server.crossed.lock().unwrap() = Some((bench.pool.clone(), 1));
     assert_eq!(push(&bench).await.failed, 1);
     assert_eq!(shown(&bench, "server-playlist").await, ["a", "b", "c", "x"]);
 }
