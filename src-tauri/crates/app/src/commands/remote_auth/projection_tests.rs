@@ -90,3 +90,23 @@ async fn a_device_corrected_during_the_push_is_still_the_same_account() {
         PlaylistPush::Waiting
     );
 }
+
+/// The playlist is queued on disk: a read that fails afterwards is no reason to
+/// say that it was not created.
+#[tokio::test]
+async fn a_playlist_queued_is_waiting_when_the_queue_cannot_be_read() {
+    let bench = Bench::new(First::Accept, &[]).await;
+    local_playlist(&bench).await;
+    let binding = account(&bench).await;
+    let (pool, twin) = pinned_twin(bench.state, PROFILE, 10, &binding, None)
+        .await
+        .unwrap();
+    pool.close().await;
+
+    assert_eq!(
+        playlist_push(&pool, &binding, &twin.queued.operations)
+            .await
+            .unwrap(),
+        PlaylistPush::Waiting
+    );
+}

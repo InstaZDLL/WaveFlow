@@ -325,10 +325,28 @@ pub(super) async fn push_playlist(
     playlist_push(pool, binding, operations).await
 }
 
+/// What became of `operations`, already queued. A read that fails takes nothing
+/// off the queue on disk, and an error would have the user make a second
+/// playlist: they are waiting. An account changed since is one, its queue was
+/// emptied.
+async fn playlist_push(
+    pool: &sqlx::SqlitePool,
+    binding: &str,
+    operations: &[String],
+) -> AppResult<PlaylistPush> {
+    match read_push(pool, binding, operations).await {
+        Err(error) if !matches!(error, crate::error::AppError::Shown { .. }) => {
+            tracing::warn!(%error, "could not read what became of a playlist queued for the server");
+            Ok(PlaylistPush::Waiting)
+        }
+        read => read,
+    }
+}
+
 /// Read what became of `operations` off the queue. On another account by
 /// now, that queue was emptied with them unsent, and their absence says
 /// nothing about the server having them.
-async fn playlist_push(
+async fn read_push(
     pool: &sqlx::SqlitePool,
     binding: &str,
     operations: &[String],
