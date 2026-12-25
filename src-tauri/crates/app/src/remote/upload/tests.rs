@@ -108,8 +108,9 @@ struct Uploads {
     others: Mutex<Vec<String>>,
     /// The digest of each file it took, by the identifier it gave it.
     tracks: Mutex<HashMap<String, String>>,
-    /// The profile another account signs in to while a commit is out.
-    taken_over: Mutex<Option<sqlx::SqlitePool>>,
+    /// The profile whose binding changes while a commit is out, and the column
+    /// that does.
+    rebound: Mutex<Option<(sqlx::SqlitePool, &'static str)>>,
     /// Whether it can say what it knows of one of those.
     mute: std::sync::atomic::AtomicBool,
 }
@@ -169,9 +170,10 @@ async fn uploads(
             .lock()
             .unwrap()
             .insert(id.clone(), hash.clone());
-        let taken_over = server.taken_over.lock().unwrap().take();
-        if let Some(pool) = taken_over {
-            sqlx::query("UPDATE remote_binding SET account_id = 'account-b'")
+        let rebound = server.rebound.lock().unwrap().take();
+        if let Some((pool, column)) = rebound {
+            let change = format!("UPDATE remote_binding SET {column} = 'another'");
+            sqlx::query(sqlx::AssertSqlSafe(change))
                 .execute(&pool)
                 .await
                 .unwrap();
@@ -200,7 +202,7 @@ async fn bench(verdicts: &[&'static str], ids: &[i64]) -> (Bench, Arc<Uploads>, 
         offers: Mutex::default(),
         others: Mutex::default(),
         tracks: Mutex::default(),
-        taken_over: Mutex::default(),
+        rebound: Mutex::default(),
         mute: std::sync::atomic::AtomicBool::new(false),
     });
     let router = axum::Router::new()
@@ -520,20 +522,23 @@ async fn an_upload_that_cannot_be_read_back_is_still_an_upload() {
 #[tokio::test]
 async fn an_upload_is_read_back_for_the_account_it_was_sent_to() {
     let _slot = SLOT.lock().await;
-    let (bench, server, _music) = bench(&["accepted"], &[1]).await;
-    *server.taken_over.lock().unwrap() = Some(bench.pool.clone());
+    // A device corrected by another client's refresh is still the same account.
+    for (column, listed) in [("account_id", 0), ("device_id", 1)] {
+        let (bench, server, _music) = bench(&["accepted"], &[1]).await;
+        *server.rebound.lock().unwrap() = Some((bench.pool.clone(), column));
 
-    let (swept, _) = run(&bench, &[1]).await;
+        let (swept, _) = run(&bench, &[1]).await;
 
-    assert_eq!(swept.outcome.uploaded.len(), 1);
-    assert_eq!(swept.outcome.unlisted, 1);
-    let written: (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM remote_track), (SELECT count(*) FROM remote_track_link)",
-    )
-    .fetch_one(&bench.pool)
-    .await
-    .unwrap();
-    assert_eq!(written, (0, 0));
+        assert_eq!(swept.outcome.uploaded.len(), 1);
+        assert_eq!(swept.outcome.unlisted, 1 - listed as usize);
+        let written: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM remote_track), (SELECT count(*) FROM remote_track_link)",
+        )
+        .fetch_one(&bench.pool)
+        .await
+        .unwrap();
+        assert_eq!(written, (listed, listed));
+    }
 }
 
 /// The client was built for the account that has just been replaced: what it

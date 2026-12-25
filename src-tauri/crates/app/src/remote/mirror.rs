@@ -897,7 +897,7 @@ pub(super) async fn mirror_track(
     // Read before it is written: the lock first, or a write meeting another
     // one fails at once instead of waiting.
     let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
-    if !client.still_bound(&mut tx).await? {
+    if !client.same_account(&mut tx).await? {
         return Err(AppError::shown(
             crate::error::ShownKind::RemoteAccountChanged,
             "another server account signed in: the track was not copied",

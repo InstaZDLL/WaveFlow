@@ -127,7 +127,7 @@ async fn write_exact_link(
     let now = now_ms();
     let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     if let Some(client) = asked_by {
-        if !client.still_bound(&mut tx).await? {
+        if !client.same_account(&mut tx).await? {
             return Err(AppError::shown(
                 crate::error::ShownKind::RemoteAccountChanged,
                 "another server account signed in: the track was not linked",

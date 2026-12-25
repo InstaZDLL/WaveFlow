@@ -467,6 +467,21 @@ impl<'a> RemoteClient<'a> {
         Ok(binding::binding_identity(conn).await?.as_deref() == Some(held.as_str()))
     }
 
+    /// Whether the profile is still bound to the account the client was built
+    /// for, under whatever device: a refresh made by another client can have
+    /// corrected it. For writing down what became of something the server has
+    /// already answered, in the transaction that writes; never for sending,
+    /// which asks [`Self::still_bound`].
+    pub async fn same_account(&self, conn: &mut sqlx::SqliteConnection) -> AppResult<bool> {
+        let (Some(held), Some(bound)) = (
+            self.binding_identity(),
+            binding::binding_identity(conn).await?,
+        ) else {
+            return Ok(false);
+        };
+        Ok(binding::same_account(&held, &bound))
+    }
+
     /// The current access token, cloned out of the shared cell. Owned
     /// rather than borrowed so a caller (the socket upgrade) isn't tied to
     /// the lock guard's lifetime.
