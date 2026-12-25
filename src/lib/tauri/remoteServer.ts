@@ -211,12 +211,25 @@ export function remoteGetOverview(): Promise<RemoteOverview> {
  * server created, so what still points at a placeholder can follow. */
 export const PLAYLISTS_SETTLED_EVENT = "remote:playlists-settled";
 
-/** Another device changed a playlist before a removal or a move made here
- * reached the server, which did neither. One event per playlist. */
-export const PLAYLIST_OVERTAKEN_EVENT = "remote:playlist-overtaken";
+/** Another device changed this playlist before a removal or a move made here
+ * reached the server, which did neither. */
 export interface OvertakenPlaylist {
   profileId: number;
+  id: string;
   name: string;
+}
+
+/** The ones the user has not been told of yet. {@link PLAYLISTS_SETTLED_EVENT}
+ * says when there may be more. */
+export function remoteListOvertakenPlaylists(): Promise<OvertakenPlaylist[]> {
+  return invoke<OvertakenPlaylist[]>("remote_list_overtaken_playlists");
+}
+
+/** The user has read the notice about it. */
+export function remoteDismissOvertakenPlaylist(
+  playlistId: string,
+): Promise<void> {
+  return invoke("remote_dismiss_overtaken_playlist", { playlistId });
 }
 
 export interface CreatedPlaylist {

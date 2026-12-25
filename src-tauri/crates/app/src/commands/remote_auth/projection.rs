@@ -494,6 +494,30 @@ pub async fn remote_reorder_playlist_track(
     moved
 }
 
+/// The playlists the user still has to be told another device changed first,
+/// with the profile they belong to.
+#[tauri::command]
+pub async fn remote_list_overtaken_playlists(
+    state: tauri::State<'_, AppState>,
+) -> AppResult<Vec<crate::remote::overtaken::OvertakenPlaylist>> {
+    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    let mut conn = pool.acquire().await?;
+    crate::remote::overtaken::list(&mut conn, profile_id).await
+}
+
+/// The user has read the notice about `playlist_id`.
+#[tauri::command]
+pub async fn remote_dismiss_overtaken_playlist(
+    state: tauri::State<'_, AppState>,
+    playlist_id: String,
+) -> AppResult<()> {
+    let (pool, _) = state.require_profile_snapshot().await?;
+    let mut tx = pool.begin().await?;
+    crate::remote::overtaken::dismiss(&mut tx, &playlist_id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Delete a remote playlist.
 #[tauri::command]
 pub async fn remote_delete_playlist(

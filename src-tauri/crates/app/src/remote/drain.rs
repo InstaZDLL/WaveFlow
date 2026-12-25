@@ -94,9 +94,6 @@ pub struct DrainReport {
     pub full: bool,
     /// The playlists the server created, under the identifiers it gave them.
     pub created: Vec<CreatedPlaylist>,
-    /// The playlists another device changed first, so that a removal or a move
-    /// made here named another track and was dropped.
-    pub overtaken: Vec<OvertakenPlaylist>,
 }
 
 impl DrainReport {
@@ -125,15 +122,6 @@ pub struct CreatedPlaylist {
     pub id: String,
 }
 
-/// A playlist that lost a change made here to one made elsewhere, for the user
-/// to be told of.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OvertakenPlaylist {
-    pub profile_id: i64,
-    pub name: String,
-}
-
 /// Tell the interface what a push settled about playlists, if anything. The
 /// server says nothing of a change it refused, so no sync would.
 ///
@@ -143,9 +131,6 @@ pub(super) fn tell_playlists(handle: &tauri::AppHandle, report: &DrainReport) {
     use tauri::Emitter;
     if report.playlists_settled {
         let _ = handle.emit("remote:playlists-settled", &report.created);
-    }
-    for playlist in &report.overtaken {
-        let _ = handle.emit("remote:playlist-overtaken", playlist);
     }
 }
 
@@ -586,18 +571,9 @@ async fn run_pass(
                         if let Some(held) = held {
                             projection::list_playlist(&mut tx, playlist_id, held).await?;
                         }
-                        let name: Option<String> = sqlx::query_scalar(
-                            "SELECT name FROM remote_playlist WHERE remote_id = ?",
-                        )
-                        .bind(playlist_id)
-                        .fetch_optional(&mut *tx)
-                        .await?;
+                        super::overtaken::note(&mut tx, playlist_id).await?;
                         tx.commit().await?;
                         report.playlists_settled = true;
-                        // One this device no longer has is nobody's news.
-                        report
-                            .overtaken
-                            .extend(name.map(|name| OvertakenPlaylist { profile_id, name }));
                         continue;
                     }
                     tracing::warn!(

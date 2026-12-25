@@ -10,9 +10,12 @@ import {
   type ServerPlaylistNotice,
 } from "../../lib/serverPlaylistNotice";
 import {
-  PLAYLIST_OVERTAKEN_EVENT,
-  type OvertakenPlaylist,
+  PLAYLISTS_SETTLED_EVENT,
+  remoteDismissOvertakenPlaylist,
+  remoteListOvertakenPlaylists,
 } from "../../lib/tauri/remoteServer";
+
+type Entry = { notice: ServerPlaylistNotice; key: string };
 
 /** Long enough to read three short lines. */
 const AUTO_HIDE_MS = 8_000;
@@ -25,51 +28,68 @@ const AUTO_HIDE_MS = 8_000;
  * learns it can run long after the gesture, on any page.
  *
  * Fed by `waveflow:server-playlist`, which the one path that creates a
- * playlist dispatches (`useCreatePlaylistFromModal`), and by the backend's
- * `remote:playlist-overtaken`. Where the import's
- * notice sits: neither follows the other in one gesture. Goes by itself when
- * all is well, and stays until dismissed when something is missing or failed,
- * in the profile the playlist belongs to and no other.
+ * playlist dispatches (`useCreatePlaylistFromModal`), and by what the backend
+ * keeps of the changes it dropped, which it may have learnt with no page open.
+ * Where the import's notice sits: neither follows the other in one gesture.
+ * Goes by itself when all is well, and stays until dismissed when something is
+ * missing or failed, in the profile the playlist belongs to and no other.
  */
 export function ServerPlaylistToast() {
   const { t } = useTranslation();
   const profileId = useProfile().activeProfile?.id ?? null;
   // In order: one that needs attention is never replaced by the next.
-  const [notices, setNotices] = useState<
-    { notice: ServerPlaylistNotice; key: number }[]
-  >([]);
+  const [notices, setNotices] = useState<Entry[]>([]);
   const shown = notices.find(({ notice }) => notice.profileId === profileId);
-  const dismiss = useCallback(
-    (key: number) =>
-      setNotices((kept) => kept.filter((entry) => entry.key !== key)),
-    [],
-  );
-
-  useEffect(() => {
-    let next = 0;
-    const add = (notice: ServerPlaylistNotice) => {
-      next += 1;
-      const key = next;
-      setNotices((kept) => [...kept, { notice, key }]);
-    };
-    const onNotice = (event: Event) => {
-      const notice = (event as CustomEvent<ServerPlaylistNotice>).detail;
-      if (notice) add(notice);
-    };
-    window.addEventListener(SERVER_PLAYLIST_EVENT, onNotice);
-    const overtaken = listen<OvertakenPlaylist>(
-      PLAYLIST_OVERTAKEN_EVENT,
-      ({ payload }) => add({ kind: "overtaken", ...payload }),
+  const dismiss = useCallback(({ key, notice }: Entry) => {
+    setNotices((kept) => kept.filter((entry) => entry.key !== key));
+    if (notice.kind !== "overtaken") return;
+    remoteDismissOvertakenPlaylist(notice.id).catch((err) =>
+      console.error("[ServerPlaylistToast] notice not dismissed", err),
     );
-    return () => {
-      window.removeEventListener(SERVER_PLAYLIST_EVENT, onNotice);
-      void overtaken.then((stop) => stop());
-    };
   }, []);
 
   useEffect(() => {
+    let next = 0;
+    const onNotice = (event: Event) => {
+      const notice = (event as CustomEvent<ServerPlaylistNotice>).detail;
+      if (!notice) return;
+      next += 1;
+      const key = `${next}`;
+      setNotices((kept) => [...kept, { notice, key }]);
+    };
+    window.addEventListener(SERVER_PLAYLIST_EVENT, onNotice);
+    return () => window.removeEventListener(SERVER_PLAYLIST_EVENT, onNotice);
+  }, []);
+
+  useEffect(() => {
+    let stale = false;
+    const read = () =>
+      remoteListOvertakenPlaylists().then(
+        (playlists) => {
+          if (stale) return;
+          setNotices((kept) => {
+            const known = new Set(kept.map(({ key }) => key));
+            const told = playlists.map((playlist): Entry => ({
+              notice: { kind: "overtaken", ...playlist },
+              key: `overtaken:${playlist.profileId}:${playlist.id}`,
+            }));
+            return [...kept, ...told.filter(({ key }) => !known.has(key))];
+          });
+        },
+        // A build without a server source has no such command.
+        () => {},
+      );
+    const settled = listen(PLAYLISTS_SETTLED_EVENT, read);
+    void settled.then(read);
+    return () => {
+      stale = true;
+      void settled.then((stop) => stop());
+    };
+  }, [profileId]);
+
+  useEffect(() => {
     if (!shown || needsAttention(shown.notice)) return;
-    const timer = window.setTimeout(() => dismiss(shown.key), AUTO_HIDE_MS);
+    const timer = window.setTimeout(() => dismiss(shown), AUTO_HIDE_MS);
     return () => window.clearTimeout(timer);
   }, [shown, dismiss]);
 
@@ -152,7 +172,7 @@ export function ServerPlaylistToast() {
         </div>
         <button
           type="button"
-          onClick={() => dismiss(shown.key)}
+          onClick={() => dismiss(shown)}
           aria-label={t("common.close")}
           className="shrink-0 p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors"
         >

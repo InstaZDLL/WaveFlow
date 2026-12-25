@@ -3,6 +3,7 @@ use crate::remote::{
     auth,
     binding::{self, RemoteBinding, RemoteIdentity},
     client::{AuthTokensResponse, AuthUserResponse},
+    overtaken,
     tokens::{self, TokenPair},
 };
 use std::sync::{Arc, Mutex};
@@ -1796,15 +1797,19 @@ async fn queue_len(bench: &Bench) -> i64 {
         .unwrap()
 }
 
+/// The playlists the user is told another device changed first.
+async fn told(bench: &Bench) -> Vec<String> {
+    let mut conn = bench.pool.acquire().await.unwrap();
+    let told = overtaken::list(&mut conn, PROFILE).await.unwrap();
+    assert!(told.iter().all(|playlist| playlist.profile_id == PROFILE));
+    told.into_iter().map(|playlist| playlist.name).collect()
+}
+
 /// Nothing was done, nothing is left to send, the page shows what the server
 /// holds, and the user is told of a change made elsewhere, not of a refusal.
 async fn assert_overtaken(bench: &Bench, server: &Playlists, report: &DrainReport) {
     assert_eq!((report.failed, report.playlists_settled), (0, true));
-    let told = OvertakenPlaylist {
-        profile_id: PROFILE,
-        name: "Mix".into(),
-    };
-    assert_eq!(report.overtaken, [told]);
+    assert_eq!(told(bench).await, ["Mix"]);
     assert_eq!(queue_len(bench).await, 0);
     assert_eq!(refusal_of(bench).await, None);
     assert_eq!(shown(bench, "server-playlist").await, server.shows());
@@ -1870,6 +1875,35 @@ async fn a_move_another_device_overtook_moves_no_other_track() {
     assert_eq!(shown(&bench, "server-playlist").await, ["c", "a", "b", "x"]);
 }
 
+/// The push that learns of it can run with no page to tell: the notice waits
+/// for one, once a playlist, until the user has read it.
+#[tokio::test]
+async fn an_overtaken_playlist_is_told_until_it_is_dismissed() {
+    let (bench, server) = settled_abc().await;
+    for _ in 0..2 {
+        take_out(&bench, 0).await;
+        server.elsewhere(|held| held.rotate_left(1));
+        push(&bench).await;
+        assert_eq!(told(&bench).await, ["Mix"]);
+    }
+
+    let mut conn = bench.pool.acquire().await.unwrap();
+    overtaken::dismiss(&mut conn, "another").await.unwrap();
+    assert_eq!(told(&bench).await, ["Mix"]);
+    overtaken::dismiss(&mut conn, "server-playlist")
+        .await
+        .unwrap();
+    assert!(told(&bench).await.is_empty());
+
+    // Of a playlist that is gone there is nothing left to say.
+    overtaken::note(&mut conn, "server-playlist").await.unwrap();
+    sqlx::query("DELETE FROM remote_playlist WHERE remote_id = 'server-playlist'")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(told(&bench).await.is_empty());
+}
+
 /// The edits behind the one that was overtaken: those that name a position go
 /// with it, the old kind included, though the server would take them. An append
 /// and another change still go, in the pass that had read them all together.
@@ -1897,7 +1931,7 @@ async fn an_overtaken_edit_takes_along_the_positions_behind_it_only() {
     assert_eq!(server.holds(), ["a", "b", "x", "d"]);
     // The favourite is not something this server knows.
     assert_eq!((report.sent, report.failed), (2, 1));
-    assert_eq!(report.overtaken.len(), 1);
+    assert_eq!(told(&bench).await, ["Mix"]);
     assert_eq!(refusal_of(&bench).await, None);
     assert_eq!(shown(&bench, "server-playlist").await, ["a", "b", "x", "d"]);
 }
@@ -1950,7 +1984,8 @@ async fn a_guarded_edit_whose_answer_was_lost_is_done_once() {
             }
             let report = push(&bench).await;
             assert_eq!(report.sent, usize::from(!journal_first));
-            assert_eq!((report.failed, report.overtaken.len()), (0, 0));
+            assert_eq!(report.failed, 0);
+            assert!(told(&bench).await.is_empty());
             assert_eq!(shown(&bench, "server-playlist").await, server.holds());
             echo(&bench, &server).await;
         }
@@ -1987,7 +2022,8 @@ async fn edits_made_under_a_placeholder_reach_the_playlist_it_became() {
 
         let report = push(&bench).await;
 
-        assert_eq!((report.failed, report.overtaken.len()), (0, 0));
+        assert_eq!(report.failed, 0);
+        assert!(told(&bench).await.is_empty());
         assert_eq!(server.holds(), order);
         assert_eq!(shown(&bench, "server-playlist").await, order);
         assert_eq!(queue_len(&bench).await, 0);
@@ -2104,7 +2140,8 @@ async fn a_server_without_the_route_loses_no_playlist() {
 
     let report = push(&bench).await;
 
-    assert_eq!((report.failed, report.overtaken.len()), (2, 0));
+    assert_eq!(report.failed, 2);
+    assert!(told(&bench).await.is_empty());
     assert_eq!(server.holds(), ["a", "b", "c"]);
     assert_eq!(shown(&bench, "server-playlist").await, ["a", "b", "c"]);
     assert_eq!(

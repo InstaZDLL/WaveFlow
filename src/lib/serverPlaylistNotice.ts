@@ -14,7 +14,7 @@ export type ServerPlaylistNotice = { profileId: number | null } & (
   | { kind: "failed"; name: string; error: unknown }
   /** Another device changed it first: a removal or a move made here was
    *  dropped. */
-  | { kind: "overtaken"; name: string }
+  | { kind: "overtaken"; name: string; id: string }
 );
 
 /** Tell `ServerPlaylistToast`. */
