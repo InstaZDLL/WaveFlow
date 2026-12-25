@@ -13,6 +13,7 @@ import {
   PLAYLISTS_SETTLED_EVENT,
   remoteDismissOvertakenPlaylist,
   remoteListOvertakenPlaylists,
+  type OvertakenPlaylist,
 } from "../../lib/tauri/remoteServer";
 
 type Entry = { notice: ServerPlaylistNotice; key: string };
@@ -42,16 +43,60 @@ export function ServerPlaylistToast() {
   const shown = notices.find(({ notice }) => notice.profileId === profileId);
   // Closed here, and maybe not yet where a read of them looks.
   const closing = useRef(new Set<string>());
-  const dismiss = useCallback(({ key, notice }: Entry) => {
-    setNotices((kept) => kept.filter((entry) => entry.key !== key));
-    if (notice.kind !== "overtaken") return;
-    closing.current.add(key);
-    remoteDismissOvertakenPlaylist(notice.profileId, notice.id)
-      .catch((err) =>
-        console.error("[ServerPlaylistToast] notice not dismissed", err),
-      )
-      .finally(() => closing.current.delete(key));
+  const asked = useRef(0);
+  const answered = useRef(0);
+
+  /** Show what the backend still has to tell. A read that answers after one
+   *  asked for later says nothing; one that fails takes nothing away. */
+  const readOvertaken = useCallback(async () => {
+    const read = ++asked.current;
+    let playlists: OvertakenPlaylist[];
+    try {
+      playlists = await remoteListOvertakenPlaylists();
+    } catch {
+      // A build without a server source has no such command. A read that
+      // failed otherwise is made again at the next event.
+      return;
+    }
+    if (read <= answered.current) return;
+    answered.current = read;
+    const told = playlists
+      .filter(({ noticeId }) => !closing.current.has(noticeId))
+      .map((playlist): Entry => ({
+        notice: { kind: "overtaken", ...playlist },
+        key: `overtaken:${playlist.profileId}:${playlist.id}`,
+      }));
+    // What the backend no longer tells of goes, the rest keeps its turn, under
+    // the name the playlist has now.
+    setNotices((kept) => {
+      const still = kept.flatMap((entry) =>
+        entry.notice.kind === "overtaken"
+          ? told.filter(({ key }) => key === entry.key)
+          : [entry],
+      );
+      const known = new Set(still.map(({ key }) => key));
+      return [...still, ...told.filter(({ key }) => !known.has(key))];
+    });
   }, []);
+
+  const dismiss = useCallback(
+    async ({ key, notice }: Entry) => {
+      setNotices((kept) => kept.filter((entry) => entry.key !== key));
+      if (notice.kind !== "overtaken") return;
+      closing.current.add(notice.noticeId);
+      try {
+        await remoteDismissOvertakenPlaylist(notice.profileId, notice.noticeId);
+      } catch (err) {
+        console.error("[ServerPlaylistToast] notice not dismissed", err);
+      }
+      closing.current.delete(notice.noticeId);
+      // Those out may have been made before the notice was closed. The next one
+      // brings it back if it is still to tell, or the one that replaced it.
+      answered.current = asked.current;
+      void readOvertaken();
+    },
+    [readOvertaken],
+  );
 
   useEffect(() => {
     let next = 0;
@@ -67,46 +112,26 @@ export function ServerPlaylistToast() {
   }, []);
 
   useEffect(() => {
-    let stale = false;
-    const read = () =>
-      remoteListOvertakenPlaylists().then(
-        (playlists) => {
-          if (stale) return;
-          const told = playlists
-            .map((playlist): Entry => ({
-              notice: { kind: "overtaken", ...playlist },
-              key: `overtaken:${playlist.profileId}:${playlist.id}`,
-            }))
-            .filter(({ key }) => !closing.current.has(key));
-          // What the backend no longer tells of goes, the rest keeps its turn.
-          setNotices((kept) => {
-            const still = kept.filter(
-              ({ notice, key }) =>
-                notice.kind !== "overtaken" ||
-                told.some((entry) => entry.key === key),
-            );
-            const known = new Set(still.map(({ key }) => key));
-            return [...still, ...told.filter(({ key }) => !known.has(key))];
-          });
-        },
-        // A build without a server source has no such command. A read that
-        // failed otherwise is made again at the next event.
-        () => {},
-      );
-    const settled = listen(PLAYLISTS_SETTLED_EVENT, read);
-    void settled.then(read);
-    // Another account, or none any more.
+    // Those out were asked of the profile before.
+    answered.current = asked.current;
+    const read = () => void readOvertaken();
+    // A push that dropped a change, and a sync, which brings the name another
+    // device gave the playlist, or takes the playlist away.
+    const heard = [PLAYLISTS_SETTLED_EVENT, "remote:synced"].map((event) =>
+      listen(event, read),
+    );
+    void Promise.all(heard).then(read);
+    // Another account, or none any more, and what this page renames or deletes.
     window.addEventListener("waveflow:remote-changed", read);
     return () => {
-      stale = true;
       window.removeEventListener("waveflow:remote-changed", read);
-      void settled.then((stop) => stop());
+      for (const listening of heard) void listening.then((stop) => stop());
     };
-  }, [profileId]);
+  }, [profileId, readOvertaken]);
 
   useEffect(() => {
     if (!shown || needsAttention(shown.notice)) return;
-    const timer = window.setTimeout(() => dismiss(shown), AUTO_HIDE_MS);
+    const timer = window.setTimeout(() => void dismiss(shown), AUTO_HIDE_MS);
     return () => window.clearTimeout(timer);
   }, [shown, dismiss]);
 
@@ -189,7 +214,7 @@ export function ServerPlaylistToast() {
         </div>
         <button
           type="button"
-          onClick={() => dismiss(shown)}
+          onClick={() => void dismiss(shown)}
           aria-label={t("common.close")}
           className="shrink-0 p-1 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 transition-colors"
         >

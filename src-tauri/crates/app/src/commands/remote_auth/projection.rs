@@ -505,19 +505,19 @@ pub async fn remote_list_overtaken_playlists(
     crate::remote::overtaken::list(&mut conn, profile_id).await
 }
 
-/// The user has read the notice about `playlist_id`. Refused once another
-/// profile is active: two of them can list one playlist.
+/// The user has read the notice `notice_id`. Refused once another profile is
+/// active, whose notices these are not.
 #[tauri::command]
 pub async fn remote_dismiss_overtaken_playlist(
     state: tauri::State<'_, AppState>,
     expected_profile_id: i64,
-    playlist_id: String,
+    notice_id: String,
 ) -> AppResult<()> {
     let pool = state
         .require_profile_pool_for(Some(expected_profile_id))
         .await?;
     let mut tx = pool.begin().await?;
-    crate::remote::overtaken::dismiss(&mut tx, &playlist_id).await?;
+    crate::remote::overtaken::dismiss(&mut tx, &notice_id).await?;
     tx.commit().await?;
     Ok(())
 }

@@ -373,7 +373,7 @@ async fn clearing_account_state_forgets_the_overtaken_playlists() {
     let mut conn = pool.acquire().await.unwrap();
     let playlist = "INSERT INTO remote_playlist (remote_id, name) VALUES ('p1', 'P')";
     sqlx::query(playlist).execute(&mut *conn).await.unwrap();
-    overtaken::note(&mut conn, "p1").await.unwrap();
+    overtaken::note(&mut conn, "p1", "o1").await.unwrap();
     assert_eq!(overtaken::list(&mut conn, 1).await.unwrap().len(), 1);
 
     clear_account_state(&mut conn).await.unwrap();

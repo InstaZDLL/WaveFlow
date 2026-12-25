@@ -215,6 +215,8 @@ export const PLAYLISTS_SETTLED_EVENT = "remote:playlists-settled";
  * reached the server, which did neither. */
 export interface OvertakenPlaylist {
   profileId: number;
+  /** Another change lost on the playlist brings another one. */
+  noticeId: string;
   id: string;
   name: string;
 }
@@ -225,14 +227,14 @@ export function remoteListOvertakenPlaylists(): Promise<OvertakenPlaylist[]> {
   return invoke<OvertakenPlaylist[]>("remote_list_overtaken_playlists");
 }
 
-/** The user has read the notice about it. */
+/** The user has read that notice, and none that replaced it since. */
 export function remoteDismissOvertakenPlaylist(
   expectedProfileId: number,
-  playlistId: string,
+  noticeId: string,
 ): Promise<void> {
   return invoke("remote_dismiss_overtaken_playlist", {
     expectedProfileId,
-    playlistId,
+    noticeId,
   });
 }
 

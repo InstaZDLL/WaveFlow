@@ -1805,6 +1805,15 @@ async fn told(bench: &Bench) -> Vec<String> {
     told.into_iter().map(|playlist| playlist.name).collect()
 }
 
+/// What the page closes the one notice there is with.
+async fn notice_id(bench: &Bench) -> String {
+    let mut conn = bench.pool.acquire().await.unwrap();
+    let [only] = &overtaken::list(&mut conn, PROFILE).await.unwrap()[..] else {
+        panic!("one notice a playlist");
+    };
+    only.notice_id.clone()
+}
+
 /// Nothing was done, nothing is left to send, the page shows what the server
 /// holds, and the user is told of a change made elsewhere, not of a refusal.
 async fn assert_overtaken(bench: &Bench, server: &Playlists, report: &DrainReport) {
@@ -1887,16 +1896,23 @@ async fn an_overtaken_playlist_is_told_until_it_is_dismissed() {
         assert_eq!(told(&bench).await, ["Mix"]);
     }
 
+    // Another change is lost between the notice being shown and closed: what
+    // was read is closed, not what came after it.
+    let read = notice_id(&bench).await;
+    take_out(&bench, 0).await;
+    server.elsewhere(|held| held.rotate_left(1));
+    push(&bench).await;
     let mut conn = bench.pool.acquire().await.unwrap();
-    overtaken::dismiss(&mut conn, "another").await.unwrap();
+    overtaken::dismiss(&mut conn, &read).await.unwrap();
     assert_eq!(told(&bench).await, ["Mix"]);
-    overtaken::dismiss(&mut conn, "server-playlist")
-        .await
-        .unwrap();
+    let last = notice_id(&bench).await;
+    overtaken::dismiss(&mut conn, &last).await.unwrap();
     assert!(told(&bench).await.is_empty());
 
     // Of a playlist that is gone there is nothing left to say.
-    overtaken::note(&mut conn, "server-playlist").await.unwrap();
+    overtaken::note(&mut conn, "server-playlist", "o1")
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM remote_playlist WHERE remote_id = 'server-playlist'")
         .execute(&mut *conn)
         .await
@@ -1904,15 +1920,15 @@ async fn an_overtaken_playlist_is_told_until_it_is_dismissed() {
     assert!(told(&bench).await.is_empty());
 }
 
-/// The edits behind the one that was overtaken: those that name a position go
-/// with it, the old kind included, though the server would take them. An append
-/// and another change still go, in the pass that had read them all together.
+/// The edits behind the one that was overtaken, in the pass that had read them
+/// all together: each that names its track is judged on it, the old kind goes
+/// with the first though the server would take it, and an append and another
+/// change are sent.
 #[tokio::test]
-async fn an_overtaken_edit_takes_along_the_positions_behind_it_only() {
+async fn an_overtaken_edit_takes_along_the_positions_without_a_track_only() {
     let (bench, server) = settled_abc().await;
     take_out(&bench, 2).await;
     take_out(&bench, 1).await;
-    move_track(&bench, 0, 0).await;
     queue_old_edit(&bench, &[], &[0]).await;
     add(&bench, "d").await;
     move_track(&bench, 1, 0).await;
@@ -1922,18 +1938,75 @@ async fn an_overtaken_edit_takes_along_the_positions_behind_it_only() {
     echo(&bench, &server).await;
     assert_eq!(
         shown(&bench, "server-playlist").await,
-        ["a", "b", "x", "d"],
+        ["a", "x", "d"],
         "what the server will hold"
     );
 
     let report = push(&bench).await;
 
-    assert_eq!(server.holds(), ["a", "b", "x", "d"]);
+    // Not `d` first: it was moved from where `x` is.
+    assert_eq!(server.holds(), ["a", "x", "d"]);
     // The favourite is not something this server knows.
-    assert_eq!((report.sent, report.failed), (2, 1));
+    assert_eq!((report.sent, report.failed), (3, 1));
     assert_eq!(told(&bench).await, ["Mix"]);
     assert_eq!(refusal_of(&bench).await, None);
-    assert_eq!(shown(&bench, "server-playlist").await, ["a", "b", "x", "d"]);
+    assert_eq!(shown(&bench, "server-playlist").await, ["a", "x", "d"]);
+}
+
+/// Made on the list the journal corrected, where the overtaken edit in front no
+/// longer shows: nothing is wrong with these, and they are sent.
+#[tokio::test]
+async fn an_edit_made_on_the_corrected_list_is_not_dropped_with_the_overtaken_one() {
+    let (bench, server) = settled_abc().await;
+    take_out(&bench, 0).await;
+    server.elsewhere(|held| held[0] = "x".into());
+    echo(&bench, &server).await;
+    assert_eq!(shown(&bench, "server-playlist").await, ["x", "b", "c"]);
+    take_out(&bench, 1).await;
+    move_track(&bench, 1, 0).await;
+    assert_eq!(shown(&bench, "server-playlist").await, ["c", "x"]);
+    echo(&bench, &server).await;
+    assert_eq!(
+        shown(&bench, "server-playlist").await,
+        ["c", "x"],
+        "still to send, so still shown"
+    );
+
+    let report = push(&bench).await;
+
+    assert_eq!((report.sent, report.failed), (2, 0));
+    assert_eq!(server.holds(), ["c", "x"]);
+    assert_eq!(shown(&bench, "server-playlist").await, ["c", "x"]);
+    assert_eq!(told(&bench).await, ["Mix"]);
+    assert_eq!(queue_len(&bench).await, 0);
+}
+
+/// However many go with the overtaken one, those the pass had read are passed
+/// over, not taken for a queue emptied by another account.
+#[tokio::test]
+async fn thousands_dropped_behind_an_overtaken_edit_do_not_end_the_pass() {
+    let (bench, server) = settled_abc().await;
+    take_out(&bench, 0).await;
+    queue_old_edit(&bench, &[], &[0]).await;
+    add(&bench, "d").await;
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4200)
+         INSERT INTO remote_mutation (operation_id, kind, payload, created_at)
+         SELECT 'old-' || i, m.kind, m.payload, m.created_at
+           FROM n, (SELECT * FROM remote_mutation
+                     WHERE json_array_length(payload, '$.remove_indexes') > 0) AS m",
+    )
+    .execute(&bench.pool)
+    .await
+    .unwrap();
+    assert_eq!(queue_len(&bench).await, 4203);
+    server.elsewhere(|held| held[0] = "x".into());
+
+    let report = push(&bench).await;
+
+    assert_eq!((report.sent, report.failed), (1, 0));
+    assert_eq!(server.holds(), ["x", "b", "c", "d"]);
+    assert_eq!(queue_len(&bench).await, 0);
 }
 
 /// The request names one track, whatever the length of the playlist.

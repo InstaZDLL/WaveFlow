@@ -563,16 +563,12 @@ const ACCEPTED_KEPT: usize = 4096;
 /// it, so a transaction rolled back after this says the entry is still owed.
 pub async fn accept(conn: &mut SqliteConnection, id: i64, operation_id: &str) -> AppResult<()> {
     remove(conn, id).await?;
-    note_accepted(operation_id.to_owned());
-    Ok(())
-}
-
-fn note_accepted(operation_id: String) {
     let mut accepted = ACCEPTED.lock().unwrap_or_else(|held| held.into_inner());
     if accepted.len() == ACCEPTED_KEPT {
         accepted.pop_front();
     }
-    accepted.push_back(operation_id);
+    accepted.push_back(operation_id.to_owned());
+    Ok(())
 }
 
 fn was_accepted(operation_id: &str) -> bool {
@@ -862,8 +858,10 @@ pub async fn mark_failed(conn: &mut SqliteConnection, id: i64, error: &str) -> A
 /// positions in `playlist_id`, and say how many went.
 ///
 /// They were made on a list the refused change was part of, so what they point
-/// at is another track on the server, or none. Appends name no position and
-/// still go.
+/// at is another track on the server, or none. One that names its track would
+/// take no other, but its own refusal would read as a change made on another
+/// device ([`drop_overtaken`]), and there was none. Appends name no position
+/// and still go.
 pub async fn give_up_positions(
     conn: &mut SqliteConnection,
     id: i64,
@@ -883,21 +881,26 @@ pub async fn give_up_positions(
 }
 
 /// Drop the change `id` of `playlist_id`, whose track is no longer where it
-/// says, and those behind it that name positions, for the reason
-/// [`give_up_positions`] has.
+/// says, and say which operations went.
 ///
 /// Dropped rather than marked: the server refused nothing about the playlist,
 /// another device was there first, and the same gesture on the list as it is
-/// now goes through. Noted like what the server took, so that a pass which had
-/// read them already passes over them instead of taking the queue for emptied.
-/// Nobody waits to hear of a change by position ([`group_state`]).
+/// now goes through. Those behind it stay, since each names its own track and
+/// the server judges it alone: it may have been made on the list the journal
+/// had already corrected. Only the positions an earlier version queued name no
+/// track: they go, or they would take another.
+///
+/// The pass has to pass over what it had read of them, which is no longer in
+/// the queue without having been purged from it. Nobody else waits to hear of a
+/// change by position ([`group_state`]).
 pub async fn drop_overtaken(
     conn: &mut SqliteConnection,
     id: i64,
     playlist_id: &str,
-) -> AppResult<()> {
-    let dropped: Vec<String> = sqlx::query_scalar(concat!(
-        "DELETE FROM remote_mutation WHERE id = ? OR (",
+) -> AppResult<Vec<String>> {
+    Ok(sqlx::query_scalar(concat!(
+        "DELETE FROM remote_mutation
+          WHERE id = ? OR (kind = 'update_playlist' AND ",
         positions_behind!(),
         ") RETURNING operation_id"
     ))
@@ -905,9 +908,7 @@ pub async fn drop_overtaken(
     .bind(id)
     .bind(playlist_id)
     .fetch_all(&mut *conn)
-    .await?;
-    dropped.into_iter().for_each(note_accepted);
-    Ok(())
+    .await?)
 }
 
 /// Settle the queued playlist change `change` is the server's account of, and

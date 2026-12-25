@@ -432,7 +432,12 @@ async fn run_pass(
         reached.id = last.id;
     }
 
+    // Out of the queue with one another device overtook, not purged from it.
+    let mut dropped = HashSet::new();
     for read in queued {
+        if dropped.contains(&read.operation_id) {
+            continue;
+        }
         // Read after the batch, so the first check also vouches for what
         // the batch read; then before every later request, since a sign-in
         // can land while one is out, and an answer can rename or give up
@@ -567,11 +572,13 @@ async fn run_pass(
                             %failure,
                             "a playlist changed elsewhere: the change made here is dropped"
                         );
-                        mutation::drop_overtaken(&mut tx, entry.id, playlist_id).await?;
+                        dropped.extend(
+                            mutation::drop_overtaken(&mut tx, entry.id, playlist_id).await?,
+                        );
                         if let Some(held) = held {
                             projection::list_playlist(&mut tx, playlist_id, held).await?;
                         }
-                        super::overtaken::note(&mut tx, playlist_id).await?;
+                        super::overtaken::note(&mut tx, playlist_id, &entry.operation_id).await?;
                         tx.commit().await?;
                         report.playlists_settled = true;
                         continue;

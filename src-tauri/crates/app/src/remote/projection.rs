@@ -785,13 +785,16 @@ pub(super) async fn write_list(
 
 /// `tracks` after `edits`, the way the server applies each.
 ///
-/// One whose track is no longer where it says will be refused, and every
-/// later one that names a position dropped with it
+/// One whose track is no longer where it says will be refused, and the
+/// positions behind it that name no track dropped with it
 /// ([`mutation::drop_overtaken`]): none of them shows.
 fn edited(mut tracks: Vec<String>, edits: &[TrackEdit]) -> Vec<String> {
     let mut overtaken = false;
     for edit in edits {
-        overtaken |= !edit.fits(&tracks);
+        if !edit.fits(&tracks) {
+            overtaken = true;
+            continue;
+        }
         match edit {
             TrackEdit::Update {
                 add,
@@ -808,7 +811,6 @@ fn edited(mut tracks: Vec<String>, edits: &[TrackEdit]) -> Vec<String> {
                 });
                 tracks.extend_from_slice(add);
             }
-            _ if overtaken => {}
             TrackEdit::Remove { position, .. } => {
                 tracks.remove(*position);
             }
