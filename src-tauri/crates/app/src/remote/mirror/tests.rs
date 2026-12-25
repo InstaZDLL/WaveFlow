@@ -749,7 +749,7 @@ async fn a_linked_track_that_left_keeps_its_row_and_is_read_again_when_it_is_bac
              VALUES (1, 1, '/t.flac', 'h', 1, 0, 'T', 0, 0);
          INSERT INTO remote_track_link (local_track_id, remote_track_id, method,
                                         verified_full_hash, status, confirmed_at, verified_at)
-             VALUES (1, 't-linked', 'exact_full_hash', 'd', 'confirmed', 1, 1);
+             VALUES (1, 't-linked', 'exact_full_hash', printf('%064d', 1), 'confirmed', 1, 1);
          UPDATE remote_track SET cached_at = 300;",
     )
     .execute(&pool)
