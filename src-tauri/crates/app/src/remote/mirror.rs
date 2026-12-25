@@ -927,6 +927,10 @@ pub(super) async fn mirror_track(
 /// A row kept for a track that had left (`cached_at = 0`, [`forget_track`]) is
 /// read again too: the track is back, perhaps with other bytes, and only a
 /// read dates its row again.
+///
+/// A row to read is flagged by [`mirror_track`], with what it read: flagged
+/// here, one whose read then fails would count as there with the digest of the
+/// file that left.
 async fn to_fetch(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<Vec<String>> {
     // Every row we hold, whatever its origin.
     let held: HashSet<String> = sqlx::query_scalar("SELECT remote_id FROM remote_track")
@@ -946,7 +950,7 @@ async fn to_fetch(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<Vec<St
     .collect();
 
     let mut tx = pool.begin().await?;
-    for id in seen.intersection(&held) {
+    for id in seen.intersection(&held).filter(|id| !unread.contains(*id)) {
         mark_in_catalogue(&mut tx, id).await?;
     }
     tx.commit().await?;

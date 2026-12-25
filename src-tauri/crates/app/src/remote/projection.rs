@@ -344,7 +344,8 @@ pub async fn cache_song(conn: &mut SqliteConnection, song: &SongItem) -> AppResu
 /// So these columns are written flat. They are exactly the fields
 /// [`UpdateTrackMetadata`] can change; the rest of the row (size, hash,
 /// artwork, library) is left alone, because correcting metadata moves
-/// none of it.
+/// none of it. So is its date, `cached_at`: the server can have deleted the
+/// track since it answered, and said so already.
 ///
 /// A row that is absent is not created. The only caller patches a track
 /// the mirror already holds, and minting a row from a reply would enter
@@ -361,8 +362,7 @@ pub async fn apply_track_metadata(conn: &mut SqliteConnection, song: &SongItem) 
                 year        = ?,
                 track_no    = ?,
                 disc_no     = ?,
-                sort_artist = ?,
-                cached_at   = ?
+                sort_artist = ?
           WHERE remote_id = ?",
     )
     // Same fallback as the upsert: an untitled row still beats losing
@@ -378,7 +378,6 @@ pub async fn apply_track_metadata(conn: &mut SqliteConnection, song: &SongItem) 
     // half-updated state the unified listing's sort keys exist to
     // prevent.
     .bind(song.artist.as_deref().map(normalize_name))
-    .bind(chrono::Utc::now().timestamp_millis())
     .bind(&song.id)
     .execute(&mut *conn)
     .await?;

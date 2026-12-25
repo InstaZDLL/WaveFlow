@@ -764,4 +764,10 @@ async fn a_linked_track_that_left_keeps_its_row_and_is_read_again_when_it_is_bac
     assert_eq!(left, (0, 0));
 
     assert_eq!(sorted_to_fetch(&pool, &["t-linked"]).await, ["t-linked"]);
+    // Not before it is read: the read can fail, and the digest is the old one.
+    let left: (i64, i64) = sqlx::query_as("SELECT in_catalogue, cached_at FROM remote_track")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, (0, 0));
 }

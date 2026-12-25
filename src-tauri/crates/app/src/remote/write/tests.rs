@@ -750,3 +750,41 @@ async fn a_placeholder_track_is_refused_before_anything_is_written() {
         "a patch that can only ever fail was left in the queue"
     );
 }
+
+/// The tag dialog can be open while the server says it deleted the track.
+/// Correcting it says nothing of the server having it again.
+#[tokio::test]
+async fn correcting_a_track_does_not_bring_it_back() {
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.unwrap();
+    mirror_track(&mut conn).await;
+    sqlx::query("UPDATE remote_track SET cached_at = 0, in_catalogue = 0")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+
+    set_track_metadata_in_tx(
+        &mut conn,
+        "t1",
+        &TrackMetadataEdit {
+            title: "Army of Me".into(),
+            artist: String::new(),
+            genre: String::new(),
+            year: None,
+            track_number: None,
+            disc_number: None,
+        },
+    )
+    .await
+    .unwrap();
+    let answer = serde_json::from_value(serde_json::json!({ "id": "t1", "title": "Army of Me" }));
+    crate::remote::projection::apply_track_metadata(&mut conn, &answer.unwrap())
+        .await
+        .unwrap();
+
+    let date: i64 = sqlx::query_scalar("SELECT cached_at FROM remote_track WHERE remote_id = 't1'")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(date, 0);
+}

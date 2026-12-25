@@ -1016,6 +1016,10 @@ pub async fn set_track_metadata(
 /// they filled in, and a deliberate blank for one they cleared — and
 /// the drain overwrites it with the server's reply, which is the only
 /// place the underlying tag can be learnt.
+///
+/// The row keeps its date (`cached_at`), which says when the server was last
+/// known to have the track, and 0 once it said it deleted it: nothing here
+/// comes from the server.
 pub async fn set_track_metadata_in_tx(
     conn: &mut SqliteConnection,
     track_id: &str,
@@ -1042,8 +1046,7 @@ pub async fn set_track_metadata_in_tx(
                 year        = ?,
                 track_no    = ?,
                 disc_no     = ?,
-                sort_artist = ?,
-                cached_at   = ?
+                sort_artist = ?
           WHERE remote_id = ?",
     )
     // NOT NULL, and the same fallback the mirror's upsert uses: an
@@ -1061,7 +1064,6 @@ pub async fn set_track_metadata_in_tx(
             .as_deref()
             .map(waveflow_core::metadata::name_match::normalize_name),
     )
-    .bind(now_ms())
     .bind(track_id)
     .execute(&mut *conn)
     .await?;
