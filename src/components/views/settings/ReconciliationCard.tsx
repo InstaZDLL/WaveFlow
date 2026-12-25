@@ -107,6 +107,8 @@ const COPIED_ANYWAY = new Set(["local_changed", "file_unreadable"]);
 const DETAILS_PAGE = 200;
 /** Height a details row starts from before it is measured. */
 const DETAILS_ROW_ESTIMATE = 96;
+/** The same for a track a playlist's preview names. */
+const NAMED_ROW_ESTIMATE = 40;
 /** Links asked per call when the loaded rows are read again (the backend cap). */
 const DETAILS_RELOAD_PAGE = 500;
 
@@ -1493,6 +1495,61 @@ function LinkRowView({
   );
 }
 
+/** The tracks a playlist's preview has something to say about, driven by the
+ *  page's scroller: a playlist has no natural bound. */
+function NamedTracks({ items }: { items: PlaylistConversionPreview["items"] }) {
+  const { t } = useTranslation();
+  const { parentRef, virtualizer, scrollMargin } = usePageVirtualizer({
+    count: items.length,
+    estimateSize: () => NAMED_ROW_ESTIMATE,
+    getItemKey: (index) => items[index].position,
+  });
+  return (
+    <div
+      ref={parentRef}
+      style={{
+        height: `${virtualizer.getTotalSize()}px`,
+        position: "relative",
+      }}
+    >
+      {virtualizer.getVirtualItems().map((row) => {
+        const item = items[row.index];
+        return (
+          <div
+            key={row.key}
+            data-index={row.index}
+            ref={virtualizer.measureElement}
+            className="text-[11px] pb-1.5"
+            style={{
+              position: "absolute",
+              top: 0,
+              insetInlineStart: 0,
+              width: "100%",
+              transform: `translateY(${row.start - scrollMargin}px)`,
+            }}
+          >
+            <p className="truncate text-zinc-800 dark:text-zinc-100">
+              {item.title}
+            </p>
+            <p
+              className={
+                COPIED_ANYWAY.has(item.status)
+                  ? "text-zinc-500 dark:text-zinc-400"
+                  : "text-amber-600 dark:text-amber-400"
+              }
+            >
+              {t(
+                REMOTE_ITEM_STATUS_KEYS[item.status] ??
+                  "remote.reconciliation.itemStatusUnlinkedOrAmbiguous",
+              )}
+            </p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function PlaylistConversion() {
   const { t } = useTranslation();
   const [direction, setDirection] =
@@ -1745,32 +1802,6 @@ function PlaylistConversion() {
               })}
             </p>
           )}
-          {named.length > 0 && (
-            <div className="max-h-40 overflow-auto space-y-1.5">
-              {named.map((item) => (
-                <div
-                  key={`${item.position}:${item.remote_track_id ?? item.local_track_id}`}
-                  className="text-[11px]"
-                >
-                  <p className="truncate text-zinc-800 dark:text-zinc-100">
-                    {item.title}
-                  </p>
-                  <p
-                    className={
-                      COPIED_ANYWAY.has(item.status)
-                        ? "text-zinc-500 dark:text-zinc-400"
-                        : "text-amber-600 dark:text-amber-400"
-                    }
-                  >
-                    {t(
-                      REMOTE_ITEM_STATUS_KEYS[item.status] ??
-                        "remote.reconciliation.itemStatusUnlinkedOrAmbiguous",
-                    )}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
           {preview.blocked_tracks > 0 && (
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
               {t(
@@ -1788,6 +1819,8 @@ function PlaylistConversion() {
           >
             {t("remote.reconciliation.conversionConfirm")}
           </button>
+          {/* Below the button: it can run to thousands of rows. */}
+          {named.length > 0 && <NamedTracks items={named} />}
         </div>
       )}
 
