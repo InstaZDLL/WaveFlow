@@ -52,7 +52,7 @@ async fn seed_link(pool: &SqlitePool, id: i64, status: &str) {
     };
     sqlx::query(
         "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at)
-             VALUES (?, ?, 10, ?, 0)",
+             VALUES (?, ?, 10, ?, 1)",
     )
     .bind(format!("r{id}"))
     .bind(format!("Server {id:05}"))
@@ -826,7 +826,7 @@ async fn a_new_link_takes_the_profiles_default_preference() {
     let hash = "a".repeat(64);
     sqlx::query(
         "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at)
-             VALUES ('r1', 'X', 10, ?, 0)",
+             VALUES ('r1', 'X', 10, ?, 1)",
     )
     .bind(&hash)
     .execute(&pool)
@@ -924,7 +924,7 @@ async fn bulk_cost_on_fifty_thousand_links() {
         .unwrap();
         sqlx::query(
             "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at)
-                 VALUES (?, 'S', 10, ?, 0)",
+                 VALUES (?, 'S', 10, ?, 1)",
         )
         .bind(format!("r{id}"))
         .bind(&hash)

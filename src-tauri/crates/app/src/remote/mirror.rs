@@ -128,8 +128,16 @@ macro_rules! unreferenced {
 }
 
 /// Delete one vanished mirrored row, if nothing else points at it.
+///
+/// A link counts here, and not when the whole mirror goes: a linked track with
+/// no row passes for one sent since the last copy, which is what the row kept
+/// out of the catalogue denies (`reconciliation::SERVER_HAS_IT`). The link is
+/// left alone, since the server also announces as deleted a track whose file it
+/// merely misses, and one that comes back takes its row again.
 const DELETE_VANISHED: &str = concat!(
-    "DELETE FROM remote_track WHERE remote_id = ? AND ",
+    "DELETE FROM remote_track WHERE remote_id = ?
+        AND remote_id NOT IN (SELECT remote_track_id FROM remote_track_link)
+        AND ",
     unreferenced!()
 );
 
@@ -154,16 +162,9 @@ pub(super) async fn forget_track(
     // Cleared first: it is what makes the row stop counting as catalogue,
     // whether or not the delete below can fire. Its date goes with it: a row
     // read since the last whole copy otherwise passes for a track the copy has
-    // not seen yet, until the next one (`reconciliation::SERVER_HAS_ROW`).
+    // not seen yet, until the next one, and 0 says it was deleted even where
+    // no copy vouches for an absence (`reconciliation::SERVER_HAS_ROW`).
     sqlx::query("UPDATE remote_track SET in_catalogue = 0, cached_at = 0 WHERE remote_id = ?")
-        .bind(remote_id)
-        .execute(&mut *conn)
-        .await?;
-    // The link's date speaks for the track once its row is gone
-    // (`reconciliation::SERVER_HAS_IT`), so it goes too. Its status stays: it
-    // says what the bytes were, the server announces a track whose file it
-    // merely misses as deleted, and one that comes back is still the same.
-    sqlx::query("UPDATE remote_track_link SET verified_at = 0 WHERE remote_track_id = ?")
         .bind(remote_id)
         .execute(&mut *conn)
         .await?;

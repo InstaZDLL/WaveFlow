@@ -60,7 +60,7 @@ async fn linked(pool: &SqlitePool, path: &str, remote_id: &str, status: &str, pr
     .unwrap();
     sqlx::query(
         "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at)
-         VALUES (?, 'Song', 1, ?, 0)",
+         VALUES (?, 'Song', 1, ?, 1)",
     )
     .bind(remote_id)
     .bind("0".repeat(64))

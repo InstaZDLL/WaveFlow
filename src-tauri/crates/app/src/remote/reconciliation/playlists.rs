@@ -356,8 +356,9 @@ fn preview_changed() -> AppError {
 ///
 /// The files are read first, with no transaction open: a thousand FLAC tracks
 /// take minutes, during which a listen or a heart must go on being written.
-/// The rows are then read again under the write lock, and the files are only
-/// asked their size and date, which must be those they had when read.
+/// The account and the rows are then read again under the write lock, and the
+/// files are only asked their size and date, which must be those they had when
+/// read.
 pub async fn convert_playlist(
     pool: &SqlitePool,
     direction: &str,
@@ -381,16 +382,22 @@ pub(super) async fn convert_playlist_with<F>(
 where
     F: Future<Output = ()>,
 {
-    let files = {
+    let (account, files) = {
         let mut conn = pool.acquire().await?;
-        linked_tracks_on(&mut conn, direction, source_id, order)
-            .await?
-            .files
+        let account = binding_identity(&mut conn).await?;
+        let linked = linked_tracks_on(&mut conn, direction, source_id, order).await?;
+        (account, linked.files)
     };
     let read = Arc::new(read_linked_files(files.clone()).await?);
     once_read.await;
 
     let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
+    if binding_identity(&mut tx).await? != account {
+        return Err(AppError::shown(
+            ShownKind::RemoteAccountChanged,
+            "another server account signed in: nothing was copied",
+        ));
+    }
     let linked = linked_tracks_on(&mut tx, direction, source_id, order).await?;
     if linked.files != files || !still_as_read(files, Arc::clone(&read)).await? {
         return Err(preview_changed());
@@ -415,7 +422,7 @@ where
                 .collect::<Vec<_>>();
             let playlist = create_playlist_in_tx(&mut tx, &preview.source_name, &track_ids).await?;
             queued = Some(QueuedConversion {
-                binding: binding_identity(&mut tx).await?,
+                binding: account,
                 operations: playlist.operations,
             });
             playlist.local_id
@@ -505,9 +512,9 @@ impl Entry for TwinEntry {
 /// server refuse the whole playlist. So a track out of the copied catalogue is
 /// left out, but only when every library was copied since this profile last
 /// heard of it ([`SERVER_HAS_IT`]): one just sent from here is in no copy yet,
-/// has no row to compare a digest with, and is there all the same. The feed
-/// takes the date off the link of a track it deleted
-/// ([`crate::remote::mirror::forget_track`]).
+/// has no row to compare a digest with, and is there all the same. A
+/// track the feed or a copy found gone keeps its row for its link, which says
+/// so ([`crate::remote::mirror::forget_track`]).
 ///
 /// `binding` is the account ([`binding_identity`]) the user ticked the box
 /// for: with another one signed in, nothing is created
@@ -534,7 +541,7 @@ pub async fn create_server_twin(
         "SELECT pt.track_id, t.is_available,
                 CASE WHEN {SERVER_HOLDS}
                        OR (rt.remote_id IS NULL AND l.status = 'confirmed'
-                           AND l.verified_at > 0 AND {SERVER_HAS_IT})
+                           AND {SERVER_HAS_IT})
                      THEN l.remote_track_id END AS remote_track_id
            FROM playlist_track pt
            JOIN track t ON t.id = pt.track_id

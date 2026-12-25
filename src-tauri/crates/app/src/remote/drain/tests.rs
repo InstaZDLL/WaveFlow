@@ -874,7 +874,7 @@ async fn a_long_playlist_leaves_in_its_shown_order_from_end_to_end() {
         .unwrap();
         sqlx::query(
             "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at, in_catalogue)
-                 VALUES (?, 'Title', 10, ?, 0, 1)",
+                 VALUES (?, 'Title', 10, ?, 1, 1)",
         )
         .bind(id)
         .bind(format!("{local:064x}"))

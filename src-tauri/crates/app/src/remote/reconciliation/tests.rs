@@ -242,7 +242,7 @@ async fn insert_remote(pool: &SqlitePool, id: &str, bytes: &[u8], title: &str) {
     let hash = blake3::hash(bytes).to_hex().to_string();
     sqlx::query(
         "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at)
-             VALUES (?, ?, ?, ?, 0)",
+             VALUES (?, ?, ?, ?, 1)",
     )
     .bind(id)
     .bind(title)
@@ -882,7 +882,7 @@ async fn seed_playlist(pool: &SqlitePool, tracks: &[(i64, Option<&str>)]) {
         // what is not linked is never matched by its name.
         sqlx::query(
             "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at, in_catalogue)
-                 VALUES (?, 'Same title', 10, ?, 0, 1)",
+                 VALUES (?, 'Same title', 10, ?, 1, 1)",
         )
         .bind(format!("remote-{id}"))
         .bind(format!("{id:064x}"))
@@ -1493,7 +1493,7 @@ async fn another_writer_commits_while_a_conversion_reads_its_files() {
 
 /// One that touches the playlist meanwhile does refuse it, by name.
 #[tokio::test]
-async fn a_track_added_while_a_conversion_reads_its_files_refuses_it() {
+async fn a_track_removed_while_a_conversion_reads_its_files_refuses_it() {
     let dir = tempfile::tempdir().unwrap();
     let pool = shared_playlist(dir.path()).await;
     let ready = preview_playlist_conversion(&pool, "local_to_server", "10", None)
@@ -1507,13 +1507,10 @@ async fn a_track_added_while_a_conversion_reads_its_files_refuses_it() {
         None,
         &ready.fingerprint,
         async {
-            sqlx::query(
-                "INSERT INTO playlist_track (playlist_id, track_id, position, added_at)
-                     VALUES (10, 1, 3, 1)",
-            )
-            .execute(&pool)
-            .await
-            .unwrap();
+            sqlx::query("DELETE FROM playlist_track WHERE track_id = 2")
+                .execute(&pool)
+                .await
+                .unwrap();
         },
     )
     .await;
@@ -1566,12 +1563,12 @@ async fn a_conversion_reads_no_file_once_it_asks_for_the_write_lock() {
     );
 }
 
-/// The feed deletes a track nothing here names: its row goes, and its link,
-/// proved after the last whole copy, must not pass for a track just sent. The
-/// copy that would have settled it may not have reached its end, nor even been
-/// made once.
+/// The feed deletes a track only its link names, a link proved after the last
+/// whole copy: it must not pass for a track just sent. The copy that would have
+/// settled it may not have reached its end, and another library may never have
+/// had one.
 #[tokio::test]
-async fn a_twin_leaves_out_a_track_whose_row_the_feed_took() {
+async fn a_twin_leaves_out_a_track_the_feed_has_just_deleted() {
     for library in [
         "INSERT INTO remote_library (remote_id, name, mirrored_at) VALUES ('a', 'A', 50)",
         "INSERT INTO remote_library (remote_id, name) VALUES ('a', 'A')",
@@ -1580,9 +1577,9 @@ async fn a_twin_leaves_out_a_track_whose_row_the_feed_took() {
         seed_playlist(&pool, &[(1, Some("confirmed")), (2, Some("confirmed"))]).await;
         sqlx::query(library).execute(&pool).await.unwrap();
         let mut conn = pool.acquire().await.unwrap();
-        assert!(crate::remote::mirror::forget_track(&mut conn, "remote-2")
+        crate::remote::mirror::forget_track(&mut conn, "remote-2")
             .await
-            .unwrap());
+            .unwrap();
         drop(conn);
 
         let twin = create_server_twin(&pool, 10, &account(&pool).await, None)
@@ -1591,9 +1588,13 @@ async fn a_twin_leaves_out_a_track_whose_row_the_feed_took() {
 
         assert_eq!(twin_tracks(&pool, &twin).await, ["remote-1"]);
         assert_eq!(
-            strings(&pool, "SELECT status FROM remote_track_link").await,
-            ["confirmed", "confirmed"],
-            "a track that comes back is still the same bytes"
+            strings(
+                &pool,
+                "SELECT status || ' ' || verified_at FROM remote_track_link"
+            )
+            .await,
+            ["confirmed 100", "confirmed 100"],
+            "a track that comes back finds its link as it was"
         );
     }
 }
@@ -1635,4 +1636,69 @@ async fn a_track_gone_from_the_server_is_matched_with_nothing() {
         .unwrap();
     rewrite(&dir.path().join("2.flac"), b"BESIDE ANOTHER");
     assert_eq!(discover(&pool).await.unwrap().stale_links, 1);
+}
+
+/// The library is hashed for minutes between the reading of the server's
+/// tracks and the links: one deleted meanwhile is linked to nothing.
+#[tokio::test]
+async fn a_track_deleted_during_the_hashing_is_not_linked() {
+    let pool = pool().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("local.flac");
+    fs::write(&path, b"same bytes").unwrap();
+    insert_local(&pool, 1, &path, "Local").await;
+    insert_remote(&pool, "remote-1", b"same bytes", "Remote").await;
+    let remotes = load_remote_tracks(&pool).await.unwrap();
+    let locals = load_local_candidates(&pool).await.unwrap();
+    let scan = hash_local_tracks(locals, HashMap::new(), None, None, 0, false);
+    let mut conn = pool.acquire().await.unwrap();
+    crate::remote::mirror::forget_track(&mut conn, "remote-1")
+        .await
+        .unwrap();
+    drop(conn);
+
+    let report = reconcile(&pool, scan.hashed, scan.unreadable, remotes, false)
+        .await
+        .unwrap();
+
+    assert_eq!(report.auto_linked, 0);
+    assert!(links(&pool).await.is_empty());
+}
+
+/// The playlist goes to the account it was confirmed for, or nowhere.
+#[tokio::test]
+async fn another_account_signed_in_while_a_conversion_reads_refuses_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = shared_playlist(dir.path()).await;
+    sqlx::query(
+        "INSERT INTO remote_binding
+            (id, server_url, flavour, account_id, device_id, cursor, created_at, updated_at)
+         VALUES (1, 'https://music.test', 'waveflow', 'account', 'device', 0, 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let ready = preview_playlist_conversion(&pool, "local_to_server", "10", None)
+        .await
+        .unwrap();
+
+    let refused = convert_playlist_with(
+        &pool,
+        "local_to_server",
+        "10",
+        None,
+        &ready.fingerprint,
+        async {
+            sqlx::query("UPDATE remote_binding SET account_id = 'another'")
+                .execute(&pool)
+                .await
+                .unwrap();
+        },
+    )
+    .await;
+
+    assert!(is_shown(refused, ShownKind::RemoteAccountChanged));
+    assert!(strings(&pool, "SELECT name FROM remote_playlist")
+        .await
+        .is_empty());
 }

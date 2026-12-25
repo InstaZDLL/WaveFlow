@@ -417,7 +417,7 @@ async fn a_second_local_copy_is_not_counted_as_linked() {
     add_file(&bench.pool, music.path(), 3, "bytes of 3").await;
     sqlx::query(
         "INSERT INTO remote_track (remote_id, title, size, full_hash, cached_at)
-         VALUES ('r1', 'T', 10, ?, 0)",
+         VALUES ('r1', 'T', 10, ?, 1)",
     )
     .bind(blake3::hash(b"bytes of 1").to_hex().to_string())
     .execute(&bench.pool)

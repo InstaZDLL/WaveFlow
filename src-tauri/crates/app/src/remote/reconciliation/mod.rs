@@ -23,17 +23,21 @@ use crate::error::{AppError, AppResult};
 /// Whether the server is known to have a track, over `remote_track rt`: in the
 /// copied catalogue, or heard of since the copy, at the date `$heard`.
 ///
-/// A track deleted over there keeps its row while a playlist, a favourite or a
-/// rating names it, so the row alone proves nothing. A library that was never
-/// copied whole vouches for no absence, and everything is taken as there.
+/// A track deleted over there keeps its row while a link, a playlist, a
+/// favourite or a rating names it, so the row alone proves nothing. A library
+/// that was never copied whole vouches for no absence, and everything is taken
+/// as there but what the server's feed said it deleted, whose date is 0.
 macro_rules! server_has_sql {
     ($heard:literal) => {
         concat!(
             "(rt.in_catalogue = 1
-              OR (SELECT count(*) > count(mirrored_at) OR count(*) = 0 FROM remote_library)
+              OR (",
+            $heard,
+            " > 0 AND
+                  (SELECT count(*) > count(mirrored_at) OR count(*) = 0 FROM remote_library))
               OR ",
             $heard,
-            " >= (SELECT min(mirrored_at) FROM remote_library))"
+            " >= (SELECT coalesce(min(mirrored_at), 1) FROM remote_library))"
         )
     };
 }
@@ -745,8 +749,8 @@ fn file_stamp(path: &str) -> Option<(u64, SystemTime)> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
-/// Whether every file still has the size and date it was `read` with. Opens
-/// none of them, so it can be asked with the write lock held.
+/// Whether every file still has the size and date it was `read` with. Asked
+/// with the write lock held, so it opens none of them.
 async fn still_as_read(
     files: Vec<LinkedFile>,
     read: Arc<HashMap<i64, ReadFile>>,
@@ -783,8 +787,8 @@ async fn reconcile(
     let mut remote_by_id = HashMap::new();
     for remote in remote_tracks {
         remote_by_id.insert(remote.id.clone(), remote.clone());
-        // A track the server deleted keeps its row while a playlist or a
-        // favourite names it: its link is still checked, no new one is made.
+        // A track the server deleted keeps its row while a link or a playlist
+        // names it: its link is still checked, no new one is made.
         if !remote.on_server {
             continue;
         }
@@ -794,7 +798,7 @@ async fn reconcile(
             .push(remote);
     }
 
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     let preference = bulk::default_preference(&mut tx).await?;
     let link_rows = sqlx::query(
         "SELECT local_track_id, remote_track_id, verified_full_hash
@@ -885,20 +889,27 @@ async fn reconcile(
             continue;
         }
 
-        sqlx::query(
+        // Asked again here: the tracks were read before the hashing, minutes
+        // ago, and the feed may have deleted this one since.
+        let linked = sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO remote_track_link
                 (local_track_id, remote_track_id, method, verified_full_hash,
                  status, playback_preference, confirmed_at, verified_at)
-             VALUES (?, ?, 'exact_full_hash', ?, 'confirmed', ?, ?, ?)",
-        )
+             SELECT ?1, rt.remote_id, 'exact_full_hash', ?3, 'confirmed', ?4, ?5, ?5
+               FROM remote_track rt
+              WHERE rt.remote_id = ?2 AND {SERVER_HAS_ROW}",
+        )))
         .bind(local.track.id)
         .bind(&remote.id)
         .bind(hash)
         .bind(preference)
         .bind(now)
-        .bind(now)
         .execute(&mut *tx)
-        .await?;
+        .await?
+        .rows_affected();
+        if linked == 0 {
+            continue;
+        }
         linked_local.insert(local.track.id, remote.id.clone());
         linked_remote.insert(remote.id.clone(), local.track.id);
         auto_linked += 1;

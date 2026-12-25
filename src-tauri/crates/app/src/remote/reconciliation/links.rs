@@ -94,7 +94,7 @@ pub(in crate::remote) async fn link_exact(
     }
     let normalized_hash = full_hash.to_ascii_lowercase();
     let now = now_ms();
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     // A new link plays from the side the profile chose for new links; an
     // existing one keeps its own (the `ON CONFLICT` below leaves it alone).
     let preference = default_preference(&mut tx).await?;
@@ -467,7 +467,7 @@ pub async fn preferred_local_playback(
 }
 
 pub async fn remove_link(pool: &SqlitePool, local_track_id: i64) -> AppResult<()> {
-    let mut tx = pool.begin().await?;
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     // Capture the link's matching evidence before deleting it and record a
     // rejection for the same pair — otherwise the next `discover` would just
     // auto-recreate the exact link the user manually removed. Same proof
