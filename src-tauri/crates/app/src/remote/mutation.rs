@@ -50,6 +50,26 @@ use super::{
 };
 use crate::error::AppResult;
 
+/// The kinds that change a playlist the server already has, short of deleting
+/// it, as a SQL list.
+macro_rules! playlist_edit_kinds {
+    () => {
+        "('update_playlist', 'remove_playlist_entry', 'move_playlist_entry')"
+    };
+}
+
+/// The changes still to send behind an entry (first parameter) that name
+/// positions in a playlist (second parameter), as a SQL condition.
+macro_rules! positions_behind {
+    () => {
+        "id > ? AND failed_at IS NULL
+            AND json_extract(payload, '$.playlist_id') = ?
+            AND (kind IN ('remove_playlist_entry', 'move_playlist_entry')
+                 OR (kind = 'update_playlist'
+                     AND json_array_length(payload, '$.remove_indexes') > 0))"
+    };
+}
+
 /// Prefix marking an identifier this device invented while offline.
 /// Server identifiers are UUIDs, so the two can never collide.
 pub const PLACEHOLDER_PREFIX: &str = "local:";
@@ -134,6 +154,25 @@ pub enum Mutation {
         /// this field still deserialize, and they mean "clear nothing".
         #[serde(default)]
         clear_comment: bool,
+    },
+    /// Take one entry out of a playlist.
+    ///
+    /// `track_id` is the track listed at `position` when the user pointed at
+    /// it. The server refuses the change when another one is there by then,
+    /// which an update's `remove_indexes` cannot ask for: rows queued by a
+    /// build that sent those still go as they are.
+    RemovePlaylistEntry {
+        playlist_id: String,
+        position: usize,
+        track_id: String,
+    },
+    /// Move one entry of a playlist, guarded as a removal is. Only the entry
+    /// that moves is: `to` is a place, whatever is there.
+    MovePlaylistEntry {
+        playlist_id: String,
+        from: usize,
+        to: usize,
+        track_id: String,
     },
     DeletePlaylist {
         playlist_id: String,
@@ -244,6 +283,8 @@ impl Mutation {
             Mutation::ClearRating { .. } => "clear_rating",
             Mutation::CreatePlaylist { .. } => "create_playlist",
             Mutation::UpdatePlaylist { .. } => "update_playlist",
+            Mutation::RemovePlaylistEntry { .. } => "remove_playlist_entry",
+            Mutation::MovePlaylistEntry { .. } => "move_playlist_entry",
             Mutation::DeletePlaylist { .. } => "delete_playlist",
             Mutation::Scrobble { .. } => "scrobble",
             Mutation::SaveQueue { .. } => "save_queue",
@@ -295,6 +336,12 @@ impl Mutation {
                 }
                 Some(serde_json::Value::Object(body))
             }
+            Mutation::RemovePlaylistEntry {
+                position, track_id, ..
+            } => Some(serde_json::json!({ "position": position, "track_id": track_id })),
+            Mutation::MovePlaylistEntry {
+                from, to, track_id, ..
+            } => Some(serde_json::json!({ "from": from, "to": to, "track_id": track_id })),
             _ => None,
         }
     }
@@ -304,8 +351,10 @@ impl Mutation {
     pub fn placeholder_dependency(&self) -> Option<&str> {
         let id = match self {
             Mutation::CreatePlaylist { local_id, .. } => local_id,
-            Mutation::UpdatePlaylist { playlist_id, .. } => playlist_id,
-            Mutation::DeletePlaylist { playlist_id } => playlist_id,
+            Mutation::UpdatePlaylist { playlist_id, .. }
+            | Mutation::RemovePlaylistEntry { playlist_id, .. }
+            | Mutation::MovePlaylistEntry { playlist_id, .. }
+            | Mutation::DeletePlaylist { playlist_id } => playlist_id,
             Mutation::CreateShare { local_id, .. } => local_id,
             Mutation::UpdateShare { share_id, .. } => share_id,
             Mutation::DeleteShare { share_id } => share_id,
@@ -326,6 +375,33 @@ impl Mutation {
             } if !(add.is_empty() && remove_indexes.is_empty() || is_placeholder(playlist_id)) => {
                 Some(playlist_id)
             }
+            Mutation::RemovePlaylistEntry { playlist_id, .. }
+            | Mutation::MovePlaylistEntry { playlist_id, .. }
+                if !is_placeholder(playlist_id) =>
+            {
+                Some(playlist_id)
+            }
+            _ => None,
+        }
+    }
+
+    /// What this change does to the tracks of a playlist, if anything.
+    pub fn track_edit(&self) -> Option<TrackEdit> {
+        match self.clone() {
+            Mutation::UpdatePlaylist {
+                add,
+                remove_indexes,
+                ..
+            } if !(add.is_empty() && remove_indexes.is_empty()) => Some(TrackEdit::Update {
+                add,
+                remove_indexes,
+            }),
+            Mutation::RemovePlaylistEntry {
+                position, track_id, ..
+            } => Some(TrackEdit::Remove { position, track_id }),
+            Mutation::MovePlaylistEntry {
+                from, to, track_id, ..
+            } => Some(TrackEdit::Move { from, to, track_id }),
             _ => None,
         }
     }
@@ -338,6 +414,8 @@ impl Mutation {
     fn follow_creation(&mut self, placeholder: &str, remote_id: &str) -> bool {
         let id = match self {
             Mutation::UpdatePlaylist { playlist_id, .. }
+            | Mutation::RemovePlaylistEntry { playlist_id, .. }
+            | Mutation::MovePlaylistEntry { playlist_id, .. }
             | Mutation::DeletePlaylist { playlist_id } => playlist_id,
             Mutation::UpdateShare { share_id, .. } | Mutation::DeleteShare { share_id } => share_id,
             _ => return false,
@@ -485,12 +563,16 @@ const ACCEPTED_KEPT: usize = 4096;
 /// it, so a transaction rolled back after this says the entry is still owed.
 pub async fn accept(conn: &mut SqliteConnection, id: i64, operation_id: &str) -> AppResult<()> {
     remove(conn, id).await?;
+    note_accepted(operation_id.to_owned());
+    Ok(())
+}
+
+fn note_accepted(operation_id: String) {
     let mut accepted = ACCEPTED.lock().unwrap_or_else(|held| held.into_inner());
     if accepted.len() == ACCEPTED_KEPT {
         accepted.pop_front();
     }
-    accepted.push_back(operation_id.to_owned());
-    Ok(())
+    accepted.push_back(operation_id);
 }
 
 fn was_accepted(operation_id: &str) -> bool {
@@ -590,12 +672,36 @@ pub async fn group_state(
     Ok(state)
 }
 
-/// A change to what a playlist holds, as the server applies it: the
-/// positions removed first, then the tracks appended.
+/// A change to what a playlist holds, as the server applies it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrackEdit {
-    pub add: Vec<String>,
-    pub remove_indexes: Vec<usize>,
+pub enum TrackEdit {
+    /// The positions removed first, then the tracks appended.
+    Update {
+        add: Vec<String>,
+        remove_indexes: Vec<usize>,
+    },
+    /// Nothing, unless `track_id` is at `position`.
+    Remove { position: usize, track_id: String },
+    /// Nothing, unless `track_id` is at `from` and the list reaches `to`.
+    Move {
+        from: usize,
+        to: usize,
+        track_id: String,
+    },
+}
+
+impl TrackEdit {
+    /// Whether the server takes this edit of a playlist that holds `tracks`.
+    /// It checks no track of an update, only that it is there.
+    pub fn fits(&self, tracks: &[String]) -> bool {
+        match self {
+            Self::Update { .. } => true,
+            Self::Remove { position, track_id } => tracks.get(*position) == Some(track_id),
+            Self::Move { from, to, track_id } => {
+                tracks.get(*from) == Some(track_id) && *to < tracks.len()
+            }
+        }
+    }
 }
 
 /// The changes to what `playlist_id` holds that are still owed to the server,
@@ -604,28 +710,19 @@ pub async fn owed_track_edits(
     conn: &mut SqliteConnection,
     playlist_id: &str,
 ) -> AppResult<Vec<TrackEdit>> {
-    let payloads: Vec<String> = sqlx::query_scalar(
+    let payloads: Vec<String> = sqlx::query_scalar(concat!(
         "SELECT payload FROM remote_mutation
-          WHERE failed_at IS NULL AND kind = 'update_playlist'
-            AND json_extract(payload, '$.playlist_id') = ?
-          ORDER BY id",
-    )
+              WHERE failed_at IS NULL AND kind IN ",
+        playlist_edit_kinds!(),
+        " AND json_extract(payload, '$.playlist_id') = ?
+              ORDER BY id"
+    ))
     .bind(playlist_id)
     .fetch_all(&mut *conn)
     .await?;
     Ok(payloads
         .iter()
-        .filter_map(|payload| match serde_json::from_str(payload) {
-            Ok(Mutation::UpdatePlaylist {
-                add,
-                remove_indexes,
-                ..
-            }) if !(add.is_empty() && remove_indexes.is_empty()) => Some(TrackEdit {
-                add,
-                remove_indexes,
-            }),
-            _ => None,
-        })
+        .filter_map(|payload| serde_json::from_str::<Mutation>(payload).ok()?.track_edit())
         .collect())
 }
 
@@ -643,13 +740,14 @@ pub async fn owed_track_edits(
 /// It lasts until that change is out of the queue, which writes the list again
 /// from what the server holds.
 pub async fn list_in_doubt(conn: &mut SqliteConnection, playlist_id: &str) -> AppResult<bool> {
-    let queued: Vec<String> = sqlx::query_scalar(
+    let queued: Vec<String> = sqlx::query_scalar(concat!(
         "SELECT queued.payload FROM remote_mutation AS queued
-           JOIN remote_binding AS binding ON binding.id = 1
-          WHERE queued.failed_at IS NULL
-            AND queued.kind IN ('create_playlist', 'update_playlist')
-            AND queued.created_at <= binding.bootstrapped_at",
-    )
+               JOIN remote_binding AS binding ON binding.id = 1
+              WHERE queued.failed_at IS NULL
+                AND (queued.kind = 'create_playlist' OR queued.kind IN ",
+        playlist_edit_kinds!(),
+        ") AND queued.created_at <= binding.bootstrapped_at"
+    ))
     .fetch_all(&mut *conn)
     .await?;
     for payload in queued {
@@ -695,10 +793,11 @@ pub async fn refused_playlists(
     conn: &mut SqliteConnection,
 ) -> AppResult<std::collections::HashMap<String, PlaylistRefusal>> {
     let mut refused: std::collections::HashMap<String, PlaylistRefusal> =
-        sqlx::query_scalar::<_, String>(
+        sqlx::query_scalar::<_, String>(concat!(
             "SELECT json_extract(payload, '$.playlist_id') FROM remote_mutation
-              WHERE failed_at IS NOT NULL AND kind = 'update_playlist'",
-        )
+              WHERE failed_at IS NOT NULL AND kind IN ",
+            playlist_edit_kinds!()
+        ))
         .fetch_all(&mut *conn)
         .await?
         .into_iter()
@@ -770,13 +869,10 @@ pub async fn give_up_positions(
     id: i64,
     playlist_id: &str,
 ) -> AppResult<u64> {
-    let result = sqlx::query(
-        "UPDATE remote_mutation
-            SET failed_at = ?, last_error = ?
-          WHERE id > ? AND failed_at IS NULL AND kind = 'update_playlist'
-            AND json_extract(payload, '$.playlist_id') = ?
-            AND json_array_length(payload, '$.remove_indexes') > 0",
-    )
+    let result = sqlx::query(concat!(
+        "UPDATE remote_mutation SET failed_at = ?, last_error = ? WHERE ",
+        positions_behind!()
+    ))
     .bind(now_ms())
     .bind("made on a list the server refused a change of")
     .bind(id)
@@ -784,6 +880,34 @@ pub async fn give_up_positions(
     .execute(&mut *conn)
     .await?;
     Ok(result.rows_affected())
+}
+
+/// Drop the change `id` of `playlist_id`, whose track is no longer where it
+/// says, and those behind it that name positions, for the reason
+/// [`give_up_positions`] has.
+///
+/// Dropped rather than marked: the server refused nothing about the playlist,
+/// another device was there first, and the same gesture on the list as it is
+/// now goes through. Noted like what the server took, so that a pass which had
+/// read them already passes over them instead of taking the queue for emptied.
+/// Nobody waits to hear of a change by position ([`group_state`]).
+pub async fn drop_overtaken(
+    conn: &mut SqliteConnection,
+    id: i64,
+    playlist_id: &str,
+) -> AppResult<()> {
+    let dropped: Vec<String> = sqlx::query_scalar(concat!(
+        "DELETE FROM remote_mutation WHERE id = ? OR (",
+        positions_behind!(),
+        ") RETURNING operation_id"
+    ))
+    .bind(id)
+    .bind(id)
+    .bind(playlist_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    dropped.into_iter().for_each(note_accepted);
+    Ok(())
 }
 
 /// Settle the queued playlist change `change` is the server's account of, and
@@ -810,11 +934,13 @@ pub async fn settle_told(
     if change.entity_type != "playlist" || is_reserved_for_placeholders(&change.entity_id) {
         return Ok(None);
     }
-    let queued: Option<(i64, String)> = sqlx::query_as(
+    let queued: Option<(i64, String)> = sqlx::query_as(concat!(
         "SELECT id, payload FROM remote_mutation
-          WHERE operation_id = ?
-            AND kind IN ('create_playlist', 'update_playlist', 'delete_playlist')",
-    )
+              WHERE operation_id = ?
+                AND (kind IN ('create_playlist', 'delete_playlist') OR kind IN ",
+        playlist_edit_kinds!(),
+        ")"
+    ))
     .bind(operation_id)
     .fetch_optional(&mut *conn)
     .await?;

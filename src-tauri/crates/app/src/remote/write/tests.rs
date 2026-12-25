@@ -218,7 +218,7 @@ async fn deleting_an_unsent_playlist_drops_its_queued_creation() {
 }
 
 #[tokio::test]
-async fn removing_a_track_compacts_the_projection_and_queues_the_index() {
+async fn removing_a_track_compacts_the_projection_and_queues_it_by_name() {
     let pool = pool().await;
     let mut conn = pool.acquire().await.unwrap();
     sqlx::raw_sql(
@@ -229,7 +229,7 @@ async fn removing_a_track_compacts_the_projection_and_queues_the_index() {
     .await
     .unwrap();
 
-    remove_playlist_tracks_in_tx(&mut conn, "p", &[1])
+    remove_playlist_track_in_tx(&mut conn, "p", 1)
         .await
         .unwrap();
 
@@ -245,16 +245,18 @@ async fn removing_a_track_compacts_the_projection_and_queues_the_index() {
     assert_eq!(rows, vec![(0, "a".into()), (1, "c".into())]);
 
     let queued = pending(&mut conn, 10).await.unwrap();
-    match &queued.last().unwrap().mutation {
-        Mutation::UpdatePlaylist { remove_indexes, .. } => {
-            assert_eq!(remove_indexes, &vec![1]);
+    assert_eq!(
+        queued.last().unwrap().mutation,
+        Mutation::RemovePlaylistEntry {
+            playlist_id: "p".into(),
+            position: 1,
+            track_id: "b".into(),
         }
-        other => panic!("unexpected mutation: {other:?}"),
-    }
+    );
 }
 
 #[tokio::test]
-async fn reordering_rewrites_the_order_and_queues_a_full_replace() {
+async fn reordering_rewrites_the_order_and_queues_the_move() {
     let pool = pool().await;
     let mut conn = pool.acquire().await.unwrap();
     sqlx::raw_sql(
@@ -280,20 +282,16 @@ async fn reordering_rewrites_the_order_and_queues_a_full_replace() {
         vec![(0, "c".into()), (1, "a".into()), (2, "b".into())]
     );
 
-    // The server has no move, so it's expressed as remove-all + re-add
-    // in the new order.
     let queued = pending(&mut conn, 10).await.unwrap();
-    match &queued.last().unwrap().mutation {
-        Mutation::UpdatePlaylist {
-            add,
-            remove_indexes,
-            ..
-        } => {
-            assert_eq!(remove_indexes, &vec![0, 1, 2]);
-            assert_eq!(add, &vec!["c".to_string(), "a".into(), "b".into()]);
+    assert_eq!(
+        queued.last().unwrap().mutation,
+        Mutation::MovePlaylistEntry {
+            playlist_id: "p".into(),
+            from: 2,
+            to: 0,
+            track_id: "c".into(),
         }
-        other => panic!("unexpected mutation: {other:?}"),
-    }
+    );
 }
 
 #[tokio::test]

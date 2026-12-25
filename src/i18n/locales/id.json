@@ -5089,7 +5089,6 @@
     "reconciliation_link_profile_changed": "Profil lain menjadi aktif: tidak ada yang diubah.",
     "remote_account_changed": "Sementara itu akun server lain telah masuk: operasi berhenti.",
     "upload_running": "Pemindaian atau unggahan ke server sedang berjalan.",
-    "server_playlist_too_long_to_reorder": "Playlist ini terlalu panjang untuk diubah urutannya di server.",
     "playlist_changed": "Playlist berubah sementara itu: tidak ada yang ditulis. Coba lagi.",
     "playlist_preview_changed": "Isi yang ditampilkan pratinjau sudah berubah: tidak ada yang disalin. Minta pratinjau baru.",
     "reconciliation_link_broken": "Tidak ada yang disalin: lagu di server berubah atau sudah tidak ada dalam salinan katalog, atau berkas lokal tidak ada. Kalimat di bawah tautan ini, dalam daftar, menjelaskan apa yang harus dilakukan."

@@ -94,6 +94,9 @@ pub struct DrainReport {
     pub full: bool,
     /// The playlists the server created, under the identifiers it gave them.
     pub created: Vec<CreatedPlaylist>,
+    /// The playlists another device changed first, so that a removal or a move
+    /// made here named another track and was dropped.
+    pub overtaken: Vec<OvertakenPlaylist>,
 }
 
 impl DrainReport {
@@ -122,6 +125,15 @@ pub struct CreatedPlaylist {
     pub id: String,
 }
 
+/// A playlist that lost a change made here to one made elsewhere, for the user
+/// to be told of.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OvertakenPlaylist {
+    pub profile_id: i64,
+    pub name: String,
+}
+
 /// Tell the interface what a push settled about playlists, if anything. The
 /// server says nothing of a change it refused, so no sync would.
 ///
@@ -131,6 +143,9 @@ pub(super) fn tell_playlists(handle: &tauri::AppHandle, report: &DrainReport) {
     use tauri::Emitter;
     if report.playlists_settled {
         let _ = handle.emit("remote:playlists-settled", &report.created);
+    }
+    for playlist in &report.overtaken {
+        let _ = handle.emit("remote:playlist-overtaken", playlist);
     }
 }
 
@@ -508,7 +523,12 @@ async fn run_pass(
                     (Mutation::CreatePlaylist { .. }, Some(Echo::Created(created))) => {
                         Some(&created.id)
                     }
-                    (Mutation::UpdatePlaylist { playlist_id, .. }, _) => Some(playlist_id),
+                    (
+                        Mutation::UpdatePlaylist { playlist_id, .. }
+                        | Mutation::RemovePlaylistEntry { playlist_id, .. }
+                        | Mutation::MovePlaylistEntry { playlist_id, .. },
+                        _,
+                    ) => Some(playlist_id),
                     _ => None,
                 };
                 if let (Some(playlist_id), Some(held)) = (changed, held) {
@@ -553,6 +573,33 @@ async fn run_pass(
                     if owed(client, &mut tx, &entry).await?.is_none() {
                         continue;
                     }
+                    if let Some(playlist_id) =
+                        edited.filter(|_| overtaken(&entry, &failure, held.as_deref()))
+                    {
+                        tracing::info!(
+                            operation = %entry.operation_id,
+                            kind = entry.mutation.kind(),
+                            %failure,
+                            "a playlist changed elsewhere: the change made here is dropped"
+                        );
+                        mutation::drop_overtaken(&mut tx, entry.id, playlist_id).await?;
+                        if let Some(held) = held {
+                            projection::list_playlist(&mut tx, playlist_id, held).await?;
+                        }
+                        let name: Option<String> = sqlx::query_scalar(
+                            "SELECT name FROM remote_playlist WHERE remote_id = ?",
+                        )
+                        .bind(playlist_id)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                        tx.commit().await?;
+                        report.playlists_settled = true;
+                        // One this device no longer has is nobody's news.
+                        report
+                            .overtaken
+                            .extend(name.map(|name| OvertakenPlaylist { profile_id, name }));
+                        continue;
+                    }
                     tracing::warn!(
                         operation = %entry.operation_id,
                         kind = entry.mutation.kind(),
@@ -590,6 +637,29 @@ async fn run_pass(
     Ok(())
 }
 
+/// Whether the server refused `entry` because another device changed the
+/// playlist first, `held` being what it holds now. Nothing was done then.
+///
+/// A conflict (409) says that another track is at the position named. A 422
+/// says that the list does not reach that far any more, but also that a
+/// request is wrong in itself, which the list then does not explain.
+fn overtaken(entry: &QueuedMutation, failure: &RemoteFailure, held: Option<&[String]>) -> bool {
+    let guarded = matches!(
+        entry.mutation,
+        Mutation::RemovePlaylistEntry { .. } | Mutation::MovePlaylistEntry { .. }
+    );
+    guarded
+        && match failure.status {
+            Some(409) => true,
+            Some(422) => entry
+                .mutation
+                .track_edit()
+                .zip(held)
+                .is_some_and(|(edit, held)| !edit.fits(held)),
+            _ => false,
+        }
+}
+
 /// Leave `entry` in the queue for a later pass, saying why.
 async fn put_off(pool: &ProfilePool, entry: &QueuedMutation, why: &str) -> AppResult<()> {
     let mut conn = pool.acquire().await?;
@@ -619,9 +689,12 @@ async fn outdated<'a>(
 ) -> AppResult<Option<&'a str>> {
     let (playlist_id, lists) = match (mutation, echo) {
         (Mutation::CreatePlaylist { .. }, Some(Echo::Created(created))) => (&created.id, true),
-        (Mutation::UpdatePlaylist { playlist_id, .. }, _) => {
-            (playlist_id, mutation.edited_playlist().is_some())
-        }
+        (
+            Mutation::UpdatePlaylist { playlist_id, .. }
+            | Mutation::RemovePlaylistEntry { playlist_id, .. }
+            | Mutation::MovePlaylistEntry { playlist_id, .. },
+            _,
+        ) => (playlist_id, mutation.edited_playlist().is_some()),
         _ => return Ok(None),
     };
     let asked = if echo.and_then(Echo::tracks).is_some() {
@@ -811,31 +884,15 @@ async fn send(
         }
 
         Mutation::UpdatePlaylist { playlist_id, .. } => {
-            if mutation::is_placeholder(playlist_id) {
-                // The creation this depends on never landed, so the
-                // server has no such playlist and never will under this
-                // identifier. Permanent, and reported as such rather
-                // than retried against a URL that cannot exist.
-                return Err(RemoteFailure {
-                    kind: FailureKind::Permanent,
-                    status: None,
-                    code: None,
-                    message: "the playlist this edit belongs to was never created on the server"
-                        .into(),
-                });
-            }
-            let path = format!("/api/v2/playlists/{}", super::client::segment(playlist_id)?);
-            let answer = client
-                .send_bytes(
-                    client
-                        .mutate(reqwest::Method::PATCH, &path, op)
-                        .json(&entry.mutation.playlist_body()),
-                )
-                .await?;
-            // The change is made whatever the answer says: one that names no
-            // track leaves the list as it is shown.
-            let playlist = serde_json::from_slice::<Answered>(&answer).ok();
-            Ok(playlist.map(|playlist| Echo::Playlist(track_ids(playlist.songs))))
+            edit_playlist(client, entry, playlist_id, reqwest::Method::PATCH, "").await
+        }
+
+        Mutation::RemovePlaylistEntry { playlist_id, .. } => {
+            edit_playlist(client, entry, playlist_id, reqwest::Method::POST, "/remove").await
+        }
+
+        Mutation::MovePlaylistEntry { playlist_id, .. } => {
+            edit_playlist(client, entry, playlist_id, reqwest::Method::POST, "/move").await
         }
 
         Mutation::DeletePlaylist { playlist_id } => {
@@ -1004,6 +1061,44 @@ async fn send(
             Ok(Some(Echo::Track(Box::new(song))))
         }
     }
+}
+
+/// Send an edit of `playlist_id` to its route, or to the one `verb` names under
+/// it. Each answers the playlist as it is after.
+async fn edit_playlist(
+    client: &RemoteClient<'_>,
+    entry: &QueuedMutation,
+    playlist_id: &str,
+    method: reqwest::Method,
+    verb: &str,
+) -> Result<Option<Echo>, RemoteFailure> {
+    if mutation::is_placeholder(playlist_id) {
+        // The creation this depends on never landed, so the server has no
+        // such playlist and never will under this identifier. Permanent, and
+        // reported as such rather than retried against a URL that cannot
+        // exist.
+        return Err(RemoteFailure {
+            kind: FailureKind::Permanent,
+            status: None,
+            code: None,
+            message: "the playlist this edit belongs to was never created on the server".into(),
+        });
+    }
+    let path = format!(
+        "/api/v2/playlists/{}{verb}",
+        super::client::segment(playlist_id)?
+    );
+    let answer = client
+        .send_bytes(
+            client
+                .mutate(method, &path, &entry.operation_id)
+                .json(&entry.mutation.playlist_body()),
+        )
+        .await?;
+    // The change is made whatever the answer says: one that names no track
+    // leaves the list as it is shown.
+    let playlist = serde_json::from_slice::<Answered>(&answer).ok();
+    Ok(playlist.map(|playlist| Echo::Playlist(track_ids(playlist.songs))))
 }
 
 #[cfg(test)]

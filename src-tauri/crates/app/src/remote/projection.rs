@@ -754,11 +754,21 @@ pub(super) async fn list_playlist(
     if listed == listed_tracks(conn, playlist_id).await? {
         return Ok(false);
     }
+    write_list(conn, playlist_id, &listed).await?;
+    Ok(true)
+}
+
+/// Write `tracks` as what `playlist_id` lists, at positions `0..n`.
+pub(super) async fn write_list(
+    conn: &mut SqliteConnection,
+    playlist_id: &str,
+    tracks: &[String],
+) -> AppResult<()> {
     sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
         .bind(playlist_id)
         .execute(&mut *conn)
         .await?;
-    for (position, track_id) in listed.iter().enumerate() {
+    for (position, track_id) in tracks.iter().enumerate() {
         sqlx::query(
             "INSERT INTO remote_playlist_track
                 (playlist_remote_id, position, track_remote_id)
@@ -770,20 +780,43 @@ pub(super) async fn list_playlist(
         .execute(&mut *conn)
         .await?;
     }
-    Ok(true)
+    Ok(())
 }
 
-/// `tracks` after `edits`, the way the server applies each: the positions
-/// removed, then the tracks appended.
+/// `tracks` after `edits`, the way the server applies each.
+///
+/// One whose track is no longer where it says will be refused, and every
+/// later one that names a position dropped with it
+/// ([`mutation::drop_overtaken`]): none of them shows.
 fn edited(mut tracks: Vec<String>, edits: &[TrackEdit]) -> Vec<String> {
+    let mut overtaken = false;
     for edit in edits {
-        let gone: HashSet<usize> = edit.remove_indexes.iter().copied().collect();
-        let mut position = 0;
-        tracks.retain(|_| {
-            position += 1;
-            !gone.contains(&(position - 1))
-        });
-        tracks.extend_from_slice(&edit.add);
+        overtaken |= !edit.fits(&tracks);
+        match edit {
+            TrackEdit::Update {
+                add,
+                remove_indexes,
+            } => {
+                if overtaken && !remove_indexes.is_empty() {
+                    continue;
+                }
+                let gone: HashSet<usize> = remove_indexes.iter().copied().collect();
+                let mut position = 0;
+                tracks.retain(|_| {
+                    position += 1;
+                    !gone.contains(&(position - 1))
+                });
+                tracks.extend_from_slice(add);
+            }
+            _ if overtaken => {}
+            TrackEdit::Remove { position, .. } => {
+                tracks.remove(*position);
+            }
+            TrackEdit::Move { from, to, .. } => {
+                let moved = tracks.remove(*from);
+                tracks.insert(*to, moved);
+            }
+        }
     }
     tracks
 }

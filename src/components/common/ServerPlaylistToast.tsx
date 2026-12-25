@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, X } from "lucide-react";
 
@@ -8,6 +9,10 @@ import {
   SERVER_PLAYLIST_EVENT,
   type ServerPlaylistNotice,
 } from "../../lib/serverPlaylistNotice";
+import {
+  PLAYLIST_OVERTAKEN_EVENT,
+  type OvertakenPlaylist,
+} from "../../lib/tauri/remoteServer";
 
 /** Long enough to read three short lines. */
 const AUTO_HIDE_MS = 8_000;
@@ -15,10 +20,13 @@ const AUTO_HIDE_MS = 8_000;
 /**
  * What "Also create on <server>" did: how many of the playlist's tracks are
  * on the server, how many are not there yet, and a failure, which used to
- * reach the console and nobody else.
+ * reach the console and nobody else. And a removal or a move the server did
+ * not make because another device had changed the playlist first: the push that
+ * learns it can run long after the gesture, on any page.
  *
  * Fed by `waveflow:server-playlist`, which the one path that creates a
- * playlist dispatches (`useCreatePlaylistFromModal`). Where the import's
+ * playlist dispatches (`useCreatePlaylistFromModal`), and by the backend's
+ * `remote:playlist-overtaken`. Where the import's
  * notice sits: neither follows the other in one gesture. Goes by itself when
  * all is well, and stays until dismissed when something is missing or failed,
  * in the profile the playlist belongs to and no other.
@@ -39,15 +47,24 @@ export function ServerPlaylistToast() {
 
   useEffect(() => {
     let next = 0;
-    const onNotice = (event: Event) => {
-      const notice = (event as CustomEvent<ServerPlaylistNotice>).detail;
-      if (!notice) return;
+    const add = (notice: ServerPlaylistNotice) => {
       next += 1;
       const key = next;
       setNotices((kept) => [...kept, { notice, key }]);
     };
+    const onNotice = (event: Event) => {
+      const notice = (event as CustomEvent<ServerPlaylistNotice>).detail;
+      if (notice) add(notice);
+    };
     window.addEventListener(SERVER_PLAYLIST_EVENT, onNotice);
-    return () => window.removeEventListener(SERVER_PLAYLIST_EVENT, onNotice);
+    const overtaken = listen<OvertakenPlaylist>(
+      PLAYLIST_OVERTAKEN_EVENT,
+      ({ payload }) => add({ kind: "overtaken", ...payload }),
+    );
+    return () => {
+      window.removeEventListener(SERVER_PLAYLIST_EVENT, onNotice);
+      void overtaken.then((stop) => stop());
+    };
   }, []);
 
   useEffect(() => {
@@ -75,6 +92,9 @@ export function ServerPlaylistToast() {
       !refused && missing > 0 && t("serverPlaylist.missingHelp"),
       refused && t("serverPlaylist.refusedHelp"),
     ];
+  } else if (notice.kind === "overtaken") {
+    title = t("errors.playlist_changed");
+    lines = [];
   } else {
     title = t("serverPlaylist.failed");
     lines = [

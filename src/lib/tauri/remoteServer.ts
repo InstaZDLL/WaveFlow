@@ -210,6 +210,15 @@ export function remoteGetOverview(): Promise<RemoteOverview> {
 /** A push reached the server about playlists. Its payload names the ones the
  * server created, so what still points at a placeholder can follow. */
 export const PLAYLISTS_SETTLED_EVENT = "remote:playlists-settled";
+
+/** Another device changed a playlist before a removal or a move made here
+ * reached the server, which did neither. One event per playlist. */
+export const PLAYLIST_OVERTAKEN_EVENT = "remote:playlist-overtaken";
+export interface OvertakenPlaylist {
+  profileId: number;
+  name: string;
+}
+
 export interface CreatedPlaylist {
   placeholder: string;
   id: string;
@@ -579,7 +588,7 @@ export function remoteRemovePlaylistTrack(
 
 /**
  * Move the track at `from` to `to` within a remote playlist (positions in
- * the current order). Applies locally at once and queues the new order for
+ * the current order). Applies locally at once and queues the move for
  * the server. `false` as for {@link remoteRemovePlaylistTrack}.
  */
 export function remoteReorderPlaylistTrack(

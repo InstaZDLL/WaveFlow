@@ -477,7 +477,7 @@ pub async fn remote_add_playlist_tracks(
 }
 
 /// Move the track at `from` to `to` within a remote playlist (positions in
-/// the current order). Applies locally at once and queues the new order for
+/// the current order). Applies locally at once and queues the move for
 /// the server. Answers and refuses as [`remote_remove_playlist_track`] does.
 #[tauri::command]
 pub async fn remote_reorder_playlist_track(
