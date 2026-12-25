@@ -85,7 +85,7 @@ export function UploadToServerCard() {
   const [listed, setListed] = useState(false);
   const readSeqRef = useRef(0);
   const [plan, setPlan] = useState<UploadPlan | null>(null);
-  const [last, setLast] = useKeptState(LAST_UPLOAD);
+  const [last, setLast, askLast] = useKeptState(LAST_UPLOAD);
   const [surveyProgress, setSurveyProgress] =
     useState<UploadSurveyProgress | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(
@@ -272,15 +272,16 @@ export function UploadToServerCard() {
     setBusy("upload");
     setError(null);
     setLast(null);
+    // Kept whether or not the page is still open when the upload ends, but
+    // not across a switch to another profile, even one that came back.
+    const answered = askLast();
     setUploadProgress(null);
     try {
       const outcome = await remoteUploadTracks(
         picked,
         plan.candidates.map((candidate) => candidate.track_id),
       );
-      // Not behind `current()`: the outcome is this profile's whether or not
-      // the page is still open, and the kept state drops it on a switch.
-      setLast({ ...target, outcome, error: null });
+      answered({ ...target, outcome, error: null });
       // The copy of the catalogue lists what was sent: what was read from it
       // before (a playlist's preview) is out of date.
       notifyRemoteChanged();
@@ -291,14 +292,14 @@ export function UploadToServerCard() {
         setPlan(null);
       }
     } catch (err) {
-      setLast({ ...target, outcome: null, error: err });
+      answered({ ...target, outcome: null, error: err });
     } finally {
       if (current()) {
         setBusy(null);
         setUploadProgress(null);
       }
     }
-  }, [picked, plan, libraries, setLast]);
+  }, [picked, plan, libraries, setLast, askLast]);
 
   const cancel = useCallback(() => {
     void remoteCancelUpload().catch(() => {});

@@ -537,6 +537,7 @@ export function PlaylistView({
       // Optimistic local reorder so the row settles in place before
       // the round-trip; on failure both sides roll the move back.
       setTracks((prev) => arrayMove(prev, fromIdx, toIdx));
+      if (remotePlaylistId != null) setRemoteError(null);
       const rollback = (err: unknown) => {
         console.error("[PlaylistView] reorder failed", err);
         if (remotePlaylistId != null) setRemoteError(backendErrorText(err, t));

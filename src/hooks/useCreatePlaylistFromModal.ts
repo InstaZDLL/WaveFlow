@@ -6,6 +6,7 @@ import {
   remoteCreatePlaylistFromLocal,
   remoteGetStatus,
 } from "../lib/tauri/remoteServer";
+import { holdMainPageWork } from "../lib/mainPageWork";
 import { inShownOrder, readPlaylistSortMode } from "../lib/playlistOrder";
 import { announceServerPlaylist } from "../lib/serverPlaylistNotice";
 import { notifyRemoteChanged } from "./useRemoteSource";
@@ -20,6 +21,9 @@ export interface CreatePlaylistModalData {
   /** "Also create on <server>" — only ever true when a server is linked. */
   alsoOnServer: boolean;
 }
+
+/** Two can be under way: each holds the page under a name of its own. */
+let creations = 0;
 
 /**
  * Put the tracks in the playlist just created. `null` when it is meant to be
@@ -72,26 +76,35 @@ export function useCreatePlaylistFromModal() {
       // Reported by the twin below, never as an unhandled rejection when the
       // local create fails first.
       account?.catch(() => {});
-      const created = await createPlaylist({
-        name: data.name,
-        description: data.description || null,
-        color_id: data.colorId,
-        color_mode: data.colorMode,
-        icon_id: data.iconId,
-      });
-      let filled = true;
-      if (fill) {
-        try {
-          await fill(created.id);
-        } catch (err) {
-          filled = false;
-          console.error("[playlist] filling the new playlist failed", err);
+      // The page drives every step: gone in the middle, it would leave the
+      // playlist short of its tracks, or of its twin, with nothing said.
+      const work = `new-playlist-${++creations}`;
+      holdMainPageWork(work, true);
+      let twin: Promise<void> | undefined;
+      try {
+        const created = await createPlaylist({
+          name: data.name,
+          description: data.description || null,
+          color_id: data.colorId,
+          color_mode: data.colorMode,
+          icon_id: data.iconId,
+        });
+        let filled = true;
+        if (fill) {
+          try {
+            await fill(created.id);
+          } catch (err) {
+            filled = false;
+            console.error("[playlist] filling the new playlist failed", err);
+          }
         }
+        if (account) {
+          twin = createServerTwin(created, filled, profileId, account);
+        }
+        return created;
+      } finally {
+        void Promise.resolve(twin).finally(() => holdMainPageWork(work, false));
       }
-      if (account) {
-        void createServerTwin(created, filled, profileId, account);
-      }
-      return created;
     },
     [createPlaylist, profileId],
   );

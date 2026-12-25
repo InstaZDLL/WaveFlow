@@ -1,7 +1,8 @@
 /**
  * Work only the main page holds, which a rebuilt page would not have: the
  * tag workshop's edits not yet applied, a lyrics or track edit not yet
- * saved, a music video playing. With "Free
+ * saved, a new playlist being filled and made on the server, a music video
+ * playing. With "Free
  * memory in the background" on, close-to-tray asks the page before its
  * webview goes (`main-window:release-ask`), and the page answers from here.
  *
