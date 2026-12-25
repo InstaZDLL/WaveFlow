@@ -38,11 +38,16 @@
 //! the creation finally lands, [`resolve_placeholder`] rewrites the
 //! projection and any still-queued mutation that named it.
 
+use std::collections::VecDeque;
+
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 
-use super::{drain::FIELD_COMMENT, projection};
+use super::{
+    drain::{CreatedPlaylist, FIELD_COMMENT},
+    dto::SyncChange,
+};
 use crate::error::AppResult;
 
 /// Prefix marking an identifier this device invented while offline.
@@ -309,14 +314,28 @@ impl Mutation {
         is_placeholder(id).then_some(id.as_str())
     }
 
+    /// The playlist whose tracks this change edits, unless the server never
+    /// created it.
+    pub fn edited_playlist(&self) -> Option<&str> {
+        match self {
+            Mutation::UpdatePlaylist {
+                playlist_id,
+                add,
+                remove_indexes,
+                ..
+            } if !(add.is_empty() && remove_indexes.is_empty() || is_placeholder(playlist_id)) => {
+                Some(playlist_id)
+            }
+            _ => None,
+        }
+    }
+
     /// Name `remote_id` where this edit still names `placeholder`, now that
     /// the server has created what it stood for. Answers whether it did.
     ///
     /// The creation itself is left alone: it is the entry being resolved,
-    /// which the drain removes. Applied to the queue on disk and to the
-    /// entries a pass has already read from it, through this one function,
-    /// so the two cannot disagree on what a creation renames.
-    pub fn follow_creation(&mut self, placeholder: &str, remote_id: &str) -> bool {
+    /// which its caller removes.
+    fn follow_creation(&mut self, placeholder: &str, remote_id: &str) -> bool {
         let id = match self {
             Mutation::UpdatePlaylist { playlist_id, .. }
             | Mutation::DeletePlaylist { playlist_id } => playlist_id,
@@ -438,8 +457,7 @@ pub async fn pending_batch(conn: &mut SqliteConnection, limit: i64) -> AppResult
     })
 }
 
-/// Drop an entry the server has accepted.
-pub async fn remove(conn: &mut SqliteConnection, id: i64) -> AppResult<()> {
+async fn remove(conn: &mut SqliteConnection, id: i64) -> AppResult<()> {
     sqlx::query("DELETE FROM remote_mutation WHERE id = ?")
         .bind(id)
         .execute(&mut *conn)
@@ -447,14 +465,68 @@ pub async fn remove(conn: &mut SqliteConnection, id: i64) -> AppResult<()> {
     Ok(())
 }
 
-/// Whether entry `id` is still queued. The ids are `AUTOINCREMENT`, so an
-/// entry a purge took never comes back under the same id.
-pub async fn is_queued(conn: &mut SqliteConnection, id: i64) -> AppResult<bool> {
-    let found: Option<i64> = sqlx::query_scalar("SELECT 1 FROM remote_mutation WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    Ok(found.is_some())
+/// The last operations the server accepted, for whoever is still waiting to
+/// hear what became of one: an entry also leaves the queue when its refusal is
+/// dismissed, so its absence alone says nothing. In memory only, like the
+/// wait: nothing asks about an operation after a restart.
+static ACCEPTED: std::sync::Mutex<VecDeque<String>> = std::sync::Mutex::new(VecDeque::new());
+
+/// Far more than one playlist makes, sent within the ten seconds a command
+/// waits for its own.
+const ACCEPTED_KEPT: usize = 4096;
+
+/// Drop an entry the server has accepted. The row is read before the note of
+/// it, so a transaction rolled back after this says the entry is still owed.
+pub async fn accept(conn: &mut SqliteConnection, id: i64, operation_id: &str) -> AppResult<()> {
+    remove(conn, id).await?;
+    let mut accepted = ACCEPTED.lock().unwrap_or_else(|held| held.into_inner());
+    if accepted.len() == ACCEPTED_KEPT {
+        accepted.pop_front();
+    }
+    accepted.push_back(operation_id.to_owned());
+    Ok(())
+}
+
+fn was_accepted(operation_id: &str) -> bool {
+    let accepted = ACCEPTED.lock().unwrap_or_else(|held| held.into_inner());
+    accepted.iter().any(|known| known == operation_id)
+}
+
+/// What became of an entry a pass read a while ago.
+#[derive(Debug)]
+pub enum Standing {
+    /// Still to send, as the queue has it now: a creation answered since
+    /// renames what waits behind it.
+    Owed(QueuedMutation),
+    /// Settled without this pass: the journal told of it, or it was given up
+    /// with the change it built on.
+    Settled,
+    /// Emptied with the rest of the queue.
+    Purged,
+}
+
+/// [`Standing`] of the entry read as `entry`. The ids are `AUTOINCREMENT`,
+/// so an entry a purge took never comes back under the same id.
+pub async fn standing(conn: &mut SqliteConnection, entry: &QueuedMutation) -> AppResult<Standing> {
+    let row: Option<(String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT payload, attempt_count, failed_at FROM remote_mutation WHERE id = ?",
+    )
+    .bind(entry.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(match row {
+        Some((_, _, Some(_))) => Standing::Settled,
+        Some((payload, attempt_count, None)) => Standing::Owed(QueuedMutation {
+            id: entry.id,
+            operation_id: entry.operation_id.clone(),
+            mutation: serde_json::from_str(&payload).map_err(|err| {
+                crate::error::AppError::Other(format!("could not read a queued change: {err}"))
+            })?,
+            attempt_count,
+        }),
+        None if was_accepted(&entry.operation_id) => Standing::Settled,
+        None => Standing::Purged,
+    })
 }
 
 /// Whether the entry stamped `operation_id` is still queued. The stamp is a
@@ -486,8 +558,9 @@ pub enum GroupState {
 
 /// [`GroupState`] of the entries stamped `operations`.
 ///
-/// An entry leaves the queue once the server accepts it, and stays marked
-/// when it is refused, so the rows left say it all, provided the queue is
+/// An entry leaves the queue once the server accepts it ([`accept`]) and stays
+/// marked when it is refused, until that is dismissed: one that is gone with
+/// no word of its acceptance was not taken. All of it provided the queue is
 /// still the one they were put in: a sign-in to another account empties it,
 /// which the caller checks first.
 pub async fn group_state(
@@ -502,10 +575,10 @@ pub async fn group_state(
                 .fetch_optional(&mut *conn)
                 .await?;
         match failed_at {
-            Some(Some(_)) if index == 0 => return Ok(GroupState::Refused),
-            Some(Some(_)) => return Ok(GroupState::PartlyRefused),
             Some(None) => state = GroupState::Waiting,
-            None => {}
+            None if was_accepted(operation) => {}
+            _ if index == 0 => return Ok(GroupState::Refused),
+            _ => return Ok(GroupState::PartlyRefused),
         }
     }
     Ok(state)
@@ -634,6 +707,80 @@ pub async fn mark_failed(conn: &mut SqliteConnection, id: i64, error: &str) -> A
     Ok(())
 }
 
+/// Give up on the changes queued behind the refused entry `id` that name
+/// positions in `playlist_id`, and say how many went.
+///
+/// They were made on a list the refused change was part of, so what they point
+/// at is another track on the server, or none. Appends name no position and
+/// still go.
+pub async fn give_up_positions(
+    conn: &mut SqliteConnection,
+    id: i64,
+    playlist_id: &str,
+) -> AppResult<u64> {
+    let result = sqlx::query(
+        "UPDATE remote_mutation
+            SET failed_at = ?, last_error = ?
+          WHERE id > ? AND failed_at IS NULL AND kind = 'update_playlist'
+            AND json_extract(payload, '$.playlist_id') = ?
+            AND json_array_length(payload, '$.remove_indexes') > 0",
+    )
+    .bind(now_ms())
+    .bind("made on a list the server refused a change of")
+    .bind(id)
+    .bind(playlist_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Settle the queued playlist change `change` is the server's account of, and
+/// answer the playlist it created, if that is what it did.
+///
+/// An event names the operation that made it, so one of ours is proof the
+/// server took it, whether or not its answer ever got here. Left in the queue
+/// it would be asked again for nothing and, until then, be counted twice: in
+/// the list the event carries, and among the edits put back on top of it.
+///
+/// Playlists only: what a share or a track correction leaves in the queue for
+/// is in the answer alone, and the rest is not listed by position.
+pub async fn settle_told(
+    conn: &mut SqliteConnection,
+    change: &SyncChange,
+) -> AppResult<Option<CreatedPlaylist>> {
+    let Some(operation_id) = change.operation_id.as_deref() else {
+        return Ok(None);
+    };
+    if change.entity_type != "playlist" || is_reserved_for_placeholders(&change.entity_id) {
+        return Ok(None);
+    }
+    let queued: Option<(i64, String)> = sqlx::query_as(
+        "SELECT id, payload FROM remote_mutation
+          WHERE operation_id = ? AND failed_at IS NULL
+            AND kind IN ('create_playlist', 'update_playlist', 'delete_playlist')",
+    )
+    .bind(operation_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((id, payload)) = queued else {
+        return Ok(None);
+    };
+    let created = match serde_json::from_str(&payload) {
+        Ok(Mutation::CreatePlaylist { local_id, .. }) => {
+            resolve_placeholder(conn, &local_id, &change.entity_id).await?;
+            Some(CreatedPlaylist {
+                placeholder: local_id,
+                id: change.entity_id.clone(),
+            })
+        }
+        Ok(_) => None,
+        // The next pass marks it, with a line in the log.
+        Err(_) => return Ok(None),
+    };
+    accept(conn, id, operation_id).await?;
+    Ok(created)
+}
+
 /// Drop every entry that has been given up on, and say how many went.
 ///
 /// The count of refused changes is reported in Settings and, until this
@@ -676,18 +823,16 @@ pub async fn resolve_placeholder(
     // placeholder. If it did, copying the placeholder over it collides on
     // the primary key and re-pointing its tracks collides on
     // `(playlist_remote_id, position)`. In that case the projection is
-    // authoritative — just drop the placeholder side.
+    // authoritative — just drop the placeholder side. What is queued behind
+    // the creation is not on its list yet: the caller lists the playlist
+    // again from what the server says, once the entries below bear its name.
     let already_projected: i64 =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM remote_playlist WHERE remote_id = ?)")
             .bind(remote_id)
             .fetch_one(&mut *conn)
             .await?;
 
-    let owed = if already_projected != 0 {
-        // The echo named what the creation carried, not what is queued behind
-        // it. Read before those entries take the playlist's real name: edits
-        // made under that one since are on its list already.
-        let owed = owed_track_edits(conn, placeholder).await?;
+    if already_projected != 0 {
         sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
             .bind(placeholder)
             .execute(&mut *conn)
@@ -696,7 +841,6 @@ pub async fn resolve_placeholder(
             .bind(placeholder)
             .execute(&mut *conn)
             .await?;
-        owed
     } else {
         sqlx::query(
             "INSERT INTO remote_playlist
@@ -719,16 +863,9 @@ pub async fn resolve_placeholder(
             .bind(placeholder)
             .execute(&mut *conn)
             .await?;
-        Vec::new()
-    };
-
-    rewrite_queued_references(conn, placeholder, remote_id).await?;
-    if !owed.is_empty() {
-        let listed = projection::listed_tracks(conn, remote_id).await?;
-        let listed = projection::edited(listed, &owed);
-        projection::write_tracks(conn, remote_id, &listed).await?;
     }
-    Ok(())
+
+    rewrite_queued_references(conn, placeholder, remote_id).await
 }
 
 /// The share equivalent, plus the one thing only the creator ever learns.

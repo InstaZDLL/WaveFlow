@@ -524,6 +524,13 @@ digest that write the missing links. Then the playlist travels whole. The
 uploads themselves are resumable and partial; it is the playlist's _visibility_
 that is transactional.
 
+Within one limit, which is the server's: it reads 16 KiB of a playlist request,
+some 420 tracks. A longer playlist leaves whole and in order, as a creation and
+the appends behind it, and another client reading it meanwhile sees the
+beginning. It ends whole, a push cut short going on where it stopped; if the
+server refuses a part for good, the application says that the playlist is there
+in part. Publishing it at once would take a request the server does not have.
+
 "Also create on the server", in the dialog that creates a playlist, is the one
 place that does not follow it. It is asked for in the middle of another gesture,
 where blocking on an unlinked track would mean no playlist on the server at all,

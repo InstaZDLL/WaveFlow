@@ -13,6 +13,17 @@ use std::sync::{Arc, Mutex};
 // sign-in's own `persist_session`, which purges A's queue, then queues its own.
 
 pub(crate) const PROFILE: i64 = 7;
+
+async fn pass(
+    state: &AppState,
+    profile_id: i64,
+    client: &RemoteClient<'_>,
+) -> AppResult<DrainReport> {
+    let mut report = DrainReport::default();
+    run_pass(state, profile_id, client, &mut report).await?;
+    Ok(report)
+}
+
 const TOKEN_A: &str = "wfa_account_a";
 const TOKEN_B: &str = "wfa_account_b";
 const TOKEN_A_AGAIN: &str = "wfa_account_a_again";
@@ -640,8 +651,11 @@ struct Playlists {
     /// Every request it took, by method and path, with its size.
     seen: Mutex<Vec<(String, usize)>>,
     held: Mutex<Vec<String>>,
-    /// The operations it carried out.
-    done: Mutex<std::collections::HashSet<String>>,
+    /// Its journal: the operation of each change made, and what it held then.
+    told: Mutex<Vec<(String, Vec<String>)>>,
+    /// The next read of the playlist finds another device at work: it adds
+    /// `x` right after, and this profile hears of it before the answer.
+    crossed: Mutex<Option<sqlx::SqlitePool>>,
     /// What goes wrong with the requests to come, in their order.
     hiccups: Mutex<std::collections::VecDeque<Option<Hiccup>>>,
     refuse_adds: bool,
@@ -653,6 +667,34 @@ enum Hiccup {
     Down,
     /// All is done, and the answer never comes back.
     AnswerLost,
+    /// All is done, and the answer does not say what the playlist holds.
+    Terse,
+    /// Nothing is done, and never will be.
+    Refused,
+}
+
+impl Playlists {
+    /// Another device changes the playlist.
+    fn elsewhere(&self, change: impl FnOnce(&mut Vec<String>)) {
+        let mut held = self.held.lock().unwrap();
+        change(&mut held);
+        let operation = uuid::Uuid::new_v4().to_string();
+        self.told.lock().unwrap().push((operation, held.clone()));
+    }
+
+    fn holds(&self) -> Vec<String> {
+        self.held.lock().unwrap().clone()
+    }
+
+    fn answer(&self) -> axum::response::Response {
+        use axum::response::IntoResponse;
+        let songs: Vec<_> = self
+            .holds()
+            .into_iter()
+            .map(|id| serde_json::json!({ "id": id }))
+            .collect();
+        axum::Json(serde_json::json!({ "id": "server-playlist", "songs": songs })).into_response()
+    }
 }
 
 /// What the server reads of a playlist request's body, at most.
@@ -664,10 +706,10 @@ async fn playlists(
 ) -> axum::response::Response {
     use axum::{http::StatusCode, response::IntoResponse};
     let called = format!("{} {}", request.method(), request.uri().path());
-    let operation = request.headers()["x-waveflow-operation-id"]
-        .to_str()
-        .unwrap()
-        .to_owned();
+    let operation = request
+        .headers()
+        .get("x-waveflow-operation-id")
+        .map(|operation| operation.to_str().unwrap().to_owned());
     let body = axum::body::to_bytes(request.into_body(), usize::MAX)
         .await
         .unwrap();
@@ -680,6 +722,22 @@ async fn playlists(
     if hiccup == Some(Hiccup::Down) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    if hiccup == Some(Hiccup::Refused) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    if called == "GET /api/v2/playlists/server-playlist" {
+        let answer = server.answer();
+        let crossed = server.crossed.lock().unwrap().take();
+        if let Some(pool) = crossed {
+            server.elsewhere(|held| held.push("x".into()));
+            sqlx::query("UPDATE remote_binding SET cursor = cursor + 1")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        return answer;
+    }
+    let operation = operation.unwrap();
     if body.len() > PLAYLIST_BODY_LIMIT {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
@@ -687,7 +745,8 @@ async fn playlists(
     if !creation && server.refuse_adds {
         return StatusCode::NOT_FOUND.into_response();
     }
-    if server.done.lock().unwrap().insert(operation) {
+    let mut told = server.told.lock().unwrap();
+    if !told.iter().any(|(done, _)| *done == operation) {
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let named = |key: &str| -> Vec<String> {
             serde_json::from_value(body.get(key).cloned().unwrap_or(serde_json::json!([]))).unwrap()
@@ -704,14 +763,16 @@ async fn playlists(
             held.remove(position);
         }
         held.extend(named(if creation { "track_ids" } else { "add" }));
+        told.push((operation, held.clone()));
     }
+    drop(told);
     if hiccup == Some(Hiccup::AnswerLost) {
         return StatusCode::BAD_GATEWAY.into_response();
     }
-    if creation {
-        return axum::Json(serde_json::json!({ "id": "server-playlist" })).into_response();
+    if hiccup == Some(Hiccup::Terse) {
+        return StatusCode::NO_CONTENT.into_response();
     }
-    StatusCode::NO_CONTENT.into_response()
+    server.answer()
 }
 
 async fn playlist_bench(refuse_adds: bool) -> (Bench, Arc<Playlists>) {
@@ -766,26 +827,42 @@ async fn shown(bench: &Bench, playlist: &str) -> Vec<String> {
         .unwrap()
 }
 
-/// The server's journal says what it holds now.
-async fn echo(bench: &Bench, server: &Playlists) {
-    let held = server.held.lock().unwrap().clone();
+/// The sync reads what the server's journal has told since the last time, and
+/// answers the playlists of ours it says were created.
+async fn echo(bench: &Bench, server: &Playlists) -> Vec<CreatedPlaylist> {
+    let told = server.told.lock().unwrap().clone();
+    let mut created = Vec::new();
     let mut conn = bench.pool.acquire().await.unwrap();
-    projection::apply_change(
-        &mut conn,
-        &crate::remote::dto::SyncChange {
-            cursor: 1,
+    let after = binding::read(&mut conn)
+        .await
+        .unwrap()
+        .unwrap()
+        .identity
+        .cursor()
+        .unwrap();
+    for (index, (operation, held)) in told.into_iter().enumerate() {
+        let cursor = index as i64 + 1;
+        if cursor <= after {
+            continue;
+        }
+        let change = crate::remote::dto::SyncChange {
+            cursor,
             entity_type: "playlist".into(),
             entity_id: "server-playlist".into(),
             action: "upsert".into(),
+            operation_id: Some(operation),
             payload: serde_json::json!({
                 "id": "server-playlist", "name": "Mix", "track_ids": held,
             }),
             origin_device_id: None,
             changed_at: 1,
-        },
-    )
-    .await
-    .unwrap();
+        };
+        crate::remote::sync::apply_told(&mut conn, &change, &mut created)
+            .await
+            .unwrap();
+        binding::advance_cursor(&mut conn, cursor).await.unwrap();
+    }
+    created
 }
 
 /// A playlist too long for one request goes as a creation and appends, all in
@@ -981,34 +1058,91 @@ async fn a_push_cut_short_resumes_without_a_double_or_a_shorter_playlist() {
     assert_eq!(shown(&bench, "server-playlist").await, tracks);
 
     let report = push(&bench).await;
-    assert_eq!((report.failed, report.stopped_early), (0, false));
+    // The journal told of it: only the last one is left to send.
+    assert_eq!(
+        (report.sent, report.failed, report.stopped_early),
+        (1, 0, false)
+    );
     assert_eq!(*server.held.lock().unwrap(), tracks);
     echo(&bench, &server).await;
     assert_eq!(shown(&bench, "server-playlist").await, tracks);
 }
 
 /// The creation's answer is lost and the journal brings the playlist first,
-/// with the tracks the creation carried: the rest is queued under the
-/// placeholder, and must not be lost with it.
+/// with the tracks the creation carried: that is the answer. The playlist takes
+/// its name here, the creation is not asked again, and the tracks queued behind
+/// it are not lost with the placeholder.
 #[tokio::test]
-async fn an_echo_ahead_of_the_creations_answer_does_not_shorten_the_playlist() {
+async fn the_journal_answers_for_a_creation_whose_answer_was_lost() {
     let (bench, server) = playlist_bench(false).await;
     server
         .hiccups
         .lock()
         .unwrap()
-        .extend([Some(Hiccup::AnswerLost), None, Some(Hiccup::Down)]);
+        .extend([Some(Hiccup::AnswerLost), Some(Hiccup::Down)]);
     let tracks = some_tracks(980);
     let queued = queue_playlist(&bench, &tracks).await;
 
     assert!(push(&bench).await.stopped_early);
-    echo(&bench, &server).await;
-    assert!(push(&bench).await.stopped_early);
+    let created = echo(&bench, &server).await;
 
+    assert_eq!(
+        created,
+        [CreatedPlaylist {
+            placeholder: queued.local_id.clone(),
+            id: "server-playlist".into(),
+        }]
+    );
     assert_eq!(shown(&bench, "server-playlist").await, tracks);
     assert!(shown(&bench, &queued.local_id).await.is_empty());
+    assert!(push(&bench).await.stopped_early);
+    assert_eq!(shown(&bench, "server-playlist").await, tracks);
     push(&bench).await;
-    assert_eq!(*server.held.lock().unwrap(), tracks);
+    assert_eq!(server.holds(), tracks);
+    assert_eq!(shown(&bench, "server-playlist").await, tracks);
+    assert_eq!(
+        state_of(&bench, &queued.operations).await,
+        mutation::GroupState::Sent
+    );
+    let creations = server
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(call, _)| call == "POST /api/v2/playlists")
+        .count();
+    assert_eq!(creations, 1);
+}
+
+async fn add(bench: &Bench, track: &str) {
+    let mut tx = bench.pool.begin().await.unwrap();
+    crate::remote::write::add_playlist_tracks_in_tx(
+        &mut tx,
+        "server-playlist",
+        &[track.to_owned()],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn remove(bench: &Bench, position: usize) {
+    let mut tx = bench.pool.begin().await.unwrap();
+    crate::remote::write::remove_playlist_tracks_in_tx(&mut tx, "server-playlist", &[position])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn settled_abc() -> (Bench, Arc<Playlists>) {
+    let (bench, server) = playlist_bench(false).await;
+    settled_playlist(&bench, &["a", "b", "c"].map(str::to_owned)).await;
+    (bench, server)
+}
+
+fn fail_next(server: &Playlists, hiccups: impl IntoIterator<Item = Hiccup>) {
+    let mut coming = server.hiccups.lock().unwrap();
+    coming.extend(hiccups.into_iter().map(Some));
 }
 
 /// An edit and what another device adds to the same playlist meanwhile, with
@@ -1016,31 +1150,29 @@ async fn an_echo_ahead_of_the_creations_answer_does_not_shorten_the_playlist() {
 /// list shows both, once each, which is what the server ends up with.
 #[tokio::test]
 async fn an_unanswered_edit_is_neither_applied_twice_nor_lost_on_screen() {
-    use crate::remote::write::{add_playlist_tracks_in_tx, remove_playlist_tracks_in_tx};
     for hiccup in [Hiccup::AnswerLost, Hiccup::Down] {
         for elsewhere in [false, true] {
             for adds in [false, true] {
-                let (bench, server) = playlist_bench(false).await;
-                settled_playlist(&bench, &["a", "b", "c"].map(str::to_owned)).await;
-                server.hiccups.lock().unwrap().push_back(Some(hiccup));
-                let mut tx = bench.pool.begin().await.unwrap();
+                let (bench, server) = settled_abc().await;
+                fail_next(&server, [hiccup]);
                 if adds {
-                    add_playlist_tracks_in_tx(&mut tx, "server-playlist", &["d".into()]).await
+                    add(&bench, "d").await;
                 } else {
-                    remove_playlist_tracks_in_tx(&mut tx, "server-playlist", &[1]).await
+                    remove(&bench, 1).await;
                 }
-                .unwrap();
-                tx.commit().await.unwrap();
 
                 assert!(push(&bench).await.stopped_early);
                 if elsewhere {
-                    server.held.lock().unwrap().push("x".into());
+                    server.elsewhere(|held| held.push("x".into()));
                 }
                 echo(&bench, &server).await;
                 let listed = shown(&bench, "server-playlist").await;
 
-                assert_eq!(push(&bench).await.sent, 1);
-                assert_eq!(listed, *server.held.lock().unwrap());
+                // The journal answers for the one that was taken.
+                let sent = push(&bench).await.sent;
+                assert_eq!(sent, usize::from(hiccup == Hiccup::Down));
+                assert_eq!(listed, server.holds());
+                assert_eq!(listed, shown(&bench, "server-playlist").await);
                 assert_eq!(listed.contains(&"d".to_owned()), adds);
                 assert_eq!(listed.contains(&"b".to_owned()), adds);
                 assert_eq!(listed.contains(&"x".to_owned()), elsewhere);
@@ -1049,28 +1181,158 @@ async fn an_unanswered_edit_is_neither_applied_twice_nor_lost_on_screen() {
     }
 }
 
+/// The server takes `d`, its answer is lost, and another device takes it out
+/// again before the journal is read. Shown once more, it would shift what the
+/// next removal points at.
+#[tokio::test]
+async fn a_track_another_device_took_out_does_not_come_back_with_a_lost_answer() {
+    for asked_again_first in [false, true] {
+        let (bench, server) = settled_abc().await;
+        fail_next(&server, [Hiccup::AnswerLost]);
+        add(&bench, "d").await;
+        assert!(push(&bench).await.stopped_early);
+        server.elsewhere(|held| {
+            held.retain(|track| track != "d");
+            held.push("x".into());
+        });
+
+        if asked_again_first {
+            assert_eq!(push(&bench).await.sent, 1);
+        } else {
+            echo(&bench, &server).await;
+        }
+
+        let listed = shown(&bench, "server-playlist").await;
+        assert_eq!(listed, ["a", "b", "c", "x"]);
+        let last = listed.len() - 1;
+        remove(&bench, last).await;
+        push(&bench).await;
+        echo(&bench, &server).await;
+        assert_eq!(server.holds(), ["a", "b", "c"]);
+        assert_eq!(shown(&bench, "server-playlist").await, ["a", "b", "c"]);
+    }
+}
+
+/// An answer that does not say what the playlist holds still settles the
+/// change it answers.
+#[tokio::test]
+async fn an_answer_without_the_tracks_is_an_answer() {
+    let (bench, server) = settled_abc().await;
+    fail_next(&server, [Hiccup::Terse]);
+    add(&bench, "d").await;
+
+    let report = push(&bench).await;
+
+    assert_eq!((report.sent, report.failed), (1, 0));
+    assert_eq!(shown(&bench, "server-playlist").await, ["a", "b", "c", "d"]);
+}
+
+/// `a` then `b` are taken out, and the server refuses the first. The second
+/// says "the first of the list", which is `a` there: it is given up too, while
+/// `e`, appended after them, goes. What is shown is what the server holds.
+#[tokio::test]
+async fn a_refused_edit_takes_the_positions_behind_it_along() {
+    let (bench, server) = settled_abc().await;
+    fail_next(&server, [Hiccup::Refused]);
+    remove(&bench, 0).await;
+    remove(&bench, 0).await;
+    add(&bench, "e").await;
+
+    let report = push(&bench).await;
+
+    assert_eq!((report.sent, report.failed), (1, 2));
+    assert_eq!(server.holds(), ["a", "b", "c", "e"]);
+    assert_eq!(shown(&bench, "server-playlist").await, ["a", "b", "c", "e"]);
+    assert_eq!(
+        refusal_of(&bench).await,
+        Some(mutation::PlaylistRefusal::Change)
+    );
+
+    // Made on what the server holds, the same gesture goes through.
+    remove(&bench, 0).await;
+    assert_eq!(push(&bench).await.failed, 0);
+    assert_eq!(server.holds(), ["b", "c", "e"]);
+}
+
+/// The refusal comes, and the server goes away before saying what it holds:
+/// nothing is given up on until it does.
+#[tokio::test]
+async fn a_refusal_waits_for_the_list_it_leaves() {
+    let (bench, server) = settled_abc().await;
+    fail_next(&server, [Hiccup::Refused, Hiccup::Down, Hiccup::Refused]);
+    add(&bench, "d").await;
+
+    let report = push(&bench).await;
+    assert_eq!((report.failed, report.stopped_early), (0, true));
+    assert_eq!(bench.queued().await.len(), 1);
+
+    // Another device's change, told while the list is read, is in it.
+    *server.crossed.lock().unwrap() = Some(bench.pool.clone());
+    assert_eq!(push(&bench).await.failed, 1);
+    assert_eq!(shown(&bench, "server-playlist").await, ["a", "b", "c", "x"]);
+}
+
+/// A pass that ends on an error still says what it settled before.
+#[tokio::test]
+async fn a_pass_cut_by_an_error_still_tells_the_playlist_it_created() {
+    let (bench, _server) = playlist_bench(false).await;
+    let queued = queue_playlist(&bench, &some_tracks(500)).await;
+    // What waits is emptied as soon as the creation is out of the queue.
+    sqlx::query(
+        "CREATE TRIGGER emptied AFTER DELETE ON remote_mutation
+          WHEN OLD.kind = 'create_playlist'
+         BEGIN DELETE FROM remote_mutation; END",
+    )
+    .execute(&bench.pool)
+    .await
+    .unwrap();
+
+    let mut report = DrainReport::default();
+    let pass = run_pass(bench.state, PROFILE, &bench.client().await, &mut report).await;
+
+    assert!(pass.is_err());
+    assert!(report.playlists_settled);
+    assert_eq!(report.created[0].placeholder, queued.local_id);
+    // Emptied is not sent.
+    assert_eq!(
+        state_of(&bench, &queued.operations).await,
+        mutation::GroupState::PartlyRefused
+    );
+}
+
 /// The page can be open under the server's identifier before the creation's
-/// answer gets here, and take an edit there.
+/// answer gets here, and take an edit there: it comes after those queued under
+/// the placeholder, which were made first.
 #[tokio::test]
 async fn an_edit_made_before_the_creation_is_answered_is_listed_once() {
     let (bench, server) = playlist_bench(false).await;
-    server
-        .hiccups
-        .lock()
-        .unwrap()
-        .extend([Some(Hiccup::AnswerLost), None, Some(Hiccup::Down)]);
-    queue_playlist(&bench, &["a".to_owned()]).await;
+    fail_next(&server, [Hiccup::AnswerLost, Hiccup::Down]);
+    let mut expected = some_tracks(500);
+    queue_playlist(&bench, &expected).await;
     assert!(push(&bench).await.stopped_early);
-    echo(&bench, &server).await;
-    let mut tx = bench.pool.begin().await.unwrap();
-    crate::remote::write::add_playlist_tracks_in_tx(&mut tx, "server-playlist", &["b".into()])
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    // A snapshot brings it, and names no operation.
+    let mut conn = bench.pool.acquire().await.unwrap();
+    let first = server.holds();
+    projection::apply_change(
+        &mut conn,
+        &serde_json::from_value(serde_json::json!({
+            "cursor": 1, "entity_type": "playlist", "entity_id": "server-playlist",
+            "action": "upsert", "changed_at": 1,
+            "payload": { "id": "server-playlist", "name": "Mix", "track_ids": first },
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    add(&bench, "b").await;
+    expected.push("b".into());
 
-    assert!(push(&bench).await.stopped_early);
+    push(&bench).await;
+    push(&bench).await;
 
-    assert_eq!(shown(&bench, "server-playlist").await, ["a", "b"]);
+    assert_eq!(shown(&bench, "server-playlist").await, expected);
+    assert_eq!(server.holds(), expected);
 }
 
 /// The positions do not fit in one request either, and those of the second
@@ -1201,6 +1463,23 @@ async fn a_playlist_the_server_refuses_to_create_reads_as_refused() {
     mutation::discard_failed(&mut conn).await.unwrap();
     drop(conn);
     assert_eq!(refusal_of(&bench).await, creation);
+}
+
+/// A dismissed refusal leaves the queue as an accepted change does. Whoever
+/// still waits for the outcome must not take one for the other.
+#[tokio::test]
+async fn a_dismissed_refusal_does_not_read_as_sent() {
+    let (bench, _server) = playlist_bench(true).await;
+    let queued = queue_playlist(&bench, &some_tracks(500)).await;
+    push(&bench).await;
+    let mut conn = bench.pool.acquire().await.unwrap();
+    assert_eq!(mutation::discard_failed(&mut conn).await.unwrap(), 1);
+    drop(conn);
+
+    assert_eq!(
+        state_of(&bench, &queued.operations).await,
+        mutation::GroupState::PartlyRefused
+    );
 }
 
 /// A version that sent a playlist whole left its creation refused, too long

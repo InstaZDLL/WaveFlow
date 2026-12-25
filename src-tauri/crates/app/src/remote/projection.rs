@@ -35,7 +35,7 @@
 //! snapshot, because the local state can no longer be trusted to reflect
 //! the journal.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use serde_json::Value;
 use sqlx::SqliteConnection;
@@ -86,12 +86,10 @@ fn clamp_rating(rating: i64) -> i64 {
 /// queue.
 ///
 /// A playlist with edits still queued keeps them on screen
-/// ([`list_playlist`]), so what it lists is read before it is wiped.
+/// ([`list_playlist`]). A snapshot names no operation, so an edit the server
+/// took whose answer was lost shows twice until it is asked again, which the
+/// sync does first and the answer to which lists the playlist anew.
 pub async fn apply_snapshot(conn: &mut SqliteConnection, snapshot: &SyncSnapshot) -> AppResult<()> {
-    let mut shown = HashMap::new();
-    for playlist in &snapshot.playlists {
-        shown.insert(&playlist.id, listed_tracks(conn, &playlist.id).await?);
-    }
     for statement in [
         "DELETE FROM remote_playlist_track WHERE playlist_remote_id NOT GLOB ?",
         "DELETE FROM remote_playlist WHERE remote_id NOT GLOB ?",
@@ -136,8 +134,7 @@ pub async fn apply_snapshot(conn: &mut SqliteConnection, snapshot: &SyncSnapshot
             cache_song(&mut *conn, song).await?;
         }
         let server = playlist.songs.iter().map(|song| song.id.clone()).collect();
-        let shown = shown.remove(&playlist.id).unwrap_or_default();
-        list_playlist(conn, &playlist.id, server, &shown).await?;
+        list_playlist(conn, &playlist.id, server).await?;
     }
 
     for favorite in &snapshot.favorites {
@@ -699,8 +696,7 @@ async fn apply_playlist_upsert(
         .await?;
 
     if let Some(ids) = payload_ids(&change.payload, "track_ids") {
-        let shown = listed_tracks(conn, &id).await?;
-        list_playlist(conn, &id, ids, &shown).await?;
+        list_playlist(conn, &id, ids).await?;
     }
 
     Ok(Outcome::Applied)
@@ -727,24 +723,36 @@ pub(super) async fn listed_tracks(
 /// server has yet to hear: a playlist sent in several requests would shrink
 /// to the first at its echo, until the last one left. And the next edit is
 /// made by position on what is listed here, so that has to be what the
-/// server will hold once it has taken the edits ahead of it. `shown` is what
-/// the playlist listed until now.
+/// server will hold once it has taken the edits ahead of it.
+///
+/// None of the edits still queued may be in `server` already. The journal
+/// tells changes in the order they were made and names the operation of each,
+/// so an edit of ours leaves the queue at its own event
+/// ([`mutation::settle_told`]) and later ones find it gone; an answer comes
+/// for the first entry of the queue, before any other left.
+///
+/// Nothing is listed for a playlist this device no longer has.
 pub(super) async fn list_playlist(
     conn: &mut SqliteConnection,
     playlist_id: &str,
     server: Vec<String>,
-    shown: &[String],
 ) -> AppResult<()> {
-    let owed = mutation::owed_track_edits(conn, playlist_id).await?;
-    write_tracks(conn, playlist_id, &with_owed_edits(server, shown, &owed)).await
-}
-
-/// Replace what `playlist_id` lists.
-pub(super) async fn write_tracks(
-    conn: &mut SqliteConnection,
-    playlist_id: &str,
-    listed: &[String],
-) -> AppResult<()> {
+    let kept: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM remote_playlist WHERE remote_id = ?)")
+            .bind(playlist_id)
+            .fetch_one(&mut *conn)
+            .await?;
+    if !kept {
+        return Ok(());
+    }
+    let listed = edited(
+        server,
+        &mutation::owed_track_edits(conn, playlist_id).await?,
+    );
+    // The usual case: an answer that says what is shown already.
+    if listed == listed_tracks(conn, playlist_id).await? {
+        return Ok(());
+    }
     sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
         .bind(playlist_id)
         .execute(&mut *conn)
@@ -764,47 +772,9 @@ pub(super) async fn write_tracks(
     Ok(())
 }
 
-/// `server`, once it has taken `owed`.
-///
-/// The first owed edit may be in `server` already: the server took it and its
-/// answer was lost, so it stays queued to be asked again. Applied twice, it
-/// would list its tracks twice or remove two others, with no later word of the
-/// server to put that right since a replay changes nothing. So of the two
-/// readings, the one closest to what was `shown` holds: exactly that when this
-/// device alone changed the playlist, and short of what another one did to it
-/// otherwise.
-fn with_owed_edits(server: Vec<String>, shown: &[String], owed: &[TrackEdit]) -> Vec<String> {
-    let Some((_, later)) = owed.split_first() else {
-        return server;
-    };
-    let all = edited(server.clone(), owed);
-    if all == shown {
-        return all;
-    }
-    let already_taken = edited(server, later);
-    if distance(&already_taken, shown) < distance(&all, shown) {
-        already_taken
-    } else {
-        all
-    }
-}
-
-/// How many tracks one list has that the other lacks, both ways, a track
-/// listed twice counting twice.
-fn distance(one: &[String], other: &[String]) -> usize {
-    let mut counts: HashMap<&str, isize> = HashMap::new();
-    for track in one {
-        *counts.entry(track).or_default() += 1;
-    }
-    for track in other {
-        *counts.entry(track).or_default() -= 1;
-    }
-    counts.values().map(|count| count.unsigned_abs()).sum()
-}
-
 /// `tracks` after `edits`, the way the server applies each: the positions
 /// removed, then the tracks appended.
-pub(super) fn edited(mut tracks: Vec<String>, edits: &[TrackEdit]) -> Vec<String> {
+fn edited(mut tracks: Vec<String>, edits: &[TrackEdit]) -> Vec<String> {
     for edit in edits {
         let gone: HashSet<usize> = edit.remove_indexes.iter().copied().collect();
         let mut position = 0;

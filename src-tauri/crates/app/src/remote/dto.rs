@@ -253,6 +253,10 @@ pub struct SyncChange {
     pub entity_type: String,
     pub entity_id: String,
     pub action: String,
+    /// The operation that made the change: for one of ours, the identifier
+    /// its entry carries in the queue.
+    #[serde(default)]
+    pub operation_id: Option<String>,
     #[serde(default)]
     pub payload: serde_json::Value,
     // Part of the wire shape, kept so the DTO mirrors the server's change

@@ -483,16 +483,28 @@ impl<'a> RemoteClient<'a> {
         &self,
         builder: reqwest::RequestBuilder,
     ) -> Result<T, RemoteFailure> {
-        let response = self.send(builder).await?;
-        response.json::<T>().await.map_err(|err| RemoteFailure {
+        let body = self.send_bytes(builder).await?;
+        serde_json::from_slice(&body).map_err(|err| RemoteFailure {
             // A body we cannot parse is not a link problem: the server
             // answered, and its answer is not what the contract
             // promises. Retrying re-fetches the same bytes.
             kind: FailureKind::Permanent,
             status: None,
             code: None,
-            message: format!("malformed response body: {}", describe_http_error(&err)),
+            message: one_line(&format!("malformed response body: {err}")),
         })
+    }
+
+    /// Send a request and read its whole answer. A link that breaks part-way
+    /// through the answer is a broken link: taken for a refusal, it would give
+    /// up for good on a change the server has just made.
+    pub async fn send_bytes(
+        &self,
+        builder: reqwest::RequestBuilder,
+    ) -> Result<Vec<u8>, RemoteFailure> {
+        let response = self.send(builder).await?;
+        let body = response.bytes().await.map_err(RemoteFailure::transport)?;
+        Ok(body.to_vec())
     }
 
     /// Send a request, discarding a successful body. For the `204`

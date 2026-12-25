@@ -26,6 +26,7 @@ fn change(entity_type: &str, action: &str, entity_id: &str, payload: Value) -> S
         entity_type: entity_type.into(),
         entity_id: entity_id.into(),
         action: action.into(),
+        operation_id: None,
         payload,
         origin_device_id: None,
         changed_at: 1_000,

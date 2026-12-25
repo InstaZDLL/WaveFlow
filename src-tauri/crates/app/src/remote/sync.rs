@@ -36,7 +36,9 @@ use crate::{
     remote::{
         binding::{self, RemoteBinding},
         client::RemoteClient,
-        dto::{SongItem, SyncPage, SyncSnapshot},
+        drain::CreatedPlaylist,
+        dto::{SongItem, SyncChange, SyncPage, SyncSnapshot},
+        mutation,
         projection::{self, Outcome},
     },
     state::AppState,
@@ -95,16 +97,13 @@ pub async fn sync_now(state: &AppState, app: Option<&tauri::AppHandle>) -> AppRe
     // anything still queued should have had its chance to become server
     // state first. A failure here is not fatal: the queue keeps its
     // entries and the read half still runs.
-    match crate::remote::drain::drain(state).await {
-        // Told now: the read below can fail, and nothing would say it later.
-        Ok(pushed) => {
-            if let Some(app) = app {
-                crate::remote::drain::tell_playlists(app, &pushed);
-            }
-        }
-        Err(error) => {
-            tracing::debug!(%error, "could not push the outbound queue before syncing");
-        }
+    let mut pushed = crate::remote::drain::DrainReport::default();
+    if let Err(error) = crate::remote::drain::drain(state, &mut pushed).await {
+        tracing::debug!(%error, "could not push the outbound queue before syncing");
+    }
+    // Told now: the read below can fail, and nothing would say it later.
+    if let Some(app) = app {
+        crate::remote::drain::tell_playlists(app, &pushed);
     }
 
     let binding = read_binding(state, profile_id).await?;
@@ -121,6 +120,7 @@ pub async fn sync_now(state: &AppState, app: Option<&tauri::AppHandle>) -> AppRe
         Some(_) => {
             catch_up(
                 state,
+                app,
                 profile_id,
                 &client,
                 binding.identity.cursor().unwrap_or(0),
@@ -177,9 +177,26 @@ pub async fn bootstrap(
     Ok(cursor)
 }
 
+/// Apply one event of the journal, once the queued change it tells of, if any,
+/// has left the queue: what is listed is what the event says with the changes
+/// still queued on top.
+///
+/// Adds to `created` the playlist of ours the event says was created.
+pub(super) async fn apply_told(
+    conn: &mut sqlx::SqliteConnection,
+    change: &SyncChange,
+    created: &mut Vec<CreatedPlaylist>,
+) -> AppResult<Outcome> {
+    created.extend(mutation::settle_told(conn, change).await?);
+    projection::apply_change(conn, change).await
+}
+
 /// Walk the journal from `after` to its end.
+///
+/// `app` is told of the playlists of ours it says were created.
 pub async fn catch_up(
     state: &AppState,
+    app: Option<&tauri::AppHandle>,
     profile_id: i64,
     client: &RemoteClient<'_>,
     after: i64,
@@ -281,8 +298,9 @@ pub async fn catch_up(
         }
 
         let mut failed = false;
+        let mut created = Vec::new();
         for change in &page.changes {
-            match projection::apply_change(&mut tx, change).await {
+            match apply_told(&mut tx, change, &mut created).await {
                 Ok(Outcome::Applied) => report.applied += 1,
                 Ok(Outcome::Ignored) => report.ignored += 1,
                 Err(error) => {
@@ -319,6 +337,9 @@ pub async fn catch_up(
         binding::advance_cursor(&mut tx, next_cursor).await?;
         tx.commit().await?;
         report.cursor = next_cursor;
+        if let Some(app) = app {
+            crate::remote::drain::tell_created(app, &created);
+        }
 
         if !has_more {
             break;
