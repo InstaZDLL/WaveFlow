@@ -364,7 +364,12 @@ pub async fn remote_convert_playlist(
         order.as_deref(),
         &previewed,
     )
-    .await?;
+    .await;
+    // A server playlist whose list is in doubt is one the queue settles.
+    if result.is_err() && direction == "server_to_local" {
+        crate::remote::drain::spawn(app.clone());
+    }
+    let result = result?;
     let mut push = None;
     if let Some(queued) = &result.queued {
         push = Some(

@@ -401,12 +401,7 @@ pub async fn still_listed_at(
     index: usize,
     track_id: &str,
 ) -> AppResult<bool> {
-    if mutation::list_in_doubt(conn, playlist_id).await? {
-        return Err(AppError::shown(
-            crate::error::ShownKind::PlaylistChanged,
-            "the playlist changed meanwhile: nothing was written, try again",
-        ));
-    }
+    refuse_in_doubt(conn, playlist_id).await?;
     let listed: Option<String> = sqlx::query_scalar(
         "SELECT track_remote_id FROM remote_playlist_track
           WHERE playlist_remote_id = ? ORDER BY position LIMIT 1 OFFSET ?",
@@ -416,6 +411,18 @@ pub async fn still_listed_at(
     .fetch_optional(&mut *conn)
     .await?;
     Ok(listed.as_deref() == Some(track_id))
+}
+
+/// An error the user is shown while `playlist_id` lists what the server may not
+/// hold ([`mutation::list_in_doubt`]).
+pub async fn refuse_in_doubt(conn: &mut SqliteConnection, playlist_id: &str) -> AppResult<()> {
+    if mutation::list_in_doubt(conn, playlist_id).await? {
+        return Err(AppError::shown(
+            crate::error::ShownKind::PlaylistChanged,
+            "the playlist changed meanwhile: nothing was written, try again",
+        ));
+    }
+    Ok(())
 }
 
 /// `indexes` are positions in the playlist's **current** order, which is

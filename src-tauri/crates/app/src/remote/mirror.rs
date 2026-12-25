@@ -982,10 +982,19 @@ async fn drop_vanished(pool: &SqlitePool, seen: &HashSet<String>, started: i64) 
         // Clear the flag first: it is what makes the row stop counting as
         // catalogue, whether or not the delete below can fire, and the date
         // with it, as in [`forget_track`].
-        sqlx::query("UPDATE remote_track SET in_catalogue = 0, cached_at = 0 WHERE remote_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        // Unless it was read since the list above, which no lock covered.
+        let left = sqlx::query(
+            "UPDATE remote_track SET in_catalogue = 0, cached_at = 0
+              WHERE remote_id = ? AND cached_at < ?",
+        )
+        .bind(id)
+        .bind(started)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if left == 0 {
+            continue;
+        }
         // Count the deletions, not the visits: a track a playlist still
         // references leaves the catalogue but stays in the table, and
         // reporting it as removed would overstate what the purge did.

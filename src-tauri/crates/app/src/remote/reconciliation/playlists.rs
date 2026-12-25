@@ -398,6 +398,10 @@ where
             "another server account signed in: nothing was copied",
         ));
     }
+    // A copy keeps what it is made from, long after the list is put right.
+    if direction == "server_to_local" {
+        crate::remote::write::refuse_in_doubt(&mut tx, source_id).await?;
+    }
     let linked = linked_tracks_on(&mut tx, direction, source_id, order).await?;
     if linked.files != files || !still_as_read(files, Arc::clone(&read)).await? {
         return Err(preview_changed());

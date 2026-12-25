@@ -1434,6 +1434,32 @@ async fn an_answer_older_than_a_snapshot_does_not_undo_it() {
     queue_playlist(&bench, &["a", "b", "c"].map(str::to_owned)).await;
     assert_eq!(push(&bench).await.sent, 1);
     assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
+
+    // The answer to a new name lists the tracks as well.
+    let (bench, server) = settled_abc().await;
+    *server.snapshotted.lock().unwrap() = Some(bench.state);
+    rename(&bench, "Other").await;
+    assert_eq!(push(&bench).await.sent, 1);
+    assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
+
+    // Nor is it taken because the server will not say what is true now.
+    let (bench, server) = settled_abc().await;
+    *server.snapshotted.lock().unwrap() = Some(bench.state);
+    let refused_read = [None, Some(Hiccup::Refused)];
+    server.hiccups.lock().unwrap().extend(refused_read);
+    rename(&bench, "Other").await;
+    let report = push(&bench).await;
+    assert_eq!((report.sent, report.stopped_early), (0, true));
+    assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
+    assert_eq!(push(&bench).await.sent, 1);
+    assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
+}
+
+async fn rename(bench: &Bench, name: &str) {
+    let name = Some(name.to_owned());
+    crate::remote::write::update_playlist(bench.state, "server-playlist", name, None, None, false)
+        .await
+        .unwrap();
 }
 
 /// A refused change waits for its playlist to be read, and so does what is
@@ -1443,21 +1469,27 @@ async fn a_playlist_that_cannot_be_read_holds_only_its_own_changes() {
     let (bench, server) = settled_abc().await;
     fail_next(&server, [Hiccup::Refused, Hiccup::Garbled]);
     remove(&bench, 0).await;
-    add(&bench, "d").await;
+    // More of them than one read of the queue takes.
+    for _ in 0..BATCH {
+        add(&bench, "d").await;
+    }
     queue_favorite(&bench.pool, "a").await;
 
     assert!(push(&bench).await.stopped_early);
 
     let mut conn = bench.pool.acquire().await.unwrap();
-    let left = mutation::pending(&mut conn, 10).await.unwrap();
+    let left = mutation::pending(&mut conn, 1000).await.unwrap();
     drop(conn);
-    assert_eq!(left.len(), 2);
+    assert_eq!(left.len() as i64, BATCH + 1);
     assert!(left
         .iter()
         .all(|entry| entry.mutation.edited_playlist() == Some("server-playlist")));
     push(&bench).await;
-    assert_eq!(server.holds(), ["b", "c", "d"]);
-    assert_eq!(shown(&bench, "server-playlist").await, ["b", "c", "d"]);
+    push(&bench).await;
+    let mut expected = vec!["b", "c"];
+    expected.resize(2 + BATCH as usize, "d");
+    assert_eq!(server.holds(), expected);
+    assert_eq!(shown(&bench, "server-playlist").await, expected);
 }
 
 /// The server takes a change, its answer is lost, and it says no when asked
@@ -1556,12 +1588,15 @@ async fn a_refusal_waits_for_the_list_it_leaves() {
     drop(conn);
 
     // An answer that says nothing of the playlist is not one that says it is
-    // gone, and a journal that never rests does not hold the queue.
-    fail_next(&server, [Hiccup::Garbled]);
-    let report = push(&bench).await;
-    assert_eq!((report.failed, report.stopped_early), (0, true));
+    // gone, nor is a refusal to say, and a journal that never rests does not
+    // hold the queue.
+    for unread in [Hiccup::Garbled, Hiccup::Refused] {
+        fail_next(&server, [unread]);
+        let report = push(&bench).await;
+        assert_eq!((report.failed, report.stopped_early), (0, true));
+        fail_next(&server, [Hiccup::Refused]);
+    }
     *server.crossed.lock().unwrap() = Some((bench.pool.clone(), usize::MAX));
-    fail_next(&server, [Hiccup::Refused]);
     let report = push(&bench).await;
     assert_eq!((report.failed, report.stopped_early), (0, true));
     server.held.lock().unwrap().truncate(3);

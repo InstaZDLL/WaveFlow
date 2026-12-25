@@ -168,6 +168,20 @@ enum Echo {
     Playlist(Vec<String>),
 }
 
+impl Echo {
+    /// What the playlist it is about holds, if it says it.
+    fn tracks(&self) -> Option<Vec<String>> {
+        match self {
+            Self::Created(created) => created
+                .songs
+                .as_ref()
+                .map(|songs| songs.iter().map(|song| song.id.clone()).collect()),
+            Self::Playlist(held) => Some(held.clone()),
+            Self::Track(_) => None,
+        }
+    }
+}
+
 /// Kick a pass without waiting for it.
 ///
 /// Edge-triggered: called after a local change commits. The change is
@@ -331,17 +345,41 @@ async fn run_pass(
         return Err(account_changed());
     }
 
-    let queued = {
-        let mut conn = pool.acquire().await?;
-        let batch = mutation::pending_batch(&mut conn, BATCH).await?;
-        report.interrupted = batch.interrupted;
-        report.full = batch.entries.len() as i64 >= BATCH;
-        batch.entries
-    };
-
     // The playlists that could not be read back: what else is queued for them
     // waits with the change they are read for, and nothing else does.
     let mut waiting = HashSet::new();
+    let mut after = 0;
+    loop {
+        let queued = {
+            let mut conn = pool.acquire().await?;
+            let batch = mutation::pending_batch(&mut conn, after, BATCH).await?;
+            report.interrupted = batch.interrupted;
+            report.full = batch.entries.len() as i64 >= BATCH;
+            batch.entries
+        };
+        let Some(last) = queued.last() else {
+            return Ok(());
+        };
+        after = last.id;
+        let goes_on = push_batch(client, &pool, queued, &mut waiting, report).await?;
+        // The next pass starts over from what waits, and could see nothing
+        // else: what comes after it goes now.
+        let more = report.full || report.interrupted;
+        if !goes_on || !more || waiting.is_empty() {
+            return Ok(());
+        }
+    }
+}
+
+/// Send `queued`, in its order. See [`run_pass`], which reads it. `false` when
+/// nothing behind it may be sent either.
+async fn push_batch(
+    client: &RemoteClient<'_>,
+    pool: &ProfilePool,
+    queued: Vec<QueuedMutation>,
+    waiting: &mut HashSet<String>,
+    report: &mut DrainReport,
+) -> AppResult<bool> {
     for read in queued {
         // Read after the batch, so the first check also vouches for what
         // the batch read; then before every later request, since a sign-in
@@ -358,20 +396,20 @@ async fn run_pass(
         match send(client, &entry).await {
             Ok(echo) => {
                 let mut tx = pool.begin().await?;
-                let mut read = None;
+                let mut held = echo.as_ref().and_then(Echo::tracks);
                 if let Some(playlist_id) =
                     outdated(&mut tx, &entry.mutation, echo.as_ref(), &snapshot).await?
                 {
                     drop(tx);
-                    match read_current(client, &pool, playlist_id).await? {
-                        Ok(current) => (tx, read) = current,
+                    match read_current(client, pool, playlist_id).await? {
+                        Ok(current) => (tx, held) = current,
                         Err(unread) => {
-                            put_off(&pool, &entry, &unread, report).await?;
+                            put_off(pool, &entry, &unread, report).await?;
                             // What follows a creation names its placeholder,
                             // and would be refused as never created.
-                            let Some(playlist_id) = edited else {
-                                return Ok(());
-                            };
+                            if matches!(entry.mutation, Mutation::CreatePlaylist { .. }) {
+                                return Ok(false);
+                            }
                             waiting.insert(playlist_id.to_owned());
                             continue;
                         }
@@ -412,30 +450,15 @@ async fn run_pass(
                 // the playlist's name: what the server holds, and what it is
                 // still owed on top.
                 let mut relisted = false;
-                match (&entry.mutation, &echo) {
-                    (
-                        Mutation::CreatePlaylist { .. },
-                        Some(Echo::Created(Created {
-                            id,
-                            songs: Some(songs),
-                            ..
-                        })),
-                    ) => {
-                        let held = read
-                            .unwrap_or_else(|| songs.iter().map(|song| song.id.clone()).collect());
-                        relisted = projection::list_playlist(&mut tx, id, held).await?;
+                let changed = match (&entry.mutation, &echo) {
+                    (Mutation::CreatePlaylist { .. }, Some(Echo::Created(created))) => {
+                        Some(&created.id)
                     }
-                    (Mutation::UpdatePlaylist { playlist_id, .. }, echo) => {
-                        let held = read.or_else(|| match echo {
-                            Some(Echo::Playlist(held)) => Some(held.clone()),
-                            _ => None,
-                        });
-                        if let Some(held) = held {
-                            relisted =
-                                projection::list_playlist(&mut tx, playlist_id, held).await?;
-                        }
-                    }
-                    _ => {}
+                    (Mutation::UpdatePlaylist { playlist_id, .. }, _) => Some(playlist_id),
+                    _ => None,
+                };
+                if let (Some(playlist_id), Some(held)) = (changed, held) {
+                    relisted = projection::list_playlist(&mut tx, playlist_id, held).await?;
                 }
                 tx.commit().await?;
                 report.sent += 1;
@@ -457,16 +480,14 @@ async fn run_pass(
                     // read that fails leaves the entry to be asked, and
                     // refused, again.
                     let (mut tx, held) = match edited {
-                        Some(playlist_id) => {
-                            match read_current(client, &pool, playlist_id).await? {
-                                Ok(read) => read,
-                                Err(unread) => {
-                                    put_off(&pool, &entry, &unread, report).await?;
-                                    waiting.insert(playlist_id.to_owned());
-                                    continue;
-                                }
+                        Some(playlist_id) => match read_current(client, pool, playlist_id).await? {
+                            Ok(read) => read,
+                            Err(unread) => {
+                                put_off(pool, &entry, &unread, report).await?;
+                                waiting.insert(playlist_id.to_owned());
+                                continue;
                             }
-                        }
+                        },
                         None => (pool.begin().await?, None),
                     };
                     // Set aside only while the refused entry is the one the
@@ -501,14 +522,14 @@ async fn run_pass(
                     report.playlists_settled |= entry.mutation.playlist_body().is_some();
                 }
                 FailureKind::Transient | FailureKind::Unauthorized => {
-                    put_off(&pool, &entry, &failure.to_string(), report).await?;
-                    return Ok(());
+                    put_off(pool, &entry, &failure.to_string(), report).await?;
+                    return Ok(false);
                 }
             },
         }
     }
 
-    Ok(())
+    Ok(true)
 }
 
 /// Leave `entry` in the queue for a later pass, saying why.
@@ -535,7 +556,7 @@ async fn snapshot_taken(conn: &mut sqlx::SqliteConnection) -> AppResult<Option<i
 ///
 /// A snapshot written since the request left (`sent_under` is the one before)
 /// may be newer than the answer, and nothing in the journal would come after to
-/// say it. An event of the journal is no such case: one that settles the entry
+/// say it. That goes for a new name too, whose answer lists the tracks. An event of the journal is no such case: one that settles the entry
 /// is seen, and any other came before the change. And an answer that names no
 /// track leaves the list as shown, which will not do for one in doubt: the
 /// entry leaving the queue is what ends the doubt.
@@ -545,17 +566,19 @@ async fn outdated<'a>(
     echo: Option<&'a Echo>,
     sent_under: &Option<i64>,
 ) -> AppResult<Option<&'a str>> {
-    let playlist_id = match (mutation, echo) {
-        (Mutation::CreatePlaylist { .. }, Some(Echo::Created(created))) => created.id.as_str(),
-        _ => match mutation.edited_playlist() {
-            Some(playlist_id) => playlist_id,
-            None => return Ok(None),
-        },
+    let (playlist_id, lists) = match (mutation, echo) {
+        (Mutation::CreatePlaylist { .. }, Some(Echo::Created(created))) => (&created.id, true),
+        (Mutation::UpdatePlaylist { playlist_id, .. }, _) => {
+            (playlist_id, mutation.edited_playlist().is_some())
+        }
+        _ => return Ok(None),
     };
-    let unsaid = !matches!(echo, Some(Echo::Playlist(_) | Echo::Created(_)));
-    let asked = snapshot_taken(conn).await? != *sent_under
-        || unsaid && mutation::list_in_doubt(conn, playlist_id).await?;
-    Ok(asked.then_some(playlist_id))
+    let asked = if echo.and_then(Echo::tracks).is_some() {
+        snapshot_taken(conn).await? != *sent_under
+    } else {
+        lists && mutation::list_in_doubt(conn, playlist_id).await?
+    };
+    Ok(asked.then_some(playlist_id.as_str()))
 }
 
 /// The entry read as `read`, if `client` may still send it or write its
@@ -610,9 +633,9 @@ async fn read_current(
     Ok(Err("the journal kept moving while it was read".into()))
 }
 
-/// What the server holds in `playlist_id`, `None` when it says no to the
-/// question: the playlist is gone, or not this account's. An answer that
-/// cannot be read is a failure, not a playlist gone.
+/// What the server holds in `playlist_id`, `None` when it knows no such
+/// playlist, or none this account may see. Any other refusal is a failure, as
+/// is an answer that cannot be read: neither says that the playlist is gone.
 async fn read_playlist(
     client: &RemoteClient<'_>,
     playlist_id: &str,
@@ -624,9 +647,7 @@ async fn read_playlist(
     let path = format!("/api/v2/playlists/{id}");
     match client.send_json::<Answered>(client.get(&path)).await {
         Ok(playlist) => Ok(Some(track_ids(playlist.songs))),
-        Err(failure) if failure.kind == FailureKind::Permanent && failure.status.is_some() => {
-            Ok(None)
-        }
+        Err(failure) if matches!(failure.status, Some(404 | 410)) => Ok(None),
         Err(failure) => Err(failure),
     }
 }

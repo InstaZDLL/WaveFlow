@@ -809,6 +809,45 @@ async fn server_playlist_conversion_preserves_order_and_rejects_duplicates() {
     assert_eq!(inaccessible.items[1].status, "server_gone");
     insert_remote(&pool, "remote-1", b"first bytes", "First remote").await;
 
+    // A removal the snapshot may hold already: the list lacks one too many.
+    sqlx::query(
+        "INSERT INTO remote_mutation (operation_id, kind, payload, created_at)
+         VALUES ('op', 'update_playlist', ?, 0)",
+    )
+    .bind(
+        serde_json::to_string(&crate::remote::mutation::Mutation::UpdatePlaylist {
+            playlist_id: "valid".into(),
+            name: None,
+            comment: None,
+            public: None,
+            add: Vec::new(),
+            remove_indexes: vec![0],
+            clear_comment: false,
+        })
+        .unwrap(),
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO remote_binding
+            (id, server_url, flavour, account_id, device_id, bootstrapped_at, created_at, updated_at)
+         VALUES (1, 'https://server', 'waveflow', 'account', 'device', 1, 0, 0)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        confirm(&pool, "server_to_local", "valid", None).await,
+        Err(AppError::Shown {
+            kind: ShownKind::PlaylistChanged,
+            ..
+        })
+    ));
+    sqlx::query("DELETE FROM remote_mutation")
+        .execute(&pool)
+        .await
+        .unwrap();
     let ready = preview_playlist_conversion(&pool, "server_to_local", "valid", None)
         .await
         .unwrap();

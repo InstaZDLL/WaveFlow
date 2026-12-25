@@ -402,19 +402,25 @@ pub struct PendingBatch {
 /// they are for the diagnostics surface, not for the drain.
 #[cfg(test)]
 pub async fn pending(conn: &mut SqliteConnection, limit: i64) -> AppResult<Vec<QueuedMutation>> {
-    Ok(pending_batch(conn, limit).await?.entries)
+    Ok(pending_batch(conn, 0, limit).await?.entries)
 }
 
 /// [`pending`], saying whether the read stopped short at an unreadable
-/// row, so a drain that empties the queue knows to read once more.
-pub async fn pending_batch(conn: &mut SqliteConnection, limit: i64) -> AppResult<PendingBatch> {
+/// row, so a drain that empties the queue knows to read once more. Only what
+/// was queued behind the entry `after`, zero for everything.
+pub async fn pending_batch(
+    conn: &mut SqliteConnection,
+    after: i64,
+    limit: i64,
+) -> AppResult<PendingBatch> {
     let rows = sqlx::query(
         "SELECT id, operation_id, payload, attempt_count
            FROM remote_mutation
-          WHERE failed_at IS NULL
+          WHERE failed_at IS NULL AND id > ?
           ORDER BY id
           LIMIT ?",
     )
+    .bind(after)
     .bind(limit)
     .fetch_all(&mut *conn)
     .await?;
