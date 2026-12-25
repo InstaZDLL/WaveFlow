@@ -198,8 +198,6 @@ struct RemoteTrack {
     album: Option<String>,
     size: i64,
     full_hash: String,
-    /// [`SERVER_HAS_ROW`]: whether the server is known to have it still.
-    on_server: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -522,13 +520,12 @@ async fn discover_inner(
 }
 
 async fn load_remote_tracks(pool: &SqlitePool) -> AppResult<Vec<RemoteTrack>> {
-    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT rt.remote_id, rt.title, rt.artist, rt.album, rt.size, rt.full_hash,
-                {SERVER_HAS_ROW} AS on_server
-           FROM remote_track rt
-          WHERE rt.size IS NOT NULL AND rt.size >= 0 AND rt.full_hash IS NOT NULL
-          ORDER BY rt.remote_id",
-    )))
+    let rows = sqlx::query(
+        "SELECT remote_id, title, artist, album, size, full_hash
+           FROM remote_track
+          WHERE size IS NOT NULL AND size >= 0 AND full_hash IS NOT NULL
+          ORDER BY remote_id",
+    )
     .fetch_all(pool)
     .await?;
 
@@ -545,7 +542,6 @@ async fn load_remote_tracks(pool: &SqlitePool) -> AppResult<Vec<RemoteTrack>> {
             album: row.try_get("album")?,
             size: row.try_get("size")?,
             full_hash: full_hash.to_ascii_lowercase(),
-            on_server: row.try_get("on_server")?,
         });
     }
     Ok(tracks)
@@ -783,22 +779,30 @@ async fn reconcile(
             .push(local);
     }
 
+    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
+    // Read here: the tracks were before the hashing, which takes minutes, and
+    // the server may have deleted one since. Such a track keeps its row while
+    // a link or a playlist names it: its link is still checked, but it is
+    // matched with nothing.
+    let on_server: HashSet<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT rt.remote_id FROM remote_track rt WHERE {SERVER_HAS_ROW}"
+    )))
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .collect();
     let mut remote_by_hash: HashMap<String, Vec<RemoteTrack>> = HashMap::new();
     let mut remote_by_id = HashMap::new();
     for remote in remote_tracks {
         remote_by_id.insert(remote.id.clone(), remote.clone());
-        // A track the server deleted keeps its row while a link or a playlist
-        // names it: its link is still checked, no new one is made.
-        if !remote.on_server {
-            continue;
+        if on_server.contains(&remote.id) {
+            remote_by_hash
+                .entry(remote.full_hash.clone())
+                .or_default()
+                .push(remote);
         }
-        remote_by_hash
-            .entry(remote.full_hash.clone())
-            .or_default()
-            .push(remote);
     }
 
-    let mut tx = crate::db::lock_waiters::begin_write(pool).await?;
     let preference = bulk::default_preference(&mut tx).await?;
     let link_rows = sqlx::query(
         "SELECT local_track_id, remote_track_id, verified_full_hash
@@ -889,27 +893,20 @@ async fn reconcile(
             continue;
         }
 
-        // Asked again here: the tracks were read before the hashing, minutes
-        // ago, and the feed may have deleted this one since.
-        let linked = sqlx::query(sqlx::AssertSqlSafe(format!(
+        sqlx::query(
             "INSERT INTO remote_track_link
                 (local_track_id, remote_track_id, method, verified_full_hash,
                  status, playback_preference, confirmed_at, verified_at)
-             SELECT ?1, rt.remote_id, 'exact_full_hash', ?3, 'confirmed', ?4, ?5, ?5
-               FROM remote_track rt
-              WHERE rt.remote_id = ?2 AND {SERVER_HAS_ROW}",
-        )))
+             VALUES (?, ?, 'exact_full_hash', ?, 'confirmed', ?, ?, ?)",
+        )
         .bind(local.track.id)
         .bind(&remote.id)
         .bind(hash)
         .bind(preference)
         .bind(now)
+        .bind(now)
         .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if linked == 0 {
-            continue;
-        }
+        .await?;
         linked_local.insert(local.track.id, remote.id.clone());
         linked_remote.insert(remote.id.clone(), local.track.id);
         auto_linked += 1;

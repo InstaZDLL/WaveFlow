@@ -1648,6 +1648,14 @@ async fn a_track_deleted_during_the_hashing_is_not_linked() {
     fs::write(&path, b"same bytes").unwrap();
     insert_local(&pool, 1, &path, "Local").await;
     insert_remote(&pool, "remote-1", b"same bytes", "Remote").await;
+    // Its row stays for the favourite.
+    sqlx::query(
+        "INSERT INTO remote_favorite (entity_type, entity_id, starred_at)
+             VALUES ('track', 'remote-1', 1)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let remotes = load_remote_tracks(&pool).await.unwrap();
     let locals = load_local_candidates(&pool).await.unwrap();
     let scan = hash_local_tracks(locals, HashMap::new(), None, None, 0, false);
@@ -1661,7 +1669,8 @@ async fn a_track_deleted_during_the_hashing_is_not_linked() {
         .await
         .unwrap();
 
-    assert_eq!(report.auto_linked, 0);
+    assert_eq!((report.auto_linked, report.candidates.len()), (0, 0));
+    assert!(confirm_exact(&pool, 1, "remote-1").await.is_err());
     assert!(links(&pool).await.is_empty());
 }
 

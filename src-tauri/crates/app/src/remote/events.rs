@@ -359,6 +359,19 @@ async fn acknowledge(client: &RemoteClient<'_>, library_id: &str, cursor: i64) {
     }
 }
 
+/// Whether an event puts back a track whose row [`mirror::forget_track`] kept.
+async fn brings_back(pool: &SqlitePool, event: &LibraryEvent) -> AppResult<bool> {
+    if (event.entity_type.as_str(), event.action.as_str()) != ("track", "upsert") {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM remote_track WHERE remote_id = ? AND cached_at = 0)",
+    )
+    .bind(&event.entity_id)
+    .fetch_one(pool)
+    .await?)
+}
+
 /// Act on one event.
 async fn apply(
     client: &RemoteClient<'_>,
@@ -370,8 +383,10 @@ async fn apply(
     // applied them from the reply — which is the better source, since it is
     // the state the server settled on rather than a notification that it
     // changed. Skipping them also stops an upload from arriving as a track
-    // this device just discovered.
-    if event.origin_device_id.is_some() && event.origin_device_id == client.device_id() {
+    // this device just discovered. Not one that brings back a track the feed
+    // deleted before it: the reply was applied then, and the deletion since.
+    let own = event.origin_device_id.is_some() && event.origin_device_id == client.device_id();
+    if own && !brings_back(pool, event).await? {
         report.skipped_own += 1;
         return Ok(());
     }

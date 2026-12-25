@@ -923,6 +923,10 @@ pub(super) async fn mirror_track(
 /// leaves the set. The condition on the server is what keeps that once: a
 /// server older than the field leaves every row NULL, and would otherwise have
 /// each single fetched again at every sweep.
+///
+/// A row kept for a track that had left (`cached_at = 0`, [`forget_track`]) is
+/// read again too: the track is back, perhaps with other bytes, and only a
+/// read dates its row again.
 async fn to_fetch(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<Vec<String>> {
     // Every row we hold, whatever its origin.
     let held: HashSet<String> = sqlx::query_scalar("SELECT remote_id FROM remote_track")
@@ -930,10 +934,11 @@ async fn to_fetch(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<Vec<St
         .await?
         .into_iter()
         .collect();
-    let unsaid: HashSet<String> = sqlx::query_scalar(
+    let unread: HashSet<String> = sqlx::query_scalar(
         "SELECT remote_id FROM remote_track
-          WHERE has_clip IS NULL
-            AND EXISTS (SELECT 1 FROM remote_track WHERE has_clip IS NOT NULL)",
+          WHERE cached_at = 0
+             OR (has_clip IS NULL
+                 AND EXISTS (SELECT 1 FROM remote_track WHERE has_clip IS NOT NULL))",
     )
     .fetch_all(pool)
     .await?
@@ -948,7 +953,7 @@ async fn to_fetch(pool: &SqlitePool, seen: &HashSet<String>) -> AppResult<Vec<St
 
     Ok(seen
         .iter()
-        .filter(|id| !held.contains(*id) || unsaid.contains(*id))
+        .filter(|id| !held.contains(*id) || unread.contains(*id))
         .cloned()
         .collect())
 }
@@ -971,8 +976,9 @@ async fn drop_vanished(pool: &SqlitePool, seen: &HashSet<String>, started: i64) 
     let mut tx = pool.begin().await?;
     for id in mirrored.iter().filter(|id| !seen.contains(*id)) {
         // Clear the flag first: it is what makes the row stop counting as
-        // catalogue, whether or not the delete below can fire.
-        sqlx::query("UPDATE remote_track SET in_catalogue = 0 WHERE remote_id = ?")
+        // catalogue, whether or not the delete below can fire, and the date
+        // with it, as in [`forget_track`].
+        sqlx::query("UPDATE remote_track SET in_catalogue = 0, cached_at = 0 WHERE remote_id = ?")
             .bind(id)
             .execute(&mut *tx)
             .await?;

@@ -734,3 +734,34 @@ async fn the_clip_migration_makes_every_walked_album_stale() {
         "the upgrade must send it back through the walk"
     );
 }
+
+/// A linked track the sweep no longer lists keeps its row, which says it left.
+/// Listed again, it is read again: the server gives the same identifier to
+/// another file put at the same path.
+#[tokio::test]
+async fn a_linked_track_that_left_keeps_its_row_and_is_read_again_when_it_is_back() {
+    let pool = pool().await;
+    mirrored_track(&pool, "t-linked").await;
+    sqlx::raw_sql(
+        "INSERT INTO library (id, name, created_at, updated_at) VALUES (1, 'L', 0, 0);
+         INSERT INTO track (id, library_id, file_path, file_hash, file_size, file_modified,
+                            title, duration_ms, added_at)
+             VALUES (1, 1, '/t.flac', 'h', 1, 0, 'T', 0, 0);
+         INSERT INTO remote_track_link (local_track_id, remote_track_id, method,
+                                        verified_full_hash, status, confirmed_at, verified_at)
+             VALUES (1, 't-linked', 'exact_full_hash', 'd', 'confirmed', 1, 1);
+         UPDATE remote_track SET cached_at = 300;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(drop_vanished(&pool, &HashSet::new(), 500).await.unwrap(), 0);
+    let left: (i64, i64) = sqlx::query_as("SELECT in_catalogue, cached_at FROM remote_track")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, (0, 0));
+
+    assert_eq!(sorted_to_fetch(&pool, &["t-linked"]).await, ["t-linked"]);
+}

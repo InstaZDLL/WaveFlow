@@ -9,7 +9,7 @@ use sqlx::{Row, SqliteConnection, SqlitePool};
 use crate::error::{AppError, AppResult, ShownKind};
 
 use super::bulk::{default_preference, popm_to_stars, stars_to_popm};
-use super::{now_ms, valid_full_hash, PreferredLocalPlayback, SERVER_HOLDS};
+use super::{now_ms, valid_full_hash, PreferredLocalPlayback, SERVER_HAS_ROW, SERVER_HOLDS};
 
 /// Confirm one exact pair from an ambiguous group. The local file is re-read
 /// immediately before the transaction so a stale UI cannot confirm old bytes.
@@ -18,13 +18,13 @@ pub async fn confirm_exact(
     local_track_id: i64,
     remote_track_id: &str,
 ) -> AppResult<()> {
-    let row = sqlx::query(
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT t.file_path, t.file_size, t.file_modified,
                 rt.size AS remote_size, rt.full_hash
            FROM track t
            JOIN remote_track rt ON rt.remote_id = ?
-          WHERE t.id = ? AND t.is_available = 1",
-    )
+          WHERE t.id = ? AND t.is_available = 1 AND {SERVER_HAS_ROW}",
+    )))
     .bind(remote_track_id)
     .bind(local_track_id)
     .fetch_optional(pool)

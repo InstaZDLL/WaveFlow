@@ -303,3 +303,28 @@ fn a_payload_without_a_hash_reads_as_absent() {
         Some("abc")
     );
 }
+
+/// An upload from here that gives a deleted track back its identifier: the
+/// feed tells the deletion again after the reply was applied, then our own
+/// event, the only one left to say the track is there.
+#[tokio::test]
+async fn our_own_event_counts_when_it_brings_back_a_deleted_track() {
+    let pool = pool().await;
+    link(&pool, OLD, "confirmed").await;
+    sqlx::query("INSERT INTO remote_track (remote_id, title, cached_at) VALUES ('rt', 'T', 5)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let event: LibraryEvent = serde_json::from_value(serde_json::json!({
+        "cursor": 1, "entity_type": "track", "entity_id": "rt", "action": "upsert",
+        "payload": {}, "changed_at": 0
+    }))
+    .unwrap();
+    assert!(!brings_back(&pool, &event).await.unwrap());
+
+    let mut conn = pool.acquire().await.unwrap();
+    mirror::forget_track(&mut conn, "rt").await.unwrap();
+    drop(conn);
+
+    assert!(brings_back(&pool, &event).await.unwrap());
+}
