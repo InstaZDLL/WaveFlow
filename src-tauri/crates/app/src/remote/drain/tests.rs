@@ -296,6 +296,16 @@ pub(crate) struct Bench {
     _dir: tempfile::TempDir,
 }
 
+/// The state is never dropped, so its database would stay open for as long as
+/// the test process runs, and there are enough benches for that to count
+/// against the limit of open files.
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let pool = self.pool.clone();
+        tauri::async_runtime::spawn(async move { pool.close().await });
+    }
+}
+
 impl Bench {
     /// A profile signed in to account A on a local server, with A's hearts
     /// for `tracks` queued.
