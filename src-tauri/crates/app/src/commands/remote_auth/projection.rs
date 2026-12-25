@@ -335,11 +335,8 @@ async fn playlist_push(
 ) -> AppResult<PlaylistPush> {
     use crate::remote::mutation::GroupState;
     let mut conn = pool.begin().await?;
-    if crate::remote::binding::binding_identity(&mut conn)
-        .await?
-        .as_deref()
-        != Some(binding)
-    {
+    let bound = crate::remote::binding::binding_identity(&mut conn).await?;
+    if !bound.is_some_and(|bound| crate::remote::binding::same_account(&bound, binding)) {
         return Err(crate::error::AppError::shown(
             crate::error::ShownKind::RemoteAccountChanged,
             "another server account signed in while the playlist was being sent",

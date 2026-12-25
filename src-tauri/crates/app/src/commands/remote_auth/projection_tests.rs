@@ -66,3 +66,27 @@ async fn a_queue_emptied_by_another_account_is_not_a_playlist_sent() {
         })
     ));
 }
+
+/// A token refreshed during the push can correct the device. The account is
+/// the same and so is its queue: saying "failed" of a playlist that arrived
+/// would have the user make a second one.
+#[tokio::test]
+async fn a_device_corrected_during_the_push_is_still_the_same_account() {
+    let bench = Bench::new(First::Accept, &[]).await;
+    local_playlist(&bench).await;
+    let binding = account(&bench).await;
+    let (pool, twin) = pinned_twin(bench.state, PROFILE, 10, &binding, None)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE remote_binding SET device_id = 'corrected'")
+        .execute(&bench.pool)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        playlist_push(&pool, &binding, &twin.queued.operations)
+            .await
+            .unwrap(),
+        PlaylistPush::Waiting
+    );
+}

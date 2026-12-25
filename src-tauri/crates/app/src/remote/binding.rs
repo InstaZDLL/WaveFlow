@@ -162,6 +162,21 @@ pub async fn binding_identity(conn: &mut SqliteConnection) -> AppResult<Option<S
         .map_err(|error| AppError::Other(error.to_string()))
 }
 
+/// Whether two [`binding_identity`] strings name the same account on the same
+/// server, under whatever device and library.
+///
+/// For reading what became of something already sent, never for sending: a
+/// refreshed session can correct the device in the middle of a push, which
+/// empties no queue, while another account's sign-in does.
+pub fn same_account(one: &str, other: &str) -> bool {
+    let account = |identity: &str| -> Option<[Option<String>; 4]> {
+        let [server, flavour, account, _device, username, _library] =
+            serde_json::from_str(identity).ok()?;
+        Some([server, flavour, account, username])
+    };
+    account(one).is_some_and(|one| account(other) == Some(one))
+}
+
 /// Create or replace the binding.
 ///
 /// Replacing is a deliberate whole-row overwrite rather than a merge:
