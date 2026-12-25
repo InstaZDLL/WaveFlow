@@ -604,6 +604,9 @@ function mpdField<F extends "enabled" | "port">(
 
 const DESKTOP_LYRICS_FIELD_LABELS: Record<keyof DesktopLyricsStyle, string> = {
   fontSize: "settings.desktopLyrics.fontSize",
+  fontWeight: "settings.desktopLyrics.fontWeight",
+  letterSpacing: "settings.desktopLyrics.letterSpacing",
+  lineHeight: "settings.desktopLyrics.lineHeight",
   backgroundOpacity: "settings.desktopLyrics.background",
   textColor: "settings.desktopLyrics.textColor",
   highlightColor: "settings.desktopLyrics.highlightColor",

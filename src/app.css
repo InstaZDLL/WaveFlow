@@ -649,6 +649,21 @@ html.mini-player-window #root {
   clip-path: inset(-0.6em 0 -0.6em calc(100% - var(--kw-fill, 0%)));
 }
 
+/* In the desktop lyrics window a row can be shorter than its glyphs (a
+   line spacing under 1.375). The line gives the missing height back as
+   padding (`desktopLyricsLineStyle`), but the fill is clipped at the
+   word's own box, which is as short as the row: the sung colour lost the
+   bottom of `g`, `y` and `p` while the base layer under it still drew
+   them. Room above and below, as for a held note; the sides stay the
+   fill's own. */
+.desktop-lyrics-line .karaoke-word__fill {
+  clip-path: inset(-0.6em calc(100% - var(--kw-fill, 0%)) -0.6em 0);
+}
+
+.desktop-lyrics-line .karaoke-word__fill[data-kw-dir="rtl"] {
+  clip-path: inset(-0.6em 0 -0.6em calc(100% - var(--kw-fill, 0%)));
+}
+
 /* A reading under a lyrics line (its romanization, translation, backing
    vocals, a companion line) takes its own direction, `dir="auto"`, so
    its punctuation and word order are its own; it still sits against the
