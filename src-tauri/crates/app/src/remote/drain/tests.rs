@@ -20,7 +20,14 @@ async fn pass(
     client: &RemoteClient<'_>,
 ) -> AppResult<DrainReport> {
     let mut report = DrainReport::default();
-    run_pass(state, profile_id, client, &mut report).await?;
+    run_pass(
+        state,
+        profile_id,
+        client,
+        &mut Reached::default(),
+        &mut report,
+    )
+    .await?;
     Ok(report)
 }
 
@@ -1365,7 +1372,7 @@ async fn a_list_in_doubt_waits_for_what_the_server_holds() {
 
     fail_next(&server, [Hiccup::Garbled, Hiccup::Garbled]);
     let report = push(&bench).await;
-    assert_eq!((report.sent, report.stopped_early), (0, true));
+    assert_eq!((report.sent, report.waiting), (0, true));
     push(&bench).await;
 
     assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
@@ -1449,7 +1456,7 @@ async fn an_answer_older_than_a_snapshot_does_not_undo_it() {
     server.hiccups.lock().unwrap().extend(refused_read);
     rename(&bench, "Other").await;
     let report = push(&bench).await;
-    assert_eq!((report.sent, report.stopped_early), (0, true));
+    assert_eq!((report.sent, report.waiting), (0, true));
     assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
     assert_eq!(push(&bench).await.sent, 1);
     assert_eq!(shown(&bench, "server-playlist").await, ["b", "c"]);
@@ -1474,8 +1481,32 @@ async fn a_playlist_that_cannot_be_read_holds_only_its_own_changes() {
         add(&bench, "d").await;
     }
     queue_favorite(&bench.pool, "a").await;
+    let favorite = async || {
+        let mut conn = bench.pool.acquire().await.unwrap();
+        let left = mutation::pending(&mut conn, 1000).await.unwrap();
+        left.iter()
+            .any(|entry| entry.mutation.edited_playlist().is_none())
+    };
 
-    assert!(push(&bench).await.stopped_early);
+    // The series yields between two batches, where it is told to stop.
+    let mut passes = 0;
+    push_on(bench.state, PROFILE, Reached::default(), |report| {
+        passes += 1;
+        assert!(report.waiting && report.more());
+        false
+    })
+    .await
+    .unwrap();
+    assert_eq!((passes, favorite().await), (1, true));
+
+    fail_next(&server, [Hiccup::Refused, Hiccup::Garbled]);
+    push_on(bench.state, PROFILE, Reached::default(), |_| {
+        passes += 1;
+        true
+    })
+    .await
+    .unwrap();
+    assert_eq!((passes, favorite().await), (3, false));
 
     let mut conn = bench.pool.acquire().await.unwrap();
     let left = mutation::pending(&mut conn, 1000).await.unwrap();
@@ -1582,7 +1613,7 @@ async fn a_refusal_waits_for_the_list_it_leaves() {
     add(&bench, "d").await;
 
     let report = push(&bench).await;
-    assert_eq!((report.failed, report.stopped_early), (0, true));
+    assert_eq!((report.failed, report.waiting), (0, true));
     let mut conn = bench.pool.acquire().await.unwrap();
     assert_eq!(mutation::pending(&mut conn, 10).await.unwrap().len(), 1);
     drop(conn);
@@ -1593,12 +1624,12 @@ async fn a_refusal_waits_for_the_list_it_leaves() {
     for unread in [Hiccup::Garbled, Hiccup::Refused] {
         fail_next(&server, [unread]);
         let report = push(&bench).await;
-        assert_eq!((report.failed, report.stopped_early), (0, true));
+        assert_eq!((report.failed, report.waiting), (0, true));
         fail_next(&server, [Hiccup::Refused]);
     }
     *server.crossed.lock().unwrap() = Some((bench.pool.clone(), usize::MAX));
     let report = push(&bench).await;
-    assert_eq!((report.failed, report.stopped_early), (0, true));
+    assert_eq!((report.failed, report.waiting), (0, true));
     server.held.lock().unwrap().truncate(3);
     fail_next(&server, [Hiccup::Refused]);
 
@@ -1624,7 +1655,14 @@ async fn a_pass_cut_by_an_error_still_tells_the_playlist_it_created() {
     .unwrap();
 
     let mut report = DrainReport::default();
-    let pass = run_pass(bench.state, PROFILE, &bench.client().await, &mut report).await;
+    let pass = run_pass(
+        bench.state,
+        PROFILE,
+        &bench.client().await,
+        &mut Reached::default(),
+        &mut report,
+    )
+    .await;
 
     assert!(pass.is_err());
     assert!(report.playlists_settled);

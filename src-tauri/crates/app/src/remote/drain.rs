@@ -56,6 +56,11 @@ const BATCH: i64 = 100;
 /// would wait for the next unrelated gesture.
 static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Held by the push that runs pass after pass ([`spawn_from`]), so that a
+/// gesture or a sync starts no second one beside it. It keeps the profile whose
+/// last one was stopped from the status bar.
+static SERIES: tokio::sync::Mutex<Option<i64>> = tokio::sync::Mutex::const_new(None);
+
 /// Names the `clear` array accepts, spelled once.
 ///
 /// A name the server does not recognize is **rejected with 422** rather
@@ -72,8 +77,12 @@ pub struct DrainReport {
     pub sent: usize,
     /// Entries that can never succeed and were marked as such.
     pub failed: usize,
-    /// `true` when the pass stopped early on something retryable.
+    /// `true` when the pass stopped on something retryable, a server that does
+    /// not answer for one: nothing behind it goes now.
     pub stopped_early: bool,
+    /// A playlist that could not be read back keeps its changes queued. What is
+    /// behind them goes on.
+    pub waiting: bool,
     /// `true` when the queue read stopped at a row this build cannot read
     /// (set aside as failed): entries may still wait behind it.
     pub interrupted: bool,
@@ -85,6 +94,24 @@ pub struct DrainReport {
     pub full: bool,
     /// The playlists the server created, under the identifiers it gave them.
     pub created: Vec<CreatedPlaylist>,
+}
+
+impl DrainReport {
+    /// More may wait behind what the pass read, and may go now: it read a full
+    /// batch, or up to an unreadable row it set aside.
+    fn more(&self) -> bool {
+        !self.stopped_early && (self.interrupted || self.full)
+    }
+}
+
+/// Where a series of passes stands in the queue.
+#[derive(Debug, Default)]
+struct Reached {
+    /// The last entry read. What is before it was settled, or waits.
+    id: i64,
+    /// The playlists that could not be read back: what else is queued for them
+    /// waits with the change they are read for, and nothing else does.
+    waiting: HashSet<String>,
 }
 
 /// A placeholder the server's identifier has replaced everywhere: a page open
@@ -191,13 +218,36 @@ impl Echo {
 pub fn spawn(handle: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
-        let state = handle.state::<AppState>();
-        let mut report = DrainReport::default();
-        if let Err(error) = drain(state.inner(), &mut report).await {
-            tracing::debug!(%error, "could not push the queue after a local change");
-        }
-        tell_playlists(&handle, &report);
+        push(handle.state::<AppState>().inner(), Some(&handle), true).await;
     });
+}
+
+/// One pass, and the interface told of it through `app`, `None` in a test.
+///
+/// The next one would start over from a playlist that waits, and see nothing
+/// else once a hundred changes do: what is behind them is handed to a push of
+/// its own, unless one is under way or the last was stopped. Only a gesture
+/// (`asked`) starts one again after a stop: the server tells of each change it
+/// is sent, and the sync that follows would undo it.
+pub(super) async fn push(state: &AppState, app: Option<&tauri::AppHandle>, asked: bool) {
+    let Ok(profile_id) = state.require_profile_id().await else {
+        return;
+    };
+    let mut reached = Reached::default();
+    let mut report = DrainReport::default();
+    if let Err(error) = drain_profile(state, profile_id, &mut reached, &mut report).await {
+        report.stopped_early = true;
+        tracing::debug!(%error, "could not push the outbound queue");
+    }
+    let Some(app) = app else { return };
+    tell_playlists(app, &report);
+    if report.waiting && report.more() {
+        if let Ok(series) = SERIES.try_lock() {
+            if asked || *series != Some(profile_id) {
+                spawn_from(app.clone(), profile_id, reached, Some(series));
+            }
+        }
+    }
 }
 
 /// [`spawn`], for a gesture that queued more than one pass holds.
@@ -225,79 +275,104 @@ pub fn spawn_until_settled(
     handle: tauri::AppHandle,
     profile_id: i64,
 ) -> tauri::async_runtime::JoinHandle<()> {
+    spawn_from(
+        handle,
+        profile_id,
+        Reached::default(),
+        SERIES.try_lock().ok(),
+    )
+}
+
+/// [`spawn_until_settled`], from where an earlier pass stopped. `series` is
+/// [`SERIES`], `None` when another push holds it.
+fn spawn_from(
+    handle: tauri::AppHandle,
+    profile_id: i64,
+    reached: Reached,
+    series: Option<tokio::sync::MutexGuard<'static, Option<i64>>>,
+) -> tauri::async_runtime::JoinHandle<()> {
     tauri::async_runtime::spawn(async move {
         use tauri::Manager;
         let state = handle.state::<AppState>();
-        let mut task: Option<crate::tasks::TaskHandle> = None;
-        let mut passes = 0_u32;
+        let announce = || {
+            crate::tasks::start(
+                &handle,
+                crate::tasks::TaskKind::ServerPush,
+                0,
+                crate::tasks::Cancellation::Flag,
+            )
+        };
+        // Behind an earlier pass, the first one here is the second already.
+        let mut task = (reached.id > 0).then(announce).flatten();
         let mut pushed = 0_u64;
-        loop {
-            if task.as_ref().is_some_and(|task| task.is_cancelling()) {
-                return;
+        let ended = push_on(state.inner(), profile_id, reached, |report| {
+            tell_playlists(&handle, report);
+            if !report.more() {
+                return false;
             }
-            let mut report = DrainReport::default();
-            let pass = drain_profile(state.inner(), Some(profile_id), &mut report).await;
-            tell_playlists(&handle, &report);
-            match pass {
-                // A full batch, or a read that stopped at an unreadable
-                // row it set aside: more may wait. Never after a stop on
-                // something retryable, which the next trigger retries.
-                Ok(()) if !report.stopped_early && (report.interrupted || report.full) => {
-                    passes += 1;
-                    pushed += (report.sent + report.failed) as u64;
-                    if passes == 1 {
-                        task = crate::tasks::start(
-                            &handle,
-                            crate::tasks::TaskKind::ServerPush,
-                            0,
-                            crate::tasks::Cancellation::Flag,
-                        );
-                    }
-                    if let Some(task) = &task {
-                        task.progress(pushed, 0);
-                    }
-                }
-                Ok(()) => return,
-                Err(error) => {
-                    tracing::debug!(%error, "could not push the queue after a bulk change");
-                    return;
-                }
+            pushed += (report.sent + report.failed) as u64;
+            if task.is_none() {
+                task = announce();
             }
+            let Some(task) = &task else { return true };
+            task.progress(pushed, 0);
+            !task.is_cancelling()
+        })
+        .await;
+        if let Some(mut series) = series {
+            let stopped = task.is_some_and(|task| task.is_cancelling());
+            *series = stopped.then_some(profile_id);
+        }
+        if let Err(error) = ended {
+            tracing::debug!(%error, "could not push the queue after a bulk change");
         }
     })
 }
 
-/// Push what is queued. Does nothing, successfully, when there is
-/// nothing to push or nowhere to push it. `report` says what was done, up to
-/// the error if it ends on one.
-pub async fn drain(state: &AppState, report: &mut DrainReport) -> AppResult<()> {
-    drain_profile(state, None, report).await
+/// Pass after pass from `reached`, each going on where the one before stopped,
+/// while more may go and `go_on`, told of every pass, says so.
+async fn push_on(
+    state: &AppState,
+    profile_id: i64,
+    mut reached: Reached,
+    mut go_on: impl FnMut(&DrainReport) -> bool,
+) -> AppResult<()> {
+    loop {
+        let mut report = DrainReport::default();
+        let pass = drain_profile(state, profile_id, &mut reached, &mut report).await;
+        report.stopped_early |= pass.is_err();
+        let go_on = go_on(&report);
+        pass?;
+        if !go_on || !report.more() {
+            return Ok(());
+        }
+    }
 }
 
-/// [`drain`], for the queue of `profile` when one is given: another profile
+/// Push what `profile_id` has queued behind `reached`. Does nothing,
+/// successfully, when there is nothing to push or nowhere to push it. `report`
+/// says what was done, up to the error if it ends on one. Another profile
 /// active by then answers `ProfileChanged` and sends nothing.
 async fn drain_profile(
     state: &AppState,
-    profile: Option<i64>,
+    profile_id: i64,
+    reached: &mut Reached,
     report: &mut DrainReport,
 ) -> AppResult<()> {
     if offline::is_offline() {
         return Ok(());
     }
-    // Capture the profile once and pin BOTH the client and the pool to it,
-    // so the whole pass reads tokens and writes the queue for the same
-    // profile even if a switch lands mid-drain.
-    let profile_id = match profile {
-        Some(profile_id) => profile_id,
-        None => state.require_profile_id().await?,
-    };
+    // Both the client and the pool are pinned to the one profile, so the whole
+    // pass reads tokens and writes the queue for the same one even if a switch
+    // lands mid-drain.
     let Some(client) = RemoteClient::try_build_for(state, profile_id).await? else {
         return Ok(());
     };
-    run_pass(state, profile_id, &client, report).await
+    run_pass(state, profile_id, &client, reached, report).await
 }
 
-/// One pass of `profile_id`'s queue through `client`, built for it.
+/// One pass of `profile_id`'s queue through `client`, built for it: a batch of
+/// what is behind `reached`, which moves on.
 ///
 /// The queue belongs to the account that wrote it, and a sign-in to another
 /// account empties it (`binding::clear_account_state`) in the transaction
@@ -316,6 +391,7 @@ async fn run_pass(
     state: &AppState,
     profile_id: i64,
     client: &RemoteClient<'_>,
+    reached: &mut Reached,
     report: &mut DrainReport,
 ) -> AppResult<()> {
     // Resolve the leased pool once and keep the handle bound for the whole
@@ -345,41 +421,17 @@ async fn run_pass(
         return Err(account_changed());
     }
 
-    // The playlists that could not be read back: what else is queued for them
-    // waits with the change they are read for, and nothing else does.
-    let mut waiting = HashSet::new();
-    let mut after = 0;
-    loop {
-        let queued = {
-            let mut conn = pool.acquire().await?;
-            let batch = mutation::pending_batch(&mut conn, after, BATCH).await?;
-            report.interrupted = batch.interrupted;
-            report.full = batch.entries.len() as i64 >= BATCH;
-            batch.entries
-        };
-        let Some(last) = queued.last() else {
-            return Ok(());
-        };
-        after = last.id;
-        let goes_on = push_batch(client, &pool, queued, &mut waiting, report).await?;
-        // The next pass starts over from what waits, and could see nothing
-        // else: what comes after it goes now.
-        let more = report.full || report.interrupted;
-        if !goes_on || !more || waiting.is_empty() {
-            return Ok(());
-        }
+    let queued = {
+        let mut conn = pool.acquire().await?;
+        let batch = mutation::pending_batch(&mut conn, reached.id, BATCH).await?;
+        report.interrupted = batch.interrupted;
+        report.full = batch.entries.len() as i64 >= BATCH;
+        batch.entries
+    };
+    if let Some(last) = queued.last() {
+        reached.id = last.id;
     }
-}
 
-/// Send `queued`, in its order. See [`run_pass`], which reads it. `false` when
-/// nothing behind it may be sent either.
-async fn push_batch(
-    client: &RemoteClient<'_>,
-    pool: &ProfilePool,
-    queued: Vec<QueuedMutation>,
-    waiting: &mut HashSet<String>,
-    report: &mut DrainReport,
-) -> AppResult<bool> {
     for read in queued {
         // Read after the batch, so the first check also vouches for what
         // the batch read; then before every later request, since a sign-in
@@ -389,7 +441,7 @@ async fn push_batch(
             continue;
         };
         let edited = entry.mutation.edited_playlist();
-        if edited.is_some_and(|playlist_id| waiting.contains(playlist_id)) {
+        if edited.is_some_and(|playlist_id| reached.waiting.contains(playlist_id)) {
             continue;
         }
         let snapshot = snapshot_taken(&mut *pool.acquire().await?).await?;
@@ -401,16 +453,18 @@ async fn push_batch(
                     outdated(&mut tx, &entry.mutation, echo.as_ref(), &snapshot).await?
                 {
                     drop(tx);
-                    match read_current(client, pool, playlist_id).await? {
+                    match read_current(client, &pool, playlist_id).await? {
                         Ok(current) => (tx, held) = current,
                         Err(unread) => {
-                            put_off(pool, &entry, &unread, report).await?;
+                            put_off(&pool, &entry, &unread).await?;
                             // What follows a creation names its placeholder,
                             // and would be refused as never created.
                             if matches!(entry.mutation, Mutation::CreatePlaylist { .. }) {
-                                return Ok(false);
+                                report.stopped_early = true;
+                                return Ok(());
                             }
-                            waiting.insert(playlist_id.to_owned());
+                            report.waiting = true;
+                            reached.waiting.insert(playlist_id.to_owned());
                             continue;
                         }
                     }
@@ -480,14 +534,17 @@ async fn push_batch(
                     // read that fails leaves the entry to be asked, and
                     // refused, again.
                     let (mut tx, held) = match edited {
-                        Some(playlist_id) => match read_current(client, pool, playlist_id).await? {
-                            Ok(read) => read,
-                            Err(unread) => {
-                                put_off(pool, &entry, &unread, report).await?;
-                                waiting.insert(playlist_id.to_owned());
-                                continue;
+                        Some(playlist_id) => {
+                            match read_current(client, &pool, playlist_id).await? {
+                                Ok(read) => read,
+                                Err(unread) => {
+                                    put_off(&pool, &entry, &unread).await?;
+                                    report.waiting = true;
+                                    reached.waiting.insert(playlist_id.to_owned());
+                                    continue;
+                                }
                             }
-                        },
+                        }
                         None => (pool.begin().await?, None),
                     };
                     // Set aside only while the refused entry is the one the
@@ -522,27 +579,21 @@ async fn push_batch(
                     report.playlists_settled |= entry.mutation.playlist_body().is_some();
                 }
                 FailureKind::Transient | FailureKind::Unauthorized => {
-                    put_off(pool, &entry, &failure.to_string(), report).await?;
-                    return Ok(false);
+                    put_off(&pool, &entry, &failure.to_string()).await?;
+                    report.stopped_early = true;
+                    return Ok(());
                 }
             },
         }
     }
 
-    Ok(true)
+    Ok(())
 }
 
 /// Leave `entry` in the queue for a later pass, saying why.
-async fn put_off(
-    pool: &ProfilePool,
-    entry: &QueuedMutation,
-    why: &str,
-    report: &mut DrainReport,
-) -> AppResult<()> {
+async fn put_off(pool: &ProfilePool, entry: &QueuedMutation, why: &str) -> AppResult<()> {
     let mut conn = pool.acquire().await?;
-    mutation::record_attempt(&mut conn, entry.id, why).await?;
-    report.stopped_early = true;
-    Ok(())
+    mutation::record_attempt(&mut conn, entry.id, why).await
 }
 
 /// When the last snapshot was written, which no two share.

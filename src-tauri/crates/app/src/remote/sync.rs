@@ -97,14 +97,7 @@ pub async fn sync_now(state: &AppState, app: Option<&tauri::AppHandle>) -> AppRe
     // anything still queued should have had its chance to become server
     // state first. A failure here is not fatal: the queue keeps its
     // entries and the read half still runs.
-    let mut pushed = crate::remote::drain::DrainReport::default();
-    if let Err(error) = crate::remote::drain::drain(state, &mut pushed).await {
-        tracing::debug!(%error, "could not push the outbound queue before syncing");
-    }
-    // Told now: the read below can fail, and nothing would say it later.
-    if let Some(app) = app {
-        crate::remote::drain::tell_playlists(app, &pushed);
-    }
+    crate::remote::drain::push(state, app, false).await;
 
     let binding = read_binding(state, profile_id).await?;
 
@@ -134,13 +127,7 @@ pub async fn sync_now(state: &AppState, app: Option<&tauri::AppHandle>) -> AppRe
     // again, its answer says what the playlist holds. Until then no position
     // of that list is taken from the page (`mutation::list_in_doubt`).
     if report.resnapshotted {
-        let mut pushed = crate::remote::drain::DrainReport::default();
-        if let Err(error) = crate::remote::drain::drain(state, &mut pushed).await {
-            tracing::debug!(%error, "could not push the outbound queue after a snapshot");
-        }
-        if let Some(app) = app {
-            crate::remote::drain::tell_playlists(app, &pushed);
-        }
+        crate::remote::drain::push(state, app, false).await;
     }
     Ok(report)
 }
