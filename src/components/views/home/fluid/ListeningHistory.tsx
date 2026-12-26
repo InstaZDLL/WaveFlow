@@ -2,6 +2,8 @@ import { useTranslation } from "react-i18next";
 import { Artwork } from "../../../common/Artwork";
 import { ArtistLink } from "../../../common/ArtistLink";
 import type { RecentPlay } from "../../../../lib/tauri/browse";
+import type { HomeTrackMenu } from "../homeTrackMenu";
+import { recentPlayToTrack } from "../recentPlayToTrack";
 import { clock, relativeTime } from "./format";
 import { SectionHeader } from "./SectionHeader";
 
@@ -10,6 +12,8 @@ interface ListeningHistoryProps {
   loading: boolean;
   currentTrackId: number | null;
   onPlay: (index: number) => void;
+  /** The page's track menu: right click, or the Menu key on a row. */
+  trackMenu: HomeTrackMenu;
   onNavigateToArtist: (artistId: number) => void;
   onSeeAll: () => void;
 }
@@ -25,6 +29,7 @@ export function ListeningHistory({
   loading,
   currentTrackId,
   onPlay,
+  trackMenu,
   onNavigateToArtist,
   onSeeAll,
 }: ListeningHistoryProps) {
@@ -84,10 +89,15 @@ export function ListeningHistory({
                       role="button"
                       tabIndex={0}
                       onClick={() => onPlay(index)}
+                      onContextMenu={(e) =>
+                        trackMenu.open(e, recentPlayToTrack(p))
+                      }
                       onKeyDown={(e) => {
                         // The artist link inside is a button of its own:
                         // its Enter stays its Enter.
                         if (e.target !== e.currentTarget) return;
+                        if (trackMenu.openFromKeyboard(e, recentPlayToTrack(p)))
+                          return;
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
                           onPlay(index);

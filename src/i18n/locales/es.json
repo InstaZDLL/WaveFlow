@@ -2508,6 +2508,11 @@
       "title": "Escanear al iniciar",
       "subtitle": "Vuelve a escanear las bibliotecas automáticamente al iniciar"
     },
+    "shortTracks": {
+      "title": "Ignorar los archivos cortos",
+      "subtitle": "A partir del próximo escaneo, los archivos nuevos más cortos que la duración elegida (tonos, efectos de sonido) no entran en la biblioteca. Las pistas que ya están en ella se quedan.",
+      "minimum": "Duración mínima"
+    },
     "sortIgnoreArticles": {
       "title": "Ignorar artículos al ordenar",
       "subtitle": "Coloca «The Beatles» en la B y «Los Planetas» en la P, en artistas y álbumes."
@@ -3108,6 +3113,10 @@
         "title": "Ocultar la columna sin letra",
         "subtitle": "Cierra la columna de letras cuando la pista no tiene, para que la reproducción actual ocupe todo el ancho. Solo con las letras en columna."
       },
+      "queueColumn": {
+        "title": "Cola de reproducción junto a las letras",
+        "subtitle": "Da a la cola de reproducción su propia columna mientras las letras conservan la suya, si la ventana es lo bastante ancha; si no, vuelve a ser una pestaña. También se ajusta con el botón de la cola en la propia vista. Solo con las letras en columna."
+      },
       "nativeFullscreen": {
         "title": "Pantalla completa nativa",
         "subtitle": "Ocupa toda la pantalla al abrir y restaura tu ventana al cerrar. Desactívalo para mantener una capa en ventana (útil con varios monitores)."
@@ -3419,7 +3428,9 @@
       "reset": "Restablecer apariencia",
       "showNextLine": "Mostrar la línea siguiente",
       "showProgress": "Mostrar barra de progreso",
-      "hideOnPause": "Ocultar en pausa"
+      "hideOnPause": "Ocultar en pausa",
+      "hideTitle": "Ocultar el título y el artista tras unos segundos sin letra sincronizada",
+      "wrapLines": "Partir las líneas demasiado largas en lugar de reducirlas"
     },
     "testTone": {
       "title": "Probar la salida",
@@ -3767,7 +3778,10 @@
     "scanningIn": "Escaneando {{dir}}",
     "doneErrors_one": "{{count}} archivo con error",
     "doneErrors_other": "{{count}} archivos con error",
-    "doneErrors_many": "{{count}} archivos con error"
+    "doneErrors_many": "{{count}} archivos con error",
+    "tooShort_one": "{{count}} archivo demasiado corto, descartado",
+    "tooShort_other": "{{count}} archivos demasiado cortos, descartados",
+    "tooShort_many": "{{count}} archivos demasiado cortos, descartados"
   },
   "system": {
     "tray": {
@@ -3862,6 +3876,7 @@
   },
   "immersive": {
     "togglePanel": "Mostrar / ocultar panel",
+    "toggleQueue": "Mostrar / ocultar cola de reproducción",
     "panelTabs": "Pestañas del panel",
     "theater": "Modo teatro",
     "tracklist": {
@@ -4161,6 +4176,7 @@
         "already_held": "Ya en tu biblioteca, vinculadas: {{count}}",
         "unknown_track": "Desconocidas para el catálogo: {{count}}",
         "unsupported_format": "Formato no admitido: {{count}}",
+        "too_short": "Más cortos que la duración mínima: {{count}}",
         "hash_mismatch": "Contenido inesperado: {{count}}",
         "not_indexed": "No indexadas tras la copia: {{count}}",
         "failed": "Fallidas: {{count}}"
@@ -4413,6 +4429,7 @@
       "alreadyCopied": "Ya copiados antes: {{n}}",
       "inLibrary": "Ya en la biblioteca, omitidos: {{n}}",
       "refused": "Carpetas rechazadas porque contienen una carpeta de la biblioteca: {{n}}",
+      "tooShort": "Demasiado cortos, se dejaron donde estaban: {{n}}",
       "errors": "Copias fallidas: {{n}}",
       "truncated": "Límite alcanzado: arrastra el resto en varias tandas.",
       "cancelled": "Copia detenida; lo que ya se había copiado se ha añadido."

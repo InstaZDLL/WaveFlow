@@ -4,12 +4,15 @@ import { useTranslation } from "react-i18next";
 import { Artwork } from "../../../common/Artwork";
 import { ArtistLink } from "../../../common/ArtistLink";
 import { PrecomputedBlur } from "../../../common/PrecomputedBlur";
+import type { HomeTrackMenu } from "../homeTrackMenu";
 import { useHomeSuggestion } from "../useHomeSuggestion";
 import { FlowLine } from "./SectionHeader";
 import { blurSourceUrl } from "./format";
 
 interface SuggestionOfTheDayProps {
   onNavigateToArtist: (artistId: number) => void;
+  /** The page's track menu, opened on the suggested track. */
+  trackMenu: HomeTrackMenu;
   /** The page's stagger index (`--i`), applied here since the band may
    *  render nothing. */
   style?: CSSProperties;
@@ -24,6 +27,7 @@ interface SuggestionOfTheDayProps {
  */
 export function SuggestionOfTheDay({
   onNavigateToArtist,
+  trackMenu,
   style,
 }: SuggestionOfTheDayProps) {
   const { t } = useTranslation();
@@ -37,6 +41,9 @@ export function SuggestionOfTheDay({
       aria-label={t("home.suggestion.label")}
       className="fe-suggest fe-rise relative isolate overflow-hidden rounded-[1.125rem] bg-[var(--fe-surface)]"
       style={style}
+      onContextMenu={(e) => trackMenu.open(e, track)}
+      // From any of its buttons: the band itself is no tab stop.
+      onKeyDown={(e) => void trackMenu.openFromKeyboard(e, track)}
     >
       {/* The cover's light, under the left half of the band. Keyed on the
           URL so another suggestion cross-fades in. Darkened to half before

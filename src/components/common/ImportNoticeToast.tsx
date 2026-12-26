@@ -79,7 +79,8 @@ export function ImportNoticeToast() {
     void unlisten
       .then(() => takeUnreachableFolders())
       .then((folders) => {
-        if (folders.length > 0) announceImport({ kind: "unreachable", folders });
+        if (folders.length > 0)
+          announceImport({ kind: "unreachable", folders });
       })
       .catch((err) => console.error("[ImportNoticeToast]", err));
     return () => {
@@ -122,6 +123,7 @@ export function ImportNoticeToast() {
       s.in_library > 0 &&
         t("importNotice.dropped.inLibrary", { n: s.in_library }),
       s.refused > 0 && t("importNotice.dropped.refused", { n: s.refused }),
+      s.too_short > 0 && t("importNotice.dropped.tooShort", { n: s.too_short }),
       s.errors > 0 && t("importNotice.dropped.errors", { n: s.errors }),
       s.truncated && t("importNotice.dropped.truncated"),
       s.cancelled && t("importNotice.dropped.cancelled"),

@@ -8,6 +8,7 @@ import { RadioCatalogueCard } from "../RadioCatalogueCard";
 import { SettingsCategoryHeader } from "../SettingsCategoryHeader";
 import { SettingsGroup } from "../SettingsGroup";
 import { PodcastsCard } from "../PodcastsCard";
+import { ShortTracksCard } from "../ShortTracksCard";
 import { ToggleSwitch } from "../ToggleSwitch";
 import {
   ArrowDownAZ,
@@ -113,6 +114,7 @@ export function LibrarySection({
             label={t("settings.scanOnStart.title")}
           />
         </div>
+        <ShortTracksCard />
         <div className="settings-row flex items-center justify-between">
           <div className="flex items-center space-x-4">
             <ArrowDownAZ

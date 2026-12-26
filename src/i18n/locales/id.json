@@ -2441,6 +2441,11 @@
       "title": "Pindai saat mulai",
       "subtitle": "Pindai ulang pustaka secara otomatis saat aplikasi dimulai"
     },
+    "shortTracks": {
+      "title": "Abaikan berkas pendek",
+      "subtitle": "Mulai pemindaian berikutnya, berkas baru yang lebih pendek dari durasi pilihan (nada dering, efek suara) tidak masuk ke pustaka. Lagu yang sudah ada di dalamnya tetap ada.",
+      "minimum": "Durasi minimum"
+    },
     "sortIgnoreArticles": {
       "title": "Abaikan kata sandang saat mengurutkan",
       "subtitle": "“The Beatles” masuk di B dan “Les Rita Mitsouko” di R, pada artis dan album."
@@ -3034,6 +3039,10 @@
         "title": "Sembunyikan kolom jika tanpa lirik",
         "subtitle": "Menutup kolom lirik saat lagu tidak punya lirik, agar tampilan yang sedang diputar memakai seluruh lebar. Hanya saat lirik di samping aktif."
       },
+      "queueColumn": {
+        "title": "Antrean putar di samping lirik",
+        "subtitle": "Memberi antrean putar kolomnya sendiri sementara lirik tetap di kolomnya, jika jendela cukup lebar; jika tidak, antrean kembali menjadi tab. Bisa juga diatur dengan tombol antrean di tampilan itu. Hanya saat lirik di samping aktif."
+      },
       "nativeFullscreen": {
         "title": "Layar penuh sistem",
         "subtitle": "Memenuhi seluruh layar saat dibuka dan memulihkan jendela saat ditutup. Matikan untuk mempertahankan lapisan dalam jendela (berguna pada banyak monitor)."
@@ -3345,7 +3354,9 @@
       "reset": "Atur ulang tampilan",
       "showNextLine": "Tampilkan baris berikutnya",
       "showProgress": "Tampilkan bilah progres",
-      "hideOnPause": "Sembunyikan saat dijeda"
+      "hideOnPause": "Sembunyikan saat dijeda",
+      "hideTitle": "Sembunyikan judul dan artis setelah beberapa detik tanpa lirik tersinkron",
+      "wrapLines": "Pindahkan baris yang terlalu panjang ke baris baru, bukan mengecilkannya"
     },
     "testTone": {
       "title": "Uji keluaran",
@@ -3686,7 +3697,9 @@
     "doneSubtitle": "{{added}} ditambahkan · {{updated}} diperbarui · {{skipped}} dilewati",
     "scanningIn": "Memindai {{dir}}",
     "doneErrors_one": "{{count}} berkas gagal",
-    "doneErrors_other": "{{count}} berkas gagal"
+    "doneErrors_other": "{{count}} berkas gagal",
+    "tooShort_one": "{{count}} berkas terlalu pendek, dilewati",
+    "tooShort_other": "{{count}} berkas terlalu pendek, dilewati"
   },
   "system": {
     "tray": {
@@ -3781,6 +3794,7 @@
   },
   "immersive": {
     "togglePanel": "Tampilkan / sembunyikan panel",
+    "toggleQueue": "Tampilkan / sembunyikan antrean putar",
     "panelTabs": "Tab panel",
     "theater": "Mode teater",
     "tracklist": {
@@ -4043,6 +4057,7 @@
         "already_held": "Sudah ada di pustakamu, ditautkan: {{count}}",
         "unknown_track": "Tidak dikenal katalog: {{count}}",
         "unsupported_format": "Format tidak didukung: {{count}}",
+        "too_short": "Lebih pendek dari durasi minimum: {{count}}",
         "hash_mismatch": "Isi tidak sesuai: {{count}}",
         "not_indexed": "Tidak terindeks setelah disalin: {{count}}",
         "failed": "Gagal: {{count}}"
@@ -4284,6 +4299,7 @@
       "alreadyCopied": "Sudah disalin sebelumnya: {{n}}",
       "inLibrary": "Sudah ada di pustaka, dilewati: {{n}}",
       "refused": "Folder ditolak karena berisi folder pustaka: {{n}}",
+      "tooShort": "Terlalu pendek, dibiarkan di tempatnya: {{n}}",
       "errors": "Salinan gagal: {{n}}",
       "truncated": "Batas tercapai: seret sisanya ke jendela secara bertahap.",
       "cancelled": "Penyalinan dihentikan; yang sudah tersalin telah ditambahkan."

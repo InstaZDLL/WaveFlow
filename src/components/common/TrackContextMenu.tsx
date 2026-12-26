@@ -58,6 +58,9 @@ export interface TrackContextMenuProps {
    *  is hidden — used by views that don't have a sensible refresh
    *  path for the local list. */
   onSetRating?: (trackId: number, popm: number | null) => void;
+  /** The track's rating is not known yet, or could not be read: the rating
+   *  submenu is disabled rather than shown as "no rating". */
+  ratingUnread?: boolean;
   onRemoveFromPlaylist?: (playlistId: number, trackId: number) => void;
   onNavigateToAlbum?: (albumId: number) => void;
   onNavigateToArtist?: (artistId: number) => void;
@@ -99,6 +102,7 @@ export function TrackContextMenu({
   onCreatePlaylist,
   onToggleLike,
   onSetRating,
+  ratingUnread,
   onRemoveFromPlaylist,
   onNavigateToAlbum,
   onNavigateToArtist,
@@ -226,6 +230,7 @@ export function TrackContextMenu({
 
       {onSetRating != null && (
         <ContextMenuSub
+          disabled={ratingUnread}
           icon={
             <Star
               size={14}

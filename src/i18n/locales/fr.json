@@ -2588,6 +2588,11 @@
       "title": "Scanner au démarrage",
       "subtitle": "Rescanner automatiquement les bibliothèques à l'ouverture"
     },
+    "shortTracks": {
+      "title": "Ignorer les fichiers courts",
+      "subtitle": "À partir du prochain scan, les nouveaux fichiers plus courts que la durée choisie (sonneries, bruitages) n'entrent pas dans la bibliothèque. Les titres qui y sont déjà restent.",
+      "minimum": "Durée minimale"
+    },
     "sortIgnoreArticles": {
       "title": "Ignorer les articles au tri",
       "subtitle": "Classe « The Beatles » à B et « Les Rita Mitsouko » à R, dans les artistes et les albums."
@@ -3108,6 +3113,10 @@
         "title": "Masquer la colonne sans paroles",
         "subtitle": "Ferme la colonne des paroles quand le titre n'en a pas, pour laisser toute la place à la lecture en cours. Uniquement avec les paroles en colonne."
       },
+      "queueColumn": {
+        "title": "File d'attente à côté des paroles",
+        "subtitle": "Donne à la file d'attente sa propre colonne pendant que les paroles restent dans la leur, quand la fenêtre est assez large ; sinon, elle redevient un onglet. Se règle aussi avec le bouton File d'attente de la vue. Uniquement avec les paroles en colonne."
+      },
       "nativeFullscreen": {
         "title": "Plein écran natif",
         "subtitle": "Remplit tout l'écran à l'ouverture et restaure votre fenêtre à la fermeture. Désactivez pour garder une surcouche fenêtrée (utile en multi-écran)."
@@ -3419,7 +3428,9 @@
       "reset": "Réinitialiser l'apparence",
       "showNextLine": "Afficher la ligne suivante",
       "showProgress": "Afficher la progression",
-      "hideOnPause": "Masquer pendant la pause"
+      "hideOnPause": "Masquer pendant la pause",
+      "hideTitle": "Masquer le titre et l'artiste après quelques secondes sans paroles synchronisées",
+      "wrapLines": "Passer à la ligne au lieu de réduire les lignes trop longues"
     },
     "testTone": {
       "title": "Tester la sortie",
@@ -3767,7 +3778,10 @@
     "scanningIn": "Scan de {{dir}}",
     "doneErrors_one": "{{count}} fichier en échec",
     "doneErrors_other": "{{count}} fichiers en échec",
-    "doneErrors_many": "{{count}} fichiers en échec"
+    "doneErrors_many": "{{count}} fichiers en échec",
+    "tooShort_one": "{{count}} fichier trop court, laissé de côté",
+    "tooShort_other": "{{count}} fichiers trop courts, laissés de côté",
+    "tooShort_many": "{{count}} fichiers trop courts, laissés de côté"
   },
   "system": {
     "tray": {
@@ -3862,6 +3876,7 @@
   },
   "immersive": {
     "togglePanel": "Afficher / masquer le panneau",
+    "toggleQueue": "Afficher / masquer la file d'attente",
     "panelTabs": "Onglets du panneau",
     "theater": "Mode théâtre",
     "tracklist": {
@@ -4161,6 +4176,7 @@
         "already_held": "Déjà dans votre bibliothèque, reliés : {{count}}",
         "unknown_track": "Inconnus du catalogue : {{count}}",
         "unsupported_format": "Format non pris en charge : {{count}}",
+        "too_short": "Plus courts que la durée minimale : {{count}}",
         "hash_mismatch": "Contenu inattendu : {{count}}",
         "not_indexed": "Non indexés après copie : {{count}}",
         "failed": "Échecs : {{count}}"
@@ -4413,6 +4429,7 @@
       "alreadyCopied": "Déjà copiés auparavant : {{n}}",
       "inLibrary": "Déjà dans la bibliothèque, ignorés : {{n}}",
       "refused": "Dossiers refusés, car ils contiennent un dossier de la bibliothèque : {{n}}",
+      "tooShort": "Trop courts, laissés où ils étaient : {{n}}",
       "errors": "Copies échouées : {{n}}",
       "truncated": "Limite atteinte : déposez le reste en plusieurs fois.",
       "cancelled": "Copie arrêtée ; ce qui était déjà copié a été ajouté."

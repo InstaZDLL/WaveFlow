@@ -33,6 +33,10 @@
 //! and for the same reason — a refusal after the last byte has already spent
 //! the transfer it was supposed to save.
 //!
+//! One refusal may have to wait for the bytes: a track under the profile's
+//! minimum length still enters when the library knows its file, and the
+//! catalogue cannot say so ([`check_length`]).
+//!
 //! ## Already held is a link, not a copy
 //!
 //! A byte-size prefilter followed by a full hash of the few candidates is what
@@ -55,6 +59,7 @@ use tauri::AppHandle;
 
 use super::reconciliation::ExactLink;
 use crate::{
+    commands::scan::{Held, MinDuration},
     error::{AppError, AppResult},
     state::AppState,
 };
@@ -94,6 +99,9 @@ pub enum ImportRefusal {
     /// file in the user's own folder that never becomes a track — clutter with
     /// no way back.
     UnsupportedFormat,
+    /// Shorter than the profile's minimum, with bytes no track of the library
+    /// holds: the scan would keep it out, so it is not copied.
+    TooShort,
     /// The bytes that arrived are not the bytes the catalogue described.
     HashMismatch,
     /// Written, but the scan did not index it — an unreadable container, or a
@@ -140,6 +148,7 @@ struct RemoteTrackMeta {
     track_no: Option<i64>,
     disc_no: Option<i64>,
     suffix: Option<String>,
+    duration_ms: i64,
     size: Option<i64>,
     full_hash: Option<String>,
 }
@@ -405,6 +414,15 @@ async fn import_one(
         }
     }
 
+    // After the twin: linking a track the library already holds adds none.
+    let length = check_length(pool, meta.duration_ms, meta.size).await?;
+    if matches!(length, LengthCheck::TooShort) {
+        return Ok(Prepared::Refused {
+            reason: ImportRefusal::TooShort,
+            local_track_id: None,
+        });
+    }
+
     // The ticket before anything is written into the user's folder: a refusal
     // here — offline, the server, a profile switch — must not leave an empty
     // artist directory or a zero-byte reservation carrying an audio extension
@@ -441,35 +459,53 @@ async fn import_one(
             .0
     ));
 
+    // Both the working file and the empty name we claimed: leaving the
+    // reservation behind would put a zero-byte file in the user's own folder
+    // that nothing explains.
+    let discard = || {
+        let _ = std::fs::remove_file(&part_path);
+        let _ = std::fs::remove_file(&final_path);
+    };
+
     let outcome =
         super::download::stream_to_file(app, remote_track_id, &url, &part_path, PROGRESS_EVENT)
             .await;
-    let (_size, full_hash) = match outcome {
+    let (size, full_hash) = match outcome {
         Ok(pair) => pair,
         Err(err) => {
-            // Both the working file and the empty name we claimed: leaving the
-            // reservation behind would put a zero-byte file in the user's own
-            // folder that nothing explains.
-            let _ = std::fs::remove_file(&part_path);
-            let _ = std::fs::remove_file(&final_path);
+            discard();
             return Err(err);
         }
     };
     if let Some(expected) = meta.full_hash.as_deref() {
         if !expected.eq_ignore_ascii_case(&full_hash) {
-            let _ = std::fs::remove_file(&part_path);
-            let _ = std::fs::remove_file(&final_path);
+            discard();
             return Ok(Prepared::Refused {
                 reason: ImportRefusal::HashMismatch,
                 local_track_id: None,
             });
         }
     }
+    if let LengthCheck::AskTheBytes(held) = length {
+        match holds_the_bytes(held, &part_path, size).await {
+            Ok(true) => {}
+            Ok(false) => {
+                discard();
+                return Ok(Prepared::Refused {
+                    reason: ImportRefusal::TooShort,
+                    local_track_id: None,
+                });
+            }
+            Err(err) => {
+                discard();
+                return Err(err);
+            }
+        }
+    }
     // Lands on the reservation, which is why this is a rename and not a
     // create: the name has been ours since before the first byte.
     if let Err(err) = std::fs::rename(&part_path, &final_path) {
-        let _ = std::fs::remove_file(&part_path);
-        let _ = std::fs::remove_file(&final_path);
+        discard();
         return Err(AppError::from(err));
     }
     Ok(Prepared::Written {
@@ -478,10 +514,48 @@ async fn import_one(
     })
 }
 
+/// What the profile's minimum length says of a track, before its transfer.
+pub(crate) enum LengthCheck {
+    /// Long enough, or of a length nobody knows: the scan takes it.
+    Enters,
+    /// Too short, and no track of the library has its size: the scan would
+    /// keep it out, so there is nothing to fetch.
+    TooShort,
+    /// Too short, but a track may hold its bytes, one whose file is gone or one
+    /// linked elsewhere, which [`local_twin`] passes over. The scan would then
+    /// take the file, and only the bytes can tell ([`holds_the_bytes`]).
+    AskTheBytes(Held),
+}
+
+/// Ask the scan's own rule (`commands::scan::short_files`) of a track that is
+/// still on the server. A `size` the mirror does not know rules nothing out.
+pub(crate) async fn check_length(
+    pool: &SqlitePool,
+    duration_ms: i64,
+    size: Option<i64>,
+) -> AppResult<LengthCheck> {
+    if !MinDuration::load(pool).await?.keeps_out(duration_ms) {
+        return Ok(LengthCheck::Enters);
+    }
+    let held = Held::load(pool).await?;
+    Ok(match size.filter(|size| *size > 0) {
+        Some(size) if !held.has_size(size) => LengthCheck::TooShort,
+        _ => LengthCheck::AskTheBytes(held),
+    })
+}
+
+/// Does a track of the library hold the bytes just written to `path`?
+pub(crate) async fn holds_the_bytes(held: Held, path: &Path, size: u64) -> AppResult<bool> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || held.has(&path, size as i64, None))
+        .await
+        .map_err(|err| AppError::Other(format!("import: comparing the bytes failed: {err}")))
+}
+
 /// What the mirror holds for one track.
 async fn meta(pool: &SqlitePool, remote_track_id: &str) -> AppResult<Option<RemoteTrackMeta>> {
     let row = sqlx::query(
-        "SELECT title, artist, album, track_no, disc_no, suffix, size, full_hash
+        "SELECT title, artist, album, track_no, disc_no, suffix, duration_ms, size, full_hash
            FROM remote_track WHERE remote_id = ?",
     )
     .bind(remote_track_id)
@@ -495,6 +569,7 @@ async fn meta(pool: &SqlitePool, remote_track_id: &str) -> AppResult<Option<Remo
         track_no: row.try_get("track_no")?,
         disc_no: row.try_get("disc_no")?,
         suffix: row.try_get("suffix")?,
+        duration_ms: row.try_get("duration_ms")?,
         size: row.try_get("size")?,
         full_hash: row.try_get("full_hash")?,
     }))

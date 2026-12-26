@@ -14,7 +14,8 @@ interface UsePlayerTrackContextMenuArgs {
   /** Show the rating submenu. Off by default: the queue payload the
    *  player surfaces widen into a `Track` carries no rating, so the
    *  submenu would misreport an already-rated track as unrated. The
-   *  search dropdown's tracks are library rows and turn it on. */
+   *  search dropdown's tracks are library rows and turn it on, and so does
+   *  Home, whose rows the base hook reads in full as the menu opens. */
   enableRating?: boolean;
   /** "Go to album" / "Go to artist", on a surface that can navigate
    *  (the search dropdown); omitted, the entries are not offered. */
@@ -24,8 +25,8 @@ interface UsePlayerTrackContextMenuArgs {
 
 /**
  * Track context menu for the surfaces that don't own a track list of
- * their own — the player surfaces (ImmersiveView, QueuePanel) and the
- * search dropdown. Bundles the liked-id lookup the base
+ * their own — the player surfaces (ImmersiveView, QueuePanel), the
+ * search dropdown and Home, whose rows are plays and a suggestion. Bundles the liked-id lookup the base
  * [`useTrackContextMenu`] needs (which mounts its own "New playlist"
  * dialog), so a caller only wires `onContextMenu={(e) => open(e, track)}`
  * on the row and `{render()}` near its root — reaching "Show in Explorer"

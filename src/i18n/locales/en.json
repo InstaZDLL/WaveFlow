@@ -2444,6 +2444,11 @@
       "title": "Scan at startup",
       "subtitle": "Automatically rescan libraries on startup"
     },
+    "shortTracks": {
+      "title": "Ignore short files",
+      "subtitle": "From the next scan on, new files shorter than the length you choose (ringtones, sound effects) do not enter the library. Tracks already in it stay.",
+      "minimum": "Minimum length"
+    },
     "sortIgnoreArticles": {
       "title": "Ignore articles when sorting",
       "subtitle": "Files “The Beatles” under B and “Les Rita Mitsouko” under R, in artists and albums."
@@ -3037,6 +3042,10 @@
         "title": "Hide the column when there are no lyrics",
         "subtitle": "Closes the lyrics column when a track has none, so the now-playing side takes the full width. Only with the lyrics side column."
       },
+      "queueColumn": {
+        "title": "Play queue beside the lyrics",
+        "subtitle": "Gives the play queue a column of its own while the lyrics keep theirs, when the window is wide enough; otherwise it goes back to being a tab. The view's own Queue button sets it too. Only with the lyrics side column."
+      },
       "nativeFullscreen": {
         "title": "Native fullscreen",
         "subtitle": "Fill the whole screen on open and restore your window on close. Turn off to keep an in-window overlay (useful on multi-monitor setups)."
@@ -3348,7 +3357,9 @@
       "reset": "Reset appearance",
       "showNextLine": "Show next line",
       "showProgress": "Show progress bar",
-      "hideOnPause": "Hide while paused"
+      "hideOnPause": "Hide while paused",
+      "hideTitle": "Hide the title and artist after a few seconds without synced lyrics",
+      "wrapLines": "Wrap lines that are too long instead of shrinking them"
     },
     "testTone": {
       "title": "Test the output",
@@ -3689,7 +3700,9 @@
     "doneSubtitle": "{{added}} added · {{updated}} updated · {{skipped}} skipped",
     "scanningIn": "Scanning {{dir}}",
     "doneErrors_one": "{{count}} file failed",
-    "doneErrors_other": "{{count}} files failed"
+    "doneErrors_other": "{{count}} files failed",
+    "tooShort_one": "{{count}} file too short, left out",
+    "tooShort_other": "{{count}} files too short, left out"
   },
   "system": {
     "tray": {
@@ -3784,6 +3797,7 @@
   },
   "immersive": {
     "togglePanel": "Show / hide panel",
+    "toggleQueue": "Show / hide play queue",
     "panelTabs": "Panel tabs",
     "theater": "Theatre mode",
     "tracklist": {
@@ -4046,6 +4060,7 @@
         "already_held": "Already in your library, linked: {{count}}",
         "unknown_track": "Unknown to the catalogue: {{count}}",
         "unsupported_format": "Unsupported format: {{count}}",
+        "too_short": "Shorter than the minimum length: {{count}}",
         "hash_mismatch": "Unexpected contents: {{count}}",
         "not_indexed": "Not indexed after copying: {{count}}",
         "failed": "Failed: {{count}}"
@@ -4287,6 +4302,7 @@
       "alreadyCopied": "Already copied before: {{n}}",
       "inLibrary": "Already in the library, skipped: {{n}}",
       "refused": "Folders refused because they contain a library folder: {{n}}",
+      "tooShort": "Too short, left where they were: {{n}}",
       "errors": "Failed copies: {{n}}",
       "truncated": "Limit reached: drop the rest in several goes.",
       "cancelled": "Copy stopped; what was already copied has been added."

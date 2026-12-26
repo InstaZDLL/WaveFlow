@@ -2453,6 +2453,11 @@
       "title": "시작 시 스캔",
       "subtitle": "앱을 실행할 때 라이브러리를 자동으로 다시 스캔합니다"
     },
+    "shortTracks": {
+      "title": "짧은 파일 무시",
+      "subtitle": "다음 스캔부터 선택한 길이보다 짧은 새 파일(벨소리, 효과음)은 라이브러리에 추가되지 않습니다. 이미 라이브러리에 있는 곡은 그대로 유지됩니다.",
+      "minimum": "최소 길이"
+    },
     "sortIgnoreArticles": {
       "title": "정렬할 때 관사 무시",
       "subtitle": "아티스트와 앨범에서 “The Beatles”는 B에, “Les Rita Mitsouko”는 R에 정렬합니다."
@@ -3034,6 +3039,10 @@
         "title": "가사가 없으면 가사 열 숨기기",
         "subtitle": "곡에 가사가 없으면 가사 열을 닫아 재생 중 화면이 전체 너비를 쓰게 합니다. 가사 측면 표시를 사용할 때만 적용됩니다."
       },
+      "queueColumn": {
+        "title": "가사 옆에 재생 대기열 표시",
+        "subtitle": "창이 충분히 넓으면 가사 열은 그대로 두고 재생 대기열을 별도의 열에 표시합니다. 좁으면 다시 탭으로 돌아갑니다. 화면의 재생 대기열 버튼으로도 바꿀 수 있습니다. 가사 측면 표시를 사용할 때만 적용됩니다."
+      },
       "nativeFullscreen": {
         "title": "네이티브 전체 화면",
         "subtitle": "열 때 화면 전체를 채우고 닫을 때 창을 복원합니다. 끄면 창 내 오버레이로 유지됩니다(멀티 모니터에 유용)."
@@ -3345,7 +3354,9 @@
       "reset": "모양 초기화",
       "showNextLine": "다음 줄 표시",
       "showProgress": "진행 막대 표시",
-      "hideOnPause": "일시 정지 시 숨기기"
+      "hideOnPause": "일시 정지 시 숨기기",
+      "hideTitle": "동기화된 가사가 없으면 몇 초 후 제목과 아티스트 숨기기",
+      "wrapLines": "너무 긴 줄은 줄이지 않고 줄바꿈"
     },
     "testTone": {
       "title": "출력 테스트",
@@ -3686,7 +3697,9 @@
     "doneSubtitle": "{{added}}개 추가 · {{updated}}개 업데이트 · {{skipped}}개 건너뜀",
     "scanningIn": "{{dir}} 스캔 중",
     "doneErrors_one": "{{count}}개 파일 실패",
-    "doneErrors_other": "{{count}}개 파일 실패"
+    "doneErrors_other": "{{count}}개 파일 실패",
+    "tooShort_one": "너무 짧아 제외된 파일 {{count}}개",
+    "tooShort_other": "너무 짧아 제외된 파일 {{count}}개"
   },
   "system": {
     "tray": {
@@ -3781,6 +3794,7 @@
   },
   "immersive": {
     "togglePanel": "패널 표시 / 숨기기",
+    "toggleQueue": "재생 대기열 표시 / 숨기기",
     "panelTabs": "패널 탭",
     "theater": "시어터 모드",
     "tracklist": {
@@ -4043,6 +4057,7 @@
         "already_held": "이미 라이브러리에 있어 연결함: {{count}}",
         "unknown_track": "카탈로그에 없음: {{count}}",
         "unsupported_format": "지원하지 않는 형식: {{count}}",
+        "too_short": "최소 길이보다 짧음: {{count}}",
         "hash_mismatch": "예상과 다른 내용: {{count}}",
         "not_indexed": "복사 후 색인되지 않음: {{count}}",
         "failed": "실패: {{count}}"
@@ -4284,6 +4299,7 @@
       "alreadyCopied": "이전에 이미 복사됨: {{n}}",
       "inLibrary": "이미 라이브러리에 있어 건너뜀: {{n}}",
       "refused": "라이브러리 폴더가 들어 있어 추가할 수 없는 폴더: {{n}}",
+      "tooShort": "너무 짧아 원래 위치에 둔 파일: {{n}}",
       "errors": "복사 실패: {{n}}",
       "truncated": "한도에 도달했습니다: 나머지는 여러 번에 나눠 놓으세요.",
       "cancelled": "복사가 중지되었습니다. 이미 복사된 항목은 추가되었습니다."

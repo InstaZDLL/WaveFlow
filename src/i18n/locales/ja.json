@@ -2420,6 +2420,11 @@
       "title": "起動時にスキャンする",
       "subtitle": "起動時にライブラリを自動的に再スキャンします"
     },
+    "shortTracks": {
+      "title": "短いファイルを無視",
+      "subtitle": "次回のスキャンから、選んだ長さより短い新しいファイル（着信音や効果音）はライブラリに追加されません。すでにライブラリにある曲はそのまま残ります。",
+      "minimum": "最短の長さ"
+    },
     "sortIgnoreArticles": {
       "title": "並べ替えで冠詞を無視",
       "subtitle": "アーティストとアルバムで、「The Beatles」を B、「Les Rita Mitsouko」を R に並べます。"
@@ -3034,6 +3039,10 @@
         "title": "歌詞がない曲では歌詞列を隠す",
         "subtitle": "曲に歌詞がないときは歌詞の列を閉じ、再生中の表示を全幅にします。歌詞をサイド表示しているときのみ。"
       },
+      "queueColumn": {
+        "title": "歌詞の横に再生キューを表示",
+        "subtitle": "ウィンドウの幅が十分あるとき、歌詞の列はそのままに、再生キューを専用の列に表示します。幅が足りないときはタブに戻ります。画面内の再生キューボタンでも切り替えられます。歌詞をサイド表示しているときのみ。"
+      },
       "nativeFullscreen": {
         "title": "ネイティブフルスクリーン",
         "subtitle": "開いたときに画面全体に表示し、閉じると元のウィンドウに戻します。オフにするとウィンドウ内オーバーレイのままになります（マルチモニターに便利）。"
@@ -3345,7 +3354,9 @@
       "reset": "外観をリセット",
       "showNextLine": "次の行を表示",
       "showProgress": "進行状況バーを表示",
-      "hideOnPause": "一時停止中は隠す"
+      "hideOnPause": "一時停止中は隠す",
+      "hideTitle": "同期歌詞がないとき、数秒後に曲名とアーティストを隠す",
+      "wrapLines": "長すぎる行は縮小せずに折り返す"
     },
     "testTone": {
       "title": "出力をテスト",
@@ -3686,7 +3697,9 @@
     "doneSubtitle": "{{added}} 追加 · {{updated}} 更新 · {{skipped}} スキップ",
     "scanningIn": "{{dir}} をスキャン中",
     "doneErrors_one": "{{count}}件のファイルでエラー",
-    "doneErrors_other": "{{count}}件のファイルでエラー"
+    "doneErrors_other": "{{count}}件のファイルでエラー",
+    "tooShort_one": "短すぎるため除外したファイル: {{count}}",
+    "tooShort_other": "短すぎるため除外したファイル: {{count}}"
   },
   "system": {
     "tray": {
@@ -3781,6 +3794,7 @@
   },
   "immersive": {
     "togglePanel": "パネルの表示 / 非表示",
+    "toggleQueue": "再生キューの表示 / 非表示",
     "panelTabs": "パネルのタブ",
     "theater": "シアターモード",
     "tracklist": {
@@ -4043,6 +4057,7 @@
         "already_held": "すでにライブラリにあり、関連付けました：{{count}}",
         "unknown_track": "カタログにない曲：{{count}}",
         "unsupported_format": "非対応の形式：{{count}}",
+        "too_short": "最短の長さより短い: {{count}}",
         "hash_mismatch": "想定外の内容：{{count}}",
         "not_indexed": "コピー後に登録されませんでした：{{count}}",
         "failed": "失敗：{{count}}"
@@ -4284,6 +4299,7 @@
       "alreadyCopied": "以前にコピー済み: {{n}}",
       "inLibrary": "ライブラリに既にあるためスキップ: {{n}}",
       "refused": "ライブラリのフォルダーを含むため拒否したフォルダー: {{n}}",
+      "tooShort": "短すぎるため元の場所に残したファイル: {{n}}",
       "errors": "コピーに失敗: {{n}}",
       "truncated": "上限に達しました: 残りは何回かに分けてドロップしてください。",
       "cancelled": "コピーを停止しました。コピー済みのものは追加されています。"

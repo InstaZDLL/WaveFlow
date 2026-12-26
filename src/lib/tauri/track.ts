@@ -61,6 +61,12 @@ export interface Track {
   podcast_episode_id?: number;
   /** Set while this is an episode of a bound server's channel. */
   podcast_server_episode_id?: string;
+  /**
+   * Set by the converters that widen a slimmer row (a play, a queue entry):
+   * the fields it does not carry hold `null` or `0`, which say nothing of the
+   * track. The track context menu reads the full row before it relies on them.
+   */
+  partial?: true;
 }
 
 /** Sort spec accepted by `listTracks` / `listAlbums` / `listArtists`. */

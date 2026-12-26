@@ -28,6 +28,7 @@ use crate::{
 };
 
 use super::moved::relink_moved_files;
+use super::short_files::{self, Held, ShortFile};
 use super::*;
 
 /// Walk an existing `library_folder` on disk, extract tags from every audio
@@ -187,6 +188,7 @@ async fn scan_folder_run(
     // A share is resolved for this database: a scan holding a lease of a
     // profile left behind finds none of the next profile's shares.
     let db = crate::netlib::db_of(pool);
+    let short_files_db = db.clone();
     let (walked, task, network) = tokio::task::spawn_blocking(move || {
         // A share is listed in its own way, and what it answers replaces the
         // `fs::metadata` calls and file opens below. Its walk gives a whole
@@ -286,6 +288,7 @@ async fn scan_folder_run(
                     added: 0,
                     updated: 0,
                     skipped: 0,
+                    too_short: 0,
                     errors: 0,
                     done: true,
                     cancelled: true,
@@ -477,6 +480,7 @@ async fn scan_folder_run(
                 added: 0,
                 updated: 0,
                 skipped: 0,
+                too_short: 0,
                 errors: 0,
                 done: false,
                 cancelled: false,
@@ -507,6 +511,25 @@ async fn scan_folder_run(
     // successful extraction — never ran for it. Deep mode makes this
     // matter far more: every file in the folder is now on the failure-
     // exposed path, not just the ones that happened to change.
+    //
+    // A file's size and modification time as they are now. A share's listing
+    // already said, with no request per file.
+    let stamp_of = |path: &Path| -> Option<(i64, i64)> {
+        match network.as_ref() {
+            Some(listing) => listing
+                .meta(path.to_string_lossy().as_ref())
+                .map(|meta| (meta.size as i64, meta.modified_ms)),
+            None => std::fs::metadata(path).ok().map(|metadata| {
+                let modified = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0);
+                (metadata.len() as i64, modified)
+            }),
+        }
+    };
     let mut to_extract: Vec<PathBuf> = Vec::with_capacity(audio_files.len());
     for (idx, path) in audio_files.into_iter().enumerate() {
         // Between two files is a safe stopping point for this half: the
@@ -522,22 +545,7 @@ async fn scan_folder_run(
         let stored = existing_meta.remove(&path_str);
         if !deep {
             if let Some((stored_mtime, stored_size)) = stored {
-                // A share's listing already said, with no request per file.
-                let current = match network.as_ref() {
-                    Some(listing) => listing
-                        .meta(&path_str)
-                        .map(|meta| (meta.size as i64, meta.modified_ms)),
-                    None => std::fs::metadata(&path).ok().map(|metadata| {
-                        let modified = metadata
-                            .modified()
-                            .ok()
-                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map(|d| d.as_millis() as i64)
-                            .unwrap_or(0);
-                        (metadata.len() as i64, modified)
-                    }),
-                };
-                if let Some((disk_size, disk_mtime_ms)) = current {
+                if let Some((disk_size, disk_mtime_ms)) = stamp_of(&path) {
                     let needs_rg_backfill = rg_backfill.pending && rg_missing.contains(&path_str);
                     let needs_legacy_text = legacy_text_suspects.contains_key(&path_str);
                     if disk_size == stored_size
@@ -595,7 +603,6 @@ async fn scan_folder_run(
         .count();
     summary.errors += unread_dirs as u32;
     let stat_ms = t_scan.elapsed().as_millis();
-    let to_extract_count = to_extract.len();
 
     // Created here (before the probe) so the probe SELECT below is
     // counted in `db_us` like every other DB access.
@@ -688,6 +695,47 @@ async fn scan_folder_run(
             }
         }
     }
+
+    // A file the last scan kept out for its length has no row, so nothing
+    // above passed over it. Unchanged since, it is still that short, and is
+    // counted without being read. After the moves are settled: one that is a
+    // track of the library come back under another name is that track. A deep
+    // rescan reads it again like every other file, and so does any scan once a
+    // track has its size: a copy may have entered since, by another folder or
+    // while the setting was off, and only the bytes can tell.
+    let min_duration = MinDuration::load(pool).await?;
+    // Read before the write lock is taken, and asked while a file is
+    // extracted: the answer can take reading the file whole.
+    let held = Arc::new(if min_duration.is_on() && !to_extract.is_empty() {
+        Held::load(pool).await?
+    } else {
+        Held::default()
+    });
+    let known_short = if min_duration.is_on() {
+        short_files::known(&short_files_db, folder_id)
+    } else {
+        Default::default()
+    };
+    let mut kept_out = short_files::ShortFiles::new();
+    if !deep && !known_short.is_empty() {
+        to_extract.retain(|path| {
+            let path_str = path.to_string_lossy();
+            let Some(short) = known_short.get(path_str.as_ref()) else {
+                return true;
+            };
+            if existing_probe.contains_key(path_str.as_ref())
+                || !min_duration.keeps_out(short.duration_ms)
+                || stamp_of(path) != Some((short.size, short.modified_ms))
+                || held.has_size(short.size)
+            {
+                return true;
+            }
+            kept_out.insert(path_str.into_owned(), *short);
+            summary.too_short += 1;
+            false
+        });
+    }
+    let to_extract_count = to_extract.len();
     let mut previous_album_ids = HashSet::new();
 
     // ─── Phase 2: Parallel extract + transactional DB writes ──────
@@ -721,10 +769,16 @@ async fn scan_folder_run(
             let timings = Arc::clone(&timings);
             let p = path.clone();
             let network = network.clone();
+            let held = Arc::clone(&held);
             async move {
-                let res = tokio::task::spawn_blocking(move || match network.as_ref() {
-                    Some(listing) => extract_network_file(&p, listing, &artwork_dir, &timings),
-                    None => extract_file(&p, &artwork_dir, &timings),
+                let res = tokio::task::spawn_blocking(move || {
+                    let read = match network.as_ref() {
+                        Some(listing) => extract_network_file(&p, listing, &artwork_dir, &timings),
+                        None => extract_file(&p, &artwork_dir, &timings),
+                    }?;
+                    let bytes_held = min_duration.keeps_out(read.duration_ms)
+                        && held.has(&p, read.size, Some(&read.hash));
+                    Ok::<_, String>((read, bytes_held))
                 })
                 .await;
                 (path, res)
@@ -749,7 +803,7 @@ async fn scan_folder_run(
     // although the file counts as skipped, and a smart playlist rule reads
     // every one of them.
     let mut reread_unchanged = false;
-    let mut processed: usize = summary.skipped as usize;
+    let mut processed: usize = (summary.skipped + summary.too_short) as usize;
     // Memo for artist / genre id lookups — see `UpsertCache`. Lives as
     // long as the scan holds the write lock (a batch), so every track on
     // the same album / by the same artist reuses the first resolution,
@@ -869,8 +923,8 @@ async fn scan_folder_run(
             emit_tick(processed, &summary, &path);
             continue;
         }
-        let extracted = match result {
-            Ok(Ok(e)) => e,
+        let (extracted, bytes_held) = match result {
+            Ok(Ok(read)) => read,
             Ok(Err(err)) => {
                 tracing::warn!(path = %path.display(), error = %err, "extraction failed");
                 if rg_backfill.pending && rg_missing.contains(path.to_string_lossy().as_ref()) {
@@ -948,6 +1002,10 @@ async fn scan_folder_run(
         // otherwise see the file as "just added" in its `Recently
         // added` view). Brand-new track path keeps using `now`.
         let existing = existing_probe.remove(&extracted.abs_path);
+        // Too short for this profile, unless it is a track of the library
+        // whose move could not be followed.
+        let too_short =
+            existing.is_none() && min_duration.keeps_out(extracted.duration_ms) && !bytes_held;
 
         if let Some((existing_track_id, mtime, ref hash, existing_added_at, old_album_id)) =
             existing
@@ -1541,6 +1599,18 @@ async fn scan_folder_run(
                 summary.updated += 1;
                 tx_count += 1;
             }
+        } else if too_short {
+            // Only a file with no row gets here: a track the library holds
+            // took the branch above.
+            kept_out.insert(
+                extracted.abs_path,
+                ShortFile {
+                    size: extracted.size,
+                    modified_ms: extracted.modified_ms,
+                    duration_ms: extracted.duration_ms,
+                },
+            );
+            summary.too_short += 1;
         } else {
             // Brand-new track — insert with all related upserts.
             let artist_ids = upsert_cache
@@ -1715,6 +1785,15 @@ async fn scan_folder_run(
         Ordering::Relaxed,
     );
     let extract_db_ms = t_scan.elapsed().as_millis();
+
+    // A scan that was stopped did not reach every file: what it did not reach
+    // is still known from the last one.
+    if summary.cancelled {
+        for (path, short) in known_short {
+            kept_out.entry(path).or_insert(short);
+        }
+    }
+    short_files::remember(&short_files_db, folder_id, kept_out);
 
     // Anything still in the map was on disk last time but isn't now.
     // Mark it unavailable rather than deleting — preserves play_event
@@ -1956,6 +2035,7 @@ async fn scan_folder_run(
         added = summary.added,
         updated = summary.updated,
         skipped = summary.skipped,
+        too_short = summary.too_short,
         removed = summary.removed,
         moved = summary.moved,
         errors = summary.errors,
@@ -2018,6 +2098,7 @@ async fn scan_folder_run(
                 added: summary.added,
                 updated: summary.updated,
                 skipped: summary.skipped,
+                too_short: summary.too_short,
                 errors: summary.errors,
                 done: true,
                 cancelled: summary.cancelled,

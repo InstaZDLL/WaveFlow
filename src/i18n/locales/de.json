@@ -2444,6 +2444,11 @@
       "title": "Beim Start scannen",
       "subtitle": "Bibliotheken beim Start automatisch erneut scannen"
     },
+    "shortTracks": {
+      "title": "Kurze Dateien ignorieren",
+      "subtitle": "Ab dem nächsten Scan kommen neue Dateien, die kürzer sind als die gewählte Dauer (Klingeltöne, Soundeffekte), nicht in die Bibliothek. Titel, die schon darin sind, bleiben.",
+      "minimum": "Mindestdauer"
+    },
     "sortIgnoreArticles": {
       "title": "Artikel beim Sortieren ignorieren",
       "subtitle": "Ordnet „The Beatles“ unter B und „Die Ärzte“ unter A ein, bei Künstlern und Alben."
@@ -3037,6 +3042,10 @@
         "title": "Spalte ohne Songtext ausblenden",
         "subtitle": "Schließt die Songtext-Spalte, wenn ein Titel keinen Songtext hat, damit die aktuelle Wiedergabe die ganze Breite nutzt. Nur mit der Songtext-Spalte."
       },
+      "queueColumn": {
+        "title": "Warteschlange neben dem Songtext",
+        "subtitle": "Gibt der Warteschlange eine eigene Spalte, während der Songtext seine behält, sofern das Fenster breit genug ist; sonst wird sie wieder zum Tab. Lässt sich auch mit der Warteschlangen-Schaltfläche der Ansicht umschalten. Nur mit der Songtext-Spalte."
+      },
       "nativeFullscreen": {
         "title": "Nativer Vollbildmodus",
         "subtitle": "Füllt beim Öffnen den ganzen Bildschirm und stellt dein Fenster beim Schließen wieder her. Deaktivieren, um eine Overlay-Ansicht im Fenster zu behalten (nützlich bei mehreren Monitoren)."
@@ -3348,7 +3357,9 @@
       "reset": "Darstellung zurücksetzen",
       "showNextLine": "Nächste Zeile anzeigen",
       "showProgress": "Fortschrittsbalken anzeigen",
-      "hideOnPause": "Bei Pause ausblenden"
+      "hideOnPause": "Bei Pause ausblenden",
+      "hideTitle": "Titel und Interpret nach einigen Sekunden ohne synchronisierten Songtext ausblenden",
+      "wrapLines": "Zu lange Zeilen umbrechen statt verkleinern"
     },
     "testTone": {
       "title": "Ausgabe testen",
@@ -3689,7 +3700,9 @@
     "doneSubtitle": "{{added}} hinzugefügt · {{updated}} aktualisiert · {{skipped}} übersprungen",
     "scanningIn": "{{dir}} wird gescannt…",
     "doneErrors_one": "Fehler bei {{count}} Datei",
-    "doneErrors_other": "Fehler bei {{count}} Dateien"
+    "doneErrors_other": "Fehler bei {{count}} Dateien",
+    "tooShort_one": "{{count}} zu kurze Datei ausgelassen",
+    "tooShort_other": "{{count}} zu kurze Dateien ausgelassen"
   },
   "system": {
     "tray": {
@@ -3784,6 +3797,7 @@
   },
   "immersive": {
     "togglePanel": "Panel ein-/ausblenden",
+    "toggleQueue": "Warteschlange ein-/ausblenden",
     "panelTabs": "Panel-Tabs",
     "theater": "Theatermodus",
     "tracklist": {
@@ -4046,6 +4060,7 @@
         "already_held": "Bereits in deiner Bibliothek, verknüpft: {{count}}",
         "unknown_track": "Dem Katalog unbekannt: {{count}}",
         "unsupported_format": "Nicht unterstütztes Format: {{count}}",
+        "too_short": "Kürzer als die Mindestdauer: {{count}}",
         "hash_mismatch": "Unerwarteter Inhalt: {{count}}",
         "not_indexed": "Nach dem Kopieren nicht indexiert: {{count}}",
         "failed": "Fehlgeschlagen: {{count}}"
@@ -4287,6 +4302,7 @@
       "alreadyCopied": "Bereits früher kopiert: {{n}}",
       "inLibrary": "Bereits in der Bibliothek, übersprungen: {{n}}",
       "refused": "Abgelehnte Ordner, da sie einen Bibliotheksordner enthalten: {{n}}",
+      "tooShort": "Zu kurz, am Ursprungsort belassen: {{n}}",
       "errors": "Fehlgeschlagene Kopien: {{n}}",
       "truncated": "Limit erreicht: Lege den Rest in mehreren Schritten ab.",
       "cancelled": "Kopieren gestoppt; bereits Kopiertes wurde hinzugefügt."
