@@ -788,6 +788,8 @@ async fn scan_folder_run(
     // every one of them.
     let mut reread_unchanged = false;
     let mut processed: usize = (summary.skipped + summary.too_short) as usize;
+    // Read when a first short file asks.
+    let mut held: Option<short_files::Held> = None;
     // Memo for artist / genre id lookups — see `UpsertCache`. Lives as
     // long as the scan holds the write lock (a batch), so every track on
     // the same album / by the same artist reuses the first resolution,
@@ -986,6 +988,21 @@ async fn scan_folder_run(
         // otherwise see the file as "just added" in its `Recently
         // added` view). Brand-new track path keeps using `now`.
         let existing = existing_probe.remove(&extracted.abs_path);
+        // Too short for this profile, unless it is a track of the library
+        // whose move could not be followed.
+        let too_short = existing.is_none() && min_duration.keeps_out(extracted.duration_ms) && {
+            if held.is_none() {
+                held = Some(short_files::Held::load(&mut tx).await?);
+            }
+            match &held {
+                Some(held) => {
+                    !held
+                        .has(&extracted.abs_path, extracted.size, &extracted.hash)
+                        .await
+                }
+                None => true,
+            }
+        };
 
         if let Some((existing_track_id, mtime, ref hash, existing_added_at, old_album_id)) =
             existing
@@ -1579,9 +1596,9 @@ async fn scan_folder_run(
                 summary.updated += 1;
                 tx_count += 1;
             }
-        } else if min_duration.keeps_out(extracted.duration_ms) {
-            // Too short for this profile. Only a file with no row gets here:
-            // a track the library holds took the branch above.
+        } else if too_short {
+            // Only a file with no row gets here: a track the library holds
+            // took the branch above.
             kept_out.insert(
                 extracted.abs_path,
                 ShortFile {

@@ -4,10 +4,11 @@
 //! One rule for every way in, asked where the scan is about to insert a
 //! track, which is the only place one is inserted: a manual scan, the
 //! watcher, a share, a drop and an import all end there. It judges **new**
-//! files only. A short track already in the library stays, whatever happens
-//! to its file: hiding it would take `is_available = 0`, which means the file
+//! files only. A short track already in the library stays: hiding it would take `is_available = 0`, which means the file
 //! is gone, and deleting its row would take its plays, its rating and its
-//! places in playlists with it.
+//! places in playlists with it. Nor does moving its file lose it: a new file
+//! with the bytes of a track enters ([`Held`]), whether or not the scan could
+//! tell which row it follows.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,47 @@ impl MinDuration {
     /// (0) never is.
     pub(crate) fn keeps_out(self, duration_ms: i64) -> bool {
         duration_ms > 0 && duration_ms < self.0
+    }
+}
+
+/// The bytes the profile's tracks hold, by size: what a short file is compared
+/// with before it is kept out.
+pub(super) struct Held(HashMap<i64, Vec<String>>);
+
+impl Held {
+    pub(super) async fn load(conn: &mut sqlx::SqliteConnection) -> Result<Self, sqlx::Error> {
+        let rows: Vec<(i64, String)> =
+            sqlx::query_as("SELECT DISTINCT file_size, file_hash FROM track")
+                .fetch_all(conn)
+                .await?;
+        let mut held: HashMap<i64, Vec<String>> = HashMap::new();
+        for (size, hash) in rows {
+            held.entry(size).or_default().push(hash);
+        }
+        Ok(Self(held))
+    }
+
+    /// Does a track hold the bytes of this file? `hash` is the scanner's
+    /// digest of it. A row may hold the editor's instead, over the whole file,
+    /// which is then computed from the file, never compared with the other; a
+    /// share's file is not on this disk, and no editor wrote its row.
+    pub(super) async fn has(&self, path: &str, size: i64, hash: &str) -> bool {
+        let Some(hashes) = self.0.get(&size) else {
+            return false;
+        };
+        if hashes.iter().any(|held| held == hash) {
+            return true;
+        }
+        if waveflow_core::network_locator::is_locator(path) {
+            return false;
+        }
+        let path = PathBuf::from(path);
+        let whole =
+            tokio::task::spawn_blocking(move || waveflow_core::scanner::hash_file_full(&path).ok())
+                .await
+                .ok()
+                .flatten();
+        whole.is_some_and(|whole| hashes.contains(&whole))
     }
 }
 

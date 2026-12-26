@@ -629,10 +629,16 @@ pub async fn import_dropped(
             crate::tasks::Cancellation::Flag,
         );
         let should_stop = || task.as_ref().is_some_and(|t| t.is_cancelling());
-        let plan = drop_import::plan(&dropped, &copy_managed, &library, &should_stop);
+        let mut plan = drop_import::plan(&dropped, &copy_managed, &library, &should_stop);
+        let too_short = if plan.stopped {
+            0
+        } else {
+            drop_import::leave_short_out(&mut plan, &copy_managed, min_duration, &should_stop)
+        };
         let mut out = DropImportSummary {
             in_library: plan.in_library,
             refused: plan.refused,
+            too_short,
             errors: plan.read_errors,
             truncated: plan.truncated,
             cancelled: plan.stopped,
@@ -653,7 +659,7 @@ pub async fn import_dropped(
                     task.detail(name.to_string_lossy());
                 }
             }
-            drop_import::apply(copy, min_duration, &mut out);
+            drop_import::apply(copy, &mut out);
         }
         out
     })

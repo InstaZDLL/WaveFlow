@@ -2,7 +2,7 @@
 //! scan and the real drop, on the migrated schema, with real files.
 
 use super::{scan_folder_inner, MinDuration, ScanSummary};
-use crate::drop_import::{apply, plan, DropImportSummary};
+use crate::drop_import::{apply, leave_short_out, plan, DropImportSummary};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::{Path, PathBuf};
@@ -235,19 +235,69 @@ async fn a_drop_leaves_a_short_file_and_its_lyrics_where_they_were() {
     std::fs::write(dropped.join("song.wav"), wav(31, 1)).unwrap();
     std::fs::write(dropped.join("jingle.wav"), wav(3, 2)).unwrap();
     std::fs::write(dropped.join("jingle.lrc"), b"[00:00.00]la").unwrap();
+    // Lyrics two files of one name share go with the one that is copied.
+    std::fs::write(dropped.join("song.wv"), wav(2, 4)).unwrap();
+    std::fs::write(dropped.join("song.lrc"), b"[00:00.00]la").unwrap();
     // No reader takes this one: its length is unknown, so it is copied, and
     // the scan has the last word on it.
     std::fs::write(dropped.join("broken.wav"), b"not a wave").unwrap();
 
+    std::fs::write(dropped.join("cover.jpg"), b"the songs' cover").unwrap();
+    // A folder with nothing else in it: its cover has no track to show it.
+    let rings = dropped.join("Rings");
+    std::fs::create_dir_all(rings.join("Scans")).unwrap();
+    std::fs::write(rings.join("ring.wav"), wav(2, 3)).unwrap();
+    std::fs::write(rings.join("cover.jpg"), b"a cover").unwrap();
+    std::fs::write(rings.join("Scans").join("back.jpg"), b"a scan").unwrap();
+
     let managed = library.dir.path().join("WaveFlow");
-    let plan = plan(std::slice::from_ref(&dropped), &managed, &[], &|| false);
+    let mut plan = plan(std::slice::from_ref(&dropped), &managed, &[], &|| false);
+    assert_eq!(leave_short_out(&mut plan, &managed, min, &|| false), 3);
     let mut summary = DropImportSummary::default();
     for copy in &plan.copies {
-        apply(copy, min, &mut summary);
+        apply(copy, &mut summary);
     }
-    assert_eq!((summary.copied, summary.too_short), (2, 1));
-    assert!(managed.join("Pack").join("song.wav").is_file());
-    assert!(managed.join("Pack").join("broken.wav").is_file());
-    assert!(!managed.join("Pack").join("jingle.wav").exists());
-    assert!(!managed.join("Pack").join("jingle.lrc").exists());
+    assert_eq!((summary.copied, summary.errors), (4, 0));
+    let pack = managed.join("Pack");
+    assert!(pack.join("song.wav").is_file());
+    assert!(pack.join("song.lrc").is_file());
+    assert!(!pack.join("song.wv").exists());
+    assert!(pack.join("broken.wav").is_file());
+    assert!(pack.join("cover.jpg").is_file());
+    assert!(!pack.join("jingle.wav").exists());
+    assert!(!pack.join("jingle.lrc").exists());
+    assert!(!pack.join("Rings").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_track_whose_move_cannot_be_followed_still_enters() {
+    let library = Library::new().await;
+    // Two copies: moved together, either row could be either file, so neither
+    // is relinked, and both come back as new tracks.
+    let one = library.put("one.wav", &wav(5, 1));
+    let two = library.put("two.wav", &wav(5, 1));
+    library.scan().await;
+    library.min_seconds(30).await;
+    std::fs::rename(&one, one.with_file_name("uno.wav")).unwrap();
+    std::fs::rename(&two, two.with_file_name("dos.wav")).unwrap();
+    let after = library.scan().await;
+    assert_eq!((after.moved, after.added, after.too_short), (0, 2, 0));
+    assert_eq!(library.shown().await, ["dos.wav", "uno.wav"]);
+
+    // The same when the row holds the editor's digest, over the whole file.
+    let dos = one.with_file_name("dos.wav");
+    let whole = waveflow_core::scanner::hash_file_full(&dos).unwrap();
+    sqlx::query("UPDATE track SET file_hash = ?")
+        .bind(whole)
+        .execute(&library.pool)
+        .await
+        .unwrap();
+    std::fs::rename(&dos, one.with_file_name("tres.wav")).unwrap();
+    std::fs::rename(
+        one.with_file_name("uno.wav"),
+        one.with_file_name("cuatro.wav"),
+    )
+    .unwrap();
+    let again = library.scan().await;
+    assert_eq!((again.moved, again.added, again.too_short), (0, 2, 0));
 }
