@@ -61,6 +61,10 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
   /** The profile on screen. A write made in the last one ends with a read of
    *  its own, which would get this one's lists under that one's name. */
   const shownRef = useRef(profileId);
+  /** Folds being written, per profile. The last one reads the lists again
+   *  when it ends, so a read that lands before is dropped and loses nothing:
+   *  shown, it would undo a fold the backend does not have yet. */
+  const foldsRef = useRef(new Map<number | null, number>());
 
   /** Playlists and folders are read together and shown together: a
    *  playlist filed in a folder the list does not have yet would stand at
@@ -78,6 +82,7 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
         listPlaylistFolders(),
       ]);
       if (readRef.current !== mine) return;
+      if (foldsRef.current.get(activeProfile.id)) return;
       setLists({
         profileId: activeProfile.id,
         playlists: list,
@@ -184,11 +189,9 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
   );
 
   // Shown at once: the click folds the list under it. The list is read
-  // again after the write, which puts back one that failed (and was
-  // announced). After the last write only: a read between two would undo
-  // the fold still being written. Counted per profile: the last write of
-  // the profile just left reads nothing for the one on screen.
-  const foldsRef = useRef(new Map<number | null, number>());
+  // again after the last write, which puts back one that failed (and was
+  // announced). Counted per profile: the last write of the profile just
+  // left reads nothing for the one on screen.
   const setFolderCollapsed = useCallback(
     (folderId: number, collapsed: boolean) => {
       setLists((prev) => ({
@@ -199,8 +202,6 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
       }));
       const folds = foldsRef.current;
       folds.set(profileId, (folds.get(profileId) ?? 0) + 1);
-      // A read already under way has the state from before this click.
-      readRef.current += 1;
       setPlaylistFolderCollapsed(folderId, collapsed, profileId)
         .catch((err: unknown) =>
           console.error("[PlaylistContext] fold failed", err),
