@@ -354,8 +354,8 @@ pub(crate) enum SettingsRestore {
 /// Restore the active profile's audio settings into the engine's
 /// process-wide atomics.
 ///
-/// Every setting resolves to the engine's own boot default when its
-/// row is missing or unparseable, and is stored either way. That is
+/// Every setting resolves to its default when its row is missing or
+/// unparseable, and is stored either way. That is
 /// the whole point: this runs again on a profile *switch*, and a
 /// value only written when its row exists keeps the previous
 /// profile's setting on a profile that never chose one (#698).
@@ -435,10 +435,10 @@ pub(super) async fn restore_settings(
     .await;
 }
 
-/// The audio settings of a profile as its rows have them, each one at the
-/// engine's boot default when its row is missing or cannot be read. A
-/// hand-edited one is brought into bounds, here or by the setter that takes
-/// it, where the mixer or the resampler needs them.
+/// The audio settings of a profile as its rows have them, each one at its
+/// default when its row is missing or cannot be read. A hand-edited one is
+/// brought into bounds, here or by the setter that takes it, where the mixer
+/// or the resampler needs them.
 pub(super) struct StoredSettings {
     volume: f32,
     normalize: bool,

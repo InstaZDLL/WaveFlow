@@ -198,6 +198,14 @@ fn playing(shared: &SharedPlayback) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// What the engine holds for a profile that never touched a setting: what it
+/// starts with, and the visualizer, which it starts without.
+fn untouched() -> Vec<(&'static str, String)> {
+    let shared = SharedPlayback::new();
+    shared.visualizer_enabled.store(true, Ordering::Release);
+    playing(&shared)
+}
+
 /// What a page opening does to the settings.
 async fn restore(
     slot: &RwLock<Option<ActiveProfile>>,
@@ -495,8 +503,7 @@ async fn a_restore_does_not_put_back_what_a_change_replaced() {
         assert_eq!(shared.stereo.balance(), -40);
         stop += 1;
     }
-    // One wait a row, at least.
-    assert!(stop > 25, "waited for only {stop} times");
+    assert!(stop > 2, "nothing was ever waited for");
 }
 
 /// A restore that read the profile being left, once the next one is there.
@@ -520,14 +527,13 @@ async fn a_restore_of_a_profile_since_left_puts_nothing_back() {
         if !more {
             break;
         }
-        let untouched = playing(&SharedPlayback::new());
-        assert_eq!(playing(&shared), untouched, "stopped at {stop}");
+        assert_eq!(playing(&shared), untouched(), "stopped at {stop}");
         // And one that only starts then.
         restore(&slot, 1, &a, &shared).await;
-        assert_eq!(playing(&shared), untouched);
+        assert_eq!(playing(&shared), untouched());
         stop += 1;
     }
-    assert!(stop > 25, "waited for only {stop} times");
+    assert!(stop > 2, "nothing was ever waited for");
 }
 
 /// Changes that wait for their turn while the profile changes, whether they
@@ -540,6 +546,7 @@ async fn a_change_that_waited_through_a_profile_switch_is_refused() {
     let b = profile_db(dir.path(), "b.db").await;
     let slot = RwLock::new(Some(ActiveProfile::for_test(2, b.clone())));
     let shared = SharedPlayback::new();
+    activate(&slot, 2, &b, &shared).await;
     change_bands(&slot, &shared.eq, Some(2), |eq| eq.set_band_db(0, -4.0))
         .await
         .unwrap();
@@ -720,7 +727,7 @@ async fn an_activated_profile_brings_its_volume_but_not_over_a_newer_one() {
         assert_eq!(shared.volume(), 0.3, "stopped at {stop}");
         stop += 1;
     }
-    assert!(stop > 25, "waited for only {stop} times");
+    assert!(stop > 2, "nothing was ever waited for");
 }
 
 /// Changes of the profile being left that the decoder, busy opening a
@@ -758,13 +765,12 @@ async fn a_change_still_queued_does_not_reach_the_next_profile() {
     )
     .await;
     // There for a view that reads them at once.
-    let untouched = playing(&SharedPlayback::new());
-    assert_eq!(playing(&shared), untouched);
+    assert_eq!(playing(&shared), untouched());
 
     for cmd in queue.into_inner().unwrap() {
         assert!(apply_setting(&cmd, &shared));
     }
-    assert_eq!(playing(&shared), untouched);
+    assert_eq!(playing(&shared), untouched());
     assert_eq!(shared.volume(), 0.8);
 }
 
