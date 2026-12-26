@@ -50,6 +50,7 @@ fn a_stem_sorts_the_way_the_album_plays() {
         track_no: Some(3),
         disc_no: Some(1),
         suffix: None,
+        duration_ms: 0,
         size: None,
         full_hash: None,
     };

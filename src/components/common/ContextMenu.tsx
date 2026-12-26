@@ -293,6 +293,8 @@ interface ContextMenuSubProps {
   label: string;
   /** Renders the submenu content lazily when the user hovers/opens. */
   children: ReactNode;
+  /** Greyed out, with no submenu until it is enabled. */
+  disabled?: boolean;
   /** Width hint for the submenu panel. */
   width?: number;
 }
@@ -306,9 +308,11 @@ export function ContextMenuSub({
   icon,
   label,
   children,
+  disabled = false,
   width = 220,
 }: ContextMenuSubProps) {
-  const [open, setOpen] = useState(false);
+  const [wanted, setOpen] = useState(false);
+  const open = wanted && !disabled;
   const itemRef = useRef<HTMLButtonElement>(null);
   const subRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<number | null>(null);
@@ -368,8 +372,11 @@ export function ContextMenuSub({
         role="menuitem"
         aria-haspopup="menu"
         aria-expanded={open}
+        disabled={disabled}
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-3 px-3 py-2 text-start text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+        // Dimmed by opacity: the skins set a menu item's colour themselves,
+        // and a grey asked for here would not show.
+        className="w-full flex items-center justify-between gap-3 px-3 py-2 text-start text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:pointer-events-none disabled:opacity-40"
       >
         <span className="flex items-center gap-3 min-w-0">
           {icon != null && (

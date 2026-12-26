@@ -46,6 +46,12 @@ export interface DesktopLyricsStyle {
   /** A thin bar along the bottom showing how far into the track playback
    *  is. */
   showProgress: boolean;
+  /** Fade the window out a few seconds into a track that has no synced
+   *  lyrics, instead of leaving its title and artist up. */
+  hideTitle: boolean;
+  /** Carry a line too long for the window onto more rows, instead of
+   *  shrinking it and then cutting it with an ellipsis. */
+  wrapLines: boolean;
 }
 
 export const FONT_SIZE_MIN = 20;
@@ -215,7 +221,7 @@ type LineStyle = Pick<
  * rows and for the preview in Settings. The weight is left to the caller,
  * since the second row is lighter than the first.
  *
- * **Padding.** The line is `truncate`, which clips at its padding box, and
+ * **Padding.** The line is `truncate` (unless it wraps), which clips at its padding box, and
  * a padding sized only in `em` is thinner than a wide outline at a small
  * font size (3 px at 20 px against up to {@link OUTLINE_WIDTH_MAX}): the
  * shadow would be cut at the sides and along descenders. Whichever is
@@ -373,6 +379,8 @@ export function parseStyle(raw: string | null): DesktopLyricsStyle {
     showNextLine: flag(parsed.showNextLine, d.showNextLine),
     hideOnPause: flag(parsed.hideOnPause, d.hideOnPause),
     showProgress: flag(parsed.showProgress, d.showProgress),
+    hideTitle: flag(parsed.hideTitle, d.hideTitle),
+    wrapLines: flag(parsed.wrapLines, d.wrapLines),
   };
 }
 

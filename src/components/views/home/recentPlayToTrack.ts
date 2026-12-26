@@ -33,5 +33,6 @@ export function recentPlayToTrack(rp: RecentPlay): Track {
     artwork_path_1x: rp.artwork_path_1x,
     artwork_path_2x: rp.artwork_path_2x,
     rating: null,
+    partial: true,
   };
 }

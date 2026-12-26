@@ -45,6 +45,8 @@ import { FluidHome } from "./home/fluid/FluidHome";
 import { FirstStepsCard } from "../discovery/FirstStepsCard";
 import { recentPlayToTrack } from "./home/recentPlayToTrack";
 import { useAlbumArtistContextMenu } from "../../hooks/useAlbumArtistContextMenu";
+import { usePlayerTrackContextMenu } from "../../hooks/usePlayerTrackContextMenu";
+import { useTrackUpdated } from "../../hooks/useTrackUpdated";
 
 interface HomeViewProps {
   onNavigate: (view: ViewId) => void;
@@ -205,6 +207,10 @@ function ClassicHomeView({
     };
   }, [activeProfile?.id, playbackState]);
 
+  // A track edited from its menu here (or anywhere) shows as edited.
+  const [tracksRevision, setTracksRevision] = useState(0);
+  useTrackUpdated(useCallback(() => setTracksRevision((n) => n + 1), []));
+
   // Recent plays carousel — same trigger as the dedicated RecentView so
   // the home tile updates in lockstep with the full history page.
   useEffect(() => {
@@ -220,7 +226,7 @@ function ClassicHomeView({
     return () => {
       cancelled = true;
     };
-  }, [activeProfile?.id, playbackState]);
+  }, [activeProfile?.id, playbackState, tracksRevision]);
 
   // "Récemment ajoutés" — re-fetch when any library gets rescanned (the
   // signature flips on `updated_at` change, just like LibraryView).
@@ -281,6 +287,12 @@ function ClassicHomeView({
 
   // Right-click on a recently added album: pin it to the sidebar.
   const albumMenu = useAlbumArtistContextMenu();
+  // Right-click on a recent play or on the suggestion: the track menu.
+  const trackMenu = usePlayerTrackContextMenu({
+    enableRating: true,
+    onNavigateToAlbum,
+    onNavigateToArtist,
+  });
 
   const greeting = `${t(`home.greeting.${getGreetingKey()}`)}${
     greetingName ? `, ${greetingName}` : ""
@@ -375,7 +387,7 @@ function ClassicHomeView({
       {/* Suggestion of the day — one track and why: a forgotten
           favourite, one in line with the recent listening, or one never
           played. Hidden when the library has nothing to suggest. */}
-      <HomeSuggestionCard />
+      <HomeSuggestionCard trackMenu={trackMenu} />
 
       {/* Daily Mix — generated from listening history. Hidden when the
           user has too few play_events for a meaningful split (the
@@ -587,10 +599,15 @@ function ClassicHomeView({
                   tabIndex={0}
                   aria-current={isCurrent ? "true" : undefined}
                   onClick={() => handlePlayRecent(idx)}
+                  onContextMenu={(e) =>
+                    trackMenu.open(e, recentPlayToTrack(play))
+                  }
                   onKeyDown={(e) => {
                     // The artist link inside is a button of its own: its
                     // Enter opens the artist, not the track.
                     if (e.target !== e.currentTarget) return;
+                    if (trackMenu.openFromKeyboard(e, recentPlayToTrack(play)))
+                      return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       handlePlayRecent(idx);
@@ -699,6 +716,7 @@ function ClassicHomeView({
         </section>
       )}
       {albumMenu.render()}
+      {trackMenu.render()}
     </div>
   );
 }

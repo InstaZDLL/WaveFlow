@@ -737,6 +737,7 @@ export type ImportRefusal =
   | "already_held"
   | "unknown_track"
   | "unsupported_format"
+  | "too_short"
   | "hash_mismatch"
   | "not_indexed"
   | "failed";

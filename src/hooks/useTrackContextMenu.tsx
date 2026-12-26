@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -10,7 +11,7 @@ import { BatchTagEditModal } from "../components/common/BatchTagEditModal";
 import { ReplaceFileModal } from "../components/common/ReplaceFileModal";
 import type { Track } from "../lib/tauri/track";
 import { isContextMenuKey, menuAnchorForElement } from "../lib/contextMenuKeys";
-import { setTrackRating, toggleLikeTrack } from "../lib/tauri/track";
+import { getTrack, setTrackRating, toggleLikeTrack } from "../lib/tauri/track";
 import {
   playerAddToQueue,
   playerPlayNext,
@@ -43,6 +44,10 @@ interface UseTrackContextMenuArgs {
    * unrated. */
   enableRating?: boolean;
 }
+
+/** Does this row lack fields its library track has (`Track.partial`)? A
+ *  stream has no row to read, and keeps what it came with. */
+const isPartial = (track: Track) => track.partial === true && track.id >= 0;
 
 /**
  * Bundles trigger + render for the Spotify-style track context menu.
@@ -80,15 +85,44 @@ export function useTrackContextMenu({
   // modal is closed. Independent of the context-menu state so closing
   // the menu doesn't dismiss a modal the user just opened.
   const [batchEditIds, setBatchEditIds] = useState<number[] | null>(null);
+  // The dialog asked for last. A row still being read opens the editor only
+  // while nothing was asked for since: a late answer would otherwise put its
+  // track in place of the one being edited, or open over another dialog
+  // or the "Add to playlist" window.
+  const dialogRequestRef = useRef(0);
 
-  const open = useCallback((event: ReactMouseEvent, track: Track) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setState({
-      point: { x: event.clientX, y: event.clientY },
-      track,
-    });
+  /**
+   * Opens the menu on a row. A surface that lists something other than
+   * library rows (a play, a queue entry) hands over a `Track` widened from
+   * a slimmer one, with no rating, codec or size, and says so with
+   * `partial`. The full row is read behind the menu: its rating submenu
+   * waits for it, disabled, and the Properties it opens are the track's
+   * own rather than blanks.
+   */
+  const openAt = useCallback((point: ContextMenuPoint, track: Track) => {
+    setState({ point, track });
+    if (!isPartial(track)) return;
+    getTrack(track.id)
+      .then((full) => {
+        if (!full) return;
+        // Only the menu still open on this very row.
+        setState((prev) =>
+          prev?.track === track ? { ...prev, track: full } : prev,
+        );
+      })
+      .catch((err) =>
+        console.error("[trackContextMenu] read track failed", err),
+      );
   }, []);
+
+  const open = useCallback(
+    (event: ReactMouseEvent, track: Track) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openAt({ x: event.clientX, y: event.clientY }, track);
+    },
+    [openAt],
+  );
 
   /**
    * Keyboard counterpart of {@link open}: answers the Menu key and
@@ -114,13 +148,10 @@ export function useTrackContextMenu({
       if (!isContextMenuKey(event)) return false;
       event.preventDefault();
       event.stopPropagation();
-      setState({
-        point: menuAnchorForElement(event.currentTarget as HTMLElement),
-        track,
-      });
+      openAt(menuAnchorForElement(event.currentTarget as HTMLElement), track);
       return true;
     },
-    [],
+    [openAt],
   );
 
   const close = useCallback(() => setState(null), []);
@@ -128,6 +159,7 @@ export function useTrackContextMenu({
   const handleAddToPlaylist = useCallback(
     (trackId: number) => {
       if (!state) return;
+      dialogRequestRef.current += 1;
       openPicker(
         { kind: "tracks", ids: [trackId] },
         state.point,
@@ -185,19 +217,39 @@ export function useTrackContextMenu({
     [],
   );
 
+  // The editor saves every field it shows: opened on a partial row before the
+  // full one was read, it would erase the track and disc numbers it lacks.
   const handleShowProperties = useCallback((track: Track) => {
-    setPropertiesTrack(track);
+    const request = ++dialogRequestRef.current;
+    if (!isPartial(track)) {
+      setPropertiesTrack(track);
+      return;
+    }
+    getTrack(track.id)
+      .then((full) => {
+        if (full && dialogRequestRef.current === request) {
+          setPropertiesTrack(full);
+        }
+      })
+      .catch((err) =>
+        console.error("[trackContextMenu] read track failed", err),
+      );
   }, []);
 
   const [replaceTrack, setReplaceTrack] = useState<Track | null>(null);
   const handleReplaceFile = useCallback((track: Track) => {
+    dialogRequestRef.current += 1;
     setReplaceTrack(track);
   }, []);
   const closeReplace = useCallback(() => setReplaceTrack(null), []);
 
-  const closeProperties = useCallback(() => setPropertiesTrack(null), []);
+  const closeProperties = useCallback(() => {
+    dialogRequestRef.current += 1;
+    setPropertiesTrack(null);
+  }, []);
 
   const handleShowBatchEdit = useCallback((ids: number[]) => {
+    dialogRequestRef.current += 1;
     setBatchEditIds(ids);
   }, []);
 
@@ -219,6 +271,7 @@ export function useTrackContextMenu({
             onAddToPlaylist={handleAddToPlaylist}
             onToggleLike={handleToggleLike}
             onSetRating={enableRating ? handleSetRating : undefined}
+            ratingUnread={isPartial(state.track)}
             onRemoveFromPlaylist={onRemoveFromPlaylist}
             onNavigateToAlbum={onNavigateToAlbum}
             onNavigateToArtist={onNavigateToArtist}

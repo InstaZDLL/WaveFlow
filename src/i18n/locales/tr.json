@@ -2442,6 +2442,11 @@
       "title": "Başlangıçta tara",
       "subtitle": "Başlangıçta kütüphaneleri otomatik olarak yeniden tara"
     },
+    "shortTracks": {
+      "title": "Kısa dosyaları yok say",
+      "subtitle": "Bir sonraki taramadan itibaren, seçilen süreden kısa yeni dosyalar (zil sesleri, ses efektleri) kütüphaneye girmez. Zaten kütüphanede olan parçalar kalır.",
+      "minimum": "En kısa süre"
+    },
     "sortIgnoreArticles": {
       "title": "Sıralamada artikelleri yok say",
       "subtitle": "“The Beatles” B harfine, “Les Rita Mitsouko” R harfine yerleşir; sanatçılarda ve albümlerde."
@@ -3035,6 +3040,10 @@
         "title": "Şarkı sözü yoksa sütunu gizle",
         "subtitle": "Parçanın şarkı sözü yoksa sözler sütununu kapatır, böylece çalan parça ekranı tüm genişliği kullanır. Yalnızca yan sütunda şarkı sözleri açıkken."
       },
+      "queueColumn": {
+        "title": "Sözlerin yanında çalma sırası",
+        "subtitle": "Pencere yeterince genişse çalma sırasına kendi sütununu verir, sözler de kendi sütununda kalır; aksi hâlde sıra yeniden bir sekme olur. Görünümdeki çalma sırası düğmesiyle de ayarlanır. Yalnızca yan sütunda şarkı sözleri açıkken."
+      },
       "nativeFullscreen": {
         "title": "Sistem tam ekranı",
         "subtitle": "Açılışta tüm ekranı kaplar ve kapanışta pencereni geri yükler. Pencere içi katmanı korumak için kapat (çoklu monitörde kullanışlı)."
@@ -3346,7 +3355,9 @@
       "reset": "Görünümü sıfırla",
       "showNextLine": "Sonraki satırı göster",
       "showProgress": "İlerleme çubuğunu göster",
-      "hideOnPause": "Duraklatıldığında gizle"
+      "hideOnPause": "Duraklatıldığında gizle",
+      "hideTitle": "Senkronize söz yoksa başlığı ve sanatçıyı birkaç saniye sonra gizle",
+      "wrapLines": "Çok uzun satırları küçültmek yerine alt satıra geçir"
     },
     "testTone": {
       "title": "Çıkışı test et",
@@ -3687,7 +3698,9 @@
     "doneSubtitle": "{{added}} eklendi · {{updated}} güncellendi · {{skipped}} atlandı",
     "scanningIn": "Taranıyor: {{dir}}",
     "doneErrors_one": "{{count}} dosya işlenemedi",
-    "doneErrors_other": "{{count}} dosya işlenemedi"
+    "doneErrors_other": "{{count}} dosya işlenemedi",
+    "tooShort_one": "{{count}} dosya çok kısa, alınmadı",
+    "tooShort_other": "{{count}} dosya çok kısa, alınmadı"
   },
   "system": {
     "tray": {
@@ -3782,6 +3795,7 @@
   },
   "immersive": {
     "togglePanel": "Paneli göster / gizle",
+    "toggleQueue": "Çalma sırasını göster / gizle",
     "panelTabs": "Panel sekmeleri",
     "theater": "Sinema modu",
     "tracklist": {
@@ -4044,6 +4058,7 @@
         "already_held": "Zaten kütüphanende, ilişkilendirildi: {{count}}",
         "unknown_track": "Katalogda bulunamadı: {{count}}",
         "unsupported_format": "Desteklenmeyen biçim: {{count}}",
+        "too_short": "En kısa süreden kısa: {{count}}",
         "hash_mismatch": "Beklenmeyen içerik: {{count}}",
         "not_indexed": "Kopyalandıktan sonra dizine eklenmedi: {{count}}",
         "failed": "Başarısız: {{count}}"
@@ -4287,6 +4302,7 @@
       "alreadyCopied": "Daha önce kopyalanmış: {{n}}",
       "inLibrary": "Zaten kütüphanede, atlandı: {{n}}",
       "refused": "Bir kütüphane klasörü içerdiği için reddedilen klasörler: {{n}}",
+      "tooShort": "Çok kısa, yerinde bırakıldı: {{n}}",
       "errors": "Başarısız kopyalar: {{n}}",
       "truncated": "Sınıra ulaşıldı: kalanını birkaç seferde bırak.",
       "cancelled": "Kopyalama durduruldu; zaten kopyalananlar eklendi."

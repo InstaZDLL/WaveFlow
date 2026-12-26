@@ -33,6 +33,8 @@ pub struct RescanSummary {
     pub added: u32,
     pub updated: u32,
     pub skipped: u32,
+    /// Files kept out for being shorter than the profile's minimum.
+    pub too_short: u32,
     pub errors: u32,
     pub removed: u32,
     pub moved: u32,
@@ -426,6 +428,7 @@ pub async fn rescan_library(
                     added,
                     updated,
                     skipped,
+                    too_short,
                     errors,
                     removed,
                     moved,
@@ -436,6 +439,7 @@ pub async fn rescan_library(
                 total.added += added;
                 total.updated += updated;
                 total.skipped += skipped;
+                total.too_short += too_short;
                 total.errors += errors;
                 total.removed += removed;
                 total.moved += moved;
@@ -605,6 +609,15 @@ pub async fn import_dropped(
         },
     )?;
 
+    // The rule the scan applies, asked before the copy: a file it would keep
+    // out is not put in the user's music folder for no view to show.
+    let min_duration = crate::commands::scan::MinDuration::load(&pool).await?;
+    let held = if min_duration.is_on() {
+        crate::commands::scan::Held::load(&pool).await?
+    } else {
+        Default::default()
+    };
+
     let dropped: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
     let library: Vec<std::path::PathBuf> = folders.into_iter().map(|(_, path)| path).collect();
     let copy_app = app.clone();
@@ -621,10 +634,22 @@ pub async fn import_dropped(
             crate::tasks::Cancellation::Flag,
         );
         let should_stop = || task.as_ref().is_some_and(|t| t.is_cancelling());
-        let plan = drop_import::plan(&dropped, &copy_managed, &library, &should_stop);
+        let mut plan = drop_import::plan(&dropped, &copy_managed, &library, &should_stop);
+        let too_short = if plan.stopped {
+            0
+        } else {
+            drop_import::leave_short_out(
+                &mut plan,
+                &copy_managed,
+                min_duration,
+                &held,
+                &should_stop,
+            )
+        };
         let mut out = DropImportSummary {
             in_library: plan.in_library,
             refused: plan.refused,
+            too_short,
             errors: plan.read_errors,
             truncated: plan.truncated,
             cancelled: plan.stopped,

@@ -150,6 +150,10 @@ import { WAVESYNC_VPN_EVENT } from "../../../hooks/useWaveSyncVpn";
 import { ENRICHMENT_SETTING_EVENTS } from "../../../hooks/useEnrichmentSettings";
 import { PODCASTS_ENABLED_EVENT } from "../../../hooks/usePodcastsEnabled";
 import {
+  MIN_TRACK_DURATION_EVENT,
+  parseMinTrackDuration,
+} from "../../../hooks/useMinTrackDuration";
+import {
   parsePodcastDownloadQuota,
   PODCAST_DOWNLOAD_QUOTA_EVENT,
 } from "../../../hooks/usePodcastDownloadQuota";
@@ -615,6 +619,8 @@ const DESKTOP_LYRICS_FIELD_LABELS: Record<keyof DesktopLyricsStyle, string> = {
   showNextLine: "settings.desktopLyrics.showNextLine",
   showProgress: "settings.desktopLyrics.showProgress",
   hideOnPause: "settings.desktopLyrics.hideOnPause",
+  hideTitle: "settings.desktopLyrics.hideTitle",
+  wrapLines: "settings.desktopLyrics.wrapLines",
 };
 
 function playerBarButton(
@@ -671,6 +677,12 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
     "library.scan_on_start",
     SCAN_ON_START_EVENT,
   ),
+  "library.min_track_duration_s": profileRow("library.min_track_duration_s", {
+    parse: parseMinTrackDuration,
+    serialize: String,
+    valueType: "int",
+    event: MIN_TRACK_DURATION_EVENT,
+  }),
   "library.sort_ignore_articles": command(
     "library.sort_ignore_articles",
     getSortIgnoreArticles,
@@ -990,6 +1002,7 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
     "immersive.use_native_fullscreen",
   ),
   "immersive.hide_empty_lyrics": immersivePref("immersive.hide_empty_lyrics"),
+  "immersive.queue_column": immersivePref("immersive.queue_column"),
   "immersive.theater_mode": immersivePref("immersive.theater_mode"),
   "ui.cover_slideshow": profileBool(
     "ui.cover_slideshow",

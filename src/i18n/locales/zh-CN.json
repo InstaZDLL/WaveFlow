@@ -2418,6 +2418,11 @@
       "title": "启动时扫描",
       "subtitle": "启动时自动重新扫描音乐库"
     },
+    "shortTracks": {
+      "title": "忽略短文件",
+      "subtitle": "从下次扫描起，短于所选时长的新文件（铃声、音效）不会进入音乐库。已在库中的曲目会保留。",
+      "minimum": "最短时长"
+    },
     "sortIgnoreArticles": {
       "title": "排序时忽略冠词",
       "subtitle": "在艺人和专辑中，将“The Beatles”归入 B，将“Les Rita Mitsouko”归入 R。"
@@ -3032,6 +3037,10 @@
         "title": "无歌词时隐藏歌词栏",
         "subtitle": "曲目没有歌词时关闭歌词栏，让正在播放的画面占满整个宽度。仅在开启歌词侧栏时生效。"
       },
+      "queueColumn": {
+        "title": "在歌词旁显示播放队列",
+        "subtitle": "窗口足够宽时，播放队列独占一栏，歌词仍保留自己的一栏；否则队列恢复为标签页。也可用该视图中的播放队列按钮切换。仅在开启歌词侧栏时生效。"
+      },
       "nativeFullscreen": {
         "title": "原生全屏",
         "subtitle": "打开时占满整个屏幕，关闭时恢复窗口。关闭后保留窗口内浮层（多显示器时有用）。"
@@ -3343,7 +3352,9 @@
       "reset": "重置外观",
       "showNextLine": "显示下一行",
       "showProgress": "显示进度条",
-      "hideOnPause": "暂停时隐藏"
+      "hideOnPause": "暂停时隐藏",
+      "hideTitle": "没有同步歌词时，几秒后隐藏标题和艺人",
+      "wrapLines": "过长的行自动换行，而不是缩小"
     },
     "testTone": {
       "title": "测试输出",
@@ -3684,7 +3695,9 @@
     "doneSubtitle": "已添加 {{added}} · 已更新 {{updated}} · 已跳过 {{skipped}}",
     "scanningIn": "正在扫描 {{dir}}",
     "doneErrors_one": "{{count}} 个文件扫描失败",
-    "doneErrors_other": "{{count}} 个文件扫描失败"
+    "doneErrors_other": "{{count}} 个文件扫描失败",
+    "tooShort_one": "{{count}} 个文件太短，未收入",
+    "tooShort_other": "{{count}} 个文件太短，未收入"
   },
   "system": {
     "tray": {
@@ -3779,6 +3792,7 @@
   },
   "immersive": {
     "togglePanel": "显示/隐藏面板",
+    "toggleQueue": "显示/隐藏播放队列",
     "panelTabs": "面板标签",
     "theater": "影院模式",
     "tracklist": {
@@ -4041,6 +4055,7 @@
         "already_held": "音乐库中已有，已建立关联：{{count}}",
         "unknown_track": "曲库中找不到：{{count}}",
         "unsupported_format": "不支持的格式：{{count}}",
+        "too_short": "短于最短时长：{{count}}",
         "hash_mismatch": "内容与预期不符：{{count}}",
         "not_indexed": "复制后未被索引：{{count}}",
         "failed": "失败：{{count}}"
@@ -4284,6 +4299,7 @@
       "alreadyCopied": "之前已复制：{{n}}",
       "inLibrary": "已在音乐库中，已跳过：{{n}}",
       "refused": "因包含音乐库文件夹而被拒绝的文件夹：{{n}}",
+      "tooShort": "太短，留在原处：{{n}}",
       "errors": "复制失败：{{n}}",
       "truncated": "已达上限：请分几次拖放其余文件。",
       "cancelled": "复制已停止；已复制的内容已添加。"

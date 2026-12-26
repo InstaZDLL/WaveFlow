@@ -2418,6 +2418,11 @@
       "title": "啟動時掃描",
       "subtitle": "啟動時自動重新掃描音樂庫"
     },
+    "shortTracks": {
+      "title": "忽略短檔案",
+      "subtitle": "從下次掃描起，短於所選長度的新檔案（鈴聲、音效）不會進入音樂庫。已在庫中的曲目會保留。",
+      "minimum": "最短長度"
+    },
     "sortIgnoreArticles": {
       "title": "排序時忽略冠詞",
       "subtitle": "在藝人和專輯中，將「The Beatles」歸入 B，將「Les Rita Mitsouko」歸入 R。"
@@ -3032,6 +3037,10 @@
         "title": "無歌詞時隱藏歌詞欄",
         "subtitle": "曲目沒有歌詞時關閉歌詞欄，讓正在播放的畫面佔滿整個寬度。僅在開啟歌詞側欄時生效。"
       },
+      "queueColumn": {
+        "title": "在歌詞旁顯示播放佇列",
+        "subtitle": "視窗夠寬時，播放佇列獨佔一欄，歌詞仍保留自己的一欄；否則佇列會恢復為分頁。也可用該檢視中的播放佇列按鈕切換。僅在開啟歌詞側欄時生效。"
+      },
       "nativeFullscreen": {
         "title": "原生全螢幕",
         "subtitle": "開啟時佔滿整個螢幕，關閉時還原視窗。關閉後保留視窗內覆蓋層（多螢幕時實用）。"
@@ -3343,7 +3352,9 @@
       "reset": "重設外觀",
       "showNextLine": "顯示下一行",
       "showProgress": "顯示進度列",
-      "hideOnPause": "暫停時隱藏"
+      "hideOnPause": "暫停時隱藏",
+      "hideTitle": "沒有同步歌詞時，幾秒後隱藏標題與藝人",
+      "wrapLines": "過長的行自動換行，而不是縮小"
     },
     "testTone": {
       "title": "測試輸出",
@@ -3684,7 +3695,9 @@
     "doneSubtitle": "已新增 {{added}} · 已更新 {{updated}} · 已略過 {{skipped}}",
     "scanningIn": "正在掃描 {{dir}}",
     "doneErrors_one": "{{count}} 個檔案失敗",
-    "doneErrors_other": "{{count}} 個檔案失敗"
+    "doneErrors_other": "{{count}} 個檔案失敗",
+    "tooShort_one": "{{count}} 個檔案太短，未收入",
+    "tooShort_other": "{{count}} 個檔案太短，未收入"
   },
   "system": {
     "tray": {
@@ -3779,6 +3792,7 @@
   },
   "immersive": {
     "togglePanel": "顯示 / 隱藏面板",
+    "toggleQueue": "顯示 / 隱藏播放佇列",
     "panelTabs": "面板分頁",
     "theater": "劇院模式",
     "tracklist": {
@@ -4041,6 +4055,7 @@
         "already_held": "音樂庫中已有，已建立關聯：{{count}}",
         "unknown_track": "目錄中找不到：{{count}}",
         "unsupported_format": "不支援的格式：{{count}}",
+        "too_short": "短於最短長度：{{count}}",
         "hash_mismatch": "內容與預期不符：{{count}}",
         "not_indexed": "複製後未建立索引：{{count}}",
         "failed": "失敗：{{count}}"
@@ -4284,6 +4299,7 @@
       "alreadyCopied": "先前已複製：{{n}}",
       "inLibrary": "已在音樂庫中，已略過：{{n}}",
       "refused": "因包含音樂庫資料夾而被拒絕的資料夾：{{n}}",
+      "tooShort": "太短，留在原處：{{n}}",
       "errors": "複製失敗：{{n}}",
       "truncated": "已達上限：請分幾次拖放其餘檔案。",
       "cancelled": "複製已停止；已複製的內容已加入。"

@@ -43,6 +43,9 @@ export interface ScanSummary {
   added: number;
   updated: number;
   skipped: number;
+  /** Files kept out for being shorter than the profile's minimum
+   *  (`library.min_track_duration_s`), all the folder holds. */
+  too_short: number;
   errors: number;
   /** Tracks the scanner could no longer find on disk and flagged
    *  `is_available = 0`. Their rows stay around so the user keeps
@@ -61,6 +64,7 @@ export interface RescanSummary {
   added: number;
   updated: number;
   skipped: number;
+  too_short: number;
   errors: number;
   removed: number;
   moved: number;
@@ -266,6 +270,8 @@ export interface DropImportSummary {
   in_library: number;
   /** Dropped folders holding a library folder, refused. */
   refused: number;
+  /** Audio files under the profile's minimum length, not copied. */
+  too_short: number;
   errors: number;
   /** The drop held more files than one drop copies. */
   truncated: boolean;

@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+} from "react";
 import { usePlaybackClock } from "./usePlaybackClock";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 import type { LyricsWord } from "../lib/tauri/lyrics";
@@ -42,6 +48,13 @@ export function useKaraokeWordFill(word: LyricsWord | null | undefined) {
   const reduceMotion = usePrefersReducedMotion();
 
   const elRef = useRef<HTMLElement | null>(null);
+  // The element the effect below last ran for, and the word it was running.
+  const filledRef = useRef<{
+    el: HTMLElement | null;
+    start: number;
+    end: number;
+  } | null>(null);
+  const [remounts, elementReplaced] = useReducer((n: number) => n + 1, 0);
 
   const start = word?.timeMs ?? -1;
   // `fillEndMs` first: an estimated last word stays active until the line
@@ -58,6 +71,7 @@ export function useKaraokeWordFill(word: LyricsWord | null | undefined) {
 
   useEffect(() => {
     const el = elRef.current;
+    filledRef.current = { el, start, end };
     if (!el) return;
     if (reduceMotion || !hasSpan) {
       // Leave the variable unset so the fill layer stays collapsed and
@@ -102,7 +116,23 @@ export function useKaraokeWordFill(word: LyricsWord | null | undefined) {
     reduceMotion,
     positionMs,
     estimate,
+    remounts,
   ]);
+
+  // The same word in another element (the desktop lyrics turning line
+  // wrapping on or off): nothing the effect above depends on has changed, and
+  // paused, nothing will, so the new element would stay unfilled. Looked at
+  // after a render of the component that owns the words, never per frame, and
+  // it renders again in that one case: a word handing over to the next
+  // changes `start`, which is enough.
+  useLayoutEffect(() => {
+    const el = elRef.current;
+    const filled = filledRef.current;
+    if (!el || !filled || filled.el === el) return;
+    if (filled.start !== start || filled.end !== end) return;
+    filledRef.current = { el, start, end };
+    elementReplaced();
+  });
 
   // The sweep starts at the word's start edge, the right one in a
   // right-to-left line (`app.css` reads `data-kw-dir`). Not `:dir(rtl)`

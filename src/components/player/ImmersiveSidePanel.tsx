@@ -22,6 +22,9 @@ interface ImmersiveSidePanelProps {
   buttonBarRef?: RefObject<HTMLDivElement | null>;
   /** Said above the lyrics when they are shown without being followed. */
   lyricsNotice?: string | null;
+  /** The queue has a column of its own in the view: no tab for it here,
+   *  and `activeTab` is never it. */
+  queueBeside?: boolean;
 }
 
 /**
@@ -34,8 +37,8 @@ interface ImmersiveSidePanelProps {
  */
 type TabLayout = "pill" | "icons" | "stacked";
 
-/** Three `p-2.5` round buttons with a 22px icon (42px each) and `gap-3`. */
-const ICON_TABS_WIDTH = 42 * 3 + 12 * 2;
+/** `p-2.5` round buttons with a 22px icon (42px each) and `gap-3`. */
+const iconTabsWidth = (count: number) => 42 * count + 12 * (count - 1);
 /** Breathing room kept between the tabs and the first floating button. */
 const LINE_GAP = 16;
 
@@ -53,14 +56,19 @@ export function ImmersiveSidePanel({
   onTabChange,
   buttonBarRef,
   lyricsNotice = null,
+  queueBeside = false,
 }: ImmersiveSidePanelProps) {
   const { t } = useTranslation();
 
   const tabs: Array<{ id: ImmersiveTab; label: string; icon: typeof Mic2 }> = [
     { id: "lyrics", label: t("lyrics.title"), icon: Mic2 },
-    { id: "queue", label: t("queue.title"), icon: ListMusic },
+    ...(queueBeside
+      ? []
+      : [{ id: "queue" as const, label: t("queue.title"), icon: ListMusic }]),
     { id: "tracklist", label: t("immersive.tracklist.tab"), icon: ListOrdered },
   ];
+
+  const iconsWidth = iconTabsWidth(tabs.length);
 
   // The view's buttons (panel, Canvas, ⋯, share, close) float over this
   // panel's top right. A fixed breakpoint cannot tell whether the tabs fit
@@ -115,11 +123,7 @@ export function ImmersiveSidePanel({
         LINE_GAP;
       const pillWidth = pill.getBoundingClientRect().width / scale;
       setLayout(
-        pillWidth <= room
-          ? "pill"
-          : ICON_TABS_WIDTH <= room
-            ? "icons"
-            : "stacked",
+        pillWidth <= room ? "pill" : iconsWidth <= room ? "icons" : "stacked",
       );
     };
 
@@ -129,7 +133,7 @@ export function ImmersiveSidePanel({
     observer.observe(pill);
     if (bar) observer.observe(bar);
     return () => observer.disconnect();
-  }, [buttonBarRef]);
+  }, [buttonBarRef, iconsWidth]);
 
   const pillTabs = (interactive: boolean) =>
     tabs.map(({ id, label, icon: Icon }) => {

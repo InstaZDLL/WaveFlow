@@ -332,6 +332,24 @@ export function DesktopLyricsCard() {
             label={t("settings.desktopLyrics.hideOnPause")}
           />
         </div>
+
+        <div className="flex items-center justify-between gap-3 text-sm text-zinc-700 dark:text-zinc-200">
+          <span>{t("settings.desktopLyrics.hideTitle")}</span>
+          <ToggleSwitch
+            enabled={ready ? style.hideTitle : null}
+            onToggle={() => update({ hideTitle: !style.hideTitle })}
+            label={t("settings.desktopLyrics.hideTitle")}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 text-sm text-zinc-700 dark:text-zinc-200">
+          <span>{t("settings.desktopLyrics.wrapLines")}</span>
+          <ToggleSwitch
+            enabled={ready ? style.wrapLines : null}
+            onToggle={() => update({ wrapLines: !style.wrapLines })}
+            label={t("settings.desktopLyrics.wrapLines")}
+          />
+        </div>
       </fieldset>
 
       <button
@@ -363,7 +381,11 @@ function PreviewLine({
   const ref = useRef<HTMLParagraphElement>(null);
   const lineStyle = useDesktopLyricsLineStyle(ref, look, text);
   return (
-    <p ref={ref} className="truncate" style={{ ...lineStyle, ...style }}>
+    <p
+      ref={ref}
+      className={look.wrapLines ? "max-w-full wrap-anywhere" : "truncate"}
+      style={{ ...lineStyle, ...style }}
+    >
       {children}
     </p>
   );

@@ -359,6 +359,30 @@ async fn a_first_scan_makes_tracks_and_a_digest_equal_to_a_local_copy() {
     assert_eq!(read, 2 * 1024 * 1024, "read {read} bytes for a 3 MiB file");
 }
 
+/// The minimum length is the scan's, so a share follows it like a folder, and
+/// a file kept out costs no request at the next scan.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_too_short_for_the_profile_is_kept_out_of_a_share_too() {
+    let _turn = SERIAL.lock().await;
+    let bench = Bench::new().await;
+    sqlx::query(
+        "INSERT INTO profile_setting (key, value, value_type, updated_at)
+         VALUES ('library.min_track_duration_s', '30', 'int', 0)",
+    )
+    .execute(&bench.pool)
+    .await
+    .unwrap();
+    // 3 MiB of 16-bit stereo at 44.1 kHz: under 18 seconds.
+    bench.put("Music/jingle.wav", wav(1), 1_700_000_000_000);
+    let first = bench.scan().await.unwrap();
+    assert_eq!((first.added, first.too_short, first.errors), (0, 1, 0));
+
+    let before = bench.state.audio_bytes.load(Ordering::Relaxed);
+    let second = bench.scan().await.unwrap();
+    assert_eq!((second.added, second.too_short), (0, 1));
+    assert_eq!(bench.state.audio_bytes.load(Ordering::Relaxed), before);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rescan_that_finds_nothing_changed_reads_no_audio() {
     let _turn = SERIAL.lock().await;

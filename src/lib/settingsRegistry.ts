@@ -169,6 +169,14 @@ export const SETTINGS = {
     false,
     "settings.scanOnStart.title",
   ),
+  // Seconds; 0 takes every file. Mirrored in `commands/scan/short_files.rs`.
+  "library.min_track_duration_s": setting(
+    "library",
+    "profile",
+    "int",
+    0,
+    "settings.shortTracks.title",
+  ),
   "library.sort_ignore_articles": setting(
     "library",
     "app",
@@ -601,6 +609,13 @@ export const SETTINGS = {
     false,
     "settings.immersiveView.hideEmptyLyrics.title",
   ),
+  "immersive.queue_column": setting(
+    "appearance",
+    "profile",
+    "bool",
+    false,
+    "settings.immersiveView.queueColumn.title",
+  ),
   "immersive.theater_mode": setting(
     "appearance",
     "profile",
@@ -726,7 +741,7 @@ export const SETTINGS = {
     null,
     "settings.lyricsHighlightColor.title",
   ),
-  /** One JSON row, twelve controls; each control that differs counts. */
+  /** One JSON row, fourteen controls; each control that differs counts. */
   "ui.desktop_lyrics_style": setting<DesktopLyricsStyle>(
     "media",
     "profile",
@@ -744,6 +759,8 @@ export const SETTINGS = {
       showNextLine: true,
       hideOnPause: false,
       showProgress: false,
+      hideTitle: false,
+      wrapLines: false,
     },
     "desktopLyrics.title",
   ),
