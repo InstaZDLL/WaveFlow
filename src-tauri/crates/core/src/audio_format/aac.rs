@@ -49,10 +49,17 @@
 //! Corrupted input measured too: 41 616 damaged packets and 200 000 random
 //! configurations, with overflow checks on, caused no panic and no
 //! non-finite sample. A damaged packet can produce a very large sample,
-//! which the decoder thread's final clamp is there for.
+//! which the decoder thread's final clamp is there for. Damaged HE-AAC can
+//! still produce a NaN, which that clamp lets through: 3 of 120 damaged
+//! copies of streams with made-up SBR data held two to four such frames.
 //!
 //! The version is pinned exactly: [`speakers`] reads the crate's public
-//! layout tables, and this adapter was measured against this release.
+//! layout tables, and everything above but that last count was measured on
+//! 2.0.1. 2.3.1 was then compared with 2.0.1 on 26 streams (LC, LD, ELD and
+//! SBR, mono to 7.1): the same bits on every one. The two part after a
+//! missing packet, where the windows of two frames no longer match: since
+//! 2.1.6 each frame keeps its own window, as ISO/IEC 14496-3 has it, where
+//! FFmpeg makes one slope of the two. Compare the next release the same way.
 //!
 //! ## xHE-AAC
 //!
