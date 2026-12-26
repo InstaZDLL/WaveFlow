@@ -153,8 +153,8 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
 
   // Shown at once: the click folds the list under it. The list is read
   // again after the write, which puts back one that failed (and was
-  // announced) and drops a read that left before it. After the last write
-  // only: a read between two would undo the fold still being written.
+  // announced). After the last write only: a read between two would undo
+  // the fold still being written.
   const foldsRef = useRef(0);
   const setFolderCollapsed = useCallback(
     (folderId: number, collapsed: boolean) => {
@@ -164,6 +164,8 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
         ),
       );
       foldsRef.current += 1;
+      // A read already under way has the state from before this click.
+      readRef.current += 1;
       setPlaylistFolderCollapsed(folderId, collapsed)
         .catch((err: unknown) =>
           console.error("[PlaylistContext] fold failed", err),
