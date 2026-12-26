@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -217,16 +218,24 @@ export function useTrackContextMenu({
     [],
   );
 
+  // The dialog asked for last. A row still being read opens the editor only
+  // while nothing was asked for since: a late answer would otherwise put its
+  // track in place of the one being edited, or open over another dialog.
+  const dialogRequestRef = useRef(0);
+
   // The editor saves every field it shows: opened on a widened row before the
   // full one was read, it would erase the track and disc numbers it lacks.
   const handleShowProperties = useCallback((track: Track) => {
+    const request = ++dialogRequestRef.current;
     if (!isWidened(track)) {
       setPropertiesTrack(track);
       return;
     }
     getTrack(track.id)
       .then((full) => {
-        if (full) setPropertiesTrack(full);
+        if (full && dialogRequestRef.current === request) {
+          setPropertiesTrack(full);
+        }
       })
       .catch((err) =>
         console.error("[trackContextMenu] read track failed", err),
@@ -235,6 +244,7 @@ export function useTrackContextMenu({
 
   const [replaceTrack, setReplaceTrack] = useState<Track | null>(null);
   const handleReplaceFile = useCallback((track: Track) => {
+    dialogRequestRef.current += 1;
     setReplaceTrack(track);
   }, []);
   const closeReplace = useCallback(() => setReplaceTrack(null), []);
@@ -242,11 +252,15 @@ export function useTrackContextMenu({
   const closeProperties = useCallback(() => setPropertiesTrack(null), []);
 
   const handleCreatePlaylist = useCallback(
-    (trackId: number) => openNewPlaylist([trackId]),
+    (trackId: number) => {
+      dialogRequestRef.current += 1;
+      openNewPlaylist([trackId]);
+    },
     [openNewPlaylist],
   );
 
   const handleShowBatchEdit = useCallback((ids: number[]) => {
+    dialogRequestRef.current += 1;
     setBatchEditIds(ids);
   }, []);
 
