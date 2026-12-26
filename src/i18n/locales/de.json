@@ -1369,7 +1369,8 @@
     "moods": "Stimmungen",
     "moodAddTo": "Hinzufügen zu",
     "moodRemoveFrom": "Entfernen aus",
-    "replaceFile": "Datei ersetzen…"
+    "replaceFile": "Datei ersetzen…",
+    "locateCurrent": "Aktuellen Titel anzeigen"
   },
   "batchTagEdit": {
     "title": "Tags stapelweise bearbeiten",

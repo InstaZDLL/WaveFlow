@@ -1366,7 +1366,8 @@
     "moods": "분위기",
     "moodAddTo": "추가할 분위기",
     "moodRemoveFrom": "제외할 분위기",
-    "replaceFile": "파일 바꾸기…"
+    "replaceFile": "파일 바꾸기…",
+    "locateCurrent": "현재 곡 보기"
   },
   "batchTagEdit": {
     "title": "태그 일괄 편집",

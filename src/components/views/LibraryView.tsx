@@ -119,7 +119,8 @@ import {
   startLibraryListFetch,
   writeLibraryList,
 } from "../../lib/libraryListCache";
-import { toLocalTrack } from "./library/toLocalTrack";
+import { isPlayingRow, toLocalTrack } from "./library/toLocalTrack";
+import { LocateCurrentButton } from "../common/LocateCurrentButton";
 
 import {
   AlbumGrid,
@@ -461,6 +462,10 @@ export function LibraryView({
   // Callback ref populated by the virtualized ArtistList so the
   // alphabet jump index can scroll a specific artist into view without
   // relying on a `querySelector` that can't reach off-screen rows.
+  const locateRowRef = useRef<(() => void) | null>(null);
+  const isPlayingListed = tracks.some((row) =>
+    isPlayingRow(row, currentTrack?.id ?? null),
+  );
   const artistScrollToIndexRef = useRef<((idx: number) => void) | null>(null);
 
   const trackContextMenu = useTrackContextMenu({
@@ -1343,6 +1348,7 @@ export function LibraryView({
         selection.clear();
       }}
       currentTrackId={currentTrack?.id ?? null}
+      locateRef={locateRowRef}
       isPlaying={isPlaying}
       likedIds={likedIds}
       onToggleLike={async (trackId) => {
@@ -1604,6 +1610,9 @@ export function LibraryView({
             onChange={librarySource.setSource}
             t={t}
           />
+          {activeTab === "tracks" && isPlayingListed && (
+            <LocateCurrentButton locateRef={locateRowRef} />
+          )}
           {activeTab === "tracks" && tracks.length > 0 && (
             <SortDropdown
               options={trackSortOptions(t)}

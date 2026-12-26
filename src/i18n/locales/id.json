@@ -1366,7 +1366,8 @@
     "moods": "Mood",
     "moodAddTo": "Tambahkan ke",
     "moodRemoveFrom": "Hapus dari",
-    "replaceFile": "Ganti berkas…"
+    "replaceFile": "Ganti berkas…",
+    "locateCurrent": "Tampilkan lagu yang diputar"
   },
   "batchTagEdit": {
     "title": "Sunting tag massal",

@@ -1420,7 +1420,8 @@
     "moods": "Estados de ánimo",
     "moodAddTo": "Añadir a",
     "moodRemoveFrom": "Quitar de",
-    "replaceFile": "Reemplazar archivo…"
+    "replaceFile": "Reemplazar archivo…",
+    "locateCurrent": "Mostrar la pista actual"
   },
   "batchTagEdit": {
     "title": "Editar etiquetas en lote",

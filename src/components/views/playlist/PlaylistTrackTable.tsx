@@ -1,4 +1,5 @@
-import { type PlaylistTrack } from "./playlistTypes";
+import { isPlayingRow, type PlaylistTrack } from "./playlistTypes";
+import { useLocateRow, type LocateRowRef } from "../../../hooks/useLocateRow";
 import { type PlaylistPlaceholder } from "../../../lib/tauri/playlist";
 import { formatDuration, type Track } from "../../../lib/tauri/track";
 import { useSingleClickPlay } from "../../../hooks/useSingleClickPlay";
@@ -53,6 +54,8 @@ interface PlaylistTrackTableProps {
    *  A remote row's own `id` is a negative sentinel, so matching on it
    *  would highlight nothing, quietly. */
   currentRemoteId: string | null;
+  /** Scrolls the page to the playing row, for the view's button. */
+  locateRef: LocateRowRef;
   isPlaying: boolean;
   onPlayTrack: (index: number) => void;
   likedIds: Set<number>;
@@ -118,6 +121,7 @@ export function PlaylistTrackTable({
   showRating,
   currentTrackId,
   currentRemoteId,
+  locateRef,
   isPlaying,
   onPlayTrack,
   likedIds,
@@ -245,6 +249,15 @@ export function PlaylistTrackTable({
     overscan: 8,
     scrollMargin,
   });
+  useLocateRow(
+    locateRef,
+    rowVirtualizer,
+    rows.findIndex(
+      (row) =>
+        row.kind === "track" &&
+        isPlayingRow(row.track, currentTrackId, currentRemoteId),
+    ),
+  );
 
   const handleDragStart = useCallback((e: DragStartEvent) => {
     setActiveId(String(e.active.id));
@@ -348,12 +361,11 @@ export function PlaylistTrackTable({
                   showRating={withRating}
                   rating={ratingOf(track.id, track.rating)}
                   onRate={rate}
-                  isCurrent={
-                    remote
-                      ? currentRemoteId != null &&
-                        track.remote_id === currentRemoteId
-                      : track.id === currentTrackId
-                  }
+                  isCurrent={isPlayingRow(
+                    track,
+                    currentTrackId,
+                    currentRemoteId,
+                  )}
                   isPlaying={isPlaying}
                   isLiked={
                     remote

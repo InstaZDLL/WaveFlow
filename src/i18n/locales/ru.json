@@ -1471,7 +1471,8 @@
     "moods": "Настроения",
     "moodAddTo": "Добавить в",
     "moodRemoveFrom": "Убрать из",
-    "replaceFile": "Заменить файл…"
+    "replaceFile": "Заменить файл…",
+    "locateCurrent": "Показать текущий трек"
   },
   "batchTagEdit": {
     "title": "Пакетное редактирование тегов",

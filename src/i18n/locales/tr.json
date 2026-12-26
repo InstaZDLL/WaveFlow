@@ -1369,7 +1369,8 @@
     "moods": "Ruh halleri",
     "moodAddTo": "Şuraya ekle",
     "moodRemoveFrom": "Şuradan çıkar",
-    "replaceFile": "Dosyayı değiştir…"
+    "replaceFile": "Dosyayı değiştir…",
+    "locateCurrent": "Çalan parçayı göster"
   },
   "batchTagEdit": {
     "title": "Etiketleri toplu düzenle",

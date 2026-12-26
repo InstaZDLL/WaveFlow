@@ -1420,7 +1420,8 @@
     "moods": "Humeurs",
     "moodAddTo": "Ajouter à",
     "moodRemoveFrom": "Retirer de",
-    "replaceFile": "Remplacer le fichier…"
+    "replaceFile": "Remplacer le fichier…",
+    "locateCurrent": "Retrouver le morceau en cours"
   },
   "batchTagEdit": {
     "title": "Modifier les tags en lot",

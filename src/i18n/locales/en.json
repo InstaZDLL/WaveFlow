@@ -1369,7 +1369,8 @@
     "moods": "Moods",
     "moodAddTo": "Add to",
     "moodRemoveFrom": "Remove from",
-    "replaceFile": "Replace file…"
+    "replaceFile": "Replace file…",
+    "locateCurrent": "Show the current track"
   },
   "batchTagEdit": {
     "title": "Batch edit tags",

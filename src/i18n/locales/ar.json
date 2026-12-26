@@ -1538,7 +1538,8 @@
     "moods": "الأمزجة",
     "moodAddTo": "إضافة إلى",
     "moodRemoveFrom": "إزالة من",
-    "replaceFile": "استبدال الملف…"
+    "replaceFile": "استبدال الملف…",
+    "locateCurrent": "إظهار المقطع الحالي"
   },
   "batchTagEdit": {
     "title": "تعديل الوسوم بشكل جماعي",

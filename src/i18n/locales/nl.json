@@ -1369,7 +1369,8 @@
     "moods": "Stemmingen",
     "moodAddTo": "Toevoegen aan",
     "moodRemoveFrom": "Verwijderen uit",
-    "replaceFile": "Bestand vervangen…"
+    "replaceFile": "Bestand vervangen…",
+    "locateCurrent": "Huidig nummer tonen"
   },
   "batchTagEdit": {
     "title": "Tags batchgewijs bewerken",

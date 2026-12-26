@@ -1366,7 +1366,8 @@
     "moods": "ムード",
     "moodAddTo": "追加先",
     "moodRemoveFrom": "除外元",
-    "replaceFile": "ファイルを置き換え…"
+    "replaceFile": "ファイルを置き換え…",
+    "locateCurrent": "再生中の曲を表示"
   },
   "batchTagEdit": {
     "title": "タグの一括編集",

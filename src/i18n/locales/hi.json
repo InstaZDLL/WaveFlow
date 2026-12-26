@@ -1369,7 +1369,8 @@
     "moods": "मूड",
     "moodAddTo": "इसमें जोड़ें",
     "moodRemoveFrom": "इससे हटाएँ",
-    "replaceFile": "फ़ाइल बदलें…"
+    "replaceFile": "फ़ाइल बदलें…",
+    "locateCurrent": "मौजूदा गाना दिखाएँ"
   },
   "batchTagEdit": {
     "title": "एकसाथ टैग संपादन",

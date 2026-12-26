@@ -1420,7 +1420,8 @@
     "moods": "Mood",
     "moodAddTo": "Aggiungi a",
     "moodRemoveFrom": "Rimuovi da",
-    "replaceFile": "Sostituisci file…"
+    "replaceFile": "Sostituisci file…",
+    "locateCurrent": "Mostra il brano in riproduzione"
   },
   "batchTagEdit": {
     "title": "Modifica i tag in blocco",

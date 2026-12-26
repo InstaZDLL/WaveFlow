@@ -1421,7 +1421,8 @@
     "moods": "Humores",
     "moodAddTo": "Adicionar a",
     "moodRemoveFrom": "Remover de",
-    "replaceFile": "Substituir ficheiro…"
+    "replaceFile": "Substituir ficheiro…",
+    "locateCurrent": "Mostrar a faixa atual"
   },
   "batchTagEdit": {
     "title": "Editar etiquetas em lote",

@@ -22,7 +22,7 @@ import { formatBytes } from "../../../lib/format";
 import { formatMusicalKey } from "../../../lib/musicalKey";
 import { fitWidth, styleOf } from "../../../lib/measureText";
 import { TrackTableHeader } from "./TrackTableHeader";
-import { toLocalTrack } from "./toLocalTrack";
+import { isPlayingRow, toLocalTrack } from "./toLocalTrack";
 import { isPlayClick } from "../../../hooks/useSingleClickPlay";
 import { RowSelectCheckbox } from "../../common/RowSelectCheckbox";
 import { PlayingIndicator } from "../../common/PlayingIndicator";
@@ -34,6 +34,7 @@ import { AlbumLink } from "../../common/AlbumLink";
 import { StarRating } from "../../common/StarRating";
 import { Check, Download, FolderDown, Heart, Pencil } from "lucide-react";
 import { AddToPlaylistButton } from "../../playlists/AddToPlaylistButton";
+import { useLocateRow, type LocateRowRef } from "../../../hooks/useLocateRow";
 import type { Translator } from "../../../lib/translator";
 
 interface TrackTableProps {
@@ -43,6 +44,8 @@ interface TrackTableProps {
   t: Translator;
   onPlayTrack: (index: number) => void;
   currentTrackId: number | null;
+  /** Scrolls the page to the playing row, for the view's button. */
+  locateRef?: LocateRowRef;
   isPlaying: boolean;
   likedIds: Set<number>;
   onToggleLike: (trackId: number) => void;
@@ -99,6 +102,7 @@ export function TrackTable({
   t,
   onPlayTrack,
   currentTrackId,
+  locateRef,
   isPlaying,
   likedIds,
   onToggleLike,
@@ -175,6 +179,11 @@ export function TrackTable({
     overscan: 15,
     scrollMargin,
   });
+  useLocateRow(
+    locateRef,
+    virtualizer,
+    tracks.findIndex((track) => isPlayingRow(track, currentTrackId)),
+  );
 
   // The last track holds the row's actions. A server row puts three
   // buttons there (keep offline, import, correct tags) at 28px each, so
@@ -372,7 +381,7 @@ export function TrackTable({
           // that still speak `Track`. Converted once here — the identifiers
           // are text on the wire, and a cast would leave them text.
           const asTrack = local ? toLocalTrack(track) : null;
-          const isCurrent = localId !== null && localId === currentTrackId;
+          const isCurrent = isPlayingRow(track, currentTrackId);
           const isRowSelected = localId !== null && isSelected(localId);
           const isBlocked = localId !== null && blockedIds.has(localId);
           return (

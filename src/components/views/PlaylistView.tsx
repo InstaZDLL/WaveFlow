@@ -93,8 +93,9 @@ import {
   PLAYLIST_SORT_MODES,
   type PlaylistSortMode,
 } from "../../lib/playlistOrder";
-import { type PlaylistTrack } from "./playlist/playlistTypes";
+import { isPlayingRow, type PlaylistTrack } from "./playlist/playlistTypes";
 import { PlaylistTrackTable } from "./playlist/PlaylistTrackTable";
+import { LocateCurrentButton } from "../common/LocateCurrentButton";
 import { PlaylistSortMenu } from "./playlist/PlaylistSortMenu";
 import { PlaylistSkeleton } from "./playlist/PlaylistSkeleton";
 import { backendErrorText } from "../../lib/backendError";
@@ -430,6 +431,10 @@ export function PlaylistView({
   // track stops being a remote one: a stale server id is then never read,
   // and the effect has no reset to write.
   const currentRemoteId = currentIsRemote ? playingRemoteId : null;
+  const locateRowRef = useRef<(() => void) | null>(null);
+  const isPlayingListed = tracks.some((track) =>
+    isPlayingRow(track, currentTrack?.id ?? null, currentRemoteId),
+  );
 
   const handleRowSelect = useCallback(
     (track: PlaylistTrack, e: React.MouseEvent) => {
@@ -1666,7 +1671,8 @@ export function PlaylistView({
           option doesn't flash from "Custom" to the persisted value on
           first paint. */}
       {tracks.length + placeholders.length > 0 && playlistSort.isLoaded && (
-        <div className="flex items-center justify-end -mt-4">
+        <div className="flex items-center justify-end gap-3 -mt-4">
+          {isPlayingListed && <LocateCurrentButton locateRef={locateRowRef} />}
           <PlaylistSortMenu
             current={sortMode}
             modes={sortModes}
@@ -1692,6 +1698,7 @@ export function PlaylistView({
           showRating={ratingColumn}
           currentTrackId={currentTrack?.id ?? null}
           currentRemoteId={currentRemoteId}
+          locateRef={locateRowRef}
           isPlaying={isPlaying}
           onPlayTrack={handlePlayRow}
           likedIds={likedIds}

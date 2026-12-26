@@ -1366,7 +1366,8 @@
     "moods": "心情",
     "moodAddTo": "加入至",
     "moodRemoveFrom": "移出",
-    "replaceFile": "取代檔案…"
+    "replaceFile": "取代檔案…",
+    "locateCurrent": "定位目前歌曲"
   },
   "batchTagEdit": {
     "title": "批次編輯標籤",
