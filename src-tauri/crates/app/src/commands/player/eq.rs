@@ -98,7 +98,14 @@ fn build_eq_snapshot(engine: &AudioEngine) -> EqSnapshot {
 /// player-bar popup) refreshes from the same snapshot. Errors are
 /// silently dropped — emit only fails when the app is shutting down,
 /// at which point a stale UI is irrelevant.
+///
+/// One at a time, the snapshot taken in the same turn: of two changes at
+/// once, the last one sent holds both.
 fn emit_eq(app: &AppHandle, engine: &AudioEngine) {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let _ = app.emit("player:eq", build_eq_snapshot(engine));
 }
 
