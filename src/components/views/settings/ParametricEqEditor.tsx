@@ -6,6 +6,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -538,13 +539,7 @@ function useResponse(setting: ParametricEq): EqResponse | null {
   const wanted = useRef<ParametricEq | null>(null);
   const asking = useRef(false);
   const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  useEffect(() => {
+  const ask = useCallback((setting: ParametricEq) => {
     wanted.current = setting;
     if (asking.current) return;
     asking.current = true;
@@ -561,7 +556,37 @@ function useResponse(setting: ParametricEq): EqResponse | null {
       }
       asking.current = false;
     })();
-  }, [setting]);
+  }, []);
+
+  const latest = useRef(setting);
+  // The filters are designed for the rate of the output, which another
+  // device or a track at another rate can change: every output opened is
+  // announced, once its rate is known.
+  useEffect(() => {
+    mounted.current = true;
+    const listening = listen("player:audio-mode-changed", () => {
+      if (mounted.current) ask(latest.current);
+    });
+    // Deaf until now: an output opened since the first answer was missed.
+    listening.then(
+      () => {
+        if (mounted.current) ask(latest.current);
+      },
+      (err) => console.error("[ParametricEqEditor] listen failed", err),
+    );
+    return () => {
+      mounted.current = false;
+      void listening.then(
+        (stop) => stop(),
+        () => {},
+      );
+    };
+  }, [ask]);
+
+  useEffect(() => {
+    latest.current = setting;
+    ask(setting);
+  }, [setting, ask]);
   return response;
 }
 

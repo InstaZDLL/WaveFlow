@@ -16,7 +16,15 @@ import {
   type DlnaConfig,
   type DlnaStatus,
 } from "./tauri/dlna";
-import { playerGetEq, type EqSnapshot } from "./tauri/eq";
+import {
+  playerGetEq,
+  playerSetEqEnabled,
+  playerSetEqPreset,
+  playerSetParametricEq,
+  type EqPresetEntry,
+  type EqSnapshot,
+  type ParametricEq,
+} from "./tauri/eq";
 import {
   getBioLanguage,
   getBioSource,
@@ -251,6 +259,27 @@ export const EQUALIZER: KeptSource<EqSnapshot> & { fallback: EqSnapshot } = {
     },
   },
   events: ["player:eq"],
+};
+
+/** What both the Settings card and the player bar's panel change, in the
+ *  same lanes: of two changes, from one or from each, the last one asked
+ *  for is the one kept. */
+export const EQUALIZER_CHANGES = {
+  enabled: (next: boolean): KeptChange<EqSnapshot> => ({
+    lane: "enabled",
+    apply: (held) => ({ ...held, enabled: next }),
+    write: () => playerSetEqEnabled(next),
+  }),
+  preset: ({ key, gains }: EqPresetEntry): KeptChange<EqSnapshot> => ({
+    lane: "preset",
+    apply: (held) => ({ ...held, bands_db: gains }),
+    write: () => playerSetEqPreset(key),
+  }),
+  parametric: (next: ParametricEq): KeptChange<EqSnapshot> => ({
+    lane: "parametric",
+    apply: (held) => ({ ...held, parametric: next }),
+    write: (_value, profileId) => playerSetParametricEq(next, profileId),
+  }),
 };
 
 // ─── On/off settings ──────────────────────────────────────────────────

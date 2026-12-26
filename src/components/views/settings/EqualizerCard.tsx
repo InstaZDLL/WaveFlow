@@ -12,14 +12,11 @@ import { ChevronDown } from "lucide-react";
 import {
   playerSetEqAdvanced,
   playerSetEqBand,
-  playerSetEqEnabled,
-  playerSetEqPreset,
-  playerSetParametricEq,
   type ParametricEq,
 } from "../../../lib/tauri/eq";
 import { useKeptSetting } from "../../../hooks/useKeptSetting";
 import { useProfile } from "../../../hooks/useProfile";
-import { EQUALIZER } from "../../../lib/settingSources";
+import { EQUALIZER, EQUALIZER_CHANGES } from "../../../lib/settingSources";
 import { scrollMovesElement } from "../../../lib/anchorScroll";
 import { leftAligned } from "../../../lib/direction";
 import { ParametricEqEditor } from "./ParametricEqEditor";
@@ -147,12 +144,7 @@ export function EqualizerCard() {
   }, [presetOpen]);
 
   const handleToggle = () => {
-    const next = !enabled;
-    void change({
-      lane: "enabled",
-      apply: (held) => ({ ...held, enabled: next }),
-      write: () => playerSetEqEnabled(next),
-    });
+    void change(EQUALIZER_CHANGES.enabled(!enabled));
   };
 
   const handleToggleAdvanced = () => {
@@ -166,12 +158,7 @@ export function EqualizerCard() {
   };
 
   const updateParametric = useCallback(
-    (next: ParametricEq) =>
-      change({
-        lane: "parametric",
-        apply: (held) => ({ ...held, parametric: next }),
-        write: (_value, profileId) => playerSetParametricEq(next, profileId),
-      }),
+    (next: ParametricEq) => change(EQUALIZER_CHANGES.parametric(next)),
     [change],
   );
 
@@ -179,11 +166,7 @@ export function EqualizerCard() {
     const preset = presets.find((p) => p.key === key);
     if (!preset) return;
     setPresetOpen(false);
-    void change({
-      lane: "preset",
-      apply: (held) => ({ ...held, bands_db: preset.gains }),
-      write: () => playerSetEqPreset(key),
-    });
+    void change(EQUALIZER_CHANGES.preset(preset));
   };
 
   const updateBand = useCallback(
