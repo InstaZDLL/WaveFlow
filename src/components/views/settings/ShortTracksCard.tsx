@@ -91,7 +91,7 @@ export function ShortTracksCard() {
         <div
           role="group"
           aria-label={t("settings.shortTracks.minimum")}
-          className="mt-3 ms-8 flex flex-wrap items-center gap-2 text-sm text-zinc-700 dark:text-zinc-200"
+          className="mt-3 ms-12 flex flex-wrap items-center gap-2 text-sm text-zinc-700 dark:text-zinc-200"
         >
           <span className="me-2 font-medium text-zinc-900 dark:text-white">
             {t("settings.shortTracks.minimum")}
