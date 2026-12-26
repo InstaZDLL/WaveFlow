@@ -51,13 +51,44 @@ function soundParents(folders: PlaylistFolder[]): Map<number, number | null> {
   return sound;
 }
 
+interface FolderIndex {
+  byId: Map<number, PlaylistFolder>;
+  /** As `soundParents` gives them, so climbing always ends. */
+  parents: Map<number, number | null>;
+  children: Map<number, number[]>;
+}
+
+/** Made once per list: every row on screen asks where its folder stands.
+ *  A list is replaced and never changed in place, so it is its own key. */
+const indexes = new WeakMap<PlaylistFolder[], FolderIndex>();
+
+function indexOf(folders: PlaylistFolder[]): FolderIndex {
+  const known = indexes.get(folders);
+  if (known) return known;
+  const parents = soundParents(folders);
+  const children = new Map<number, number[]>();
+  for (const [id, parent] of parents) {
+    if (parent == null) continue;
+    const siblings = children.get(parent);
+    if (siblings) siblings.push(id);
+    else children.set(parent, [id]);
+  }
+  const index = {
+    byId: new Map(folders.map((f) => [f.id, f])),
+    parents,
+    children,
+  };
+  indexes.set(folders, index);
+  return index;
+}
+
 export function buildFolderTree<T>(
   folders: PlaylistFolder[],
   items: T[],
   folderIdOf: (item: T) => number | null,
   collator: Intl.Collator,
 ): FolderTree<T> {
-  const parents = soundParents(folders);
+  const { parents } = indexOf(folders);
   const nodes = new Map<number, FolderNode<T>>(
     folders.map((folder) => [
       folder.id,
@@ -97,17 +128,16 @@ export function folderPath(
   folders: PlaylistFolder[],
   id: number | null,
 ): PlaylistFolder[] {
-  const parents = soundParents(folders);
-  const byId = new Map(folders.map((f) => [f.id, f]));
+  const { byId, parents } = indexOf(folders);
   const path: PlaylistFolder[] = [];
   let at = id;
   while (at != null) {
     const folder = byId.get(at);
-    if (!folder || path.includes(folder)) break;
-    path.unshift(folder);
+    if (!folder) break;
+    path.push(folder);
     at = parents.get(at) ?? null;
   }
-  return path;
+  return path.reverse();
 }
 
 /** The folder `id` stands in, `null` at the top level. */
@@ -124,9 +154,30 @@ export function folderBranch(
   folders: PlaylistFolder[],
   id: number,
 ): Set<number> {
-  return new Set(
-    folders
-      .filter((f) => folderPath(folders, f.id).some((above) => above.id === id))
-      .map((f) => f.id),
-  );
+  const { byId, children } = indexOf(folders);
+  const branch = new Set<number>();
+  const left = byId.has(id) ? [id] : [];
+  for (let at = left.pop(); at != null; at = left.pop()) {
+    branch.add(at);
+    left.push(...(children.get(at) ?? []));
+  }
+  return branch;
+}
+
+/** The folders holding one of `inside`, directly or further down. Each is
+ *  climbed through once, whatever the number of folders under it. */
+export function occupiedFolders(
+  folders: PlaylistFolder[],
+  inside: Iterable<number | null>,
+): Set<number> {
+  const { byId, parents } = indexOf(folders);
+  const occupied = new Set<number>();
+  for (const id of inside) {
+    let at = id;
+    while (at != null && byId.has(at) && !occupied.has(at)) {
+      occupied.add(at);
+      at = parents.get(at) ?? null;
+    }
+  }
+  return occupied;
 }

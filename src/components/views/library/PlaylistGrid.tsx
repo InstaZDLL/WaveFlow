@@ -34,8 +34,8 @@ import {
 import { useRemoteSource } from "../../../hooks/useRemoteSource";
 import {
   buildFolderTree,
-  folderBranch,
   folderPath,
+  occupiedFolders,
   type FolderNode,
 } from "../../../lib/playlistFolders";
 import { PlaylistFolderDnd } from "../../playlists/playlistFolderDnd";
@@ -176,15 +176,12 @@ export function PlaylistGrid({
     // mixes, which live on Home) would open on an empty page. One that holds
     // nothing at all stays, whichever source is shown: it was just made, and
     // waits for its playlists.
-    const occupied = new Set(
+    const occupied = occupiedFolders(
+      folders,
       [...everyLocal, ...everyRemote].map((pl) => pl.folder_id),
     );
     const shown = level.folders.filter(
-      (node) =>
-        node.total > 0 ||
-        ![...folderBranch(folders, node.folder.id)].some((id) =>
-          occupied.has(id),
-        ),
+      (node) => node.total > 0 || !occupied.has(node.folder.id),
     );
     return [
       ...shown.map((node) => ({ kind: "folder" as const, node })),
