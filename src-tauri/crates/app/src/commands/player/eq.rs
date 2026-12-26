@@ -18,7 +18,7 @@ use waveflow_core::parametric_eq::{
 use crate::{
     audio::{eq::EqShared, AudioEngine},
     error::{AppError, AppResult, ShownKind},
-    state::{lease_profile, while_profile_is, ActiveProfile, AppState},
+    state::{lease_profile, while_profile_is, ActiveProfile, AppState, ProfilePool},
 };
 
 use super::*;
@@ -273,17 +273,23 @@ pub(super) async fn change_bands(
 /// Persist the six bands under two keys: `audio.eq_enabled` (bool) and
 /// `audio.eq_bands` (JSON array of f32). Splitting the bypass from the
 /// bands lets the user toggle the EQ off without losing their custom curve.
-async fn persist_bands(pool: &sqlx::SqlitePool, eq: &EqShared) -> AppResult<()> {
+///
+/// In one transaction: a change that fails is undone in the engine, so
+/// neither row may keep a part of it.
+async fn persist_bands(pool: &ProfilePool, eq: &EqShared) -> AppResult<()> {
     let enabled = eq.is_enabled();
     let bands_json = json(&eq.read_bands_db())?;
-    persist_setting(
-        pool,
+    let mut tx = pool.begin().await?;
+    write_setting(
+        &mut *tx,
         "audio.eq_enabled",
         if enabled { "true" } else { "false" },
         SettingType::Bool,
     )
     .await?;
-    persist_setting(pool, "audio.eq_bands", &bands_json, SettingType::Json).await
+    write_setting(&mut *tx, "audio.eq_bands", &bands_json, SettingType::Json).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Put the equalizer of profile `profile_id` back into the engine from its

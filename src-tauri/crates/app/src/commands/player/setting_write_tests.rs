@@ -416,6 +416,33 @@ async fn a_band_that_cannot_be_saved_goes_back() {
     assert!(!eq.is_enabled());
 }
 
+/// The switch and the bands are two rows of one change: refused at the
+/// second, it leaves the first as it was too.
+#[tokio::test]
+async fn a_band_change_refused_halfway_leaves_both_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = profile_db(dir.path(), "a.db").await;
+    let slot = RwLock::new(Some(ActiveProfile::for_test(1, a.clone())));
+    let eq = EqShared::new();
+    save_band(&slot, &eq, 3.0).await;
+    let before = (held(&eq), rows(&a).await);
+    sqlx::query(
+        "CREATE TRIGGER refuse_bands BEFORE INSERT ON profile_setting
+         WHEN NEW.key = 'audio.eq_bands'
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&a)
+    .await
+    .unwrap();
+    let refused = change_bands(&slot, &eq, Some(1), |eq| {
+        eq.set_band_db(0, 6.0);
+        eq.set_enabled(true);
+    })
+    .await;
+    assert!(refused.is_err());
+    assert_eq!((held(&eq), rows(&a).await), before);
+}
+
 #[tokio::test]
 async fn a_named_equalizer_setting_is_added_to_the_ones_kept() {
     let dir = tempfile::tempdir().unwrap();

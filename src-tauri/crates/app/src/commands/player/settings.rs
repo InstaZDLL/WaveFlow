@@ -150,6 +150,17 @@ pub(super) async fn persist_setting(
     value: impl AsRef<str>,
     value_type: SettingType,
 ) -> AppResult<()> {
+    write_setting(pool, key, value, value_type).await
+}
+
+/// [`persist_setting`] on whatever runs the statement: a transaction's
+/// connection, for rows that are saved together or not at all.
+pub(super) async fn write_setting<'e>(
+    executor: impl sqlx::SqliteExecutor<'e>,
+    key: &str,
+    value: impl AsRef<str>,
+    value_type: SettingType,
+) -> AppResult<()> {
     let result = sqlx::query(
         "INSERT INTO profile_setting (key, value, value_type, updated_at)
          VALUES (?, ?, ?, ?)
@@ -162,7 +173,7 @@ pub(super) async fn persist_setting(
     .bind(value.as_ref())
     .bind(value_type.as_marker())
     .bind(chrono::Utc::now().timestamp_millis())
-    .execute(pool)
+    .execute(executor)
     .await;
     if let Err(err) = &result {
         tracing::warn!(key, %err, "profile setting not saved");
