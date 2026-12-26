@@ -518,6 +518,22 @@ pub(crate) async fn restore_profile_audio_settings(
             }
         }
         engine.shared().eq.set_all_bands_db(&bands);
+
+        // The advanced equalizer, for the same reason. The setting before
+        // the switch, so that the filters of the previous profile never
+        // play under this one's.
+        let parametric = read_setting(pool, KEY_PARAMETRIC)
+            .await
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        engine.shared().eq.set_parametric(parametric);
+        let profiles = read_setting(pool, KEY_PROFILES).await;
+        engine
+            .shared()
+            .eq
+            .set_profiles(stored_profiles(profiles.as_deref().unwrap_or("[]")));
+        let advanced = read_bool_setting(pool, KEY_ADVANCED, false).await;
+        engine.shared().eq.set_advanced(advanced);
     }
     // The crossfade refinements default OFF.
     let smart_crossfade = read_bool_setting(pool, "audio.smart_crossfade", false).await;

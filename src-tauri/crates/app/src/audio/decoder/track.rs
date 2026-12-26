@@ -150,8 +150,9 @@ pub(super) fn play_track(
     let mut primary_resampled: Vec<f32> = Vec::with_capacity(8192);
     let mut secondary_resampled: Vec<f32> = Vec::with_capacity(8192);
     let mut mix_scratch: Vec<f32> = Vec::with_capacity(8192);
-    // 6-band EQ processor — owns per-channel biquad state. The
-    // shared atomics live on `shared.eq`; this struct just caches
+    // EQ processor — owns the filters' state, of the six bands or of
+    // the parametric chain, whichever plays. The settings live on
+    // `shared.eq`; this struct just caches
     // coefficients and runs the per-sample filter chain. Cheap to
     // construct (no heap until the first packet) so creating it per
     // play_track is fine.
