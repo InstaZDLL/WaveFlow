@@ -33,6 +33,7 @@ pub mod markup;
 pub mod metadata;
 pub mod mood;
 pub mod network_locator;
+pub mod parametric_eq;
 // Decoding for playback; the server, which plays nothing, leaves it off.
 #[cfg(feature = "playback")]
 #[cfg_attr(docsrs, doc(cfg(feature = "playback")))]
