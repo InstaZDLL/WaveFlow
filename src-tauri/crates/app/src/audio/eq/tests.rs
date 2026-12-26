@@ -153,6 +153,8 @@ fn play_through(shared: &EqShared, steps: &[&dyn Fn(&EqShared)]) -> Vec<f32> {
             frame += PACKET;
         }
     }
+    // The measures taken on it pass over what is not a number.
+    assert!(out.iter().all(|x| x.is_finite()));
     out
 }
 

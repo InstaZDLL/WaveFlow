@@ -151,11 +151,11 @@ pub fn write(setting: &ParametricEq, preamp_db: f64) -> String {
             FilterKind::HighShelf => "HSC",
         };
         out.push_str(&format!(
-            "Filter {}: {state} {kind} Fc {} Hz Gain {} dB Q {:.2}\n",
+            "Filter {}: {state} {kind} Fc {} Hz Gain {} dB Q {}\n",
             index + 1,
             written_freq(filter.freq_hz),
             written_db(filter.gain_db),
-            filter.q,
+            written_q(filter.q),
         ));
     }
     out
@@ -164,6 +164,14 @@ pub fn write(setting: &ParametricEq, preamp_db: f64) -> String {
 /// A gain to a hundredth of a dB, with one decimal when that says it all.
 fn written_db(db: f64) -> String {
     let written = format!("{db:.2}");
+    written
+        .strip_suffix('0')
+        .map_or(written.clone(), str::to_string)
+}
+
+/// A Q to a thousandth, with two decimals when they say it all.
+fn written_q(q: f64) -> String {
+    let written = format!("{q:.3}");
     written
         .strip_suffix('0')
         .map_or(written.clone(), str::to_string)
@@ -204,17 +212,25 @@ struct Scope {
 
 impl Scope {
     /// Take in a line that moves the scope; false for any other.
+    ///
+    /// A choice made under a condition outlives it, and nothing here says
+    /// whether it was made: it counts as a part until the next one made
+    /// outside of any.
     fn enters(&mut self, command: &str, value: &str) -> bool {
-        let part = !value.eq_ignore_ascii_case("all");
+        let unsure = self.conditions > 0;
+        let part = unsure || !value.eq_ignore_ascii_case("all");
         match command {
             "channel" => self.channel = part,
             "device" => self.device = part,
             // Filters of either output stage are applied to everything
-            // played; only what is recorded is somewhere else.
+            // played, and those of both twice, which one filter here
+            // cannot say. What is recorded is somewhere else.
             "stage" => {
-                self.stage = value
+                let outputs = value
                     .split_ascii_whitespace()
-                    .all(|s| s.eq_ignore_ascii_case("capture"));
+                    .filter(|s| !s.eq_ignore_ascii_case("capture"))
+                    .count();
+                self.stage = unsure || outputs != 1;
             }
             "if" => self.conditions += 1,
             "elseif" | "else" => {}

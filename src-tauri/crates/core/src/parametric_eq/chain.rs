@@ -22,8 +22,10 @@ pub const TRANSIENT_MARGIN_DB: f64 = 1.0;
 const NO_BOOST_DB: f64 = 0.01;
 
 /// States below this are silence. Flushed so that a filter ringing out
-/// never leaves the processor on denormal numbers, which are slow.
-const SILENCE: f64 = 1e-30;
+/// never leaves the processor on denormal numbers, which are slow. Far
+/// under what the loudest setting can bring back: its automatic preamp
+/// takes the first filters down to 1e-48.
+const SILENCE: f64 = 1e-200;
 
 /// What a sample is held to. Far over anything the clamp at the end of the
 /// decoder lets out: only there because 32 filters at +30 dB reach past what
@@ -139,11 +141,12 @@ fn gains_db(filters: &[Biquad], rate: f64, freqs: impl Iterator<Item = f64>) -> 
 
 /// `count` frequencies from `low` to `high`, evenly spread by ear.
 fn spread(low: f64, high: f64, count: usize) -> impl Iterator<Item = f64> {
-    (0..count).map(move |i| low * (high / low).powf(i as f64 / (count - 1) as f64))
+    // The last one can round to just over `high`.
+    (0..count).map(move |i| (low * (high / low).powf(i as f64 / (count - 1) as f64)).min(high))
 }
 
 /// The highest gain, in dB, of the filters of `setting` together, the
-/// preamp left out; 0 for a setting that boosts nothing.
+/// preamp left out. Under 0 for a setting that cuts everywhere.
 ///
 /// Read over the whole band the rate carries, both ends included, and at
 /// every filter's own frequency, where a narrow bell peaks between two
@@ -160,7 +163,7 @@ fn peak_db(setting: &ParametricEq, rate: f64) -> f64 {
         .chain(own);
     gains_db(&filters, rate, freqs)
         .into_iter()
-        .fold(0.0, f64::max)
+        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// The preamp that keeps a chain peaking at `peak_db` under full scale:

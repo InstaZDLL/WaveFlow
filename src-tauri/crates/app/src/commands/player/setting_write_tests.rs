@@ -132,3 +132,45 @@ async fn the_engine_step_runs_only_for_the_active_profile() {
     assert_eq!(while_profile_is(&slot, Some(2), || 7).await, Some(7));
     assert_eq!(while_profile_is(&slot, None, || ()).await, None);
 }
+
+#[tokio::test]
+async fn a_named_equalizer_setting_outlives_a_restore_that_read_before_it() {
+    use crate::audio::eq::EqShared;
+    use waveflow_core::parametric_eq::EqProfile;
+
+    let dir = tempfile::tempdir().unwrap();
+    let a = profile_db(dir.path(), "a.db").await;
+    let slot = RwLock::new(Some(ActiveProfile::for_test(1, a.clone())));
+    let eq = EqShared::new();
+    let add = |name: &str| {
+        let named = EqProfile {
+            name: name.into(),
+            setting: Default::default(),
+        };
+        |mut kept: Vec<EqProfile>| {
+            kept.push(named);
+            Ok(kept)
+        }
+    };
+
+    edit_profiles(&slot, &eq, Some(1), add("one"))
+        .await
+        .unwrap();
+    // The restore puts back the empty list it read before that.
+    eq.set_profiles(Vec::new());
+    edit_profiles(&slot, &eq, None, add("two")).await.unwrap();
+
+    let names = |list: &[EqProfile]| list.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&eq.profiles()), ["one", "two"]);
+    let row: String =
+        sqlx::query_scalar("SELECT value FROM profile_setting WHERE key = 'audio.eq_profiles'")
+            .fetch_one(&a)
+            .await
+            .unwrap();
+    assert_eq!(names(&stored_profiles(&row)), ["one", "two"]);
+
+    // Named in a profile since left: written nowhere.
+    let left = edit_profiles(&slot, &eq, Some(2), add("three")).await;
+    assert!(matches!(left, Err(AppError::ProfileChanged { .. })));
+    assert_eq!(eq.profiles().len(), 2);
+}

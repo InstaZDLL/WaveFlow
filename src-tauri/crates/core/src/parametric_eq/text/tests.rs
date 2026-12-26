@@ -219,11 +219,16 @@ fn a_filter_for_a_part_of_the_sound_is_left_out() {
         ("Channel: L", "Channel: all"),
         ("Device: Speakers", "Device: all"),
         ("Stage: capture", "Stage: post-mix"),
+        ("Stage: pre-mix post-mix", "Stage: pre-mix capture"),
         ("If: sampleRate == 44100", "EndIf:"),
+        // What a condition may have chosen still holds after it.
+        ("Channel: L\nIf: a\nChannel: all\nEndIf:", "Channel: all"),
+        ("If: a\nStage: capture\nEndIf:", "Stage: post-mix"),
     ] {
         let file = parse(&format!("{before}\n{line}\n{after}\n{line}"));
         assert_eq!(file.setting.filters.len(), 1, "{before}");
-        assert_eq!(file.skipped_count, 2, "{before}");
+        // The filter, and each line that chose the part it is for.
+        assert_eq!(file.skipped_count, 1 + before.lines().count(), "{before}");
         assert!(file.skipped.iter().all(|s| s.reason == SkipReason::Scoped));
     }
 }
@@ -311,7 +316,7 @@ fn a_written_setting_reads_back_the_same() {
                 enabled: false,
                 ..filter(FilterKind::Peaking, 31.5, -3.25, 1.41)
             },
-            filter(FilterKind::HighShelf, 12_345.0, -10.0, 0.71),
+            filter(FilterKind::HighShelf, 12_345.0, -10.0, 0.123),
         ],
     };
     let text = write(&setting, setting.preamp.db);
@@ -320,7 +325,7 @@ fn a_written_setting_reads_back_the_same() {
         "Preamp: -6.25 dB\n\
          Filter 1: ON LSC Fc 105 Hz Gain 6.4 dB Q 0.70\n\
          Filter 2: OFF PK Fc 31.5 Hz Gain -3.25 dB Q 1.41\n\
-         Filter 3: ON HSC Fc 12345 Hz Gain -10.0 dB Q 0.71\n"
+         Filter 3: ON HSC Fc 12345 Hz Gain -10.0 dB Q 0.123\n"
     );
     let file = parse(&text);
     assert_eq!(file.setting, setting);

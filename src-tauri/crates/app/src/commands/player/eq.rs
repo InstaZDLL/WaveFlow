@@ -4,6 +4,7 @@ use std::{io::Read, path::Path, sync::Arc};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
+use tokio::sync::RwLock;
 use waveflow_core::parametric_eq::{
     self, chain,
     text::{self, SkippedLine},
@@ -11,9 +12,9 @@ use waveflow_core::parametric_eq::{
 };
 
 use crate::{
-    audio::AudioEngine,
+    audio::{eq::EqShared, AudioEngine},
     error::{AppError, AppResult, ShownKind},
-    state::AppState,
+    state::{lease_profile, ActiveProfile, AppState},
 };
 
 use super::*;
@@ -349,25 +350,42 @@ fn with_profile(
     Some(profiles)
 }
 
-async fn save_profiles(
-    app: &AppHandle,
-    state: &AppState,
-    engine: &AudioEngine,
-    profiles: Vec<EqProfile>,
+/// Change the named settings of the profile, and have the engine hold them.
+///
+/// They are read from their row, not from the engine: a restore that read
+/// the row before the last edit puts the list of before it back there, and
+/// the setting just named would be lost with the next one.
+pub(super) async fn edit_profiles(
+    slot: &RwLock<Option<ActiveProfile>>,
+    eq: &EqShared,
     expected_profile_id: Option<i64>,
+    edit: impl FnOnce(Vec<EqProfile>) -> AppResult<Vec<EqProfile>>,
 ) -> AppResult<()> {
+    let _turn = PROFILE_EDITS.lock().await;
+    let (kept, profile_id) = match lease_profile(slot, expected_profile_id).await {
+        Ok((pool, id)) => {
+            // An error is one here, not an empty list: it would be saved.
+            let row: Option<String> =
+                sqlx::query_scalar("SELECT value FROM profile_setting WHERE key = ?")
+                    .bind(KEY_PROFILES)
+                    .fetch_optional(&*pool)
+                    .await?;
+            (stored_profiles(row.as_deref().unwrap_or("[]")), Some(id))
+        }
+        Err(AppError::NoActiveProfile) => (eq.profiles().to_vec(), None),
+        Err(err) => return Err(err),
+    };
+    let profiles = edit(kept)?;
     save_then_apply(
-        &state.profile,
-        expected_profile_id,
+        slot,
+        profile_id,
         &[(KEY_PROFILES, json(&profiles)?, SettingType::Json)],
         || {
-            engine.shared().eq.set_profiles(profiles);
+            eq.set_profiles(profiles);
             Ok(())
         },
     )
-    .await?;
-    emit_eq(app, engine);
-    Ok(())
+    .await
 }
 
 /// Keep a setting under a name.
@@ -384,10 +402,18 @@ pub async fn player_save_eq_profile(
     // is full.
     let name =
         profile_name(&name).ok_or_else(|| AppError::Other("eq profile: empty name".into()))?;
-    let _turn = PROFILE_EDITS.lock().await;
-    let profiles = with_profile(&engine.shared().eq.profiles(), name, setting.sanitized())
-        .ok_or_else(|| AppError::Other("eq profile: list full".into()))?;
-    save_profiles(&app, &state, &engine, profiles, expected_profile_id).await
+    edit_profiles(
+        &state.profile,
+        &engine.shared().eq,
+        expected_profile_id,
+        |kept| {
+            with_profile(&kept, name, setting.sanitized())
+                .ok_or_else(|| AppError::Other("eq profile: list full".into()))
+        },
+    )
+    .await?;
+    emit_eq(&app, &engine);
+    Ok(())
 }
 
 /// Forget the setting kept under a name. The one playing stays as it is.
@@ -399,10 +425,18 @@ pub async fn player_delete_eq_profile(
     name: String,
     expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
-    let _turn = PROFILE_EDITS.lock().await;
-    let mut profiles = engine.shared().eq.profiles().to_vec();
-    profiles.retain(|p| p.name != name);
-    save_profiles(&app, &state, &engine, profiles, expected_profile_id).await
+    edit_profiles(
+        &state.profile,
+        &engine.shared().eq,
+        expected_profile_id,
+        |mut kept| {
+            kept.retain(|p| p.name != name);
+            Ok(kept)
+        },
+    )
+    .await?;
+    emit_eq(&app, &engine);
+    Ok(())
 }
 
 /// What a file holds, for the editor to take and to report on.

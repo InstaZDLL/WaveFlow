@@ -131,14 +131,21 @@ interface EqPresetPanelProps {
  * stays inline (no nested popover) so the parent menu's max-height +
  * scroll keeps governing the layout.
  */
-export function EqPresetPanel({
+export function EqPresetPanel(props: EqPresetPanelProps) {
+  const profileId = useProfile().activeProfile?.id ?? null;
+  // Another profile starts from nothing: a setting of the one left, still
+  // listed, would be written into this one.
+  return <ProfilePanel key={profileId} profileId={profileId} {...props} />;
+}
+
+function ProfilePanel({
+  profileId,
   onPick,
   collapsible = false,
-}: EqPresetPanelProps) {
+}: EqPresetPanelProps & { profileId: number | null }) {
   const { t } = useTranslation();
   const [enabled, setEnabled] = useState(false);
   const [eq, setEq] = useState<EqSnapshot | null>(null);
-  const profileId = useProfile().activeProfile?.id ?? null;
   // Only relevant when `collapsible` is true. The list stays hidden
   // until the user clicks the current-preset row to expand it.
   const [listExpanded, setListExpanded] = useState(false);

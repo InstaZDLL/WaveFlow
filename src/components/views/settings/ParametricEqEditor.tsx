@@ -260,7 +260,7 @@ export function ParametricEqEditor({
         <button
           type="button"
           className={BUTTON}
-          disabled={filters.length === 0}
+          disabled={sameParametricEq(setting, UNTOUCHED)}
           aria-expanded={naming !== null}
           onClick={() => setNaming(naming === null ? suggestedName : null)}
         >

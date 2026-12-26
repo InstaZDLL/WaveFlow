@@ -8,6 +8,13 @@ const KINDS: [FilterKind; 3] = [
     FilterKind::HighShelf,
 ];
 
+/// The loudest sample, all of them being numbers: `f32::max` passes over one
+/// that is not.
+fn loudest(buf: &[f32]) -> f32 {
+    assert!(buf.iter().all(|x| x.is_finite()));
+    buf.iter().fold(0.0, |m, x| m.max(x.abs()))
+}
+
 fn filter(kind: FilterKind, freq_hz: f64, gain_db: f64, q: f64) -> EqFilter {
     EqFilter {
         enabled: true,
@@ -145,12 +152,9 @@ fn no_setting_in_bounds_runs_away() {
                             })
                             .collect();
                         chain.process(&mut noise);
-                        let loudest = noise.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+                        let loudest = loudest(&noise);
                         let case = format!("{kind:?} {freq} Hz {gain} dB Q {q} at {rate}");
-                        assert!(
-                            loudest.is_finite() && loudest < 1_000.0,
-                            "{case}: {loudest}"
-                        );
+                        assert!(loudest < 1_000.0, "{case}: {loudest}");
                         // Both poles inside the unit circle: whatever it
                         // rings with dies away.
                         for c in &chain.stages {
@@ -238,6 +242,18 @@ fn the_automatic_preamp_covers_the_peak_and_its_margin() {
 }
 
 #[test]
+fn a_preamp_set_by_hand_counts_what_the_filters_cut() {
+    // A low shelf over everything the rate carries: 12 dB down everywhere.
+    let mut setting = bare(vec![filter(FilterKind::LowShelf, 24_000.0, -12.0, 0.7)]);
+    setting.preamp.db = 6.0;
+    assert_eq!(response(&setting, 44_100.0).over_db, 0.0);
+    setting.preamp.db = 12.0;
+    setting.filters[0].gain_db = -9.0;
+    let over = response(&setting, 44_100.0).over_db;
+    assert!((over - 3.0).abs() < 1e-6, "{over}");
+}
+
+#[test]
 fn a_preamp_set_by_hand_says_when_it_is_not_enough() {
     let mut setting = bare(vec![filter(FilterKind::Peaking, 1000.0, 6.0, 1.0)]);
     let over = |s: &ParametricEq| response(s, 44_100.0).over_db;
@@ -306,11 +322,32 @@ fn a_filter_moved_far_does_not_ring() {
                 let mut next = Chain::new(&setting(to), 44_100.0, 1);
                 next.take_over(&playing);
                 next.process(after);
-                let peak = after.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+                let peak = loudest(after);
                 assert!(peak < 0.7, "{from} to {to} Hz, {tone} Hz tone: {peak}");
             }
         }
     }
+}
+
+/// However the stream is cut into packets, the sound is the same. The
+/// automatic preamp of this one takes the first filters down to 1e-48,
+/// which the last ones bring back.
+#[test]
+fn a_very_low_state_is_not_taken_for_silence() {
+    let mut setting = bare(vec![
+        filter(FilterKind::Peaking, 1000.0, 30.0, 1.0);
+        super::super::MAX_FILTERS
+    ]);
+    setting.preamp.auto = true;
+    let mut whole: Vec<f32> = (0..8_192).map(|n| (n as f32 * 0.142).sin()).collect();
+    let mut cut = whole.clone();
+    Chain::new(&setting, 44_100.0, 1).process(&mut whole);
+    let mut chain = Chain::new(&setting, 44_100.0, 1);
+    for packet in cut.chunks_mut(256) {
+        chain.process(packet);
+    }
+    assert!(loudest(&whole) > 0.01);
+    assert_eq!(whole, cut);
 }
 
 /// Every filter there can be at the highest gain there is, on one
