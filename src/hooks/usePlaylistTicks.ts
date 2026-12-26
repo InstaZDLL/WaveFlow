@@ -100,8 +100,15 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
   const tickOf = useCallback(
     (playlistId: number): PlaylistTick => {
       const { held, added } = rows.get(playlistId) ?? NOTHING;
+      // Nothing left in the album, but this window's addition is still in the
+      // playlist: ticked, so that it can be taken back.
+      const emptied = total === 0 && added.length > 0;
       const state =
-        held === 0 || !total ? "none" : held >= total ? "all" : "some";
+        emptied || (total && held >= total)
+          ? "all"
+          : held && total
+            ? "some"
+            : "none";
       return {
         state,
         held,
@@ -116,10 +123,10 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
       // Without the read a click could not tell an addition from a removal:
       // it asks for it again when it failed, and does nothing until it lands.
       if (total == null && unreadable) read();
-      if (!total || busy.current.has(playlistId)) return;
+      if (total == null || busy.current.has(playlistId)) return;
       const before = rows.get(playlistId) ?? NOTHING;
       const { state, settled } = tickOf(playlistId);
-      if (settled) return;
+      if (settled || (total === 0 && state === "none")) return;
       const show = (row: Row) =>
         setRows((prev) => new Map(prev).set(playlistId, row));
       busy.current.add(playlistId);
@@ -157,8 +164,8 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
 
   /** Playlists that hold at least one of the tracks, for the folders. */
   const holding = useMemo(
-    () => new Set([...rows].filter(([, r]) => r.held > 0).map(([id]) => id)),
-    [rows],
+    () => new Set([...rows.keys()].filter((id) => tickOf(id).state !== "none")),
+    [rows, tickOf],
   );
 
   // Once there are counts, a read that fails leaves the last ones on show.
