@@ -13,8 +13,12 @@ import {
   playerOnEq,
   playerSetEqEnabled,
   playerSetEqPreset,
-  type EqPresetEntry,
+  playerSetParametricEq,
+  sameParametricEq,
+  type EqSnapshot,
 } from "../../lib/tauri/eq";
+import { openView } from "../../lib/discovery";
+import { useProfile } from "../../hooks/useProfile";
 
 /**
  * Compact preset picker for the player bar (and the "⋯" overflow
@@ -27,6 +31,10 @@ import {
  * a scrollable list of presets (20 built-ins) underneath. The same
  * `EqPresetPanel` body is rendered inline by the overflow menu when
  * the user hasn't pinned the EQ button to the bar.
+ *
+ * While the advanced equalizer plays, the six-band presets would change
+ * nothing that is heard: the list is that of the settings the user named
+ * there, and with none, a way to its page.
  */
 export function EqPresetButton() {
   const { t } = useTranslation();
@@ -129,8 +137,8 @@ export function EqPresetPanel({
 }: EqPresetPanelProps) {
   const { t } = useTranslation();
   const [enabled, setEnabled] = useState(false);
-  const [presets, setPresets] = useState<EqPresetEntry[]>([]);
-  const [bands, setBands] = useState<number[]>([0, 0, 0, 0, 0, 0]);
+  const [eq, setEq] = useState<EqSnapshot | null>(null);
+  const profileId = useProfile().activeProfile?.id ?? null;
   // Only relevant when `collapsible` is true. The list stays hidden
   // until the user clicks the current-preset row to expand it.
   const [listExpanded, setListExpanded] = useState(false);
@@ -146,15 +154,13 @@ export function EqPresetPanel({
       .then((snap) => {
         if (cancelled) return;
         setEnabled(snap.enabled);
-        setPresets(snap.presets);
-        setBands(snap.bands_db);
+        setEq(snap);
       })
       .catch((err) => console.error("[EqPresetPanel] hydrate failed", err));
     playerOnEq((snap) => {
       if (cancelled) return;
       setEnabled(snap.enabled);
-      setPresets(snap.presets);
-      setBands(snap.bands_db);
+      setEq(snap);
     })
       .then((un) => {
         if (cancelled) {
@@ -170,15 +176,32 @@ export function EqPresetPanel({
     };
   }, []);
 
-  // Active-preset detection mirrors EqualizerCard (exact-gain match
-  // within 0.01 dB). A user who nudged the full editor falls back to
+  const advanced = eq?.advanced ?? false;
+
+  // One list for both equalizers: what can be picked, and whether it is
+  // what plays. Active-preset detection mirrors EqualizerCard (exact-gain
+  // match within 0.01 dB). A user who nudged the full editor falls back to
   // `custom` and no row is highlighted.
-  const activeKey = useMemo(() => {
-    const match = presets.find((p) =>
-      p.gains.every((g, i) => Math.abs((bands[i] ?? 0) - g) < 0.01),
-    );
-    return match?.key ?? "custom";
-  }, [presets, bands]);
+  const choices = useMemo(() => {
+    if (!eq) return [];
+    if (eq.advanced) {
+      return eq.profiles.map(({ name, setting }) => ({
+        key: name,
+        label: name,
+        active: sameParametricEq(setting, eq.parametric),
+        shown: { ...eq, parametric: setting },
+        write: () => playerSetParametricEq(setting, profileId),
+      }));
+    }
+    return eq.presets.map(({ key, gains }) => ({
+      key,
+      label: t(`settings.equalizer.preset.${key}`, { defaultValue: key }),
+      active: gains.every((g, i) => Math.abs((eq.bands_db[i] ?? 0) - g) < 0.01),
+      shown: { ...eq, bands_db: gains },
+      write: () => playerSetEqPreset(key),
+    }));
+  }, [eq, profileId, t]);
+  type Choice = (typeof choices)[number];
 
   const handleToggle = useCallback(() => {
     const next = !enabled;
@@ -190,27 +213,26 @@ export function EqPresetPanel({
   }, [enabled]);
 
   const handlePick = useCallback(
-    (key: string) => {
-      const preset = presets.find((p) => p.key === key);
-      if (!preset) return;
-      setBands(preset.gains);
-      playerSetEqPreset(key).catch((err) =>
-        console.error("[EqPresetPanel] preset failed", err),
-      );
+    (choice: Choice) => {
+      setEq(choice.shown);
+      choice.write().catch((err) => {
+        console.error("[EqPresetPanel] preset failed", err);
+        // What is shown again is what still plays.
+        playerGetEq().then(setEq, () => {});
+      });
       // In compact mode the user picked from the expanded list — fold
       // it back up so the menu returns to its tight default layout.
       if (collapsible) setListExpanded(false);
       onPick?.();
     },
-    [presets, onPick, collapsible],
+    [onPick, collapsible],
   );
 
   const activePresetLabel =
-    activeKey === "custom"
-      ? t("settings.equalizer.preset.custom", { defaultValue: "Custom" })
-      : t(`settings.equalizer.preset.${activeKey}`, {
-          defaultValue: activeKey,
-        });
+    choices.find((choice) => choice.active)?.label ??
+    (advanced
+      ? t("settings.equalizer.advanced.title")
+      : t("settings.equalizer.preset.custom", { defaultValue: "Custom" }));
 
   const bypassRow = (
     <div className="flex items-center justify-between px-3 py-2 border-b border-zinc-100 dark:border-zinc-800">
@@ -244,33 +266,53 @@ export function EqPresetPanel({
 
   const presetList = (
     <ul className="max-h-64 overflow-y-auto py-1" role="listbox">
-      {presets.map((preset) => {
-        const isActive = preset.key === activeKey;
-        return (
-          <li key={preset.key}>
-            <button
-              type="button"
-              role="option"
-              aria-selected={isActive}
-              onClick={() => handlePick(preset.key)}
-              className={`w-full flex items-center justify-between px-3 py-1.5 text-sm text-start transition-colors ${
-                isActive
-                  ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/5"
-                  : "text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              <span className="truncate">
-                {t(`settings.equalizer.preset.${preset.key}`, {
-                  defaultValue: preset.key,
-                })}
-              </span>
-              {isActive && <Check size={14} aria-hidden="true" />}
-            </button>
-          </li>
-        );
-      })}
+      {choices.map((choice) => (
+        <li key={choice.key}>
+          <button
+            type="button"
+            role="option"
+            aria-selected={choice.active}
+            onClick={() => handlePick(choice)}
+            className={`w-full flex items-center justify-between px-3 py-1.5 text-sm text-start transition-colors ${
+              choice.active
+                ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/5"
+                : "text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            }`}
+          >
+            <span className="truncate">{choice.label}</span>
+            {choice.active && <Check size={14} aria-hidden="true" />}
+          </button>
+        </li>
+      ))}
     </ul>
   );
+
+  if (advanced && choices.length === 0) {
+    return (
+      <>
+        {bypassRow}
+        <button
+          type="button"
+          onClick={() => {
+            onPick?.();
+            openView({
+              view: "settings",
+              settingsCategory: "playback",
+              settingsGroup: "equalizer",
+            });
+          }}
+          className="w-full px-3 py-2 text-start text-sm text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+        >
+          <span className="block">
+            {t("settings.equalizer.advanced.title")}
+          </span>
+          <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+            {t("settings.equalizer.advanced.openSettings")}
+          </span>
+        </button>
+      </>
+    );
+  }
 
   if (!collapsible) {
     return (
