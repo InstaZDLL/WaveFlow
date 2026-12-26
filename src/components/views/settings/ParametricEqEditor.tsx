@@ -34,6 +34,7 @@ import {
 } from "../../../lib/tauri/eq";
 import { pickFile, pickSaveFile } from "../../../lib/tauri/dialog";
 import type { KeptOutcome } from "../../../lib/keptSettings";
+import { SETTINGS } from "../../../lib/settingsRegistry";
 import { backendErrorText } from "../../../lib/backendError";
 import { useProfile } from "../../../hooks/useProfile";
 import { ToggleSwitch } from "./ToggleSwitch";
@@ -42,6 +43,14 @@ const KINDS: readonly EqFilterKind[] = ["low_shelf", "peaking", "high_shelf"];
 
 /** The width of a shelf with no bump, and a bell of about an octave. */
 const DEFAULT_Q = 0.7;
+
+/** What Reset goes back to, the preamp included: one left at -8 dB would
+ *  play quieter for no filter. */
+const UNTOUCHED = SETTINGS["audio.eq_parametric"].defaultValue;
+
+/** Where a filter is added: the first of these that no other is at, so
+ *  that no handle hides another. */
+const FIRST_HZ = [1000, 200, 4000, 80, 10_000];
 
 const BUTTON =
   "inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-600 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed";
@@ -146,7 +155,10 @@ export function ParametricEqEditor({
         {
           enabled: true,
           kind: "peaking",
-          freq_hz: 1000,
+          freq_hz:
+            FIRST_HZ.find((hz) =>
+              held.filters.every((f) => f.freq_hz !== hz),
+            ) ?? FIRST_HZ[0],
           gain_db: 0,
           q: DEFAULT_Q,
         },
@@ -258,10 +270,10 @@ export function ParametricEqEditor({
         <button
           type="button"
           className={`${BUTTON} ms-auto`}
-          disabled={filters.length === 0}
+          disabled={sameParametricEq(setting, UNTOUCHED)}
           onClick={() => {
             setNotice({ kind: "cleared", before: latest.current });
-            commit({ ...latest.current, filters: [] });
+            commit(UNTOUCHED);
           }}
         >
           {t("settings.equalizer.reset")}
@@ -330,7 +342,7 @@ export function ParametricEqEditor({
                 key={profile.name}
                 className={`flex max-w-full items-center rounded-full border text-xs ${
                   chosen
-                    ? "border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                    ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                     : "border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300"
                 }`}
               >
@@ -427,15 +439,17 @@ export function ParametricEqEditor({
             {response ? `${signed(response.preamp_db, 1)} dB` : "…"}
           </span>
         ) : (
-          <NumberField
-            label={t("settings.equalizer.advanced.preamp")}
-            unit="dB"
-            value={preamp.db}
-            bounds={limits.preamp_db}
-            decimals={1}
-            step={() => 0.1}
-            onCommit={(db) => updatePreamp({ db })}
-          />
+          <span className="flex w-28">
+            <NumberField
+              label={t("settings.equalizer.advanced.preamp")}
+              unit="dB"
+              value={preamp.db}
+              bounds={limits.preamp_db}
+              decimals={1}
+              step={() => 0.1}
+              onCommit={(db) => updatePreamp({ db })}
+            />
+          </span>
         )}
         <p className="basis-full text-xs settings-description">
           {t(
@@ -657,7 +671,13 @@ function FilterRow({
       }`}
     >
       <div className="flex min-w-0 flex-1 basis-52 items-center gap-2">
-        <span className="w-5 shrink-0 text-center text-xs font-semibold tabular-nums text-zinc-500 dark:text-zinc-400">
+        <span
+          className={`size-5 shrink-0 rounded-full text-center text-xs font-semibold leading-5 tabular-nums transition-colors ${
+            active
+              ? "bg-emerald-500 text-white"
+              : "text-zinc-500 dark:text-zinc-400"
+          }`}
+        >
           {index + 1}
         </span>
         <ToggleSwitch
@@ -842,7 +862,7 @@ function NumberField({
             setDraft(null);
           }
         }}
-        className="w-full min-w-0 bg-transparent text-end tabular-nums text-zinc-800 dark:text-zinc-100 outline-none"
+        className="w-full min-w-0 bg-transparent! shadow-none! text-end tabular-nums text-zinc-800 dark:text-zinc-100 outline-none"
       />
       <span
         aria-hidden="true"
