@@ -116,7 +116,6 @@ export function PlaylistFolderDialog({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                autoFocus
                 dir="auto"
                 maxLength={200}
                 className="w-full px-4 py-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-colors"

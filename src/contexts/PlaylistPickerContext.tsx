@@ -36,13 +36,16 @@ export function PlaylistPickerProvider({ children }: { children: ReactNode }) {
     profileId: number | null;
     /** `null` when it was not known in time: the dialog then names none. */
     count: number | null;
+    isOpen: boolean;
+    turn: number;
   } | null>(null);
-  const [isCreateOpen, setIsCreateOpen] = useState(false);
 
   // Their ids are one profile's: a switch closes both, or they would open
   // again on the way back.
   if (picker && picker.profileId !== profileId) setPicker(null);
-  if (isCreateOpen && creating?.profileId !== profileId) setIsCreateOpen(false);
+  if (creating?.isOpen && creating.profileId !== profileId) {
+    setCreating({ ...creating, isOpen: false });
+  }
   const target = picker?.target ?? null;
 
   const close = useCallback(() => setPicker(null), []);
@@ -89,17 +92,28 @@ export function PlaylistPickerProvider({ children }: { children: ReactNode }) {
 
   const startCreating = (count: number | null) => {
     if (!target) return;
-    setCreating({ target, profileId, count });
-    setIsCreateOpen(true);
+    setCreating((prev) => ({
+      target,
+      profileId,
+      count,
+      isOpen: true,
+      turn: (prev?.turn ?? 0) + 1,
+    }));
     close();
   };
+  /** Closes the opening it was asked by: a creation cancelled while it was
+   *  under way goes on, and must not close the dialog opened since. */
+  const endCreating = (turn: number | undefined) =>
+    setCreating((prev) =>
+      prev?.turn === turn && prev ? { ...prev, isOpen: false } : prev,
+    );
 
   return (
     <PlaylistPickerContext.Provider value={value}>
       {children}
       {picker && (
         <PlaylistPicker
-          key={picker.turn}
+          key={`picker:${picker.turn}`}
           target={picker.target}
           anchor={picker.anchor}
           anchorToggles={picker.anchorToggles}
@@ -109,8 +123,12 @@ export function PlaylistPickerProvider({ children }: { children: ReactNode }) {
         />
       )}
       <CreatePlaylistModal
-        isOpen={isCreateOpen}
-        onClose={() => setIsCreateOpen(false)}
+        // Its own for each opening: one still submitting would hold back the
+        // next, and reset it as it ends. Never the key of the window beside
+        // it, which React would then leave on screen.
+        key={`create:${creating?.turn ?? 0}`}
+        isOpen={creating?.isOpen ?? false}
+        onClose={() => endCreating(creating?.turn)}
         incomingTrackCount={creating ? creating.count : undefined}
         onCreate={(data) =>
           // The dialog adds what it was opened for, so it can never leave an
