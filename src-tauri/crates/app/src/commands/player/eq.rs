@@ -1,6 +1,10 @@
 //! The equalizer: its snapshot, its bands and presets, and their persistence.
 
-use std::{io::Read, path::Path, sync::Arc};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -465,12 +469,14 @@ pub async fn player_read_eq_file(path: String) -> AppResult<EqImport> {
         .map_err(|err| AppError::Other(format!("eq file join: {err}")))?
 }
 
+/// Whether `path` names a text file, the only kind read or written here.
+fn is_text(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+}
+
 fn read_eq_file(path: &Path) -> AppResult<EqImport> {
-    let is_text = |p: &Path| {
-        p.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
-    };
     let nothing = || {
         AppError::shown(
             ShownKind::EqFileNoFilter,
@@ -511,6 +517,36 @@ fn read_eq_file(path: &Path) -> AppResult<EqImport> {
     })
 }
 
+/// Where an export to `path` goes: a text file and nothing else, since the
+/// path comes from the webview as the one of an import does.
+///
+/// A name typed without the extension, which some save dialogs return as it
+/// is, gets it; but not over a file that is there, which the dialog did not
+/// ask about.
+fn export_target(path: &Path) -> AppResult<PathBuf> {
+    let refused = |why: &str| Err(AppError::Other(format!("eq file: {why}")));
+    // The colon would name a stream inside another file on Windows.
+    let named = path
+        .file_name()
+        .is_some_and(|name| !cfg!(windows) || !name.to_string_lossy().contains(':'));
+    if !path.is_absolute() || !named {
+        return refused("not a file to write to");
+    }
+    let mut target = path.to_path_buf();
+    if !is_text(path) {
+        target.as_mut_os_string().push(".txt");
+        if target.symlink_metadata().is_ok() {
+            return refused("this file already exists");
+        }
+    }
+    // The write replaces a link rather than following it; anything else
+    // that is no file is left alone.
+    match target.symlink_metadata() {
+        Ok(meta) if !meta.is_file() && !meta.is_symlink() => refused("not a file to write to"),
+        _ => Ok(target),
+    }
+}
+
 /// Write a setting in the same format, with the preamp in force.
 #[tauri::command]
 pub async fn player_write_eq_file(
@@ -522,11 +558,12 @@ pub async fn player_write_eq_file(
     let preamp_db = chain::response(&setting, output_rate(&engine)).preamp_db;
     let document = text::write(&setting, preamp_db);
     tokio::task::spawn_blocking(move || {
-        waveflow_core::atomic_write::write_bytes(Path::new(&path), document.as_bytes())
+        let target = export_target(Path::new(&path))?;
+        waveflow_core::atomic_write::write_bytes(&target, document.as_bytes())
+            .map_err(|err| AppError::Other(format!("eq file write: {err}")))
     })
     .await
     .map_err(|err| AppError::Other(format!("eq file join: {err}")))?
-    .map_err(|err| AppError::Other(format!("eq file write: {err}")))
 }
 
 #[cfg(test)]
@@ -576,6 +613,26 @@ mod tests {
         std::fs::create_dir(dir.path().join("folder.txt")).unwrap();
         assert!(read_eq_file(&dir.path().join("folder.txt")).is_err());
         assert!(read_eq_file(&dir.path().join("missing.txt")).is_err());
+    }
+
+    #[test]
+    fn an_export_writes_a_text_file_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        assert_eq!(export_target(&at("eq.TXT")).unwrap(), at("eq.TXT"));
+        // The dialog asked before it returned a file that is there.
+        std::fs::write(at("old.txt"), FILE).unwrap();
+        assert_eq!(export_target(&at("old.txt")).unwrap(), at("old.txt"));
+        // A name with no extension gets one, and so does one of another
+        // kind: no file but a text one can be replaced.
+        assert_eq!(export_target(&at("mine 1.5")).unwrap(), at("mine 1.5.txt"));
+        assert_eq!(export_target(&at("data.db")).unwrap(), at("data.db.txt"));
+        assert!(export_target(&at("old")).is_err());
+        std::fs::create_dir(at("folder.txt")).unwrap();
+        assert!(export_target(&at("folder.txt")).is_err());
+        assert!(export_target(Path::new("eq.txt")).is_err());
+        #[cfg(windows)]
+        assert!(export_target(&at("app.exe:eq.txt")).is_err());
     }
 
     #[test]
