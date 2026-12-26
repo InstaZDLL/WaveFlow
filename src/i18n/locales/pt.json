@@ -5254,7 +5254,6 @@
     "reconciliation_link_profile_changed": "Outro perfil ficou ativo: nada foi alterado.",
     "remote_account_changed": "Entretanto, iniciou sessão outra conta do servidor: a operação parou.",
     "upload_running": "Já está em curso uma análise ou um envio para o servidor.",
-    "server_playlist_too_long_to_reorder": "Esta playlist é demasiado longa para mudar a ordem das faixas no servidor.",
     "playlist_changed": "A playlist mudou entretanto: nada foi escrito. Tente novamente.",
     "playlist_preview_changed": "O que a pré-visualização mostrava mudou: nada foi copiado. Peça uma nova pré-visualização.",
     "reconciliation_link_broken": "Nada foi copiado: a faixa do servidor mudou ou já não está na cópia do catálogo, ou falta o ficheiro local. A frase por baixo desta ligação, na lista, diz o que fazer."

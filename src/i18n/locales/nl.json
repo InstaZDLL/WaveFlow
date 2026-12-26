@@ -5099,7 +5099,6 @@
     "reconciliation_link_profile_changed": "Een ander profiel werd actief: er is niets gewijzigd.",
     "remote_account_changed": "Intussen is er een ander serveraccount aangemeld: de bewerking is gestopt.",
     "upload_running": "Er loopt al een analyse of een upload naar de server.",
-    "server_playlist_too_long_to_reorder": "Deze afspeellijst is te lang om de volgorde op de server te wijzigen.",
     "playlist_changed": "De afspeellijst is intussen gewijzigd: er is niets weggeschreven. Probeer het opnieuw.",
     "playlist_preview_changed": "Wat het voorbeeld liet zien is gewijzigd: er is niets gekopieerd. Vraag een nieuw voorbeeld op.",
     "reconciliation_link_broken": "Er is niets gekopieerd: het nummer op de server is gewijzigd of staat niet meer in de kopie van de catalogus, of het lokale bestand ontbreekt. De zin onder deze koppeling in de lijst zegt wat je kunt doen."

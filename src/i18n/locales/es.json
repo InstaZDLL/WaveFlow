@@ -5253,7 +5253,6 @@
     "reconciliation_link_profile_changed": "Otro perfil pasó a estar activo: no se ha cambiado nada.",
     "remote_account_changed": "Mientras tanto se ha conectado otra cuenta del servidor: la operación se ha detenido.",
     "upload_running": "Ya hay un análisis o una subida al servidor en curso.",
-    "server_playlist_too_long_to_reorder": "Esta lista es demasiado larga para cambiar el orden de sus pistas en el servidor.",
     "playlist_changed": "La lista cambió mientras tanto: no se ha escrito nada. Inténtalo de nuevo.",
     "playlist_preview_changed": "Lo que mostraba la vista previa ha cambiado: no se ha copiado nada. Pide una nueva vista previa.",
     "reconciliation_link_broken": "No se ha copiado nada: la pista del servidor cambió o ya no está en la copia del catálogo, o falta el archivo local. La frase bajo este vínculo, en la lista, dice qué hacer."

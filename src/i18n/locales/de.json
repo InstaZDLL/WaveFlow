@@ -5099,7 +5099,6 @@
     "reconciliation_link_profile_changed": "Ein anderes Profil wurde aktiv: Es wurde nichts geändert.",
     "remote_account_changed": "Inzwischen hat sich ein anderes Serverkonto angemeldet: Der Vorgang wurde angehalten.",
     "upload_running": "Eine Prüfung oder ein Upload zum Server läuft bereits.",
-    "server_playlist_too_long_to_reorder": "Diese Playlist ist zu lang, um ihre Reihenfolge auf dem Server zu ändern.",
     "playlist_changed": "Die Playlist hat sich inzwischen geändert: Es wurde nichts geschrieben. Bitte versuche es erneut.",
     "playlist_preview_changed": "Was die Vorschau zeigte, hat sich geändert: Es wurde nichts übertragen. Fordere eine neue Vorschau an.",
     "reconciliation_link_broken": "Es wurde nichts übertragen: Der Titel auf dem Server hat sich geändert oder ist nicht mehr in der Kopie des Katalogs, oder die lokale Datei fehlt. Der Satz unter dieser Verknüpfung in der Liste sagt, was zu tun ist."

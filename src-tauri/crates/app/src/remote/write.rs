@@ -39,7 +39,10 @@ use sqlx::SqliteConnection;
 
 use crate::{
     error::{AppError, AppResult},
-    remote::mutation::{self, Mutation},
+    remote::{
+        mutation::{self, Mutation},
+        projection,
+    },
     state::AppState,
 };
 
@@ -73,15 +76,15 @@ fn json_len<T: serde::Serialize>(value: &T) -> usize {
     serde_json::to_vec(value).map_or(0, |json| json.len())
 }
 
-/// An edit of `playlist_id` that only touches what it holds.
-fn track_edit(playlist_id: &str, add: Vec<String>, remove_indexes: Vec<usize>) -> Mutation {
+/// An edit of `playlist_id` that only appends to it.
+fn append(playlist_id: &str, add: Vec<String>) -> Mutation {
     Mutation::UpdatePlaylist {
         playlist_id: playlist_id.to_string(),
         name: None,
         comment: None,
         public: None,
         add,
-        remove_indexes,
+        remove_indexes: Vec::new(),
         clear_comment: false,
     }
 }
@@ -274,12 +277,12 @@ async fn enqueue_added_tracks(
     track_ids: &[String],
 ) -> AppResult<Vec<String>> {
     // A list of one empty name, for the body to count its key.
-    let empty = track_edit(playlist_id, vec![String::new()], Vec::new());
+    let empty = append(playlist_id, vec![String::new()]);
     let mut operations = Vec::new();
     let mut left = track_ids;
     while !left.is_empty() {
         let (batch, rest) = left.split_at(fitting(&empty, left));
-        let edit = track_edit(playlist_id, batch.to_vec(), Vec::new());
+        let edit = append(playlist_id, batch.to_vec());
         operations.push(mutation::enqueue(conn, &edit).await?);
         left = rest;
     }
@@ -364,12 +367,12 @@ pub async fn update_playlist_in_tx(
 }
 
 /// Remove the track at `index` (its position in the current order) from a
-/// playlist. The projection is compacted to match, and an `UpdatePlaylist`
-/// carrying `remove_indexes` is queued for the server.
+/// playlist, here and in the queue.
 ///
 /// `track_id` is the one listed at `index` when the user pointed at it. Answers
 /// `false`, with nothing done, when another is there now, and refuses while the
-/// list itself is in doubt ([`still_listed_at`]).
+/// list itself is in doubt ([`still_listed_at`]). It goes with the change, for
+/// the server to refuse it when another device was there first.
 pub async fn remove_playlist_track(
     state: &AppState,
     playlist_id: &str,
@@ -381,7 +384,7 @@ pub async fn remove_playlist_track(
     if !still_listed_at(&mut tx, playlist_id, index, track_id).await? {
         return Ok(false);
     }
-    remove_playlist_tracks_in_tx(&mut tx, playlist_id, &[index]).await?;
+    remove_playlist_track_in_tx(&mut tx, playlist_id, index).await?;
     tx.commit().await?;
     Ok(true)
 }
@@ -425,69 +428,44 @@ pub async fn refuse_in_doubt(conn: &mut SqliteConnection, playlist_id: &str) -> 
     Ok(())
 }
 
-/// `indexes` are positions in the playlist's **current** order, which is
-/// what the server's `remove_indexes` expects too. The projection is
-/// rewritten with the survivors compacted to `0..n`, keeping local and
-/// server orderings aligned so a later index-based edit still lines up.
-pub async fn remove_playlist_tracks_in_tx(
+/// `index` is a position in the playlist's **current** order, which is what
+/// the server expects too. The survivors are compacted to `0..n`, so a later
+/// edit by position still lines up. Nothing is there: nothing is done.
+pub async fn remove_playlist_track_in_tx(
     conn: &mut SqliteConnection,
     playlist_id: &str,
-    indexes: &[usize],
+    index: usize,
 ) -> AppResult<()> {
-    if indexes.is_empty() {
+    let mut listed = projection::listed_tracks(conn, playlist_id).await?;
+    if index >= listed.len() {
         return Ok(());
     }
-
-    let ordered: Vec<String> = sqlx::query_scalar(
-        "SELECT track_remote_id FROM remote_playlist_track
-          WHERE playlist_remote_id = ? ORDER BY position",
+    let track_id = listed.remove(index);
+    relist(conn, playlist_id, &listed).await?;
+    mutation::enqueue(
+        conn,
+        &Mutation::RemovePlaylistEntry {
+            playlist_id: playlist_id.to_string(),
+            position: index,
+            track_id,
+        },
     )
-    .bind(playlist_id)
-    .fetch_all(&mut *conn)
     .await?;
+    Ok(())
+}
 
-    let drop: std::collections::HashSet<usize> = indexes.iter().copied().collect();
-    let kept: Vec<String> = ordered
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, id)| (!drop.contains(&i)).then_some(id))
-        .collect();
-
-    // Rewrite the survivors with dense positions. A full delete + reinsert
-    // is simplest and avoids the UNIQUE(position) shuffle the local queue
-    // needs — a projected playlist is small.
-    sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
-        .bind(playlist_id)
-        .execute(&mut *conn)
-        .await?;
-    for (position, track_id) in kept.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO remote_playlist_track (playlist_remote_id, position, track_remote_id)
-             VALUES (?, ?, ?)",
-        )
-        .bind(playlist_id)
-        .bind(position as i64)
-        .bind(track_id)
-        .execute(&mut *conn)
-        .await?;
-    }
+/// Write what the user made of a playlist's list.
+async fn relist(
+    conn: &mut SqliteConnection,
+    playlist_id: &str,
+    tracks: &[String],
+) -> AppResult<()> {
+    projection::write_list(conn, playlist_id, tracks).await?;
     sqlx::query("UPDATE remote_playlist SET updated_at = ? WHERE remote_id = ?")
         .bind(now_ms())
         .bind(playlist_id)
         .execute(&mut *conn)
         .await?;
-
-    // The highest positions first: a request then leaves those the next ones
-    // name where they were, and one the server refuses shifts none of them.
-    let mut indexes: Vec<usize> = drop.into_iter().collect();
-    indexes.sort_unstable_by(|a, b| b.cmp(a));
-    let empty = track_edit(playlist_id, Vec::new(), vec![0]);
-    let mut left = indexes.as_slice();
-    while !left.is_empty() {
-        let (batch, rest) = left.split_at(fitting(&empty, left));
-        mutation::enqueue(conn, &track_edit(playlist_id, Vec::new(), batch.to_vec())).await?;
-        left = rest;
-    }
     Ok(())
 }
 
@@ -546,8 +524,8 @@ pub async fn add_playlist_tracks_in_tx(
 }
 
 /// Move the track at `from` to `to` within a playlist (positions in the
-/// current order). The projection is rewritten and the whole new order is
-/// sent to the server. `track_id` as for [`remove_playlist_track`].
+/// current order), here and in the queue. `track_id` as for
+/// [`remove_playlist_track`].
 pub async fn reorder_playlist(
     state: &AppState,
     playlist_id: &str,
@@ -565,74 +543,35 @@ pub async fn reorder_playlist(
     Ok(true)
 }
 
-/// The server's playlist mutation has no move / insert-at-index — it
-/// appends. So an arbitrary reorder is expressed as a **full replace**:
-/// remove every current position, then add the tracks back in the new
-/// order. `remove_indexes` lines up with the server because the projection
-/// mirrors every pending mutation, so its length equals the server's when
-/// this one is applied.
-///
-/// It goes in one request or not at all. Cut into several, a push stopped
-/// between two would leave the server with part of the playlist, so one too
-/// long for a request is refused here, before anything changes.
+/// One small request whatever the length of the playlist, and one that leaves
+/// alone what another device added to it meanwhile.
 pub async fn reorder_playlist_in_tx(
     conn: &mut SqliteConnection,
     playlist_id: &str,
     from: usize,
     to: usize,
 ) -> AppResult<()> {
-    let mut ordered: Vec<String> = sqlx::query_scalar(
-        "SELECT track_remote_id FROM remote_playlist_track
-          WHERE playlist_remote_id = ? ORDER BY position",
-    )
-    .bind(playlist_id)
-    .fetch_all(&mut *conn)
-    .await?;
-
-    let len = ordered.len();
-    if len == 0 {
+    let mut listed = projection::listed_tracks(conn, playlist_id).await?;
+    let Some(last) = listed.len().checked_sub(1) else {
         return Ok(());
-    }
-    let from = from.min(len - 1);
-    let to = to.min(len - 1);
+    };
+    let (from, to) = (from.min(last), to.min(last));
     if from == to {
         return Ok(());
     }
-    let moved = ordered.remove(from);
-    ordered.insert(to, moved);
-    let replacement = track_edit(playlist_id, ordered, (0..len).collect());
-    if json_len(&replacement.playlist_body()) > PLAYLIST_BODY_LIMIT {
-        return Err(AppError::shown(
-            crate::error::ShownKind::ServerPlaylistTooLongToReorder,
-            "this playlist is too long for its order to be changed on the server",
-        ));
-    }
-    let Mutation::UpdatePlaylist { add: ordered, .. } = &replacement else {
-        unreachable!("track_edit builds an update");
-    };
-
-    sqlx::query("DELETE FROM remote_playlist_track WHERE playlist_remote_id = ?")
-        .bind(playlist_id)
-        .execute(&mut *conn)
-        .await?;
-    for (position, track_id) in ordered.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO remote_playlist_track (playlist_remote_id, position, track_remote_id)
-             VALUES (?, ?, ?)",
-        )
-        .bind(playlist_id)
-        .bind(position as i64)
-        .bind(track_id)
-        .execute(&mut *conn)
-        .await?;
-    }
-    sqlx::query("UPDATE remote_playlist SET updated_at = ? WHERE remote_id = ?")
-        .bind(now_ms())
-        .bind(playlist_id)
-        .execute(&mut *conn)
-        .await?;
-
-    mutation::enqueue(conn, &replacement).await?;
+    let track_id = listed.remove(from);
+    listed.insert(to, track_id.clone());
+    relist(conn, playlist_id, &listed).await?;
+    mutation::enqueue(
+        conn,
+        &Mutation::MovePlaylistEntry {
+            playlist_id: playlist_id.to_string(),
+            from,
+            to,
+            track_id,
+        },
+    )
+    .await?;
     Ok(())
 }
 

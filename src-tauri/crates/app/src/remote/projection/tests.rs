@@ -506,7 +506,7 @@ async fn a_snapshot_keeps_the_edits_still_queued_on_screen() {
     }))
     .unwrap();
     apply_snapshot(&mut conn, &snapshot).await.unwrap();
-    crate::remote::write::remove_playlist_tracks_in_tx(&mut conn, "p1", &[0])
+    crate::remote::write::remove_playlist_track_in_tx(&mut conn, "p1", 0)
         .await
         .unwrap();
     crate::remote::write::add_playlist_tracks_in_tx(&mut conn, "p1", &["c".into()])

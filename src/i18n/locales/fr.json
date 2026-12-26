@@ -5253,7 +5253,6 @@
     "reconciliation_link_profile_changed": "Un autre profil est devenu actif : rien n'a été modifié.",
     "remote_account_changed": "Un autre compte serveur s'est connecté entre-temps : l'opération s'est arrêtée.",
     "upload_running": "Une analyse ou un envoi vers le serveur est déjà en cours.",
-    "server_playlist_too_long_to_reorder": "Cette playlist est trop longue pour changer l'ordre de ses titres sur le serveur.",
     "playlist_changed": "La playlist a changé entre-temps : rien n'a été écrit. Réessayez.",
     "playlist_preview_changed": "Ce que l'aperçu montrait a changé : rien n'a été copié. Demandez un nouvel aperçu.",
     "reconciliation_link_broken": "Rien n'a été copié : le titre du serveur a changé ou n'est plus dans la copie du catalogue, ou le fichier local est introuvable. La phrase sous ce lien, dans la liste, dit quoi faire."

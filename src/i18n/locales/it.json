@@ -5256,7 +5256,6 @@
     "reconciliation_link_profile_changed": "Un altro profilo è diventato attivo: non è stato modificato nulla.",
     "remote_account_changed": "Nel frattempo si è connesso un altro account del server: l'operazione si è interrotta.",
     "upload_running": "Un'analisi o un caricamento sul server è già in corso.",
-    "server_playlist_too_long_to_reorder": "Questa playlist è troppo lunga per cambiarne l'ordine sul server.",
     "playlist_changed": "Nel frattempo la playlist è cambiata: non è stato scritto nulla. Riprova.",
     "playlist_preview_changed": "Quello che l'anteprima mostrava è cambiato: non è stato copiato nulla. Richiedi una nuova anteprima.",
     "reconciliation_link_broken": "Non è stato copiato nulla: il brano sul server è cambiato o non è più nella copia del catalogo, oppure manca il file locale. La frase sotto questo collegamento, nell'elenco, dice cosa fare."

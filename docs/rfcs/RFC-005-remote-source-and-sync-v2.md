@@ -411,12 +411,12 @@ pickers write into the local library and there is no local album row to write
 to; the lightbox opens the original file and there is no file. The like column
 is absent rather than inert, on the same reading as the track list — an empty
 heart that does nothing says "not liked", which is a different claim. Track edits
-go through the server's `UpdatePlaylist` mutation: add queues `add` (its hits
+are queued one by one: add as an `UpdatePlaylist` carrying `add` (its hits
 come from a live `/api/v2/search`, cached into `remote_track` so titles render at
-once); removal queues `remove_indexes`; reorder, for which the mutation has no
-move, queues a full replace (`remove_indexes` for every position + `add` in the
-new order). A list too long for the 16 KiB the server reads of a request is
-queued in parts, except that full replace, which is refused instead
+once), in parts when the list is too long for the 16 KiB the server reads of a
+request; removal and reorder as a `RemovePlaylistEntry` and a `MovePlaylistEntry`,
+which name the track with its position so that the server refuses them when
+another device changed the list first
 ([why](../features/playlists.md#also-create-on-the-server)). `RemoteServerCard` in Settings is connection-only —
 identify, sign in, sync, sign out, forget. `CreatePlaylistModal` offers an "also
 create on the server" checkbox when one is connected: the server's playlist is

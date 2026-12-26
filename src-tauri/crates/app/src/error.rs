@@ -268,11 +268,6 @@ error_kinds! {
     /// running. `sync_v2` only, like the one above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     UploadRunning,
-    /// A server playlist whose whole order does not fit in one request: its
-    /// tracks can be added and removed, not moved. `sync_v2` only, like the
-    /// one above.
-    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
-    ServerPlaylistTooLongToReorder,
     /// A playlist gained or lost a track between the order the interface
     /// read and the copy or the export asked for in it: nothing was written.
     PlaylistChanged,

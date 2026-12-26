@@ -5093,7 +5093,6 @@
     "reconciliation_link_profile_changed": "另一個設定檔已啟用：未變更任何內容。",
     "remote_account_changed": "其間已登入另一個伺服器帳號：作業已停止。",
     "upload_running": "已有一次檢查或上傳正在進行。",
-    "server_playlist_too_long_to_reorder": "這個播放清單太長，無法在伺服器上變更順序。",
     "playlist_changed": "播放清單在此期間已變更：未寫入任何內容。請再試一次。",
     "playlist_preview_changed": "預覽顯示的內容已變更：未複製任何內容。請重新預覽。",
     "reconciliation_link_broken": "未複製任何內容：伺服器上的曲目已變更或不在目錄副本中，或者找不到本機檔案。清單中此連結下方的說明會告訴您該怎麼做。"

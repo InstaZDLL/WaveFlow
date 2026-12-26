@@ -477,7 +477,7 @@ pub async fn remote_add_playlist_tracks(
 }
 
 /// Move the track at `from` to `to` within a remote playlist (positions in
-/// the current order). Applies locally at once and queues the new order for
+/// the current order). Applies locally at once and queues the move for
 /// the server. Answers and refuses as [`remote_remove_playlist_track`] does.
 #[tauri::command]
 pub async fn remote_reorder_playlist_track(
@@ -492,6 +492,34 @@ pub async fn remote_reorder_playlist_track(
         crate::remote::write::reorder_playlist(&state, &playlist_id, from, to, &track_id).await;
     crate::remote::drain::spawn(app);
     moved
+}
+
+/// The playlists the user still has to be told another device changed first,
+/// with the profile they belong to.
+#[tauri::command]
+pub async fn remote_list_overtaken_playlists(
+    state: tauri::State<'_, AppState>,
+) -> AppResult<Vec<crate::remote::overtaken::OvertakenPlaylist>> {
+    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    let mut conn = pool.acquire().await?;
+    crate::remote::overtaken::list(&mut conn, profile_id).await
+}
+
+/// The user has read the notice `notice_id`. Refused once another profile is
+/// active, whose notices these are not.
+#[tauri::command]
+pub async fn remote_dismiss_overtaken_playlist(
+    state: tauri::State<'_, AppState>,
+    expected_profile_id: i64,
+    notice_id: String,
+) -> AppResult<()> {
+    let pool = state
+        .require_profile_pool_for(Some(expected_profile_id))
+        .await?;
+    let mut tx = pool.begin().await?;
+    crate::remote::overtaken::dismiss(&mut tx, &notice_id).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Delete a remote playlist.
