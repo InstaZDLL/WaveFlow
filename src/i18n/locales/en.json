@@ -3037,6 +3037,10 @@
         "title": "Hide the column when there are no lyrics",
         "subtitle": "Closes the lyrics column when a track has none, so the now-playing side takes the full width. Only with the lyrics side column."
       },
+      "queueColumn": {
+        "title": "Play queue beside the lyrics",
+        "subtitle": "Gives the play queue a column of its own while the lyrics keep theirs, when the window is wide enough; otherwise it goes back to being a tab. The view's own Queue button sets it too. Only with the lyrics side column."
+      },
       "nativeFullscreen": {
         "title": "Native fullscreen",
         "subtitle": "Fill the whole screen on open and restore your window on close. Turn off to keep an in-window overlay (useful on multi-monitor setups)."
@@ -3784,6 +3788,7 @@
   },
   "immersive": {
     "togglePanel": "Show / hide panel",
+    "toggleQueue": "Show / hide play queue",
     "panelTabs": "Panel tabs",
     "theater": "Theatre mode",
     "tracklist": {

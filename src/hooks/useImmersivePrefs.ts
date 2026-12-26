@@ -22,6 +22,10 @@ import { SETTINGS, type SettingKey } from "../lib/settingsRegistry";
  *   (larger, full screen, the tracklist beside the cover, the controls
  *   hidden while idle, the screen kept on). Toggled from the view itself
  *   too, and remembered, so a TV setup opens straight into it.
+ * - `queueColumn` — in the merged layout, the play queue in a column of
+ *   its own while the lyrics stay in theirs, when the window has room for
+ *   the three (discussion #1268). OFF by default; toggled from the view
+ *   too, and remembered.
  *
  * Lives in `profile_setting` (not `app_setting`) to sit next to the
  * sibling appearance prefs — player-bar layout, cover action,
@@ -33,6 +37,7 @@ export interface ImmersivePrefs {
   useNativeFullscreen: boolean;
   hideEmptyLyrics: boolean;
   theaterMode: boolean;
+  queueColumn: boolean;
   /** False until the prefs are known. Consumers that take an
    *  OS-level action on a pref (native fullscreen) MUST wait for this —
    *  acting on the optimistic defaults would briefly flash a user who
@@ -49,6 +54,7 @@ const DEFAULTS: ImmersivePrefs = {
   useNativeFullscreen: SETTINGS["immersive.use_native_fullscreen"].defaultValue,
   hideEmptyLyrics: SETTINGS["immersive.hide_empty_lyrics"].defaultValue,
   theaterMode: SETTINGS["immersive.theater_mode"].defaultValue,
+  queueColumn: SETTINGS["immersive.queue_column"].defaultValue,
   loaded: false,
 };
 
@@ -59,6 +65,7 @@ export const IMMERSIVE_PREF_KEYS = {
   useNativeFullscreen: "immersive.use_native_fullscreen",
   hideEmptyLyrics: "immersive.hide_empty_lyrics",
   theaterMode: "immersive.theater_mode",
+  queueColumn: "immersive.queue_column",
 } as const satisfies Record<keyof StoredPrefs, SettingKey>;
 
 /** Window event the Settings card dispatches after a write so every

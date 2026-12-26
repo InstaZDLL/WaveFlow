@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   Columns2,
   Expand,
+  ListMusic,
   PanelRightClose,
   Tv,
   type LucideIcon,
@@ -20,11 +21,13 @@ import { ToggleSwitch } from "../../common/ToggleSwitch";
 type ImmersiveToggleKey = keyof typeof IMMERSIVE_PREF_KEYS;
 
 /**
- * Settings → Appearance card for the immersive view (issue #328). Four
+ * Settings → Appearance card for the immersive view (issue #328). Five
  * independent per-profile toggles:
  *  - merged lyrics column (vs the legacy single-view-with-toggle), ON by
  *    default so the lyrics column is shown to everyone
  *  - hide that column for a track without lyrics (#794), OFF
+ *  - the play queue in a column of its own beside the lyrics (discussion
+ *    #1268), OFF; the view's own Queue button writes it too
  *  - native OS fullscreen on open (vs an in-window overlay), OFF so the
  *    view keeps to its window
  *  - theater mode, OFF; the view's own Theater button writes it too
@@ -78,6 +81,12 @@ export function ImmersiveViewCard() {
       icon: PanelRightClose,
       title: t("settings.immersiveView.hideEmptyLyrics.title"),
       subtitle: t("settings.immersiveView.hideEmptyLyrics.subtitle"),
+    },
+    {
+      prop: "queueColumn",
+      icon: ListMusic,
+      title: t("settings.immersiveView.queueColumn.title"),
+      subtitle: t("settings.immersiveView.queueColumn.subtitle"),
     },
     {
       prop: "useNativeFullscreen",

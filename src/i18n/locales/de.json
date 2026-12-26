@@ -3037,6 +3037,10 @@
         "title": "Spalte ohne Songtext ausblenden",
         "subtitle": "Schließt die Songtext-Spalte, wenn ein Titel keinen Songtext hat, damit die aktuelle Wiedergabe die ganze Breite nutzt. Nur mit der Songtext-Spalte."
       },
+      "queueColumn": {
+        "title": "Warteschlange neben dem Songtext",
+        "subtitle": "Gibt der Warteschlange eine eigene Spalte, während der Songtext seine behält, sofern das Fenster breit genug ist; sonst wird sie wieder zum Tab. Lässt sich auch mit der Warteschlangen-Schaltfläche der Ansicht umschalten. Nur mit der Songtext-Spalte."
+      },
       "nativeFullscreen": {
         "title": "Nativer Vollbildmodus",
         "subtitle": "Füllt beim Öffnen den ganzen Bildschirm und stellt dein Fenster beim Schließen wieder her. Deaktivieren, um eine Overlay-Ansicht im Fenster zu behalten (nützlich bei mehreren Monitoren)."
@@ -3784,6 +3788,7 @@
   },
   "immersive": {
     "togglePanel": "Panel ein-/ausblenden",
+    "toggleQueue": "Warteschlange ein-/ausblenden",
     "panelTabs": "Panel-Tabs",
     "theater": "Theatermodus",
     "tracklist": {

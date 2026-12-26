@@ -3034,6 +3034,10 @@
         "title": "Sembunyikan kolom jika tanpa lirik",
         "subtitle": "Menutup kolom lirik saat lagu tidak punya lirik, agar tampilan yang sedang diputar memakai seluruh lebar. Hanya saat lirik di samping aktif."
       },
+      "queueColumn": {
+        "title": "Antrean putar di samping lirik",
+        "subtitle": "Memberi antrean putar kolomnya sendiri sementara lirik tetap di kolomnya, jika jendela cukup lebar; jika tidak, antrean kembali menjadi tab. Bisa juga diatur dengan tombol antrean di tampilan itu. Hanya saat lirik di samping aktif."
+      },
       "nativeFullscreen": {
         "title": "Layar penuh sistem",
         "subtitle": "Memenuhi seluruh layar saat dibuka dan memulihkan jendela saat ditutup. Matikan untuk mempertahankan lapisan dalam jendela (berguna pada banyak monitor)."
@@ -3781,6 +3785,7 @@
   },
   "immersive": {
     "togglePanel": "Tampilkan / sembunyikan panel",
+    "toggleQueue": "Tampilkan / sembunyikan antrean putar",
     "panelTabs": "Tab panel",
     "theater": "Mode teater",
     "tracklist": {

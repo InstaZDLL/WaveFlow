@@ -3037,6 +3037,10 @@
         "title": "Kolom verbergen zonder songtekst",
         "subtitle": "Sluit de songtekstkolom als een nummer geen songtekst heeft, zodat het afspeelscherm de volle breedte krijgt. Alleen met songtekst naast de hoes."
       },
+      "queueColumn": {
+        "title": "Afspeelwachtrij naast de songtekst",
+        "subtitle": "Geeft de afspeelwachtrij een eigen kolom terwijl de songtekst de zijne houdt, als het venster breed genoeg is; anders wordt ze weer een tabblad. Ook in te stellen met de wachtrijknop in de weergave zelf. Alleen met songtekst naast de hoes."
+      },
       "nativeFullscreen": {
         "title": "Native volledig scherm",
         "subtitle": "Vult het hele scherm bij openen en herstelt je venster bij sluiten. Schakel uit om een overlay in het venster te houden (handig bij meerdere monitoren)."
@@ -3784,6 +3788,7 @@
   },
   "immersive": {
     "togglePanel": "Paneel tonen / verbergen",
+    "toggleQueue": "Afspeelwachtrij tonen / verbergen",
     "panelTabs": "Paneeltabbladen",
     "theater": "Theatermodus",
     "tracklist": {

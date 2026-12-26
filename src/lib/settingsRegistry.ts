@@ -593,6 +593,13 @@ export const SETTINGS = {
     false,
     "settings.immersiveView.hideEmptyLyrics.title",
   ),
+  "immersive.queue_column": setting(
+    "appearance",
+    "profile",
+    "bool",
+    false,
+    "settings.immersiveView.queueColumn.title",
+  ),
   "immersive.theater_mode": setting(
     "appearance",
     "profile",

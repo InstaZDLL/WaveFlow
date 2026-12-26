@@ -1,5 +1,13 @@
-import { useCallback, useMemo } from "react";
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   isPlayClick,
   useSingleClickPlay,
@@ -15,9 +23,14 @@ import {
   type QueueTrackPayload,
 } from "../../lib/tauri/player";
 
+/** A row (`p-2` around a 40px cover) and the 2px under it. */
+const ROW_HEIGHT = 58;
+const ROW_GAP = 2;
+
 /**
- * Queue tab of the immersive control panel (issue #328 follow-up).
- * Shows the now-playing track + the up-next list; double-click (or
+ * The queue in the immersive view: a tab of the control panel (issue #328
+ * follow-up), or a column of its own beside the lyrics (`QueueColumn` in
+ * `ImmersiveView`). Shows the now-playing track + the up-next list; double-click (or
  * Enter) a row to jump. Styled white-on-dark for the immersive backdrop
  * — the side [`QueuePanel`](../layout/QueuePanel.tsx) keeps the
  * theme-aware styling + drag-reorder for the docked surface; this tab is
@@ -27,8 +40,11 @@ import {
  * A remote play session and files played without importing them have
  * their own queue, shown by the docked panel's view, as there; a web
  * radio station plays outside the queue, so none of it is "now playing".
+ *
+ * Memoized: beside the lyrics, the view around it renders again at every
+ * word sung.
  */
-export function ImmersiveQueueTab() {
+export const ImmersiveQueueTab = memo(function ImmersiveQueueTab() {
   const { currentTrack } = usePlayer();
   const detachedSource = detachedQueueOf(currentTrack);
   if (detachedSource) {
@@ -39,11 +55,15 @@ export function ImmersiveQueueTab() {
     );
   }
   return <LocalQueue onAir={isRadioTrack(currentTrack)} />;
-}
+});
 
 /** The library queue. `onAir`: a web radio station plays instead, so
- *  none of it is the playing track. */
+ *  none of it is the playing track. The rows to come are virtualized
+ *  against the tab's own scroller, which the playing track above them
+ *  shares: the view is an overlay over the page, and a queue started from
+ *  the library can hold thousands of rows. */
 function LocalQueue({ onAir }: { onAir: boolean }) {
+  "use no memo";
   const { t } = useTranslation();
   const { value: singleClickPlay } = useSingleClickPlay();
   const snapshot = usePlayerQueue();
@@ -63,6 +83,25 @@ function LocalQueue({ onAir }: { onAir: boolean }) {
   );
   const isRadio = snapshot?.source_type === "radio";
 
+  // How far down the scroller the rows start, in layout pixels (`offsetTop`:
+  // theater mode's `zoom` scales a client rectangle, not the scroll).
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [listTop, setListTop] = useState(0);
+  const hasNowPlaying = nowPlaying !== null;
+  const hasUpNext = upNext.length > 0;
+  useLayoutEffect(() => {
+    if (listRef.current) setListTop(listRef.current.offsetTop);
+  }, [isRadio, hasNowPlaying, hasUpNext]);
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: upNext.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 8,
+    scrollMargin: listTop,
+  });
+
   const handleJump = useCallback((absoluteIndex: number) => {
     playerJumpToIndex(absoluteIndex).catch((err) =>
       console.error("[ImmersiveQueueTab] jump failed", err),
@@ -79,7 +118,10 @@ function LocalQueue({ onAir }: { onAir: boolean }) {
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 pb-8 space-y-6">
+    <div
+      ref={scrollRef}
+      className="relative flex-1 min-h-0 overflow-y-auto px-6 pb-8 space-y-6"
+    >
       {isRadio && items[0] && (
         <div className="flex items-center gap-3 p-3 rounded-xl bg-white/5 border border-white/10">
           <div className="shrink-0 w-9 h-9 rounded-full bg-emerald-500/20 flex items-center justify-center text-emerald-300">
@@ -110,16 +152,28 @@ function LocalQueue({ onAir }: { onAir: boolean }) {
           <div className="text-[10px] font-bold tracking-widest text-white/40 uppercase mb-2 px-1">
             {t("queue.upNext", { count: upNext.length })}
           </div>
-          <div className="space-y-0.5">
-            {upNext.map((item, i) => {
-              const absoluteIndex = currentIndex + 1 + i;
+          <div
+            ref={listRef}
+            className="relative"
+            style={{ height: virtualizer.getTotalSize() }}
+          >
+            {virtualizer.getVirtualItems().map((row) => {
+              const absoluteIndex = currentIndex + 1 + row.index;
               return (
-                <ImmersiveQueueRow
-                  key={absoluteIndex}
-                  item={item}
-                  singleClickPlay={singleClickPlay}
-                  onJump={() => handleJump(absoluteIndex)}
-                />
+                <div
+                  key={row.key}
+                  className="absolute start-0 top-0 w-full"
+                  style={{
+                    height: ROW_HEIGHT - ROW_GAP,
+                    transform: `translateY(${row.start - listTop}px)`,
+                  }}
+                >
+                  <ImmersiveQueueRow
+                    item={upNext[row.index]}
+                    singleClickPlay={singleClickPlay}
+                    onJump={() => handleJump(absoluteIndex)}
+                  />
+                </div>
               );
             })}
           </div>

@@ -3037,6 +3037,10 @@
         "title": "Şarkı sözü yoksa sütunu gizle",
         "subtitle": "Parçanın şarkı sözü yoksa sözler sütununu kapatır, böylece çalan parça ekranı tüm genişliği kullanır. Yalnızca yan sütunda şarkı sözleri açıkken."
       },
+      "queueColumn": {
+        "title": "Sözlerin yanında çalma sırası",
+        "subtitle": "Pencere yeterince genişse çalma sırasına kendi sütununu verir, sözler de kendi sütununda kalır; aksi hâlde sıra yeniden bir sekme olur. Görünümdeki çalma sırası düğmesiyle de ayarlanır. Yalnızca yan sütunda şarkı sözleri açıkken."
+      },
       "nativeFullscreen": {
         "title": "Sistem tam ekranı",
         "subtitle": "Açılışta tüm ekranı kaplar ve kapanışta pencereni geri yükler. Pencere içi katmanı korumak için kapat (çoklu monitörde kullanışlı)."
@@ -3784,6 +3788,7 @@
   },
   "immersive": {
     "togglePanel": "Paneli göster / gizle",
+    "toggleQueue": "Çalma sırasını göster / gizle",
     "panelTabs": "Panel sekmeleri",
     "theater": "Sinema modu",
     "tracklist": {

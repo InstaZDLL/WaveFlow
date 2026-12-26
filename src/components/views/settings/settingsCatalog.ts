@@ -225,6 +225,8 @@ export const SETTINGS_CATEGORIES = [
           "settings.immersiveView.nativeFullscreen.subtitle",
           "settings.immersiveView.hideEmptyLyrics.title",
           "settings.immersiveView.hideEmptyLyrics.subtitle",
+          "settings.immersiveView.queueColumn.title",
+          "settings.immersiveView.queueColumn.subtitle",
           "settings.immersiveView.theaterMode.title",
           "settings.immersiveView.theaterMode.subtitle",
           "settings.immersiveView.title",

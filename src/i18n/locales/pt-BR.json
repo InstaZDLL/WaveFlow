@@ -3113,6 +3113,10 @@
         "title": "Ocultar a coluna sem letra",
         "subtitle": "Fecha a coluna da letra quando a faixa não tem, para que a reprodução atual ocupe toda a largura. Só com a letra em coluna lateral."
       },
+      "queueColumn": {
+        "title": "Fila de reprodução ao lado da letra",
+        "subtitle": "Dá à fila de reprodução uma coluna própria enquanto a letra mantém a sua, quando a janela é larga o bastante; caso contrário, ela volta a ser uma aba. Também pode ser ajustado com o botão da fila na própria tela. Só com a letra em coluna lateral."
+      },
       "nativeFullscreen": {
         "title": "Tela cheia nativa",
         "subtitle": "Preenche a tela inteira ao abrir e restaura sua janela ao fechar. Desative para manter uma sobreposição na janela (útil em vários monitores)."
@@ -3869,6 +3873,7 @@
   },
   "immersive": {
     "togglePanel": "Mostrar / ocultar painel",
+    "toggleQueue": "Mostrar / ocultar fila de reprodução",
     "panelTabs": "Abas do painel",
     "theater": "Modo teatro",
     "tracklist": {

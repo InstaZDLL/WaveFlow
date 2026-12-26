@@ -3111,6 +3111,10 @@
         "title": "Nascondi la colonna senza testo",
         "subtitle": "Chiude la colonna del testo quando il brano non ne ha, così la riproduzione in corso occupa tutta la larghezza. Solo con i testi a fianco."
       },
+      "queueColumn": {
+        "title": "Coda di riproduzione accanto al testo",
+        "subtitle": "Dà alla coda di riproduzione una colonna propria mentre il testo mantiene la sua, se la finestra è abbastanza larga; altrimenti torna a essere una scheda. Si imposta anche con il pulsante della coda nella vista. Solo con i testi a fianco."
+      },
       "nativeFullscreen": {
         "title": "Schermo intero nativo",
         "subtitle": "Riempie tutto lo schermo all'apertura e ripristina la finestra alla chiusura. Disattiva per mantenere un overlay nella finestra (utile con più monitor)."
@@ -3865,6 +3869,7 @@
   },
   "immersive": {
     "togglePanel": "Mostra / nascondi pannello",
+    "toggleQueue": "Mostra / nascondi coda di riproduzione",
     "panelTabs": "Schede del pannello",
     "theater": "Modalità teatro",
     "tracklist": {

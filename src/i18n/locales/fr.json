@@ -3108,6 +3108,10 @@
         "title": "Masquer la colonne sans paroles",
         "subtitle": "Ferme la colonne des paroles quand le titre n'en a pas, pour laisser toute la place à la lecture en cours. Uniquement avec les paroles en colonne."
       },
+      "queueColumn": {
+        "title": "File d'attente à côté des paroles",
+        "subtitle": "Donne à la file d'attente sa propre colonne pendant que les paroles restent dans la leur, quand la fenêtre est assez large ; sinon, elle redevient un onglet. Se règle aussi avec le bouton File d'attente de la vue. Uniquement avec les paroles en colonne."
+      },
       "nativeFullscreen": {
         "title": "Plein écran natif",
         "subtitle": "Remplit tout l'écran à l'ouverture et restaure votre fenêtre à la fermeture. Désactivez pour garder une surcouche fenêtrée (utile en multi-écran)."
@@ -3862,6 +3866,7 @@
   },
   "immersive": {
     "togglePanel": "Afficher / masquer le panneau",
+    "toggleQueue": "Afficher / masquer la file d'attente",
     "panelTabs": "Onglets du panneau",
     "theater": "Mode théâtre",
     "tracklist": {
