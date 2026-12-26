@@ -1251,6 +1251,36 @@
       }
     }
   },
+  "extraOutputs": {
+    "title": "Saídas de áudio simultâneas",
+    "subtitle": "Reproduz a mesma música noutros dispositivos, ao mesmo tempo que a saída principal",
+    "unsupported": "Ainda não disponível neste sistema.",
+    "noDevice": "Não há nenhum outro dispositivo de saída ligado.",
+    "volume": "Volume",
+    "delay": "Atraso",
+    "limit": "Limite atingido ({{count}})",
+    "state": {
+      "starting": "A abrir…",
+      "playing": "A reproduzir",
+      "missing": "Não ligado, nova tentativa automática",
+      "sameAsMain": "Já é a saída principal"
+    },
+    "blocked": {
+      "exclusive": "Indisponível com a saída exclusiva: o dispositivo está reservado e nada mais pode ler o que ele reproduz. Retomam assim que o modo partilhado voltar.",
+      "dop": "Indisponível durante uma faixa em DSD nativo (DoP): esse fluxo não é som que se possa copiar. Retomam na faixa seguinte."
+    },
+    "help": {
+      "launch": "Sempre desligadas ao iniciar e após mudar de perfil. As suas escolhas são mantidas: o interruptor volta a ligá-las.",
+      "volume": "Cada saída adicionada tem o seu próprio volume, que o volume principal não altera. Silenciar o leitor silencia todas.",
+      "delay": "O atraso retarda uma saída adicionada. A saída mais lenta, muitas vezes uns auscultadores Bluetooth, deve por isso ser a principal.",
+      "clips": "O som dos videoclipes só sai pela saída principal."
+    },
+    "indicator": {
+      "playing": "Também a reproduzir em: {{names}}",
+      "waiting": "Saídas simultâneas em espera: {{names}}",
+      "turnOff": "clique para desligar todas"
+    }
+  },
   "profiles": {
     "select": {
       "title": "Quem está a ouvir?",

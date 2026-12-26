@@ -1250,6 +1250,36 @@
       }
     }
   },
+  "extraOutputs": {
+    "title": "Sorties audio simultanées",
+    "subtitle": "Joue la même musique sur d'autres périphériques, en même temps que la sortie principale",
+    "unsupported": "Pas encore disponible sur ce système.",
+    "noDevice": "Aucun autre périphérique de sortie n'est connecté.",
+    "volume": "Volume",
+    "delay": "Délai",
+    "limit": "Limite atteinte ({{count}})",
+    "state": {
+      "starting": "Ouverture…",
+      "playing": "En lecture",
+      "missing": "Absent, nouvel essai automatique",
+      "sameAsMain": "Déjà la sortie principale"
+    },
+    "blocked": {
+      "exclusive": "Indisponible en sortie exclusive : le périphérique est réservé, et rien d'autre ne peut lire ce qu'il joue. Elles reprennent dès le retour en mode partagé.",
+      "dop": "Indisponible pendant un titre en DSD natif (DoP) : ce flux n'est pas du son que l'on peut copier. Elles reprennent au titre suivant."
+    },
+    "help": {
+      "launch": "Toujours éteintes au lancement et après un changement de profil. Vos choix sont gardés : l'interrupteur les rallume.",
+      "volume": "Chaque sortie ajoutée a son propre volume, que le volume principal ne change pas. Couper le son du lecteur les coupe toutes.",
+      "delay": "Le délai retarde une sortie ajoutée. La sortie la plus lente, souvent un casque Bluetooth, doit donc être la sortie principale.",
+      "clips": "Le son des clips vidéo ne sort que sur la sortie principale."
+    },
+    "indicator": {
+      "playing": "Joue aussi sur : {{names}}",
+      "waiting": "Sorties simultanées en attente : {{names}}",
+      "turnOff": "cliquer pour tout éteindre"
+    }
+  },
   "profiles": {
     "select": {
       "title": "Qui écoute ?",

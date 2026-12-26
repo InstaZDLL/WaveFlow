@@ -1204,6 +1204,36 @@
       }
     }
   },
+  "extraOutputs": {
+    "title": "Eşzamanlı ses çıkışları",
+    "subtitle": "Aynı müziği ana çıkışla aynı anda başka cihazlarda da çalar",
+    "unsupported": "Bu sistemde henüz kullanılamıyor.",
+    "noDevice": "Bağlı başka bir çıkış cihazı yok.",
+    "volume": "Ses düzeyi",
+    "delay": "Gecikme",
+    "limit": "Sınıra ulaşıldı ({{count}})",
+    "state": {
+      "starting": "Açılıyor…",
+      "playing": "Çalıyor",
+      "missing": "Bağlı değil, otomatik olarak yeniden denenecek",
+      "sameAsMain": "Zaten ana çıkış"
+    },
+    "blocked": {
+      "exclusive": "Özel (exclusive) çıkışta kullanılamaz: cihaz ayrılmıştır ve çaldığını başka hiçbir şey okuyamaz. Paylaşımlı moda dönülür dönülmez devam ederler.",
+      "dop": "Yerel DSD (DoP) parçası sırasında kullanılamaz: bu akış kopyalanabilecek bir ses değildir. Sonraki parçada devam ederler."
+    },
+    "help": {
+      "launch": "Açılışta ve profil değiştirildikten sonra her zaman kapalıdır. Seçimleriniz saklanır: anahtar onları yeniden açar.",
+      "volume": "Eklenen her çıkışın kendi ses düzeyi vardır ve ana ses düzeyi bunu değiştirmez. Oynatıcının sesini kapatmak hepsini kapatır.",
+      "delay": "Gecikme, eklenen bir çıkışı geciktirir. Bu yüzden en yavaş çıkış, çoğu zaman bir Bluetooth kulaklık, ana çıkış olmalıdır.",
+      "clips": "Müzik videolarının sesi yalnızca ana çıkıştan gelir."
+    },
+    "indicator": {
+      "playing": "Şurada da çalıyor: {{names}}",
+      "waiting": "Eşzamanlı çıkışlar bekliyor: {{names}}",
+      "turnOff": "hepsini kapatmak için tıklayın"
+    }
+  },
   "profiles": {
     "select": {
       "title": "Kim dinliyor?",

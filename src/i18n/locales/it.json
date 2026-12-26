@@ -1250,6 +1250,36 @@
       }
     }
   },
+  "extraOutputs": {
+    "title": "Uscite audio simultanee",
+    "subtitle": "Riproduce la stessa musica su altri dispositivi, insieme all'uscita principale",
+    "unsupported": "Non ancora disponibile su questo sistema.",
+    "noDevice": "Nessun altro dispositivo di uscita è collegato.",
+    "volume": "Volume",
+    "delay": "Ritardo",
+    "limit": "Limite raggiunto ({{count}})",
+    "state": {
+      "starting": "Apertura…",
+      "playing": "In riproduzione",
+      "missing": "Non collegato, nuovo tentativo automatico",
+      "sameAsMain": "È già l'uscita principale"
+    },
+    "blocked": {
+      "exclusive": "Non disponibile con l'uscita esclusiva: il dispositivo è riservato e nient'altro può leggere ciò che riproduce. Riprendono appena si torna alla modalità condivisa.",
+      "dop": "Non disponibile durante un brano in DSD nativo (DoP): quel flusso non è suono che si possa copiare. Riprendono al brano successivo."
+    },
+    "help": {
+      "launch": "Sempre spente all'avvio e dopo un cambio di profilo. Le tue scelte restano: l'interruttore le riaccende.",
+      "volume": "Ogni uscita aggiunta ha il proprio volume, che il volume principale non modifica. Silenziare il lettore le silenzia tutte.",
+      "delay": "Il ritardo ritarda un'uscita aggiunta. L'uscita più lenta, spesso delle cuffie Bluetooth, deve quindi essere quella principale.",
+      "clips": "L'audio dei videoclip esce solo dall'uscita principale."
+    },
+    "indicator": {
+      "playing": "In riproduzione anche su: {{names}}",
+      "waiting": "Uscite simultanee in attesa: {{names}}",
+      "turnOff": "fai clic per spegnerle tutte"
+    }
+  },
   "profiles": {
     "select": {
       "title": "Chi sta ascoltando?",

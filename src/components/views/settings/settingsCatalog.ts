@@ -301,6 +301,12 @@ export const SETTINGS_CATEGORIES = [
           "settings.testTone.title",
           "settings.testTone.subtitle",
           "settings.testTone.play",
+          "extraOutputs.title",
+          "extraOutputs.subtitle",
+          "extraOutputs.help.launch",
+          "extraOutputs.help.volume",
+          "extraOutputs.help.delay",
+          "extraOutputs.help.clips",
         ],
       },
       {

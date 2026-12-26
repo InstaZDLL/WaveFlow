@@ -995,3 +995,97 @@ export function playerGetExternalQueue(): Promise<{
 export function playerExternalJump(index: number): Promise<void> {
   return invoke<void>("player_external_jump", { index });
 }
+
+// ── Simultaneous audio outputs ─────────────────────────────────────
+
+/** What keeps every added output closed: the main output owns its device
+ *  (exclusive mode), or carries DSD words (DoP). */
+export type ExtraOutputsBlocked = "exclusive" | "dop";
+
+/**
+ * What an added output is doing. `off` covers a device that is not
+ * selected, the switch being off, and everything being blocked; `missing`
+ * is a device that is away or would not open, tried again every few
+ * seconds; `same_as_main` is the device the main output already plays on.
+ */
+export type ExtraOutputState =
+  "off" | "starting" | "playing" | "missing" | "same_as_main";
+
+/** One device the user selected or adjusted. Kept when it is deselected
+ *  or disconnected, so its volume and delay are there the next time. */
+export interface ExtraOutput {
+  /** The same identifier the output picker uses. */
+  id: string;
+  /** What it was called when it was last seen. */
+  name: string;
+  selected: boolean;
+  /** 0 to 100, of this output alone. */
+  volume: number;
+  delay_ms: number;
+  state: ExtraOutputState;
+}
+
+/** Mirrors `audio::extra_outputs::Snapshot`. */
+export interface ExtraOutputsSnapshot {
+  /** Whether this system can open a second device at all. */
+  supported: boolean;
+  /** The switch. This session's: off at every launch and after every
+   *  profile switch, whatever is selected. */
+  enabled: boolean;
+  blocked: ExtraOutputsBlocked | null;
+  max_outputs: number;
+  max_delay_ms: number;
+  outputs: ExtraOutput[];
+}
+
+/** Each part is optional: a device keeps what it is not told to change. */
+export interface ExtraOutputChange {
+  selected?: boolean;
+  volume?: number;
+  delayMs?: number;
+}
+
+export function playerGetExtraOutputs(): Promise<ExtraOutputsSnapshot> {
+  return invoke<ExtraOutputsSnapshot>("player_get_extra_outputs");
+}
+
+/** Turn the simultaneous outputs on or off. Not saved. */
+export function playerSetExtraOutputsEnabled(
+  enabled: boolean,
+  expectedProfileId: number | null,
+): Promise<ExtraOutputsSnapshot> {
+  return invoke<ExtraOutputsSnapshot>("player_set_extra_outputs_enabled", {
+    enabled,
+    expectedProfileId,
+  });
+}
+
+/**
+ * Select or deselect one device, or change its volume or delay. Selecting
+ * a device turns the outputs on; deselecting the last one turns them off.
+ * `name` is what the device is called now, kept for when it is away.
+ */
+export function playerSetExtraOutput(
+  deviceId: string,
+  name: string | null,
+  change: ExtraOutputChange,
+  expectedProfileId: number | null,
+): Promise<ExtraOutputsSnapshot> {
+  return invoke<ExtraOutputsSnapshot>("player_set_extra_output", {
+    deviceId,
+    name,
+    selected: change.selected ?? null,
+    volume: change.volume ?? null,
+    delayMs: change.delayMs ?? null,
+    expectedProfileId,
+  });
+}
+
+/** Forget every device and turn the outputs off (the Settings reset). */
+export function playerResetExtraOutputs(
+  expectedProfileId: number | null,
+): Promise<ExtraOutputsSnapshot> {
+  return invoke<ExtraOutputsSnapshot>("player_reset_extra_outputs", {
+    expectedProfileId,
+  });
+}

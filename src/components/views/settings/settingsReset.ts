@@ -52,6 +52,8 @@ import {
 import {
   playerGetAudioSettings,
   playerGetExclusiveOutputState,
+  playerGetExtraOutputs,
+  playerResetExtraOutputs,
   playerSetCrossfade,
   playerSetDsdDop,
   playerSetDsdPrecision,
@@ -825,6 +827,22 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
     ),
     async (_ctx, reads) => (await reads.eq()).advanced,
   ),
+  // A device counts once it is selected or adjusted; one only remembered
+  // at its defaults does not. The reset forgets them all and turns the
+  // outputs off.
+  "audio.extra_outputs": {
+    inspect: async () =>
+      labelIf(
+        (await playerGetExtraOutputs()).outputs.some(
+          (output) =>
+            output.selected || output.volume !== 100 || output.delay_ms !== 0,
+        ),
+        "audio.extra_outputs",
+      ),
+    reset: async (ctx) => {
+      await playerResetExtraOutputs(ctx.profileId);
+    },
+  },
   "audio.exclusive_output": command(
     "audio.exclusive_output",
     async () => (await playerGetExclusiveOutputState()).requested,

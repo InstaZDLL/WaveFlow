@@ -57,10 +57,13 @@ import { getOfflineMode, setOfflineMode } from "./tauri/offline";
 import {
   playerGetAudioSettings,
   playerGetExclusiveOutputState,
+  playerGetExtraOutputs,
   playerSetBalance,
   playerSetCrossfade,
   playerSetDsdDop,
   playerSetDsdPrecision,
+  playerSetExtraOutput,
+  playerSetExtraOutputsEnabled,
   playerSetGapless,
   playerSetKeepAwake,
   playerSetMatchSourceRate,
@@ -74,6 +77,9 @@ import {
   type AudioSettingsSnapshot,
   type DsdPrecisionTaps,
   type ExclusiveOutputState,
+  type ExtraOutput,
+  type ExtraOutputChange,
+  type ExtraOutputsSnapshot,
   type ReplayGainMode,
 } from "./tauri/player";
 import {
@@ -232,6 +238,102 @@ export const EXCLUSIVE_OUTPUT: KeptSource<ExclusiveOutputState> = {
     refusal: null,
   },
   events: ["player:audio-mode-changed"],
+};
+
+/**
+ * The simultaneous audio outputs: the switch, what blocks them, and each
+ * device with what it is doing. Shown by the device menu, the Settings
+ * card and the player bar's marker, and told of every change by the
+ * engine, which opens and loses devices on its own.
+ *
+ * No fallback: a switch drawn "off" before it is known could be flipped
+ * into sending music to another device.
+ */
+export const EXTRA_OUTPUTS: KeptSource<ExtraOutputsSnapshot> = {
+  name: "extra outputs",
+  scope: "profile",
+  read: playerGetExtraOutputs,
+  events: ["player:extra-outputs"],
+};
+
+/** A slider or a number field fires on every step: one write per pause. */
+const EXTRA_OUTPUT_DELAY_MS = 150;
+
+type ExtraOutputsChange = KeptChange<ExtraOutputsSnapshot>;
+
+/** What `change` makes of the device `id`, as the backend will answer. */
+function withExtraOutput(
+  snapshot: ExtraOutputsSnapshot,
+  device: Pick<ExtraOutput, "id" | "name">,
+  change: ExtraOutputChange,
+): ExtraOutputsSnapshot {
+  const known = snapshot.outputs.find((output) => output.id === device.id);
+  const before: ExtraOutput = known ?? {
+    id: device.id,
+    name: device.name,
+    selected: false,
+    volume: 100,
+    delay_ms: 0,
+    state: "off",
+  };
+  const after: ExtraOutput = {
+    ...before,
+    name: device.name || before.name,
+    selected: change.selected ?? before.selected,
+    volume: change.volume ?? before.volume,
+    delay_ms: change.delayMs ?? before.delay_ms,
+  };
+  const outputs = known
+    ? snapshot.outputs.map((output) =>
+        output.id === device.id ? after : output,
+      )
+    : [...snapshot.outputs, after];
+  // Selecting a device turns the outputs on, deselecting the last one
+  // turns them off: the backend's rule, shown before it answers.
+  const enabled =
+    after.selected && !before.selected
+      ? snapshot.supported
+      : snapshot.enabled && outputs.some((output) => output.selected);
+  return { ...snapshot, outputs, enabled };
+}
+
+/** The changes of [`EXTRA_OUTPUTS`]. Each command answers with where
+ *  things stand, which is what the store then holds. */
+export const extraOutputsChange = {
+  enabled: (on: boolean): ExtraOutputsChange => ({
+    lane: "switch",
+    apply: (s) => ({ ...s, enabled: on }),
+    write: (_s, profileId) => playerSetExtraOutputsEnabled(on, profileId),
+  }),
+  /** One device: selected or not, its volume, its delay. A change that
+   *  comes from a drag waits for a pause (`now` false). */
+  output: (
+    device: Pick<ExtraOutput, "id" | "name">,
+    change: ExtraOutputChange,
+    now = true,
+  ): ExtraOutputsChange => ({
+    lane: `output ${device.id}`,
+    part: Object.keys(change).sort().join(),
+    delayMs: now ? undefined : EXTRA_OUTPUT_DELAY_MS,
+    apply: (s) => withExtraOutput(s, device, change),
+    // From the value as it stands: a volume and a delay moved within the
+    // same pause go in one command.
+    write: (s, profileId) => {
+      const output = s.outputs.find((o) => o.id === device.id);
+      return playerSetExtraOutput(
+        device.id,
+        device.name || null,
+        output
+          ? {
+              selected: output.selected,
+              volume: output.volume,
+              delayMs: output.delay_ms,
+            }
+          : change,
+        profileId,
+      );
+    },
+  }),
 };
 
 /** The equaliser, also changed from the player bar's popup. Its fallback
