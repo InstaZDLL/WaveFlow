@@ -77,7 +77,10 @@ import {
 import {
   playerGetEq,
   playerSetEqEnabled,
+  playerSetEqAdvanced,
   playerSetEqPreset,
+  playerSetParametricEq,
+  sameParametricEq,
   type EqSnapshot,
 } from "../../../lib/tauri/eq";
 import {
@@ -794,6 +797,22 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
     // The card's Reset button: the backend's flat preset.
     reset: () => playerSetEqPreset("flat"),
   },
+  "audio.eq_advanced": command(
+    "audio.eq_advanced",
+    async (reads) => (await reads.eq()).advanced,
+    inProfile(playerSetEqAdvanced),
+  ),
+  // The six bands stay counted while the advanced equalizer hides them:
+  // resetting its switch brings them back, and they are what is heard then.
+  "audio.eq_parametric": shownWhen(
+    command(
+      "audio.eq_parametric",
+      async (reads) => (await reads.eq()).parametric,
+      inProfile(playerSetParametricEq),
+      sameParametricEq,
+    ),
+    async (_ctx, reads) => (await reads.eq()).advanced,
+  ),
   "audio.exclusive_output": command(
     "audio.exclusive_output",
     async () => (await playerGetExclusiveOutputState()).requested,

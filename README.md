@@ -131,7 +131,7 @@ The essentials of each area; every heading links to its full description.
 - MP3, FLAC, WAV, AIFF, Ogg Vorbis, Opus, AAC (HE-AAC included), ALAC, WavPack, Monkey's Audio and DSD
 - Gapless, and a crossfade that can be fixed, album-aware, tempo-aware or **AutoMix**, on the beats
 - **Exclusive output** and **DSD over PCM**, **5.1 / 7.1** on the right speakers or mixed down to what you have
-- ReplayGain, 6-band EQ, speed with or without keeping the pitch, transposition, A-B repeat, sleep timer
+- ReplayGain, 6-band EQ and an optional parametric one (Equalizer APO / AutoEQ import), speed with or without keeping the pitch, transposition, A-B repeat, sleep timer
 
 ### 🎤 [Lyrics](docs/features/integrations.md)
 
