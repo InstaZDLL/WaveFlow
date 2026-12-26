@@ -460,6 +460,37 @@ fn a_new_preamp_does_not_leave_the_old_level_in_a_filter() {
     }
 }
 
+/// A narrow cut taken out from before a bell of the same frequency: beside
+/// it the cut did nothing, and what the bell remembers from there is not
+/// 30 dB too quiet. Given them back, a tone at 0.3 came out at 1.5.
+#[test]
+fn a_narrow_cut_taken_out_does_not_make_the_next_filter_ring() {
+    let cut = filter(FilterKind::Peaking, 30.0, -30.0, 30.0);
+    let bell = filter(FilterKind::Peaking, 30.0, 12.0, 8.0);
+    for tone in [20.0, 40.0, 50.0, 90.0] {
+        // The change falls anywhere in the wave.
+        for at in (88_200..88_200 + 2_205).step_by(105) {
+            let mut buf: Vec<f32> = (0..at + 44_100)
+                .map(|n| (0.3 * (2.0 * PI * tone * n as f64 / 44_100.0).cos()) as f32)
+                .collect();
+            let mut steady = buf.clone();
+            Chain::new(&bare(vec![bell]), 44_100.0, 1).process(&mut steady);
+            let steady = loudest(&steady[at..]);
+            let (before, after) = buf.split_at_mut(at);
+            let mut playing = Chain::new(&bare(vec![cut, bell]), 44_100.0, 1);
+            playing.process(before);
+            let mut next = Chain::new(&bare(vec![bell]), 44_100.0, 1);
+            next.take_over(&playing);
+            next.process(after);
+            let peak = loudest(after);
+            assert!(
+                peak < 1.25 * steady,
+                "{tone} Hz, cut at {at}: {peak} for {steady}"
+            );
+        }
+    }
+}
+
 /// Dragging a filter makes a new chain every 20 ms, less than what follows
 /// it takes to settle: those must not start again each time.
 #[test]

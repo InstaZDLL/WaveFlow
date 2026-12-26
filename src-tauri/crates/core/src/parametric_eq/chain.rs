@@ -436,11 +436,13 @@ impl Chain {
     /// silence.
     ///
     /// What a filter remembers is as loud as what it was given, and the
-    /// preamp or a filter before it can have changed that. A narrow filter
-    /// remembers mostly what is at its own frequency, so its memory is
-    /// brought to the new level there. A wide one remembers the rest of the
-    /// band too, which that level can be wrong for, but not for longer than
-    /// the crossfade between the two chains.
+    /// preamp or a filter before it can have changed that, so its memory is
+    /// brought to the new level at its own frequency. What it remembers may
+    /// come from beside that frequency, though, where a narrow cut taken out
+    /// before it changed nothing: 30 dB given back to it there rang at five
+    /// times the signal, and for longer than the crossfade. So a memory is
+    /// made louder by no more than the preamp was, and the filters before it
+    /// only ever make up for a preamp turned down.
     ///
     /// Clearing the memory instead, behind every filter that changed, was
     /// measured on random pairs and is worse than leaving it as it was:
@@ -462,7 +464,9 @@ impl Chain {
                 continue;
             };
             let place = Place::at(filter.freq_hz, self.rate);
-            let level = self.level_before(stage, place) / playing.level_before(from, place);
+            let preamp = self.preamp / playing.preamp;
+            let level = (self.level_before(stage, place) / playing.level_before(from, place))
+                .min(preamp.max(1.0));
             for channel in 0..self.channels {
                 let Memory { z1, z2 } = playing.memory[channel * old + from];
                 self.memory[channel * new + stage] = Memory {
