@@ -150,6 +150,10 @@ import { WAVESYNC_VPN_EVENT } from "../../../hooks/useWaveSyncVpn";
 import { ENRICHMENT_SETTING_EVENTS } from "../../../hooks/useEnrichmentSettings";
 import { PODCASTS_ENABLED_EVENT } from "../../../hooks/usePodcastsEnabled";
 import {
+  MIN_TRACK_DURATION_EVENT,
+  parseMinTrackDuration,
+} from "../../../hooks/useMinTrackDuration";
+import {
   parsePodcastDownloadQuota,
   PODCAST_DOWNLOAD_QUOTA_EVENT,
 } from "../../../hooks/usePodcastDownloadQuota";
@@ -673,6 +677,12 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
     "library.scan_on_start",
     SCAN_ON_START_EVENT,
   ),
+  "library.min_track_duration_s": profileRow("library.min_track_duration_s", {
+    parse: parseMinTrackDuration,
+    serialize: String,
+    valueType: "int",
+    event: MIN_TRACK_DURATION_EVENT,
+  }),
   "library.sort_ignore_articles": command(
     "library.sort_ignore_articles",
     getSortIgnoreArticles,

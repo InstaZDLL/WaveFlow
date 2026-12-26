@@ -94,6 +94,9 @@ pub enum ImportRefusal {
     /// file in the user's own folder that never becomes a track — clutter with
     /// no way back.
     UnsupportedFormat,
+    /// Shorter than the profile's minimum: the scan would keep it out, so it
+    /// is not copied.
+    TooShort,
     /// The bytes that arrived are not the bytes the catalogue described.
     HashMismatch,
     /// Written, but the scan did not index it — an unreadable container, or a
@@ -140,6 +143,7 @@ struct RemoteTrackMeta {
     track_no: Option<i64>,
     disc_no: Option<i64>,
     suffix: Option<String>,
+    duration_ms: i64,
     size: Option<i64>,
     full_hash: Option<String>,
 }
@@ -405,6 +409,17 @@ async fn import_one(
         }
     }
 
+    // After the twin: linking a track the library already holds adds none.
+    if crate::commands::scan::MinDuration::load(pool)
+        .await?
+        .keeps_out(meta.duration_ms)
+    {
+        return Ok(Prepared::Refused {
+            reason: ImportRefusal::TooShort,
+            local_track_id: None,
+        });
+    }
+
     // The ticket before anything is written into the user's folder: a refusal
     // here — offline, the server, a profile switch — must not leave an empty
     // artist directory or a zero-byte reservation carrying an audio extension
@@ -481,7 +496,7 @@ async fn import_one(
 /// What the mirror holds for one track.
 async fn meta(pool: &SqlitePool, remote_track_id: &str) -> AppResult<Option<RemoteTrackMeta>> {
     let row = sqlx::query(
-        "SELECT title, artist, album, track_no, disc_no, suffix, size, full_hash
+        "SELECT title, artist, album, track_no, disc_no, suffix, duration_ms, size, full_hash
            FROM remote_track WHERE remote_id = ?",
     )
     .bind(remote_track_id)
@@ -495,6 +510,7 @@ async fn meta(pool: &SqlitePool, remote_track_id: &str) -> AppResult<Option<Remo
         track_no: row.try_get("track_no")?,
         disc_no: row.try_get("disc_no")?,
         suffix: row.try_get("suffix")?,
+        duration_ms: row.try_get("duration_ms")?,
         size: row.try_get("size")?,
         full_hash: row.try_get("full_hash")?,
     }))

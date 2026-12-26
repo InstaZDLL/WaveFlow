@@ -458,6 +458,8 @@ export const SETTINGS_CATEGORIES = [
         searchKeys: [
           "settings.scanOnStart.title",
           "settings.scanOnStart.subtitle",
+          "settings.shortTracks.title",
+          "settings.shortTracks.subtitle",
           "settings.sortIgnoreArticles.title",
           "settings.sortIgnoreArticles.subtitle",
           "settings.rescan.title",

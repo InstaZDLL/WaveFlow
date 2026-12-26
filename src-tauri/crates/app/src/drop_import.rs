@@ -24,6 +24,8 @@
 //! - **A file already copied is not copied again.** One at the target with
 //!   the same name and size is taken as this file; one with the same name
 //!   and another size gets a numbered name.
+//! - **A file too short for the profile is not copied**
+//!   ([`MinDuration`]), nor its lyrics: the scan would keep it out.
 //! - A copy is written under a temporary name and renamed when complete,
 //!   so neither the watcher nor a scan ever indexes half a file.
 
@@ -35,7 +37,7 @@ use serde::Serialize;
 use waveflow_core::scanner::extract::FOLDER_COVER_EXTENSIONS;
 use waveflow_core::scanner::folders::{overlap, FolderRelation};
 
-use crate::commands::scan::ScanSummary;
+use crate::commands::scan::{read_duration_ms, MinDuration, ScanSummary};
 
 /// The managed folder's name under the user's music folder.
 pub const MANAGED_FOLDER_NAME: &str = "WaveFlow";
@@ -68,6 +70,8 @@ pub struct DropImportSummary {
     pub in_library: u32,
     /// Dropped folders holding a library folder, refused.
     pub refused: u32,
+    /// Audio files under the profile's minimum length, left where they were.
+    pub too_short: u32,
     /// Entries that could not be read, files that could not be copied.
     pub errors: u32,
     /// The drop held more than [`MAX_FILES`] files; the rest were left.
@@ -276,14 +280,18 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
 static COPY_LOCK: Mutex<()> = Mutex::new(());
 
 /// Make one planned copy, its lyrics after it, and count the outcome.
-pub fn apply(copy: &Copy, summary: &mut DropImportSummary) {
+pub fn apply(copy: &Copy, min_duration: MinDuration, summary: &mut DropImportSummary) {
     // A copy that panicked holding the lock left nothing half-reserved: its
     // target is either renamed in place or still a `.waveflow-part`. So the
     // lock is taken back rather than the import abandoned.
     let _turn = COPY_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let landed = match copy_one(&copy.from, &copy.to) {
+    let landed = match copy_one(&copy.from, &copy.to, min_duration) {
+        Ok(Copied::TooShort) => {
+            summary.too_short += 1;
+            return;
+        }
         Ok(Copied::New(at)) => {
             summary.copied += 1;
             at
@@ -305,6 +313,8 @@ pub fn apply(copy: &Copy, summary: &mut DropImportSummary) {
         match copy_beside(lyrics, &landed.with_extension(ext)) {
             Ok(Copied::New(_)) => summary.copied += 1,
             Ok(Copied::AlreadyThere(_)) => summary.already_copied += 1,
+            // A sidecar has no length: `copy_beside` never says so.
+            Ok(Copied::TooShort) => {}
             Err(err) => {
                 tracing::warn!(from = %lyrics.display(), %err, "drop import: copy failed");
                 summary.errors += 1;
@@ -320,11 +330,14 @@ pub enum Copied {
     New(PathBuf),
     /// A file of the same name and size was already there, at this path.
     AlreadyThere(PathBuf),
+    /// Not copied: the scan would keep it out of the library.
+    TooShort,
 }
 
 /// Copy `from` to `to`, or to `to` numbered when another file holds that
-/// name, through a temporary name renamed when complete.
-pub fn copy_one(from: &Path, to: &Path) -> std::io::Result<Copied> {
+/// name, through a temporary name renamed when complete. Not an audio file
+/// `min_duration` keeps out of the library, unless it is there already.
+pub fn copy_one(from: &Path, to: &Path, min_duration: MinDuration) -> std::io::Result<Copied> {
     let size = std::fs::metadata(from)?.len();
     let mut target = to.to_path_buf();
     let mut n = 1u32;
@@ -343,6 +356,12 @@ pub fn copy_one(from: &Path, to: &Path) -> std::io::Result<Copied> {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
             Err(err) => return Err(err),
         }
+    }
+    if min_duration.is_on()
+        && is_audio(from)
+        && read_duration_ms(from).is_some_and(|ms| min_duration.keeps_out(ms))
+    {
+        return Ok(Copied::TooShort);
     }
     write_through_part(from, &target)?;
     Ok(Copied::New(target))

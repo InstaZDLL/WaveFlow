@@ -2444,6 +2444,11 @@
       "title": "Başlangıçta tara",
       "subtitle": "Başlangıçta kütüphaneleri otomatik olarak yeniden tara"
     },
+    "shortTracks": {
+      "title": "Kısa dosyaları yok say",
+      "subtitle": "Bir sonraki taramadan itibaren, seçilen süreden kısa yeni dosyalar (zil sesleri, ses efektleri) kütüphaneye girmez. Zaten kütüphanede olan parçalar kalır.",
+      "minimum": "En kısa süre"
+    },
     "sortIgnoreArticles": {
       "title": "Sıralamada artikelleri yok say",
       "subtitle": "“The Beatles” B harfine, “Les Rita Mitsouko” R harfine yerleşir; sanatçılarda ve albümlerde."
@@ -3695,7 +3700,9 @@
     "doneSubtitle": "{{added}} eklendi · {{updated}} güncellendi · {{skipped}} atlandı",
     "scanningIn": "Taranıyor: {{dir}}",
     "doneErrors_one": "{{count}} dosya işlenemedi",
-    "doneErrors_other": "{{count}} dosya işlenemedi"
+    "doneErrors_other": "{{count}} dosya işlenemedi",
+    "tooShort_one": "{{count}} dosya çok kısa, alınmadı",
+    "tooShort_other": "{{count}} dosya çok kısa, alınmadı"
   },
   "system": {
     "tray": {
@@ -4053,6 +4060,7 @@
         "already_held": "Zaten kütüphanende, ilişkilendirildi: {{count}}",
         "unknown_track": "Katalogda bulunamadı: {{count}}",
         "unsupported_format": "Desteklenmeyen biçim: {{count}}",
+        "too_short": "En kısa süreden kısa: {{count}}",
         "hash_mismatch": "Beklenmeyen içerik: {{count}}",
         "not_indexed": "Kopyalandıktan sonra dizine eklenmedi: {{count}}",
         "failed": "Başarısız: {{count}}"
@@ -4294,6 +4302,7 @@
       "alreadyCopied": "Daha önce kopyalanmış: {{n}}",
       "inLibrary": "Zaten kütüphanede, atlandı: {{n}}",
       "refused": "Bir kütüphane klasörü içerdiği için reddedilen klasörler: {{n}}",
+      "tooShort": "Çok kısa, yerinde bırakıldı: {{n}}",
       "errors": "Başarısız kopyalar: {{n}}",
       "truncated": "Sınıra ulaşıldı: kalanını birkaç seferde bırak.",
       "cancelled": "Kopyalama durduruldu; zaten kopyalananlar eklendi."

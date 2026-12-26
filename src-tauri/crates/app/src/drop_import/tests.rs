@@ -104,9 +104,12 @@ fn a_copy_is_not_repeated_and_a_different_file_gets_a_number() {
     touch(&from, b"abc");
     let to = dir.path().join("out").join("song.mp3");
 
-    assert_eq!(copy_one(&from, &to).unwrap(), Copied::New(to.clone()));
     assert_eq!(
-        copy_one(&from, &to).unwrap(),
+        copy_one(&from, &to, MinDuration::default()).unwrap(),
+        Copied::New(to.clone())
+    );
+    assert_eq!(
+        copy_one(&from, &to, MinDuration::default()).unwrap(),
         Copied::AlreadyThere(to.clone())
     );
 
@@ -114,7 +117,7 @@ fn a_copy_is_not_repeated_and_a_different_file_gets_a_number() {
     touch(&other, b"abcd");
     let numbered = dir.path().join("out").join("song (2).mp3");
     assert_eq!(
-        copy_one(&other, &to).unwrap(),
+        copy_one(&other, &to, MinDuration::default()).unwrap(),
         Copied::New(numbered.clone())
     );
     assert_eq!(std::fs::read(numbered).unwrap(), b"abcd");
@@ -141,7 +144,7 @@ fn lyrics_take_the_name_their_numbered_audio_got() {
     let plan = plan(std::slice::from_ref(&song), &managed, &[], &never);
     let mut summary = DropImportSummary::default();
     for copy in &plan.copies {
-        apply(copy, &mut summary);
+        apply(copy, MinDuration::default(), &mut summary);
     }
     assert_eq!(summary.copied, 2);
     assert_eq!(

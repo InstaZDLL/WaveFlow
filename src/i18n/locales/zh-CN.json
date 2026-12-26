@@ -2420,6 +2420,11 @@
       "title": "启动时扫描",
       "subtitle": "启动时自动重新扫描音乐库"
     },
+    "shortTracks": {
+      "title": "忽略短文件",
+      "subtitle": "从下次扫描起，短于所选时长的新文件（铃声、音效）不会进入音乐库。已在库中的曲目会保留。",
+      "minimum": "最短时长"
+    },
     "sortIgnoreArticles": {
       "title": "排序时忽略冠词",
       "subtitle": "在艺人和专辑中，将“The Beatles”归入 B，将“Les Rita Mitsouko”归入 R。"
@@ -3692,7 +3697,9 @@
     "doneSubtitle": "已添加 {{added}} · 已更新 {{updated}} · 已跳过 {{skipped}}",
     "scanningIn": "正在扫描 {{dir}}",
     "doneErrors_one": "{{count}} 个文件扫描失败",
-    "doneErrors_other": "{{count}} 个文件扫描失败"
+    "doneErrors_other": "{{count}} 个文件扫描失败",
+    "tooShort_one": "{{count}} 个文件太短，未收入",
+    "tooShort_other": "{{count}} 个文件太短，未收入"
   },
   "system": {
     "tray": {
@@ -4050,6 +4057,7 @@
         "already_held": "音乐库中已有，已建立关联：{{count}}",
         "unknown_track": "曲库中找不到：{{count}}",
         "unsupported_format": "不支持的格式：{{count}}",
+        "too_short": "短于最短时长：{{count}}",
         "hash_mismatch": "内容与预期不符：{{count}}",
         "not_indexed": "复制后未被索引：{{count}}",
         "failed": "失败：{{count}}"
@@ -4291,6 +4299,7 @@
       "alreadyCopied": "之前已复制：{{n}}",
       "inLibrary": "已在音乐库中，已跳过：{{n}}",
       "refused": "因包含音乐库文件夹而被拒绝的文件夹：{{n}}",
+      "tooShort": "太短，留在原处：{{n}}",
       "errors": "复制失败：{{n}}",
       "truncated": "已达上限：请分几次拖放其余文件。",
       "cancelled": "复制已停止；已复制的内容已添加。"

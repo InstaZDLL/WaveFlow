@@ -2444,6 +2444,11 @@
       "title": "Scannen bij opstart",
       "subtitle": "Bibliotheken automatisch opnieuw scannen bij het opstarten"
     },
+    "shortTracks": {
+      "title": "Korte bestanden negeren",
+      "subtitle": "Vanaf de volgende scan komen nieuwe bestanden die korter zijn dan de gekozen duur (beltonen, geluidseffecten) niet in de bibliotheek. Nummers die er al in staan, blijven.",
+      "minimum": "Minimale duur"
+    },
     "sortIgnoreArticles": {
       "title": "Lidwoorden negeren bij sorteren",
       "subtitle": "Zet “The Beatles” onder B, bij artiesten en albums."
@@ -3695,7 +3700,9 @@
     "doneSubtitle": "{{added}} toegevoegd · {{updated}} bijgewerkt · {{skipped}} overgeslagen",
     "scanningIn": "{{dir}} wordt gescand…",
     "doneErrors_one": "Scannen van {{count}} bestand mislukt",
-    "doneErrors_other": "Scannen van {{count}} bestanden mislukt"
+    "doneErrors_other": "Scannen van {{count}} bestanden mislukt",
+    "tooShort_one": "{{count}} te kort bestand overgeslagen",
+    "tooShort_other": "{{count}} te korte bestanden overgeslagen"
   },
   "system": {
     "tray": {
@@ -4053,6 +4060,7 @@
         "already_held": "Al in je bibliotheek, gekoppeld: {{count}}",
         "unknown_track": "Onbekend in de catalogus: {{count}}",
         "unsupported_format": "Niet-ondersteunde indeling: {{count}}",
+        "too_short": "Korter dan de minimale duur: {{count}}",
         "hash_mismatch": "Onverwachte inhoud: {{count}}",
         "not_indexed": "Na het kopiëren niet geïndexeerd: {{count}}",
         "failed": "Mislukt: {{count}}"
@@ -4294,6 +4302,7 @@
       "alreadyCopied": "Eerder al gekopieerd: {{n}}",
       "inLibrary": "Al in de bibliotheek, overgeslagen: {{n}}",
       "refused": "Mappen geweigerd omdat ze een bibliotheekmap bevatten: {{n}}",
+      "tooShort": "Te kort, gelaten waar ze stonden: {{n}}",
       "errors": "Mislukte kopieën: {{n}}",
       "truncated": "Limiet bereikt: sleep de rest in meerdere delen naar het venster.",
       "cancelled": "Kopiëren gestopt; wat al gekopieerd was, is toegevoegd."

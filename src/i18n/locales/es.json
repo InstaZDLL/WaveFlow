@@ -2508,6 +2508,11 @@
       "title": "Escanear al iniciar",
       "subtitle": "Vuelve a escanear las bibliotecas automáticamente al iniciar"
     },
+    "shortTracks": {
+      "title": "Ignorar los archivos cortos",
+      "subtitle": "A partir del próximo escaneo, los archivos nuevos más cortos que la duración elegida (tonos, efectos de sonido) no entran en la biblioteca. Las pistas que ya están en ella se quedan.",
+      "minimum": "Duración mínima"
+    },
     "sortIgnoreArticles": {
       "title": "Ignorar artículos al ordenar",
       "subtitle": "Coloca «The Beatles» en la B y «Los Planetas» en la P, en artistas y álbumes."
@@ -3773,7 +3778,10 @@
     "scanningIn": "Escaneando {{dir}}",
     "doneErrors_one": "{{count}} archivo con error",
     "doneErrors_other": "{{count}} archivos con error",
-    "doneErrors_many": "{{count}} archivos con error"
+    "doneErrors_many": "{{count}} archivos con error",
+    "tooShort_one": "{{count}} archivo demasiado corto, descartado",
+    "tooShort_other": "{{count}} archivos demasiado cortos, descartados",
+    "tooShort_many": "{{count}} archivos demasiado cortos, descartados"
   },
   "system": {
     "tray": {
@@ -4168,6 +4176,7 @@
         "already_held": "Ya en tu biblioteca, vinculadas: {{count}}",
         "unknown_track": "Desconocidas para el catálogo: {{count}}",
         "unsupported_format": "Formato no admitido: {{count}}",
+        "too_short": "Más cortos que la duración mínima: {{count}}",
         "hash_mismatch": "Contenido inesperado: {{count}}",
         "not_indexed": "No indexadas tras la copia: {{count}}",
         "failed": "Fallidas: {{count}}"
@@ -4420,6 +4429,7 @@
       "alreadyCopied": "Ya copiados antes: {{n}}",
       "inLibrary": "Ya en la biblioteca, omitidos: {{n}}",
       "refused": "Carpetas rechazadas porque contienen una carpeta de la biblioteca: {{n}}",
+      "tooShort": "Demasiado cortos, se dejaron donde estaban: {{n}}",
       "errors": "Copias fallidas: {{n}}",
       "truncated": "Límite alcanzado: arrastra el resto en varias tandas.",
       "cancelled": "Copia detenida; lo que ya se había copiado se ha añadido."

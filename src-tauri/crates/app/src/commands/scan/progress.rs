@@ -61,6 +61,8 @@ pub struct ScanProgress {
     pub added: u32,
     pub updated: u32,
     pub skipped: u32,
+    /// See [`ScanSummary::too_short`].
+    pub too_short: u32,
     pub errors: u32,
     pub done: bool,
     /// The scan stopped because the user asked it to (#601). Carried
@@ -106,6 +108,7 @@ pub(super) fn maybe_emit_progress(
             added: summary.added,
             updated: summary.updated,
             skipped: summary.skipped,
+            too_short: summary.too_short,
             errors: summary.errors,
             done: false,
             cancelled: false,
@@ -269,6 +272,10 @@ pub struct ScanSummary {
     pub added: u32,
     pub updated: u32,
     pub skipped: u32,
+    /// Files kept out of the library for being shorter than the profile's
+    /// minimum (`short_files`), every one the folder holds: a scan that finds
+    /// it unchanged counts it again.
+    pub too_short: u32,
     pub errors: u32,
     /// Tracks marked `is_available = 0` because their file vanished
     /// from disk between scans. The row stays around (and keeps its

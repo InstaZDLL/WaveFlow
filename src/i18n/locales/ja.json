@@ -2420,6 +2420,11 @@
       "title": "起動時にスキャンする",
       "subtitle": "起動時にライブラリを自動的に再スキャンします"
     },
+    "shortTracks": {
+      "title": "短いファイルを無視",
+      "subtitle": "次回のスキャンから、選んだ長さより短い新しいファイル（着信音や効果音）はライブラリに追加されません。すでにライブラリにある曲はそのまま残ります。",
+      "minimum": "最短の長さ"
+    },
     "sortIgnoreArticles": {
       "title": "並べ替えで冠詞を無視",
       "subtitle": "アーティストとアルバムで、「The Beatles」を B、「Les Rita Mitsouko」を R に並べます。"
@@ -3692,7 +3697,9 @@
     "doneSubtitle": "{{added}} 追加 · {{updated}} 更新 · {{skipped}} スキップ",
     "scanningIn": "{{dir}} をスキャン中",
     "doneErrors_one": "{{count}}件のファイルでエラー",
-    "doneErrors_other": "{{count}}件のファイルでエラー"
+    "doneErrors_other": "{{count}}件のファイルでエラー",
+    "tooShort_one": "短すぎるため除外したファイル: {{count}}",
+    "tooShort_other": "短すぎるため除外したファイル: {{count}}"
   },
   "system": {
     "tray": {
@@ -4050,6 +4057,7 @@
         "already_held": "すでにライブラリにあり、関連付けました：{{count}}",
         "unknown_track": "カタログにない曲：{{count}}",
         "unsupported_format": "非対応の形式：{{count}}",
+        "too_short": "最短の長さより短い: {{count}}",
         "hash_mismatch": "想定外の内容：{{count}}",
         "not_indexed": "コピー後に登録されませんでした：{{count}}",
         "failed": "失敗：{{count}}"
@@ -4291,6 +4299,7 @@
       "alreadyCopied": "以前にコピー済み: {{n}}",
       "inLibrary": "ライブラリに既にあるためスキップ: {{n}}",
       "refused": "ライブラリのフォルダーを含むため拒否したフォルダー: {{n}}",
+      "tooShort": "短すぎるため元の場所に残したファイル: {{n}}",
       "errors": "コピーに失敗: {{n}}",
       "truncated": "上限に達しました: 残りは何回かに分けてドロップしてください。",
       "cancelled": "コピーを停止しました。コピー済みのものは追加されています。"

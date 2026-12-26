@@ -169,6 +169,14 @@ export const SETTINGS = {
     false,
     "settings.scanOnStart.title",
   ),
+  // Seconds; 0 takes every file. Mirrored in `commands/scan/short_files.rs`.
+  "library.min_track_duration_s": setting(
+    "library",
+    "profile",
+    "int",
+    0,
+    "settings.shortTracks.title",
+  ),
   "library.sort_ignore_articles": setting(
     "library",
     "app",
