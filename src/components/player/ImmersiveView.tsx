@@ -432,9 +432,11 @@ export function ImmersiveView({
   // ── Theater mode ─────────────────────────────────────────────────
   // Entering theater mode opens the panel on the tracklist — unless the
   // view was opened for its lyrics and is only starting in theater mode, or
-  // the queue has its column, which lists the same tracks.
+  // the queue has its column, which lists the same tracks. Decided once the
+  // prefs are known: a view that starts in theater mode would otherwise
+  // take the queue for having no column.
   const [theaterShown, setTheaterShown] = useState(false);
-  if (theater !== theaterShown) {
+  if (prefsLoaded && theater !== theaterShown) {
     setTheaterShown(theater);
     if (theater) {
       setPanelOpen(true);
