@@ -702,7 +702,6 @@
       "play": "Reproduzir a pasta",
       "queue": "Adicionar à fila",
       "playNext": "Reproduzir a seguir",
-      "newPlaylist": "Nova lista de reprodução",
       "batchTag": "Editar etiquetas em lote",
       "densityList": "Lista"
     },
@@ -1419,8 +1418,6 @@
     "rating": "Classificação",
     "ratingNone": "Sem classificação",
     "batchEdit": "Editar etiquetas de {{count}} faixas…",
-    "addToPlaylistNamed": "Adicionar a «{{name}}»",
-    "removeFromPlaylistNamed": "Remover de «{{name}}»",
     "moods": "Humores",
     "moodAddTo": "Adicionar a",
     "moodRemoveFrom": "Remover de",
@@ -5383,5 +5380,13 @@
     "trail": "Pasta aberta",
     "emptyTitle": "Esta pasta está vazia",
     "emptyHint": "Arraste listas de reprodução para aqui ou use “Mover para” no menu delas."
+  },
+  "playlistPicker": {
+    "search": "Procurar uma lista de reprodução ou pasta",
+    "sortLabel": "Ordenar as listas de reprodução",
+    "sortName": "Alfabética",
+    "sortRecent": "Recentes",
+    "noMatch": "Nenhuma lista de reprodução encontrada",
+    "holds": "Já está numa lista de reprodução desta pasta"
   }
 }

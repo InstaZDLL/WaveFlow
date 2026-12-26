@@ -671,7 +671,6 @@
       "play": "Klasörü çal",
       "queue": "Sıraya ekle",
       "playNext": "Sonraki olarak çal",
-      "newPlaylist": "Yeni çalma listesi",
       "batchTag": "Etiketleri toplu düzenle",
       "densityList": "Liste"
     },
@@ -1367,8 +1366,6 @@
     "rating": "Puan",
     "ratingNone": "Puan yok",
     "batchEdit": "{{count}} parçanın etiketlerini düzenle…",
-    "addToPlaylistNamed": "“{{name}}” listesine ekle",
-    "removeFromPlaylistNamed": "“{{name}}” listesinden çıkar",
     "moods": "Ruh halleri",
     "moodAddTo": "Şuraya ekle",
     "moodRemoveFrom": "Şuradan çıkar",
@@ -5228,5 +5225,13 @@
     "trail": "Açık klasör",
     "emptyTitle": "Bu klasör boş",
     "emptyHint": "Çalma listelerini buraya sürükleyin veya menülerindeki “Şuraya taşı” seçeneğini kullanın."
+  },
+  "playlistPicker": {
+    "search": "Çalma listesi veya klasör ara",
+    "sortLabel": "Çalma listelerini sırala",
+    "sortName": "Alfabetik",
+    "sortRecent": "Son kullanılanlar",
+    "noMatch": "Çalma listesi bulunamadı",
+    "holds": "Bu klasördeki bir çalma listesinde zaten var"
   }
 }

@@ -1,0 +1,115 @@
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { CreatePlaylistModal } from "../components/common/CreatePlaylistModal";
+import { PlaylistPicker } from "../components/playlists/PlaylistPicker";
+import { useCreatePlaylistFromModal } from "../hooks/useCreatePlaylistFromModal";
+import { usePlaylist } from "../hooks/usePlaylist";
+import {
+  PlaylistPickerContext,
+  sameTarget,
+  type PickerAnchor,
+} from "../hooks/usePlaylistPicker";
+import { useProfile } from "../hooks/useProfile";
+import type { AddToPlaylistTarget } from "../lib/tauri/playlist";
+
+interface OpenPicker {
+  target: AddToPlaylistTarget;
+  anchor: PickerAnchor;
+  label?: string;
+  /** The ids are one profile's: the window goes with it. */
+  profileId: number | null;
+  turn: number;
+}
+
+/**
+ * Mounts the "Add to playlist" window and the "New playlist" dialog it leads
+ * to. Under `RemoteSourceProvider`: that dialog offers the server too.
+ */
+export function PlaylistPickerProvider({ children }: { children: ReactNode }) {
+  const profileId = useProfile().activeProfile?.id ?? null;
+  const createFromModal = useCreatePlaylistFromModal();
+  const { addTracksToPlaylist, addSourceToPlaylist } = usePlaylist();
+  const [picker, setPicker] = useState<OpenPicker | null>(null);
+  // Kept after the dialog closes, so its closing animation keeps its count.
+  const [creating, setCreating] = useState<{
+    target: AddToPlaylistTarget;
+    /** `null` when it was not known in time: the dialog then names none. */
+    count: number | null;
+  } | null>(null);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+
+  const shown = picker?.profileId === profileId ? picker : null;
+  const target = shown?.target ?? null;
+
+  const close = useCallback(() => setPicker(null), []);
+  const toggle = useCallback(
+    (next: AddToPlaylistTarget, anchor: PickerAnchor, label?: string) =>
+      setPicker((prev) =>
+        prev &&
+        prev.profileId === profileId &&
+        prev.anchor === anchor &&
+        sameTarget(prev.target, next)
+          ? null
+          : {
+              target: next,
+              anchor,
+              label,
+              profileId,
+              turn: (prev?.turn ?? 0) + 1,
+            },
+      ),
+    [profileId],
+  );
+
+  const value = useMemo(
+    () => ({
+      toggle,
+      isOpenFor: (other: AddToPlaylistTarget) =>
+        target != null && sameTarget(target, other),
+    }),
+    [toggle, target],
+  );
+
+  const startCreating = (count: number | null) => {
+    if (!target) return;
+    setCreating({ target, count });
+    setIsCreateOpen(true);
+    close();
+  };
+
+  return (
+    <PlaylistPickerContext.Provider value={value}>
+      {children}
+      {shown && (
+        <PlaylistPicker
+          key={shown.turn}
+          target={shown.target}
+          anchor={shown.anchor}
+          label={shown.label}
+          onClose={close}
+          onCreate={startCreating}
+        />
+      )}
+      <CreatePlaylistModal
+        isOpen={isCreateOpen}
+        onClose={() => setIsCreateOpen(false)}
+        incomingTrackCount={creating ? creating.count : undefined}
+        onCreate={(data) =>
+          // The dialog adds what it was opened for, so it can never leave an
+          // empty playlist behind.
+          createFromModal(
+            data,
+            creating &&
+              ((playlistId) =>
+                creating.target.kind === "tracks"
+                  ? addTracksToPlaylist(playlistId, creating.target.ids)
+                  : addSourceToPlaylist(
+                      playlistId,
+                      creating.target.kind,
+                      creating.target.id,
+                    )),
+          )
+        }
+      />
+    </PlaylistPickerContext.Provider>
+  );
+}

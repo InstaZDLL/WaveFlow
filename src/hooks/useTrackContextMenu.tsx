@@ -4,10 +4,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import {
-  TrackContextMenu,
-  type TrackContextMenuProps,
-} from "../components/common/TrackContextMenu";
+import { TrackContextMenu } from "../components/common/TrackContextMenu";
 import { TrackPropertiesModal } from "../components/common/TrackPropertiesModal";
 import { BatchTagEditModal } from "../components/common/BatchTagEditModal";
 import { ReplaceFileModal } from "../components/common/ReplaceFileModal";
@@ -20,8 +17,7 @@ import {
   playerPlayTracks,
 } from "../lib/tauri/player";
 import { startRadio } from "../lib/tauri/radio";
-import { usePlaylist } from "./usePlaylist";
-import { useCreatePlaylistWithTracks } from "./useCreatePlaylistWithTracks";
+import { usePlaylistPicker } from "./usePlaylistPicker";
 import type { ContextMenuPoint } from "../components/common/ContextMenu";
 
 interface UseTrackContextMenuArgs {
@@ -54,9 +50,8 @@ interface UseTrackContextMenuArgs {
  * and a single `{render()}` call near its root.
  *
  * The like/queue/add-to-playlist actions are wired internally so views
- * don't repeat the tauri invocations or error handling — "New playlist"
- * included, whose dialog this hook mounts and which adds the
- * right-clicked track once the playlist exists. Navigation and
+ * don't repeat the tauri invocations or error handling; the last opens
+ * the app's one "Add to playlist" window. Navigation and
  * remove-from-playlist stay caller-controlled because they depend on
  * the surrounding view's state.
  */
@@ -70,10 +65,8 @@ export function useTrackContextMenu({
   selectedTrackIds,
   enableRating = true,
 }: UseTrackContextMenuArgs) {
-  const { playlists, addTracksToPlaylist } = usePlaylist();
-  const newPlaylist = useCreatePlaylistWithTracks();
-  const openNewPlaylist = newPlaylist.open;
-  const renderNewPlaylist = newPlaylist.render;
+  const picker = usePlaylistPicker();
+  const togglePicker = picker.toggle;
   const [state, setState] = useState<{
     point: ContextMenuPoint;
     track: Track;
@@ -132,17 +125,17 @@ export function useTrackContextMenu({
 
   const close = useCallback(() => setState(null), []);
 
-  const handleAddToPlaylist: TrackContextMenuProps["onAddToPlaylist"] =
-    useCallback(
-      async (playlistId, trackId) => {
-        try {
-          await addTracksToPlaylist(playlistId, [trackId]);
-        } catch (err) {
-          console.error("[trackContextMenu] add to playlist failed", err);
-        }
-      },
-      [addTracksToPlaylist],
-    );
+  const handleAddToPlaylist = useCallback(
+    (trackId: number) => {
+      if (!state) return;
+      togglePicker(
+        { kind: "tracks", ids: [trackId] },
+        state.point,
+        state.track.title,
+      );
+    },
+    [state, togglePicker],
+  );
 
   const handlePlayNext = useCallback((trackId: number) => {
     playerPlayNext([trackId]).catch((err) =>
@@ -204,11 +197,6 @@ export function useTrackContextMenu({
 
   const closeProperties = useCallback(() => setPropertiesTrack(null), []);
 
-  const handleCreatePlaylist = useCallback(
-    (trackId: number) => openNewPlaylist([trackId]),
-    [openNewPlaylist],
-  );
-
   const handleShowBatchEdit = useCallback((ids: number[]) => {
     setBatchEditIds(ids);
   }, []);
@@ -222,7 +210,6 @@ export function useTrackContextMenu({
           <TrackContextMenu
             point={state.point}
             track={state.track}
-            playlists={playlists}
             isLiked={likedIds.has(state.track.id)}
             currentPlaylistId={currentPlaylistId ?? null}
             onClose={close}
@@ -230,7 +217,6 @@ export function useTrackContextMenu({
             onAddToQueue={handleAddToQueue}
             onStartRadio={handleStartRadio}
             onAddToPlaylist={handleAddToPlaylist}
-            onCreatePlaylist={handleCreatePlaylist}
             onToggleLike={handleToggleLike}
             onSetRating={enableRating ? handleSetRating : undefined}
             onRemoveFromPlaylist={onRemoveFromPlaylist}
@@ -251,7 +237,6 @@ export function useTrackContextMenu({
           onClose={closeProperties}
         />
         <BatchTagEditModal trackIds={batchEditIds} onClose={closeBatchEdit} />
-        {renderNewPlaylist()}
         {/* Keyed so each opening starts from the picker, not the last
             dialog's outcome. */}
         <ReplaceFileModal
@@ -263,7 +248,6 @@ export function useTrackContextMenu({
     );
   }, [
     state,
-    playlists,
     likedIds,
     currentPlaylistId,
     close,
@@ -271,8 +255,6 @@ export function useTrackContextMenu({
     handleAddToQueue,
     handleStartRadio,
     handleAddToPlaylist,
-    handleCreatePlaylist,
-    renderNewPlaylist,
     handleToggleLike,
     handleSetRating,
     enableRating,

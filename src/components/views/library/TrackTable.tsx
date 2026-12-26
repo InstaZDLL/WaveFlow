@@ -1,10 +1,6 @@
 import { useBlockedTrackIds } from "../../../lib/networkTracks";
 import { type LibraryTrackRow } from "../../../lib/tauri/browse";
 import { type TracksView } from "./libraryTypes";
-import {
-  getPlaylistMembership,
-  type Playlist,
-} from "../../../lib/tauri/playlist";
 import { formatDuration, type Track } from "../../../lib/tauri/track";
 import {
   MAX_COLUMN_WIDTH,
@@ -19,14 +15,7 @@ import {
 } from "../../../lib/trackColumns";
 import { useRemoteTrackContextMenu } from "../../../hooks/useRemoteTrackContextMenu";
 import { useTrackRatings } from "../../../hooks/useTrackRatings";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePageScroll } from "../../../hooks/usePageScroll";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { formatBytes } from "../../../lib/format";
@@ -43,8 +32,8 @@ import { HiResBadge } from "../../common/HiResBadge";
 import { ArtistLink } from "../../common/ArtistLink";
 import { AlbumLink } from "../../common/AlbumLink";
 import { StarRating } from "../../common/StarRating";
-import { Check, Download, FolderDown, Heart, Pencil, Plus } from "lucide-react";
-import { AddToPlaylistPopover } from "./AddToPlaylistPopover";
+import { Check, Download, FolderDown, Heart, Pencil } from "lucide-react";
+import { AddToPlaylistButton } from "../../playlists/AddToPlaylistButton";
 import type { Translator } from "../../../lib/translator";
 
 interface TrackTableProps {
@@ -57,16 +46,6 @@ interface TrackTableProps {
   isPlaying: boolean;
   likedIds: Set<number>;
   onToggleLike: (trackId: number) => void;
-  playlists: Playlist[];
-  onAddToPlaylist: (
-    playlistId: number,
-    trackId: number,
-  ) => Promise<void> | void;
-  onRemoveFromPlaylist: (
-    playlistId: number,
-    trackId: number,
-  ) => Promise<void> | void;
-  onCreatePlaylist: (trackId: number) => void;
   onNavigateToAlbum: (albumId: number) => void;
   onNavigateToArtist: (artistId: number) => void;
   onContextMenuRow: (event: React.MouseEvent, track: Track) => void;
@@ -123,10 +102,6 @@ export function TrackTable({
   isPlaying,
   likedIds,
   onToggleLike,
-  playlists,
-  onAddToPlaylist,
-  onRemoveFromPlaylist,
-  onCreatePlaylist,
   onNavigateToAlbum,
   onNavigateToArtist,
   onContextMenuRow,
@@ -170,14 +145,6 @@ export function TrackTable({
     downloading: downloadingRemote,
     downloaded: downloadedRemote,
   });
-  const [openMenuTrackId, setOpenMenuTrackId] = useState<number | null>(null);
-  // Per-track playlist membership snapshot, fetched the first time the
-  // user opens the `+` popover for a given track. Entry stays cached for
-  // the lifetime of the table so reopening the menu is instant. Optimistic
-  // updates flip the set on toggle.
-  const [trackMembership, setTrackMembership] = useState<
-    Map<number, Set<number>>
-  >(new Map());
   const { ratingOf, rate } = useTrackRatings(tracks, "LibraryView");
   const pageScrollRef = usePageScroll();
   const parentRef = useRef<HTMLDivElement>(null);
@@ -208,25 +175,6 @@ export function TrackTable({
     overscan: 15,
     scrollMargin,
   });
-
-  useEffect(() => {
-    if (openMenuTrackId == null) return;
-    const handleMouseDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (target.closest("[data-add-to-playlist-popover]")) return;
-      if (target.closest("[data-add-to-playlist-trigger]")) return;
-      setOpenMenuTrackId(null);
-    };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpenMenuTrackId(null);
-    };
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [openMenuTrackId]);
 
   // The last track holds the row's actions. A server row puts three
   // buttons there (keep offline, import, correct tags) at 28px each, so
@@ -425,7 +373,6 @@ export function TrackTable({
           // are text on the wire, and a cast would leave them text.
           const asTrack = local ? toLocalTrack(track) : null;
           const isCurrent = localId !== null && localId === currentTrackId;
-          const isMenuOpen = localId !== null && openMenuTrackId === localId;
           const isRowSelected = localId !== null && isSelected(localId);
           const isBlocked = localId !== null && blockedIds.has(localId);
           return (
@@ -507,13 +454,6 @@ export function TrackTable({
                 width: "100%",
                 height: `${virtualRow.size}px`,
                 transform: `translateY(${virtualRow.start - scrollMargin}px)`,
-                // Hoist the row that owns the open "+" popover above its
-                // sibling rows so the popover isn't painted under (or
-                // click-blocked by) the rows rendered after it in DOM
-                // order. Every row is `position: absolute` without a
-                // z-index, so the popover's own `z-50` can't escape its
-                // row's stacking context — bumping the row itself does.
-                zIndex: isMenuOpen ? 20 : undefined,
                 // Inline, like the header's. Since #588 `gridCols` is a
                 // CSS track list built from the layout, not a Tailwind
                 // class -- interpolating it into `className` produced a
@@ -810,87 +750,17 @@ export function TrackTable({
                 {/* A local playlist holds local tracks; the picker cannot
                     accept a server one. */}
                 {localId !== null && (
-                  <>
-                    <button
-                      type="button"
-                      data-add-to-playlist-trigger
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const opening = !isMenuOpen;
-                        setOpenMenuTrackId(opening ? localId : null);
-                        // Lazy-fetch membership the first time this track's
-                        // popover is opened. Subsequent opens reuse the cached
-                        // set (kept in sync via optimistic updates on toggle).
-                        if (opening && !trackMembership.has(localId)) {
-                          getPlaylistMembership({
-                            kind: "tracks",
-                            ids: [localId],
-                          })
-                            .then(({ playlists: held }) => {
-                              setTrackMembership((prev) => {
-                                const next = new Map(prev);
-                                next.set(
-                                  localId,
-                                  new Set(held.map((p) => p.playlist_id)),
-                                );
-                                return next;
-                              });
-                            })
-                            .catch((err) => {
-                              console.error(
-                                "[LibraryView] load membership failed",
-                                err,
-                              );
-                            });
-                        }
-                      }}
-                      aria-label={t("trackActions.addToPlaylist")}
-                      aria-haspopup="menu"
-                      aria-expanded={isMenuOpen}
-                      className={`p-1.5 rounded-full transition-all ${
-                        isMenuOpen
+                  <AddToPlaylistButton
+                    target={{ kind: "tracks", ids: [localId] }}
+                    label={track.title}
+                    className={(open) =>
+                      `p-1.5 rounded-full transition-all ${
+                        open
                           ? "opacity-100 bg-zinc-100 dark:bg-zinc-700 text-zinc-800 dark:text-white"
                           : "opacity-0 reveal:opacity-100 text-zinc-400 hover:text-zinc-800 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-700"
-                      }`}
-                    >
-                      <Plus size={16} />
-                    </button>
-                    {isMenuOpen && (
-                      <AddToPlaylistPopover
-                        playlists={playlists}
-                        trackId={localId}
-                        memberPlaylistIds={trackMembership.get(localId)}
-                        onPick={(playlistId) => {
-                          const members = trackMembership.get(localId);
-                          const isMember = members?.has(playlistId) ?? false;
-                          // Optimistic membership flip — the underlying mutations
-                          // are idempotent on the backend, so a failed RPC just
-                          // means the visual state will drift until the next
-                          // popover open, which is the worst-case loss for a
-                          // single click.
-                          setTrackMembership((prev) => {
-                            const next = new Map(prev);
-                            const set = new Set(next.get(localId) ?? []);
-                            if (isMember) set.delete(playlistId);
-                            else set.add(playlistId);
-                            next.set(localId, set);
-                            return next;
-                          });
-                          if (isMember) {
-                            void onRemoveFromPlaylist(playlistId, localId);
-                          } else {
-                            void onAddToPlaylist(playlistId, localId);
-                          }
-                          setOpenMenuTrackId(null);
-                        }}
-                        onCreate={() => {
-                          setOpenMenuTrackId(null);
-                          onCreatePlaylist(localId);
-                        }}
-                        t={t}
-                      />
-                    )}
-                  </>
+                      }`
+                    }
+                  />
                 )}
               </div>
             </div>

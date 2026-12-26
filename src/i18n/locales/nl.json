@@ -671,7 +671,6 @@
       "play": "Map afspelen",
       "queue": "Toevoegen aan wachtrij",
       "playNext": "Hierna afspelen",
-      "newPlaylist": "Nieuwe afspeellijst",
       "batchTag": "Tags batchgewijs bewerken",
       "densityList": "Lijst"
     },
@@ -1367,8 +1366,6 @@
     "rating": "Beoordeling",
     "ratingNone": "Geen beoordeling",
     "batchEdit": "Tags van {{count}} nummers bewerken…",
-    "addToPlaylistNamed": "Toevoegen aan ‘{{name}}’",
-    "removeFromPlaylistNamed": "Verwijderen uit ‘{{name}}’",
     "moods": "Stemmingen",
     "moodAddTo": "Toevoegen aan",
     "moodRemoveFrom": "Verwijderen uit",
@@ -5228,5 +5225,13 @@
     "trail": "Geopende map",
     "emptyTitle": "Deze map is leeg",
     "emptyHint": "Sleep er afspeellijsten in of gebruik ‘Verplaatsen naar’ in hun menu."
+  },
+  "playlistPicker": {
+    "search": "Zoek een afspeellijst of map",
+    "sortLabel": "Afspeellijsten sorteren",
+    "sortName": "Alfabetisch",
+    "sortRecent": "Recent",
+    "noMatch": "Geen afspeellijst gevonden",
+    "holds": "Staat al in een afspeellijst van deze map"
   }
 }

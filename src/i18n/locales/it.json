@@ -702,7 +702,6 @@
       "play": "Riproduci la cartella",
       "queue": "Aggiungi alla coda",
       "playNext": "Riproduci subito dopo",
-      "newPlaylist": "Nuova playlist",
       "batchTag": "Modifica i tag in blocco",
       "densityList": "Elenco"
     },
@@ -1418,8 +1417,6 @@
     "rating": "Valutazione",
     "ratingNone": "Nessuna valutazione",
     "batchEdit": "Modifica i tag di {{count}} brani…",
-    "addToPlaylistNamed": "Aggiungi a «{{name}}»",
-    "removeFromPlaylistNamed": "Rimuovi da «{{name}}»",
     "moods": "Mood",
     "moodAddTo": "Aggiungi a",
     "moodRemoveFrom": "Rimuovi da",
@@ -5385,5 +5382,13 @@
     "trail": "Cartella aperta",
     "emptyTitle": "Questa cartella è vuota",
     "emptyHint": "Trascina qui delle playlist o usa “Sposta in” nel loro menu."
+  },
+  "playlistPicker": {
+    "search": "Cerca una playlist o una cartella",
+    "sortLabel": "Ordina le playlist",
+    "sortName": "Alfabetico",
+    "sortRecent": "Recenti",
+    "noMatch": "Nessuna playlist trovata",
+    "holds": "Già in una playlist di questa cartella"
   }
 }

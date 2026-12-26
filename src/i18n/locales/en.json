@@ -671,7 +671,6 @@
       "play": "Play folder",
       "queue": "Add to queue",
       "playNext": "Play next",
-      "newPlaylist": "New playlist",
       "batchTag": "Batch edit tags",
       "densityList": "List"
     },
@@ -1367,8 +1366,6 @@
     "rating": "Rating",
     "ratingNone": "No rating",
     "batchEdit": "Edit tags for {{count}} tracks…",
-    "addToPlaylistNamed": "Add to “{{name}}”",
-    "removeFromPlaylistNamed": "Remove from “{{name}}”",
     "moods": "Moods",
     "moodAddTo": "Add to",
     "moodRemoveFrom": "Remove from",
@@ -5228,5 +5225,13 @@
     "trail": "Open folder",
     "emptyTitle": "This folder is empty",
     "emptyHint": "Drag playlists into it, or use “Move to” in their menu."
+  },
+  "playlistPicker": {
+    "search": "Find a playlist or a folder",
+    "sortLabel": "Sort playlists",
+    "sortName": "Alphabetical",
+    "sortRecent": "Recent",
+    "noMatch": "No playlist found",
+    "holds": "Already in a playlist of this folder"
   }
 }

@@ -669,7 +669,6 @@
       "play": "フォルダを再生",
       "queue": "キューに追加",
       "playNext": "次に再生",
-      "newPlaylist": "新しいプレイリスト",
       "batchTag": "タグの一括編集",
       "densityList": "一覧"
     },
@@ -1364,8 +1363,6 @@
     "rating": "評価",
     "ratingNone": "評価なし",
     "batchEdit": "{{count}}曲のタグを編集…",
-    "addToPlaylistNamed": "「{{name}}」に追加",
-    "removeFromPlaylistNamed": "「{{name}}」から削除",
     "moods": "ムード",
     "moodAddTo": "追加先",
     "moodRemoveFrom": "除外元",
@@ -5222,5 +5219,13 @@
     "trail": "開いているフォルダ",
     "emptyTitle": "このフォルダは空です",
     "emptyHint": "プレイリストをドラッグするか、メニューの「移動先」を使ってください。"
+  },
+  "playlistPicker": {
+    "search": "プレイリストやフォルダを検索",
+    "sortLabel": "プレイリストの並べ替え",
+    "sortName": "名前順",
+    "sortRecent": "最近使用",
+    "noMatch": "プレイリストが見つかりません",
+    "holds": "このフォルダ内のプレイリストに追加済み"
   }
 }

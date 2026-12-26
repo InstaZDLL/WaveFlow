@@ -669,7 +669,6 @@
       "play": "Putar folder",
       "queue": "Tambahkan ke antrean",
       "playNext": "Putar selanjutnya",
-      "newPlaylist": "Daftar putar baru",
       "batchTag": "Sunting tag massal",
       "densityList": "Daftar"
     },
@@ -1364,8 +1363,6 @@
     "rating": "Penilaian",
     "ratingNone": "Tanpa penilaian",
     "batchEdit": "Sunting tag untuk {{count}} lagu…",
-    "addToPlaylistNamed": "Tambahkan ke \"{{name}}\"",
-    "removeFromPlaylistNamed": "Hapus dari \"{{name}}\"",
     "moods": "Mood",
     "moodAddTo": "Tambahkan ke",
     "moodRemoveFrom": "Hapus dari",
@@ -5222,5 +5219,13 @@
     "trail": "Folder yang dibuka",
     "emptyTitle": "Folder ini kosong",
     "emptyHint": "Seret daftar putar ke sini, atau gunakan “Pindahkan ke” di menunya."
+  },
+  "playlistPicker": {
+    "search": "Cari daftar putar atau folder",
+    "sortLabel": "Urutkan daftar putar",
+    "sortName": "Sesuai abjad",
+    "sortRecent": "Terbaru",
+    "noMatch": "Daftar putar tidak ditemukan",
+    "holds": "Sudah ada di daftar putar dalam folder ini"
   }
 }

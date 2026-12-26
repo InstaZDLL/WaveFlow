@@ -703,7 +703,6 @@
       "play": "Reproduzir a pasta",
       "queue": "Adicionar à fila",
       "playNext": "Reproduzir a seguir",
-      "newPlaylist": "Nova playlist",
       "batchTag": "Editar tags em lote",
       "densityList": "Lista"
     },
@@ -1420,8 +1419,6 @@
     "rating": "Avaliação",
     "ratingNone": "Sem avaliação",
     "batchEdit": "Editar tags de {{count}} faixas…",
-    "addToPlaylistNamed": "Adicionar a “{{name}}”",
-    "removeFromPlaylistNamed": "Remover de “{{name}}”",
     "moods": "Humores",
     "moodAddTo": "Adicionar a",
     "moodRemoveFrom": "Remover de",
@@ -5395,5 +5392,13 @@
     "trail": "Pasta aberta",
     "emptyTitle": "Esta pasta está vazia",
     "emptyHint": "Arraste playlists para cá ou use “Mover para” no menu delas."
+  },
+  "playlistPicker": {
+    "search": "Buscar uma playlist ou pasta",
+    "sortLabel": "Ordenar as playlists",
+    "sortName": "Alfabética",
+    "sortRecent": "Recentes",
+    "noMatch": "Nenhuma playlist encontrada",
+    "holds": "Já está em uma playlist desta pasta"
   }
 }

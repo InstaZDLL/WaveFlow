@@ -26,8 +26,7 @@ interface UsePlayerTrackContextMenuArgs {
  * Track context menu for the surfaces that don't own a track list of
  * their own — the player surfaces (ImmersiveView, QueuePanel) and the
  * search dropdown. Bundles the liked-id lookup the base
- * [`useTrackContextMenu`] needs (which mounts its own "New playlist"
- * dialog), so a caller only wires `onContextMenu={(e) => open(e, track)}`
+ * [`useTrackContextMenu`] needs, so a caller only wires `onContextMenu={(e) => open(e, track)}`
  * on the row and `{render()}` near its root — reaching "Show in Explorer"
  * and the rest of the menu from the immersive view and the queue (mail
  * reporter request), and adding a searched track to the queue or a

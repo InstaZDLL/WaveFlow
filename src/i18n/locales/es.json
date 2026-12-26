@@ -702,7 +702,6 @@
       "play": "Reproducir la carpeta",
       "queue": "Añadir a la cola",
       "playNext": "Reproducir a continuación",
-      "newPlaylist": "Nueva lista",
       "batchTag": "Editar etiquetas en lote",
       "densityList": "Lista"
     },
@@ -1418,8 +1417,6 @@
     "rating": "Valoración",
     "ratingNone": "Sin valoración",
     "batchEdit": "Editar etiquetas de {{count}} pistas…",
-    "addToPlaylistNamed": "Añadir a «{{name}}»",
-    "removeFromPlaylistNamed": "Quitar de «{{name}}»",
     "moods": "Estados de ánimo",
     "moodAddTo": "Añadir a",
     "moodRemoveFrom": "Quitar de",
@@ -5382,5 +5379,13 @@
     "trail": "Carpeta abierta",
     "emptyTitle": "Esta carpeta está vacía",
     "emptyHint": "Arrastra listas aquí o usa «Mover a» en su menú."
+  },
+  "playlistPicker": {
+    "search": "Buscar una lista o una carpeta",
+    "sortLabel": "Ordenar las listas",
+    "sortName": "Alfabético",
+    "sortRecent": "Recientes",
+    "noMatch": "No se encontró ninguna lista",
+    "holds": "Ya está en una lista de esta carpeta"
   }
 }

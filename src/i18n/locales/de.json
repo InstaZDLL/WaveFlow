@@ -671,7 +671,6 @@
       "play": "Ordner abspielen",
       "queue": "Zur Warteschlange hinzufügen",
       "playNext": "Als Nächstes spielen",
-      "newPlaylist": "Neue Playlist",
       "batchTag": "Tags stapelweise bearbeiten",
       "densityList": "Liste"
     },
@@ -1367,8 +1366,6 @@
     "rating": "Bewertung",
     "ratingNone": "Keine Bewertung",
     "batchEdit": "Tags für {{count}} Titel bearbeiten…",
-    "addToPlaylistNamed": "Zu „{{name}}“ hinzufügen",
-    "removeFromPlaylistNamed": "Aus „{{name}}“ entfernen",
     "moods": "Stimmungen",
     "moodAddTo": "Hinzufügen zu",
     "moodRemoveFrom": "Entfernen aus",
@@ -5228,5 +5225,13 @@
     "trail": "Geöffneter Ordner",
     "emptyTitle": "Dieser Ordner ist leer",
     "emptyHint": "Zieh Playlists hinein oder nutze „Verschieben nach“ in ihrem Menü."
+  },
+  "playlistPicker": {
+    "search": "Playlist oder Ordner suchen",
+    "sortLabel": "Playlists sortieren",
+    "sortName": "Alphabetisch",
+    "sortRecent": "Zuletzt verwendet",
+    "noMatch": "Keine Playlist gefunden",
+    "holds": "Bereits in einer Playlist dieses Ordners"
   }
 }
