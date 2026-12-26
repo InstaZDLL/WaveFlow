@@ -25,7 +25,7 @@ Playlists can be filed in folders, and folders in folders ([`playlist_folder.rs`
 
 Two ways to move one: drag it ([`PlaylistFolderDnd`](../../src/components/playlists/playlistFolderDnd.tsx)) onto a folder, onto a playlist lying in one, or onto the free area of the list for the top level; or "Move to" in its right-click menu ([`MoveToFolderSub`](../../src/components/playlists/MoveToFolderSub.tsx)), which is also the keyboard's way and can create the folder on the spot.
 
-In the **sidebar** a folder is a row that folds what is under it; the fold is kept per profile. With the sidebar at its icon width a folder is a tile, with no indentation. In the **library's Playlists tab** a folder is a card, with up to four covers of what it holds, that opens on its content under a trail back up; the crumbs take drops too. That tab leaves out a folder with nothing it can show (only mixes, or only the other source's playlists under the source filter), but keeps an empty one.
+In the **sidebar** a folder is a row that folds what is under it; the fold is kept per profile. With the sidebar at its icon width a folder is a tile, with no indentation. In the **library's Playlists tab** a folder is a card, with up to four covers of what it holds, that opens on its content under a trail back up; the crumbs take drops too. That tab leaves out a folder with nothing it can show (only mixes, or only the other source's playlists under the source filter), but keeps an empty one under every filter.
 
 ## Adding to playlists
 

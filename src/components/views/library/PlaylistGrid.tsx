@@ -174,17 +174,17 @@ export function PlaylistGrid({
     }
     // A folder this tab has nothing of (the other source's playlists, or
     // mixes, which live on Home) would open on an empty page. One that holds
-    // nothing at all stays: it was just made, and waits for its playlists.
+    // nothing at all stays, whichever source is shown: it was just made, and
+    // waits for its playlists.
     const occupied = new Set(
       [...everyLocal, ...everyRemote].map((pl) => pl.folder_id),
     );
     const shown = level.folders.filter(
       (node) =>
         node.total > 0 ||
-        (!sourceFiltered &&
-          ![...folderBranch(folders, node.folder.id)].some((id) =>
-            occupied.has(id),
-          )),
+        ![...folderBranch(folders, node.folder.id)].some((id) =>
+          occupied.has(id),
+        ),
     );
     return [
       ...shown.map((node) => ({ kind: "folder" as const, node })),
@@ -193,15 +193,7 @@ export function PlaylistGrid({
         playlist,
       })),
     ];
-  }, [
-    folders,
-    sorted,
-    folderCollator,
-    path,
-    everyLocal,
-    everyRemote,
-    sourceFiltered,
-  ]);
+  }, [folders, sorted, folderCollator, path, everyLocal, everyRemote]);
 
   const isEmpty = entries.length === 0 && path.length === 0;
   const pageScrollRef = usePageScroll();
