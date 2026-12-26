@@ -20,6 +20,8 @@ import {
 } from "../../lib/tauri/inventory";
 import { type QualitySummary } from "../../lib/tauri/quality";
 import { useLibraryPlaylists } from "../../hooks/useLibraryPlaylists";
+import { useOpenPlaylistFolder } from "../../hooks/useOpenPlaylistFolder";
+import { usePlaylistFolderDialog } from "../../hooks/usePlaylistFolderDialog";
 import {
   Music2,
   Disc,
@@ -27,6 +29,7 @@ import {
   Tags,
   CalendarDays,
   Folder,
+  FolderPlus,
   AlertTriangle,
   Gauge,
   RefreshCcw,
@@ -52,7 +55,6 @@ import {
 import { EmptyState } from "../common/EmptyState";
 import { ViewErrorBoundary } from "../common/ViewErrorBoundary";
 import { Tooltip } from "../common/Tooltip";
-import { CreatePlaylistModal } from "../common/CreatePlaylistModal";
 import { CoverPickerModal } from "../common/CoverPickerModal";
 import {
   remoteDownloadTrack,
@@ -106,7 +108,7 @@ import {
   type GenreRow,
   type FolderRow,
 } from "../../lib/tauri/browse";
-import { useCreatePlaylistFromModal } from "../../hooks/useCreatePlaylistFromModal";
+import { usePlaylistPicker } from "../../hooks/usePlaylistPicker";
 import { BatchTagEditModal } from "../common/BatchTagEditModal";
 import { playerAddToQueue, playerPlayNext } from "../../lib/tauri/player";
 import { type TracksView } from "./library/libraryTypes";
@@ -117,7 +119,8 @@ import {
   startLibraryListFetch,
   writeLibraryList,
 } from "../../lib/libraryListCache";
-import { toLocalTrack } from "./library/toLocalTrack";
+import { isPlayingRow, toLocalTrack } from "./library/toLocalTrack";
+import { LocateCurrentButton } from "../common/LocateCurrentButton";
 
 import {
   AlbumGrid,
@@ -205,7 +208,7 @@ export function LibraryView({
     const handle = window.setTimeout(preloadLibraryTabs, 0);
     return () => window.clearTimeout(handle);
   }, []);
-  const createFromModal = useCreatePlaylistFromModal();
+  const picker = usePlaylistPicker();
   const {
     libraries,
     selectedLibraryId,
@@ -216,12 +219,7 @@ export function LibraryView({
     refresh: refreshLibraries,
   } = useLibrary();
   const { playTracks, currentTrack, isPlaying } = usePlayer();
-  const {
-    playlists,
-    addTracksToPlaylist,
-    removeTrackFromPlaylist,
-    addSourceToPlaylist,
-  } = usePlaylist();
+  const { playlists } = usePlaylist();
   const [isImporting, setIsImporting] = useState(false);
   const [isRescanning, setIsRescanning] = useState(false);
   // Separate from `isRescanning` so the two buttons disable each other
@@ -257,14 +255,6 @@ export function LibraryView({
   const [downloadedRemote, setDownloadedRemote] = useState<Set<string>>(
     () => new Set(),
   );
-  const [isCreatePlaylistModalOpen, setIsCreatePlaylistModalOpen] =
-    useState(false);
-  // When the create-playlist modal is opened from a popover's "+ New
-  // playlist" entry, remember which source triggered it so we can add
-  // its tracks to the freshly created playlist in one step instead of
-  // forcing the user to reopen the popover.
-  const [pendingSourceForCreate, setPendingSourceForCreate] =
-    useState<PendingPlaylistSource | null>(null);
   const [coverPickerAlbumId, setCoverPickerAlbumId] = useState<number | null>(
     null,
   );
@@ -472,6 +462,10 @@ export function LibraryView({
   // Callback ref populated by the virtualized ArtistList so the
   // alphabet jump index can scroll a specific artist into view without
   // relying on a `querySelector` that can't reach off-screen rows.
+  const locateRowRef = useRef<(() => void) | null>(null);
+  const isPlayingListed = tracks.some((row) =>
+    isPlayingRow(row, currentTrack?.id ?? null),
+  );
   const artistScrollToIndexRef = useRef<((idx: number) => void) | null>(null);
 
   const trackContextMenu = useTrackContextMenu({
@@ -959,6 +953,8 @@ export function LibraryView({
     userPlaylists,
     librarySource.source,
   );
+  const [openPlaylistFolder, setOpenPlaylistFolder] = useOpenPlaylistFolder();
+  const folderDialog = usePlaylistFolderDialog();
 
   // Browse one folder: its child directories, and the files directly
   // inside it. Two calls rather than one because the files come back in
@@ -1352,6 +1348,7 @@ export function LibraryView({
         selection.clear();
       }}
       currentTrackId={currentTrack?.id ?? null}
+      locateRef={locateRowRef}
       isPlaying={isPlaying}
       likedIds={likedIds}
       onToggleLike={async (trackId) => {
@@ -1366,25 +1363,6 @@ export function LibraryView({
         } catch (err) {
           console.error("[LibraryView] toggle like failed", err);
         }
-      }}
-      playlists={playlists}
-      onAddToPlaylist={async (playlistId, trackId) => {
-        try {
-          await addTracksToPlaylist(playlistId, [trackId]);
-        } catch (err) {
-          console.error("[LibraryView] add to playlist failed", err);
-        }
-      }}
-      onRemoveFromPlaylist={async (playlistId, trackId) => {
-        try {
-          await removeTrackFromPlaylist(playlistId, trackId);
-        } catch (err) {
-          console.error("[LibraryView] remove from playlist failed", err);
-        }
-      }}
-      onCreatePlaylist={(trackId) => {
-        setPendingSourceForCreate({ kind: "tracks", ids: [trackId] });
-        setIsCreatePlaylistModalOpen(true);
       }}
       onNavigateToAlbum={onNavigateToAlbum}
       onNavigateToArtist={onNavigateToArtist}
@@ -1632,6 +1610,9 @@ export function LibraryView({
             onChange={librarySource.setSource}
             t={t}
           />
+          {activeTab === "tracks" && isPlayingListed && (
+            <LocateCurrentButton locateRef={locateRowRef} />
+          )}
           {activeTab === "tracks" && tracks.length > 0 && (
             <SortDropdown
               options={trackSortOptions(t)}
@@ -1647,6 +1628,21 @@ export function LibraryView({
               onChange={albumsSort.setSort}
               t={t}
             />
+          )}
+          {activeTab === "playlists" && (
+            <button
+              type="button"
+              onClick={() =>
+                folderDialog.open({
+                  mode: "create",
+                  parentId: openPlaylistFolder,
+                })
+              }
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:text-white dark:hover:bg-zinc-800 transition-colors"
+            >
+              <FolderPlus size={16} aria-hidden="true" />
+              <span>{t("playlistFolders.new")}</span>
+            </button>
           )}
           {activeTab === "playlists" && libraryPlaylists.length > 0 && (
             <SortDropdown
@@ -1680,14 +1676,6 @@ export function LibraryView({
                   albums={albums}
                   isLoading={loading.albums}
                   t={t}
-                  playlists={playlists}
-                  onAddToPlaylist={(playlistId, albumId) =>
-                    addSourceToPlaylist(playlistId, "album", albumId)
-                  }
-                  onCreatePlaylist={(albumId) => {
-                    setPendingSourceForCreate({ kind: "album", id: albumId });
-                    setIsCreatePlaylistModalOpen(true);
-                  }}
                   onAlbumClick={onNavigateToAlbum}
                   onRemoteAlbumClick={onNavigateToRemoteAlbum}
                   onChangeCover={(albumId) => setCoverPickerAlbumId(albumId)}
@@ -1701,17 +1689,6 @@ export function LibraryView({
                     artists={artists}
                     isLoading={loading.artists}
                     t={t}
-                    playlists={playlists}
-                    onAddToPlaylist={(playlistId, artistId) =>
-                      addSourceToPlaylist(playlistId, "artist", artistId)
-                    }
-                    onCreatePlaylist={(artistId) => {
-                      setPendingSourceForCreate({
-                        kind: "artist",
-                        id: artistId,
-                      });
-                      setIsCreatePlaylistModalOpen(true);
-                    }}
                     onArtistClick={onNavigateToArtist}
                     onRemoteArtistClick={onNavigateToRemoteArtist}
                     scrollToIndexRef={artistScrollToIndexRef}
@@ -1753,6 +1730,8 @@ export function LibraryView({
                   onOpen={onNavigateToPlaylist}
                   onOpenRemote={onNavigateToRemotePlaylist}
                   sourceFiltered={librarySource.source !== "all"}
+                  openFolderId={openPlaylistFolder}
+                  onOpenFolder={setOpenPlaylistFolder}
                 />
               </>
             )}
@@ -1769,7 +1748,6 @@ export function LibraryView({
                   locale={i18n.resolvedLanguage ?? i18n.language}
                   onOpen={setFolderPath}
                   onRoots={() => setFolderPath(null)}
-                  playlists={playlists}
                   onPlay={(path) => void playFolder(path)}
                   onQueue={(path) => {
                     void idsUnderFolder(path).then((ids) => {
@@ -1781,24 +1759,11 @@ export function LibraryView({
                       if (ids.length > 0) void playerPlayNext(ids);
                     });
                   }}
-                  onAddToPlaylist={(playlistId, path) => {
+                  onAddToPlaylist={(path, anchor, label) => {
                     void idsUnderFolder(path).then((ids) => {
-                      if (ids.length === 0) return;
-                      void addTracksToPlaylist(playlistId, ids).catch(
-                        (err: unknown) => {
-                          console.error(
-                            "[LibraryView] add folder to playlist failed",
-                            err,
-                          );
-                        },
-                      );
-                    });
-                  }}
-                  onCreatePlaylist={(path) => {
-                    void idsUnderFolder(path).then((ids) => {
-                      if (ids.length === 0) return;
-                      setPendingSourceForCreate({ kind: "tracks", ids });
-                      setIsCreatePlaylistModalOpen(true);
+                      if (ids.length > 0) {
+                        picker.open({ kind: "tracks", ids }, anchor, label);
+                      }
                     });
                   }}
                   onBatchTag={(path) => {
@@ -1869,14 +1834,6 @@ export function LibraryView({
                 folders={folders}
                 isLoading={loading.folders}
                 t={t}
-                playlists={playlists}
-                onAddToPlaylist={(playlistId, folderId) =>
-                  addSourceToPlaylist(playlistId, "folder", folderId)
-                }
-                onCreatePlaylist={(folderId) => {
-                  setPendingSourceForCreate({ kind: "folder", id: folderId });
-                  setIsCreatePlaylistModalOpen(true);
-                }}
                 onRemove={(folderId) => {
                   // Optimistic removal — the backend cascade-deletes
                   // tracks too, so the LibraryContext will refresh on
@@ -1962,6 +1919,7 @@ export function LibraryView({
       )}
 
       {trackContextMenu.render()}
+      {folderDialog.render()}
 
       {/* Batch tag editor, scoped to a folder: the selection someone
           wants to act on is usually exactly one folder (#578). */}
@@ -1969,43 +1927,6 @@ export function LibraryView({
         trackIds={batchTagIds}
         onClose={() => setBatchTagIds(null)}
       />
-      <CreatePlaylistModal
-        isOpen={isCreatePlaylistModalOpen}
-        incomingTrackCount={pendingSourceTrackCount(
-          pendingSourceForCreate,
-          folders,
-          albums,
-          artists,
-        )}
-        onClose={() => {
-          setIsCreatePlaylistModalOpen(false);
-          setPendingSourceForCreate(null);
-        }}
-        onCreate={async (data) => {
-          try {
-            const pending = pendingSourceForCreate;
-            return await createFromModal(
-              data,
-              pending &&
-                ((playlistId) =>
-                  pending.kind === "tracks"
-                    ? addTracksToPlaylist(playlistId, pending.ids)
-                    : addSourceToPlaylist(
-                        playlistId,
-                        pending.kind,
-                        pending.id,
-                      )),
-            );
-          } catch (err) {
-            // The source stays pending until the dialog closes: a retry
-            // after a failed create still fills the playlist, and the
-            // preview keeps its count while a cover uploads or fails.
-            console.error("[LibraryView] create playlist failed", err);
-            throw err;
-          }
-        }}
-      />
-
       <ImportToLibraryModal
         isOpen={importTargets !== null}
         onClose={() => setImportTargets(null)}
@@ -2071,55 +1992,6 @@ export function LibraryView({
       )}
     </div>
   );
-}
-
-// =============================================================================
-// Create playlist from a source
-// =============================================================================
-
-/** What a "+ New playlist" entry hands the new playlist once it exists:
- *  track ids already resolved, or a source the backend expands. */
-type PendingPlaylistSource =
-  | { kind: "tracks"; ids: number[] }
-  | { kind: "folder" | "album" | "artist"; id: number };
-
-/**
- * How many tracks the playlist created for `source` receives, for the
- * preview to count (#1156) — the number the add after the create inserts,
- * not one that reads close to it.
- *
- * Resolved ids are counted once each, as the add inserts them. A library
- * folder's `track_count` and an album's (the list is fetched for every
- * library) count its available tracks by `folder_id` / `album_id`, the very
- * rows `add_source_to_playlist` selects; an artist's (fetched for every
- * library too) counts every available track crediting them in
- * `track_artist`, guest appearances included, which is what the add takes
- * for an artist. A row the list no longer holds gets `null`, and the
- * preview no number.
- */
-function pendingSourceTrackCount(
-  source: PendingPlaylistSource | null,
-  folders: FolderRow[],
-  albums: LibraryAlbumRow[],
-  artists: LibraryArtistRow[],
-): number | null | undefined {
-  if (source == null) return undefined;
-  switch (source.kind) {
-    case "tracks":
-      return new Set(source.ids).size;
-    case "folder":
-      return folders.find((f) => f.id === source.id)?.track_count ?? null;
-    case "album":
-      return (
-        albums.find((a) => a.source === "local" && Number(a.id) === source.id)
-          ?.track_count ?? null
-      );
-    case "artist":
-      return (
-        artists.find((a) => a.source === "local" && Number(a.id) === source.id)
-          ?.track_count ?? null
-      );
-  }
 }
 
 // =============================================================================

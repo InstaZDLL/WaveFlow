@@ -669,7 +669,6 @@
       "play": "播放資料夾",
       "queue": "加入佇列",
       "playNext": "接著播放",
-      "newPlaylist": "新播放清單",
       "batchTag": "批次編輯標籤",
       "densityList": "清單"
     },
@@ -1364,12 +1363,11 @@
     "rating": "評分",
     "ratingNone": "無評分",
     "batchEdit": "編輯 {{count}} 首曲目的標籤…",
-    "addToPlaylistNamed": "加入「{{name}}」",
-    "removeFromPlaylistNamed": "從「{{name}}」移除",
     "moods": "心情",
     "moodAddTo": "加入至",
     "moodRemoveFrom": "移出",
-    "replaceFile": "取代檔案…"
+    "replaceFile": "取代檔案…",
+    "locateCurrent": "定位目前歌曲"
   },
   "batchTagEdit": {
     "title": "批次編輯標籤",
@@ -4297,7 +4295,9 @@
   },
   "writeFailed": {
     "like": "未能更新「收藏」。請稍後再試。",
-    "playlist": "未能將曲目加入播放清單。請稍後再試。"
+    "playlist": "未能將曲目加入播放清單。請稍後再試。",
+    "playlistRemoval": "未能從播放清單移除曲目。請稍後再試。",
+    "playlistFolder": "播放清單資料夾未變更，請稍後再試。"
   },
   "moodCuration": {
     "open": "編輯心情",
@@ -5273,5 +5273,39 @@
     "failedHelp": "本機上已建立。原因記錄在 WaveFlow 的記錄檔中。",
     "noAccount": "本機上已建立，但沒有登入任何伺服器帳號。",
     "notFilled": "無法將曲目加入本機的播放清單。"
+  },
+  "playlistFolders": {
+    "new": "新增資料夾",
+    "newEllipsis": "新增資料夾…",
+    "newInside": "在其中新增資料夾…",
+    "create": "建立",
+    "rename": "重新命名…",
+    "renameTitle": "重新命名資料夾",
+    "nameLabel": "資料夾名稱",
+    "delete": "刪除資料夾",
+    "deleteEllipsis": "刪除資料夾…",
+    "deleteTitle": "要刪除資料夾「{{name}}」嗎？",
+    "deleteKeeps": "不會刪除任何播放清單：其中的所有內容會移到最上層。",
+    "deleteKeepsIn": "不會刪除任何播放清單：其中的所有內容會移到「{{name}}」。",
+    "moveTo": "移動到",
+    "topLevel": "最上層",
+    "trail": "已開啟的資料夾",
+    "emptyTitle": "此資料夾是空的",
+    "emptyHint": "將播放清單拖曳到這裡，或使用其選單中的「移動到」。"
+  },
+  "playlistPicker": {
+    "search": "尋找播放清單或資料夾",
+    "sortLabel": "播放清單排序",
+    "sortName": "依名稱",
+    "sortRecent": "最近使用",
+    "noMatch": "找不到播放清單",
+    "holds": "已在此資料夾的某個播放清單中",
+    "unavailable": {
+      "radio": "電台無法加入播放清單",
+      "podcast": "單集無法加入播放清單",
+      "file": "匯入此檔案後才能加入播放清單",
+      "server": "此歌曲在伺服器上，不在你的音樂庫中"
+    },
+    "unreadable": "無法讀取播放清單的內容。點擊任一播放清單即可重試。"
   }
 }

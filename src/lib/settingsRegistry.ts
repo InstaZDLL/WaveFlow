@@ -485,7 +485,15 @@ export const SETTINGS = {
     "settings.appearance.accent.title",
   ),
   // The defaults match the bar as it was before it could be customised,
-  // so nobody's bar changed on the upgrade that introduced the card.
+  // so nobody's bar changed on the upgrade that introduced the card. "Add
+  // to playlist" came later and is shown: it is a button people asked for.
+  "ui.show_add_to_playlist": setting(
+    "appearance",
+    "profile",
+    "bool",
+    true,
+    PLAYER_BAR_BUTTON_LABEL,
+  ),
   "ui.show_lyrics": setting(
     "appearance",
     "profile",

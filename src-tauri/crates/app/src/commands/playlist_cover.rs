@@ -149,21 +149,30 @@ async fn playlist_flags(pool: &SqlitePool, playlist_id: i64) -> AppResult<Option
 /// Upload a user-supplied image as the playlist cover. Sets
 /// `cover_is_auto = 0` so the auto-regen path stops overwriting it. Same
 /// magic-byte validation + blake3 dedup as the album-cover upload command.
+///
+/// `expected_profile_id` as in [`super::playlist`]: the cover of a new
+/// playlist is the last of the steps that make it, after its tracks.
 #[tauri::command]
 pub async fn set_playlist_cover_from_file(
     state: tauri::State<'_, AppState>,
     playlist_id: i64,
     file_path: String,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
     logged(
         "set_from_file",
         Some(playlist_id),
-        set_from_file_inner(&state, playlist_id, &file_path).await,
+        set_from_file_inner(&state, playlist_id, &file_path, expected_profile_id).await,
     )
 }
 
-async fn set_from_file_inner(state: &AppState, playlist_id: i64, file_path: &str) -> AppResult<()> {
-    let pool = state.require_profile_pool().await?;
+async fn set_from_file_inner(
+    state: &AppState,
+    playlist_id: i64,
+    file_path: &str,
+    expected_profile_id: Option<i64>,
+) -> AppResult<()> {
+    let pool = state.require_profile_pool_for(expected_profile_id).await?;
     ensure_user_cover(&pool, playlist_id).await?;
 
     let bytes = read_cover_bytes(file_path)?;
@@ -225,9 +234,10 @@ pub async fn regenerate_playlist_auto_cover(
 pub async fn clear_playlist_cover(
     state: tauri::State<'_, AppState>,
     playlist_id: i64,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
     let result = async {
-        let (pool, profile_id) = state.require_profile_snapshot().await?;
+        let (pool, profile_id) = state.require_profile_pool_with_id(expected_profile_id).await?;
         ensure_user_cover(&pool, playlist_id).await?;
         update_cover(&pool, playlist_id, None, 1).await?;
         // Best-effort regen — a playlist with no artwork to compose keeps

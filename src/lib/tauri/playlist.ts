@@ -46,6 +46,8 @@ export interface Playlist {
    * discriminant to distinguish Daily Mix slots, On Repeat, and
    * custom rule sets — see {@link smartPlaylistKind}. */
   smart_rules: string | null;
+  /** The folder it is filed in, `null` at the top level. */
+  folder_id: number | null;
 }
 
 /** Family discriminator parsed from {@link Playlist.smart_rules}. */
@@ -176,19 +178,34 @@ export function getPlaylist(playlistId: number): Promise<Playlist> {
   return invoke<Playlist>("get_playlist", { playlistId });
 }
 
-export function createPlaylist(input: CreatePlaylistInput): Promise<Playlist> {
-  return invoke<Playlist>("create_playlist", { input });
+/** `expectedProfileId`, here and on the writes below: the profile the user
+ *  acted in, taken as they did and not after an await. The backend refuses
+ *  the write once another one is active, where the same number is another
+ *  playlist. */
+export function createPlaylist(
+  input: CreatePlaylistInput,
+  expectedProfileId: number | null,
+): Promise<Playlist> {
+  return invoke<Playlist>("create_playlist", { input, expectedProfileId });
 }
 
 export function updatePlaylist(
   playlistId: number,
   input: UpdatePlaylistInput,
+  expectedProfileId: number | null,
 ): Promise<void> {
-  return invoke<void>("update_playlist", { playlistId, input });
+  return invoke<void>("update_playlist", {
+    playlistId,
+    input,
+    expectedProfileId,
+  });
 }
 
-export function deletePlaylist(playlistId: number): Promise<void> {
-  return invoke<void>("delete_playlist", { playlistId });
+export function deletePlaylist(
+  playlistId: number,
+  expectedProfileId: number | null,
+): Promise<void> {
+  return invoke<void>("delete_playlist", { playlistId, expectedProfileId });
 }
 
 export async function listPlaylistTracks(playlistId: number): Promise<Track[]> {
@@ -209,14 +226,21 @@ export function addTrackToPlaylist(
   );
 }
 
-/** An addition that did not land is announced, for `WriteFailedToast`. */
+/** Resolves with the ids that were not in the playlist yet, which is what
+ *  taking the addition back removes. One that did not land is announced,
+ *  for `WriteFailedToast`. */
 export function addTracksToPlaylist(
   playlistId: number,
   trackIds: number[],
-): Promise<number> {
+  expectedProfileId: number | null,
+): Promise<number[]> {
   return announceWriteFailure(
     "playlist",
-    invoke<number>("add_tracks_to_playlist", { playlistId, trackIds }),
+    invoke<number[]>("add_tracks_to_playlist", {
+      playlistId,
+      trackIds,
+      expectedProfileId,
+    }),
   );
 }
 
@@ -227,47 +251,77 @@ export function removeTrackFromPlaylist(
   return invoke<void>("remove_track_from_playlist", { playlistId, trackId });
 }
 
-/**
- * Return the IDs of every user playlist that currently contains the track.
- * Smart playlists are excluded — their membership is rule-driven and not
- * a toggle target. Used by the `+` popover to mark existing memberships
- * with a checkmark and switch the click handler from add to remove.
- */
-export function listPlaylistsContainingTrack(
-  trackId: number,
-): Promise<number[]> {
-  return invoke<number[]>("list_playlists_containing_track", { trackId });
+/** Resolves with how many were in the playlist. One that did not land is
+ *  announced, for `WriteFailedToast`. */
+export function removeTracksFromPlaylist(
+  playlistId: number,
+  trackIds: number[],
+  expectedProfileId: number | null,
+): Promise<number> {
+  return announceWriteFailure(
+    "playlistRemoval",
+    invoke<number>("remove_tracks_from_playlist", {
+      playlistId,
+      trackIds,
+      expectedProfileId,
+    }),
+  );
+}
+
+/** What is about to go into a playlist: tracks, or a source the backend
+ *  expands into its available tracks. */
+export type AddToPlaylistTarget =
+  | { kind: "tracks"; ids: number[] }
+  | { kind: "folder" | "album" | "artist"; id: number };
+
+export interface PlaylistMembership {
+  /** Distinct tracks in the target. */
+  total: number;
+  /** The user playlists holding at least one of them. Smart playlists are
+   *  left out: their content is computed and nothing can be added to one. */
+  playlists: { playlist_id: number; held: number }[];
+}
+
+export function getPlaylistMembership(
+  target: AddToPlaylistTarget,
+): Promise<PlaylistMembership> {
+  return invoke<PlaylistMembership>("get_playlist_membership", { target });
 }
 
 export function reorderPlaylistTrack(
   playlistId: number,
   trackId: number,
   newPosition: number,
+  expectedProfileId: number | null,
 ): Promise<void> {
   return invoke<void>("reorder_playlist_track", {
     playlistId,
     trackId,
     newPosition,
+    expectedProfileId,
   });
 }
 
 /**
  * Add every track belonging to a source (folder, album, artist) to a
  * playlist. The SELECT + INSERT runs server-side in one transaction so
- * no track IDs travel through the IPC bridge. An addition that did not
- * land is announced, for `WriteFailedToast`.
+ * the caller needs no track ID. Resolves with those that were not in the
+ * playlist yet. An addition that did not land is announced, for
+ * `WriteFailedToast`.
  */
 export function addSourceToPlaylist(
   playlistId: number,
   sourceType: "folder" | "album" | "artist",
   sourceId: number,
-): Promise<number> {
+  expectedProfileId: number | null,
+): Promise<number[]> {
   return announceWriteFailure(
     "playlist",
-    invoke<number>("add_source_to_playlist", {
+    invoke<number[]>("add_source_to_playlist", {
       playlistId,
       sourceType,
       sourceId,
+      expectedProfileId,
     }),
   );
 }
@@ -384,8 +438,13 @@ export function removePlaylistPlaceholder(
 export function setPlaylistCoverFromFile(
   playlistId: number,
   filePath: string,
+  expectedProfileId: number | null,
 ): Promise<void> {
-  return invoke<void>("set_playlist_cover_from_file", { playlistId, filePath });
+  return invoke<void>("set_playlist_cover_from_file", {
+    playlistId,
+    filePath,
+    expectedProfileId,
+  });
 }
 
 /** Safe, downscaled preview for a picked image outside the asset scope. */
@@ -408,6 +467,12 @@ export function regeneratePlaylistAutoCover(playlistId: number): Promise<void> {
  * Drop the manual cover and switch back to auto mode. Immediately
  * re-runs the auto-cover so the visual feedback is instant.
  */
-export function clearPlaylistCover(playlistId: number): Promise<void> {
-  return invoke<void>("clear_playlist_cover", { playlistId });
+export function clearPlaylistCover(
+  playlistId: number,
+  expectedProfileId: number | null,
+): Promise<void> {
+  return invoke<void>("clear_playlist_cover", {
+    playlistId,
+    expectedProfileId,
+  });
 }

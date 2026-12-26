@@ -29,6 +29,7 @@ import {
   type HeaderScheme,
 } from "../../hooks/usePlaylistAccent";
 import { usePlaylist } from "../../hooks/usePlaylist";
+import { useProfile } from "../../hooks/useProfile";
 import { useTheme } from "../../hooks/useTheme";
 import { backendErrorText } from "../../lib/backendError";
 
@@ -112,9 +113,13 @@ export function CreatePlaylistModal({
   const [pendingCoverPreviewUrl, setPendingCoverPreviewUrl] = useState<
     string | null
   >(null);
-  const [createdPlaylistId, setCreatedPlaylistId] = useState<number | null>(
-    null,
-  );
+  const profileId = useProfile().activeProfile?.id ?? null;
+  /** The playlist made here whose cover is still to be saved, and the
+   *  profile it was made in: its number is another one's in the next. */
+  const [created, setCreated] = useState<{
+    id: number;
+    profileId: number | null;
+  } | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { refresh: refreshPlaylists } = usePlaylist();
@@ -157,7 +162,7 @@ export function CreatePlaylistModal({
       setSelectedIconId(existing?.icon_id ?? PLAYLIST_ICONS[0].id);
       setPendingCoverPath(null);
       setPendingCoverPreviewUrl(null);
-      setCreatedPlaylistId(null);
+      setCreated(null);
       setSubmittedCount(null);
       setSubmitError(null);
       setAlsoOnServer(false);
@@ -218,7 +223,7 @@ export function CreatePlaylistModal({
     }
     setCoverBusy(true);
     try {
-      await setPlaylistCoverFromFile(existing.id, path);
+      await setPlaylistCoverFromFile(existing.id, path, profileId);
       setSubmitError(null);
       onCoverChanged?.();
     } catch (err) {
@@ -229,7 +234,7 @@ export function CreatePlaylistModal({
     } finally {
       setCoverBusy(false);
     }
-  }, [existing, coverBusy, onCoverChanged, t]);
+  }, [existing, coverBusy, onCoverChanged, profileId, t]);
 
   const handleRemoveCover = useCallback(async () => {
     if (!existing || coverBusy) return;
@@ -239,7 +244,7 @@ export function CreatePlaylistModal({
       // Backend: clears `cover_hash` + flips `cover_is_auto` back to 1
       // + immediately re-runs the auto-cover so the user gets instant
       // visual feedback instead of an empty tile.
-      await clearPlaylistCover(existing.id);
+      await clearPlaylistCover(existing.id, profileId);
       setSubmitError(null);
       onCoverChanged?.();
     } catch (err) {
@@ -250,7 +255,7 @@ export function CreatePlaylistModal({
     } finally {
       setCoverBusy(false);
     }
-  }, [existing, coverBusy, onCoverChanged, t]);
+  }, [existing, coverBusy, onCoverChanged, profileId, t]);
 
   const currentColor =
     PLAYLIST_COLORS.find((c) => c.id === selectedColorId) ?? PLAYLIST_COLORS[0];
@@ -279,14 +284,14 @@ export function CreatePlaylistModal({
   const previewInk = isDark ? "text-white" : "text-neutral-900";
   const previewInkSoft = isDark ? "text-white/85" : "text-neutral-900/85";
 
-  const finishCover = async (playlistId: number) => {
+  const finishCover = async (made: NonNullable<typeof created>) => {
     if (!pendingCoverPath) {
       onClose();
       return;
     }
     setIsSubmitting(true);
     try {
-      await setPlaylistCoverFromFile(playlistId, pendingCoverPath);
+      await setPlaylistCoverFromFile(made.id, pendingCoverPath, made.profileId);
       await refreshPlaylists();
       onClose();
     } catch (err) {
@@ -298,22 +303,16 @@ export function CreatePlaylistModal({
   };
 
   const handleCreate = async () => {
-    // `createdPlaylistId` set means the playlist exists and only its cover
+    // `created` set means the playlist exists and only its cover
     // failed. The button already says so; Enter in the name field reaches
     // here directly, and would create a second playlist.
-    if (
-      !canSubmit ||
-      isSubmitting ||
-      coverBusy ||
-      !onCreate ||
-      createdPlaylistId != null
-    )
+    if (!canSubmit || isSubmitting || coverBusy || !onCreate || created != null)
       return;
     setIsSubmitting(true);
     setSubmitError(null);
     setSubmittedCount({ value: incomingTrackCount });
     try {
-      const created = await onCreate({
+      const playlist = await onCreate({
         name: name.trim(),
         description: description.trim(),
         colorId: selectedColorId,
@@ -323,9 +322,10 @@ export function CreatePlaylistModal({
       });
       if (isEdit || !pendingCoverPath) {
         onClose();
-      } else if (created?.id != null) {
-        setCreatedPlaylistId(created.id);
-        await finishCover(created.id);
+      } else if (playlist?.id != null) {
+        const made = { id: playlist.id, profileId };
+        setCreated(made);
+        await finishCover(made);
       } else {
         setSubmittedCount(null);
         setSubmitError(t("playlistModal.createError"));
@@ -717,11 +717,11 @@ export function CreatePlaylistModal({
             className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-300"
           >
             <p>{submitError}</p>
-            {createdPlaylistId != null && (
+            {created != null && (
               <div className="mt-2 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => void finishCover(createdPlaylistId)}
+                  onClick={() => void finishCover(created)}
                   disabled={isSubmitting}
                   className="font-semibold underline disabled:opacity-50"
                 >
@@ -750,10 +750,7 @@ export function CreatePlaylistModal({
             type="button"
             onClick={() => void handleCreate()}
             disabled={
-              !canSubmit ||
-              isSubmitting ||
-              coverBusy ||
-              createdPlaylistId != null
+              !canSubmit || isSubmitting || coverBusy || created != null
             }
             className={`px-5 py-2 rounded-xl text-sm font-semibold text-white flex items-center space-x-2 shadow-lg transition-all duration-300 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none ${currentColor.button}`}
           >

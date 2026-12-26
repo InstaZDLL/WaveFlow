@@ -40,6 +40,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 use sqlx::SqliteConnection;
 use waveflow_core::metadata::name_match::normalize_name;
+use waveflow_core::repository::sqlite::playlist_folder;
 
 use crate::{
     error::AppResult,
@@ -136,6 +137,9 @@ pub async fn apply_snapshot(conn: &mut SqliteConnection, snapshot: &SyncSnapshot
         let server = playlist.songs.iter().map(|song| song.id.clone()).collect();
         list_playlist(conn, &playlist.id, server).await?;
     }
+    // The folders the playlists are filed in are this device's own and not
+    // in the snapshot: they stay, except for a playlist that is gone.
+    playlist_folder::prune_remote(&mut *conn).await?;
 
     for favorite in &snapshot.favorites {
         sqlx::query(
@@ -455,6 +459,7 @@ pub async fn apply_change(conn: &mut SqliteConnection, change: &SyncChange) -> A
                 .bind(&change.entity_id)
                 .execute(&mut *conn)
                 .await?;
+            playlist_folder::forget_remote(&mut *conn, &change.entity_id).await?;
             Ok(Outcome::Applied)
         }
 

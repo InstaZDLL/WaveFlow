@@ -334,6 +334,11 @@ pub async fn clear_account_state(conn: &mut SqliteConnection) -> AppResult<()> {
     ] {
         sqlx::query(statement).execute(&mut *conn).await?;
     }
+    // `remote_playlist_folder` is left alone: which folder a playlist is
+    // filed in was decided here, no server can give it back, and signing in
+    // to the same account finds it again. Another account's first snapshot
+    // drops what names none of its playlists.
+    //
     // A link was proved against the account left's tracks, and its
     // identifier may name another track on another server or account: it
     // is stale until a reconciliation proves it again under the new binding,

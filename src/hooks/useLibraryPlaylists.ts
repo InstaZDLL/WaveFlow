@@ -31,6 +31,8 @@ export interface LibraryPlaylistRow {
   pending_creation: boolean;
   /** Remote only: what the server refused about it for good. */
   refusal: RemotePlaylistSummary["refusal"];
+  /** The folder of this profile it is filed in, `null` at the top level. */
+  folder_id: number | null;
 }
 
 /**
@@ -66,6 +68,7 @@ export function useLibraryPlaylists(
           cover_path: playlist.cover_path,
           pending_creation: false,
           refusal: null,
+          folder_id: playlist.folder_id,
         });
       }
     }
@@ -86,6 +89,7 @@ export function useLibraryPlaylists(
           cover_path: null,
           pending_creation: playlist.pending_creation,
           refusal: playlist.refusal,
+          folder_id: playlist.folder_id,
         });
       }
     }

@@ -24,3 +24,15 @@ export type PlaylistTrack = Track & {
    *  keyed by rowid and knows nothing about a server track. */
   remote_starred?: boolean;
 };
+
+/** Whether `track` is the one playing: a server row by its server id, since
+ *  its own is made up here, a local one by its rowid. */
+export function isPlayingRow(
+  track: PlaylistTrack,
+  currentTrackId: number | null,
+  currentRemoteId: string | null,
+): boolean {
+  return track.source === "remote"
+    ? currentRemoteId != null && track.remote_id === currentRemoteId
+    : track.id === currentTrackId;
+}

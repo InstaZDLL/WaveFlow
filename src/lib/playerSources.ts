@@ -126,3 +126,17 @@ export function isStreamTrack(track: Track | null): boolean {
     isPodcastTrack(track)
   );
 }
+
+/**
+ * Why `track` cannot go in a playlist of the library, or `null` when it can:
+ * a playlist holds rows of `track`, which none of these has.
+ */
+export function playlistRefusal(
+  track: Track,
+): "radio" | "podcast" | "file" | "server" | null {
+  if (isRadioTrack(track)) return "radio";
+  if (isPodcastTrack(track)) return "podcast";
+  if (isFileTrack(track)) return "file";
+  if (isRemoteTrack(track)) return "server";
+  return null;
+}

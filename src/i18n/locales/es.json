@@ -702,7 +702,6 @@
       "play": "Reproducir la carpeta",
       "queue": "Añadir a la cola",
       "playNext": "Reproducir a continuación",
-      "newPlaylist": "Nueva lista",
       "batchTag": "Editar etiquetas en lote",
       "densityList": "Lista"
     },
@@ -1418,12 +1417,11 @@
     "rating": "Valoración",
     "ratingNone": "Sin valoración",
     "batchEdit": "Editar etiquetas de {{count}} pistas…",
-    "addToPlaylistNamed": "Añadir a «{{name}}»",
-    "removeFromPlaylistNamed": "Quitar de «{{name}}»",
     "moods": "Estados de ánimo",
     "moodAddTo": "Añadir a",
     "moodRemoveFrom": "Quitar de",
-    "replaceFile": "Reemplazar archivo…"
+    "replaceFile": "Reemplazar archivo…",
+    "locateCurrent": "Mostrar la pista actual"
   },
   "batchTagEdit": {
     "title": "Editar etiquetas en lote",
@@ -4427,7 +4425,9 @@
   },
   "writeFailed": {
     "like": "No se ha actualizado Me gusta. Inténtalo de nuevo en un momento.",
-    "playlist": "No se han añadido las canciones a la playlist. Inténtalo de nuevo en un momento."
+    "playlist": "No se han añadido las canciones a la playlist. Inténtalo de nuevo en un momento.",
+    "playlistRemoval": "No se han quitado las canciones de la playlist. Inténtalo de nuevo en un momento.",
+    "playlistFolder": "Las carpetas de listas no se han modificado. Inténtalo de nuevo en un momento."
   },
   "moodCuration": {
     "open": "Editar estados de ánimo",
@@ -5434,5 +5434,39 @@
     "failedHelp": "Aquí sí se ha creado. La causa está en el registro de WaveFlow.",
     "noAccount": "Aquí sí se ha creado, pero no hay ninguna cuenta del servidor conectada.",
     "notFilled": "No se han podido añadir las canciones a la lista de aquí."
+  },
+  "playlistFolders": {
+    "new": "Nueva carpeta",
+    "newEllipsis": "Nueva carpeta…",
+    "newInside": "Nueva carpeta dentro…",
+    "create": "Crear",
+    "rename": "Cambiar nombre…",
+    "renameTitle": "Cambiar el nombre de la carpeta",
+    "nameLabel": "Nombre de la carpeta",
+    "delete": "Eliminar carpeta",
+    "deleteEllipsis": "Eliminar carpeta…",
+    "deleteTitle": "¿Eliminar la carpeta «{{name}}»?",
+    "deleteKeeps": "No se elimina ninguna lista: todo su contenido pasa al primer nivel.",
+    "deleteKeepsIn": "No se elimina ninguna lista: todo su contenido pasa a «{{name}}».",
+    "moveTo": "Mover a",
+    "topLevel": "Primer nivel",
+    "trail": "Carpeta abierta",
+    "emptyTitle": "Esta carpeta está vacía",
+    "emptyHint": "Arrastra listas aquí o usa «Mover a» en su menú."
+  },
+  "playlistPicker": {
+    "search": "Buscar una lista o una carpeta",
+    "sortLabel": "Ordenar las listas",
+    "sortName": "Alfabético",
+    "sortRecent": "Recientes",
+    "noMatch": "No se encontró ninguna lista",
+    "holds": "Ya está en una lista de esta carpeta",
+    "unavailable": {
+      "radio": "Una radio no se puede añadir a una lista",
+      "podcast": "Un episodio no se puede añadir a una lista",
+      "file": "Importa este archivo para añadirlo a una lista",
+      "server": "Esta pista está en el servidor, no en tu biblioteca"
+    },
+    "unreadable": "No se ha podido leer el contenido de las listas. Haz clic en una lista para volver a intentarlo."
   }
 }

@@ -381,3 +381,34 @@ async fn clearing_account_state_forgets_the_overtaken_playlists() {
 
     assert!(overtaken::list(&mut conn, 1).await.unwrap().is_empty());
 }
+
+/// Signing in again finds each playlist in its folder: only a snapshot says
+/// which playlists the account has.
+#[tokio::test]
+async fn signing_out_keeps_the_folders_of_the_servers_playlists() {
+    use waveflow_core::repository::sqlite::playlist_folder::{self, PlaylistRef};
+
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let folder = playlist_folder::create(&mut conn, "Folder", None, 1)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO remote_playlist (remote_id, name) VALUES ('r1', 'Mix')")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    playlist_folder::file_playlist(
+        &mut conn,
+        &PlaylistRef::Remote { id: "r1".into() },
+        Some(folder),
+    )
+    .await
+    .unwrap();
+
+    clear_account_state(&mut conn).await.unwrap();
+    let filed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM remote_playlist_folder")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(filed, 1);
+}

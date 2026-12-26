@@ -6,6 +6,7 @@ import { PlayerProvider } from "./contexts/PlayerContext";
 import { ProfileProvider } from "./contexts/ProfileContext";
 import { LibraryProvider } from "./contexts/LibraryContext";
 import { PlaylistProvider } from "./contexts/PlaylistContext";
+import { PlaylistPickerProvider } from "./contexts/PlaylistPickerContext";
 import { SidebarPinsProvider } from "./contexts/SidebarPinsContext";
 import { RemoteSourceProvider } from "./contexts/RemoteSourceContext";
 import { AppLayout } from "./components/layout/AppLayout";
@@ -51,7 +52,10 @@ export default function App() {
                         {/* Under PlayerProvider: the cover accent follows
                         the playing track. */}
                         <AccentSync />
-                        <AppLayout />
+                        {/* The "Add to playlist" window every surface opens. */}
+                        <PlaylistPickerProvider>
+                          <AppLayout />
+                        </PlaylistPickerProvider>
                       </RemoteSourceProvider>
                     </PlayerProvider>
                   </SidebarPinsProvider>

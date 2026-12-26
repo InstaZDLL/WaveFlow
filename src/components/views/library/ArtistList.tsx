@@ -3,13 +3,11 @@ import { useRemoteArtworkSrc } from "../../../hooks/useRemoteArtworkSrc";
 import { resolveArtwork } from "../../../lib/tauri/artwork";
 import { FadeInImage } from "../../common/FadeInImage";
 import type { Translator } from "../../../lib/translator";
-import { type Playlist } from "../../../lib/tauri/playlist";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAlbumArtistContextMenu } from "../../../hooks/useAlbumArtistContextMenu";
 import { usePageScroll } from "../../../hooks/usePageScroll";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Plus } from "lucide-react";
-import { AddToPlaylistPopover } from "./AddToPlaylistPopover";
+import { AddToPlaylistButton } from "../../playlists/AddToPlaylistButton";
 
 /**
  * An artist's picture, from whichever source the row came from.
@@ -82,9 +80,6 @@ interface ArtistListProps {
   artists: LibraryArtistRow[];
   isLoading: boolean;
   t: Translator;
-  playlists: Playlist[];
-  onAddToPlaylist: (playlistId: number, artistId: number) => void;
-  onCreatePlaylist: (artistId: number) => void;
   onArtistClick: (artistId: number) => void;
   /** A server artist has no local rowid and none of the gestures above. */
   onRemoteArtistClick: (remoteArtistId: string) => void;
@@ -101,21 +96,13 @@ export function ArtistList({
   artists,
   isLoading,
   t,
-  playlists,
-  onAddToPlaylist,
-  onCreatePlaylist,
   onArtistClick,
   onRemoteArtistClick,
   scrollToIndexRef,
 }: ArtistListProps) {
   "use no memo";
-  const [openMenuArtistId, setOpenMenuArtistId] = useState<number | null>(null);
   // Right-click on a local artist: pin it to the sidebar, or unpin it.
   const artistMenu = useAlbumArtistContextMenu();
-  // See AlbumGrid: the `+` button DOM nodes feed the popover's portal
-  // positioning, which is the only way to escape the virtualizer's
-  // transform-based stacking context.
-  const triggerRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
 
   // Virtual-grid plumbing — see AlbumGrid for the rationale; same math
   // applies to the artist tiles (same `minmax(180px,1fr)` + gap-5).
@@ -193,32 +180,12 @@ export function ArtistList({
     };
   }, [scrollToIndexRef, virtualizer, colCount]);
 
-  useEffect(() => {
-    if (openMenuArtistId == null) return;
-    const handleMouseDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (target.closest("[data-add-to-playlist-popover]")) return;
-      if (target.closest("[data-add-to-playlist-trigger]")) return;
-      setOpenMenuArtistId(null);
-    };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpenMenuArtistId(null);
-    };
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [openMenuArtistId]);
-
   const renderArtistTile = (artist: LibraryArtistRow, idx: number) => {
     // A server artist has a UUID and none of the local gestures; see
     // `renderAlbumCard` for why the numeric id is computed rather than
     // coerced.
     const remote = artist.source === "remote";
     const localId = remote ? null : Number(artist.id);
-    const isMenuOpen = localId !== null && openMenuArtistId === localId;
     const open = () =>
       localId !== null
         ? onArtistClick(localId)
@@ -251,26 +218,17 @@ export function ArtistList({
             className="absolute inset-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
           />
           {localId !== null && (
-            <button
-              type="button"
-              data-add-to-playlist-trigger
-              ref={(el) => {
-                if (el) triggerRefs.current.set(localId, el);
-                else triggerRefs.current.delete(localId);
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                setOpenMenuArtistId(isMenuOpen ? null : localId);
-              }}
-              aria-label={t("trackActions.addToPlaylist")}
-              className={`absolute bottom-1 end-1 p-1.5 rounded-full shadow-sm transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
-                isMenuOpen
-                  ? "opacity-100 bg-emerald-500 text-white"
-                  : "opacity-0 reveal:opacity-100 bg-white/90 dark:bg-zinc-800/90 text-zinc-600 dark:text-zinc-300 hover:bg-emerald-500 hover:text-white"
-              }`}
-            >
-              <Plus size={16} />
-            </button>
+            <AddToPlaylistButton
+              target={{ kind: "artist", id: localId }}
+              label={artist.name}
+              className={(open) =>
+                `absolute bottom-1 end-1 p-1.5 rounded-full shadow-sm transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
+                  open
+                    ? "opacity-100 bg-emerald-500 text-white"
+                    : "opacity-0 reveal:opacity-100 bg-white/90 dark:bg-zinc-800/90 text-zinc-600 dark:text-zinc-300 hover:bg-emerald-500 hover:text-white"
+                }`
+              }
+            />
           )}
         </div>
         {/* Mouse-only, like the album card: the overlay above is the
@@ -288,22 +246,6 @@ export function ArtistList({
               : ""}
           </div>
         </div>
-        {isMenuOpen && localId !== null && (
-          <AddToPlaylistPopover
-            playlists={playlists}
-            trackId={localId}
-            anchorEl={triggerRefs.current.get(localId) ?? null}
-            onPick={(playlistId) => {
-              onAddToPlaylist(playlistId, localId);
-              setOpenMenuArtistId(null);
-            }}
-            onCreate={() => {
-              setOpenMenuArtistId(null);
-              onCreatePlaylist(localId);
-            }}
-            t={t}
-          />
-        )}
       </div>
     );
   };
@@ -321,13 +263,6 @@ export function ArtistList({
         {virtualizer.getVirtualItems().map((row) => {
           const startIdx = row.index * colCount;
           const rowItems = artists.slice(startIdx, startIdx + colCount);
-          // Same stacking fix as TrackTable / AlbumGrid: bump the row that
-          // owns the open `+` popover above the rows rendered after it.
-          const rowHasOpenMenu = rowItems.some(
-            (artist) =>
-              artist.source === "local" &&
-              Number(artist.id) === openMenuArtistId,
-          );
           return (
             <div
               key={row.key}
@@ -343,7 +278,6 @@ export function ArtistList({
                 gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))`,
                 gap: `${GAP}px`,
                 paddingBottom: `${GAP}px`,
-                zIndex: rowHasOpenMenu ? 20 : undefined,
               }}
             >
               {rowItems.map((artist, i) =>

@@ -669,7 +669,6 @@
       "play": "Putar folder",
       "queue": "Tambahkan ke antrean",
       "playNext": "Putar selanjutnya",
-      "newPlaylist": "Daftar putar baru",
       "batchTag": "Sunting tag massal",
       "densityList": "Daftar"
     },
@@ -1364,12 +1363,11 @@
     "rating": "Penilaian",
     "ratingNone": "Tanpa penilaian",
     "batchEdit": "Sunting tag untuk {{count}} lagu…",
-    "addToPlaylistNamed": "Tambahkan ke \"{{name}}\"",
-    "removeFromPlaylistNamed": "Hapus dari \"{{name}}\"",
     "moods": "Mood",
     "moodAddTo": "Tambahkan ke",
     "moodRemoveFrom": "Hapus dari",
-    "replaceFile": "Ganti berkas…"
+    "replaceFile": "Ganti berkas…",
+    "locateCurrent": "Tampilkan lagu yang diputar"
   },
   "batchTagEdit": {
     "title": "Sunting tag massal",
@@ -4297,7 +4295,9 @@
   },
   "writeFailed": {
     "like": "Disukai tidak diperbarui. Coba lagi sebentar lagi.",
-    "playlist": "Lagu tidak ditambahkan ke playlist. Coba lagi sebentar lagi."
+    "playlist": "Lagu tidak ditambahkan ke playlist. Coba lagi sebentar lagi.",
+    "playlistRemoval": "Lagu tidak dihapus dari playlist. Coba lagi sebentar lagi.",
+    "playlistFolder": "Folder daftar putar tidak diubah. Coba lagi sebentar lagi."
   },
   "moodCuration": {
     "open": "Sunting mood",
@@ -5273,5 +5273,39 @@
     "failedHelp": "Di sini playlist tetap dibuat. Penyebabnya ada di log WaveFlow.",
     "noAccount": "Di sini playlist tetap dibuat, tetapi tidak ada akun server yang masuk.",
     "notFilled": "Lagu tidak bisa ditambahkan ke playlist di sini."
+  },
+  "playlistFolders": {
+    "new": "Folder baru",
+    "newEllipsis": "Folder baru…",
+    "newInside": "Folder baru di dalamnya…",
+    "create": "Buat",
+    "rename": "Ganti nama…",
+    "renameTitle": "Ganti nama folder",
+    "nameLabel": "Nama folder",
+    "delete": "Hapus folder",
+    "deleteEllipsis": "Hapus folder…",
+    "deleteTitle": "Hapus folder “{{name}}”?",
+    "deleteKeeps": "Tidak ada daftar putar yang dihapus: semua isinya pindah ke tingkat teratas.",
+    "deleteKeepsIn": "Tidak ada daftar putar yang dihapus: semua isinya pindah ke “{{name}}”.",
+    "moveTo": "Pindahkan ke",
+    "topLevel": "Tingkat teratas",
+    "trail": "Folder yang dibuka",
+    "emptyTitle": "Folder ini kosong",
+    "emptyHint": "Seret daftar putar ke sini, atau gunakan “Pindahkan ke” di menunya."
+  },
+  "playlistPicker": {
+    "search": "Cari daftar putar atau folder",
+    "sortLabel": "Urutkan daftar putar",
+    "sortName": "Sesuai abjad",
+    "sortRecent": "Terbaru",
+    "noMatch": "Daftar putar tidak ditemukan",
+    "holds": "Sudah ada di daftar putar dalam folder ini",
+    "unavailable": {
+      "radio": "Stasiun radio tidak bisa masuk ke daftar putar",
+      "podcast": "Episode tidak bisa masuk ke daftar putar",
+      "file": "Impor file ini untuk menambahkannya ke daftar putar",
+      "server": "Lagu ini ada di server, bukan di pustaka Anda"
+    },
+    "unreadable": "Isi daftar putar tidak dapat dibaca. Klik salah satu daftar putar untuk mencoba lagi."
   }
 }

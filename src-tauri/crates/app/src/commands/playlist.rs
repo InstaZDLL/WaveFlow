@@ -7,16 +7,22 @@
 //!
 //! All mutations bump `playlist.updated_at` so the sidebar (which orders
 //! playlists by `updated_at DESC` as a tie-break) reflects recent edits.
+//!
+//! The writes behind a list, a window or a dialog take the profile the user
+//! acted in (`expected_profile_id`) and are refused once another is active:
+//! a playlist's number names another playlist there. Creating one and
+//! filling it are two commands, with room for a switch between them.
 
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 use waveflow_core::repository::{
     playlist::{PlaylistDraft, PlaylistRepository, PlaylistUpdate},
     sqlite::{
         playlist::{
-            append_track_conn, append_tracks_conn, delete_conn, insert_custom_conn,
-            remove_track_conn, reorder_track_conn, update_conn,
+            append_track_conn, append_tracks_conn, count_held, delete_conn, insert_custom_conn,
+            remove_track_conn, remove_tracks_conn, reorder_track_conn, update_conn,
         },
         SqlitePlaylistRepository, SqliteTrackRepository,
     },
@@ -30,7 +36,9 @@ use crate::{
 // `Playlist` + input DTOs moved to `waveflow_core::domain::playlist` in
 // the Phase 1.a refactor. Re-exported so existing call sites
 // (`crate::commands::playlist::Playlist`) keep resolving.
-pub use waveflow_core::domain::playlist::{CreatePlaylistInput, Playlist, UpdatePlaylistInput};
+pub use waveflow_core::domain::playlist::{
+    CreatePlaylistInput, Playlist, PlaylistHolding, UpdatePlaylistInput,
+};
 
 fn now_millis() -> i64 {
     Utc::now().timestamp_millis()
@@ -92,6 +100,7 @@ pub async fn get_playlist(
 pub async fn create_playlist(
     state: tauri::State<'_, AppState>,
     input: CreatePlaylistInput,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<Playlist> {
     let name = input.name.trim().to_string();
     if name.is_empty() {
@@ -119,7 +128,7 @@ pub async fn create_playlist(
     // same SQLite transaction; either both commit or both roll
     // back. Closes the drift window the fire-and-forget
     // `enqueue_op` had between two consecutive commits.
-    let pool = state.require_profile_pool().await?;
+    let pool = state.require_profile_pool_for(expected_profile_id).await?;
     let mut tx = pool.begin().await?;
     let id = insert_custom_conn(&mut tx, &draft).await?;
     // Mint the canonical id INSIDE the same tx so the playlist row +
@@ -181,6 +190,7 @@ pub async fn create_playlist(
         total_duration_ms: 0,
         placeholder_count: 0,
         smart_rules: None,
+        folder_id: None,
     })
 }
 
@@ -190,6 +200,7 @@ pub async fn update_playlist(
     state: tauri::State<'_, AppState>,
     playlist_id: i64,
     input: UpdatePlaylistInput,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
     let trimmed_name = input.name.as_ref().map(|s| s.trim().to_string());
     if input
@@ -222,7 +233,7 @@ pub async fn update_playlist(
     // window. One Lamport bump per supplied field so the server can
     // replay them in order against concurrent updates from another
     // device.
-    let pool = state.require_profile_pool().await?;
+    let pool = state.require_profile_pool_for(expected_profile_id).await?;
     let mut tx = pool.begin().await?;
     let updated = update_conn(&mut tx, playlist_id, &patch, now_millis()).await?;
     if !updated {
@@ -292,8 +303,12 @@ pub async fn update_playlist(
 /// track links, but the underlying `track` rows are preserved — they still
 /// belong to their library.
 #[tauri::command]
-pub async fn delete_playlist(state: tauri::State<'_, AppState>, playlist_id: i64) -> AppResult<()> {
-    let pool = state.require_profile_pool().await?;
+pub async fn delete_playlist(
+    state: tauri::State<'_, AppState>,
+    playlist_id: i64,
+    expected_profile_id: Option<i64>,
+) -> AppResult<()> {
+    let pool = state.require_profile_pool_for(expected_profile_id).await?;
     let mut tx = pool.begin().await?;
     // Resolve canonical BEFORE the DELETE — the row (and any
     // canonical_id column on it) is gone after delete_conn.
@@ -385,21 +400,59 @@ pub async fn list_playlist_tracks(
     })
 }
 
-/// Return the IDs of every user playlist that currently contains `track_id`.
-/// Smart playlists are excluded — their membership is computed on the fly
-/// from rules and would be misleading to expose as a toggle target.
-///
-/// Used by the `+` popover to render a checkmark on rows the track is
-/// already in (and to flip the click handler from "add" to "remove").
+/// What someone is about to add to a playlist: tracks already named, or a
+/// source the backend expands, as [`add_source_to_playlist`] does.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AddTarget {
+    Tracks { ids: Vec<i64> },
+    Folder { id: i64 },
+    Album { id: i64 },
+    Artist { id: i64 },
+}
+
+/// Which user playlists already hold the target, and how much of it.
+#[derive(Debug, Serialize)]
+pub struct PlaylistMembership {
+    /// Distinct tracks in the target: a playlist whose `held` equals it has
+    /// them all.
+    pub total: i64,
+    /// Only the playlists holding at least one. Smart playlists are never
+    /// among them: what they hold is computed from their rules, and nothing
+    /// can be added to one.
+    pub playlists: Vec<PlaylistHolding>,
+}
+
+/// Read by the "add to playlist" window to mark what already holds the
+/// tracks it was opened for.
 #[tauri::command]
-pub async fn list_playlists_containing_track(
+pub async fn get_playlist_membership(
     state: tauri::State<'_, AppState>,
-    track_id: i64,
-) -> AppResult<Vec<i64>> {
-    Ok(playlist_repo(&state)
-        .await?
-        .list_user_playlists_containing(track_id)
-        .await?)
+    target: AddTarget,
+) -> AppResult<PlaylistMembership> {
+    let pool = state.require_profile_pool().await?;
+    let (source, id) = match target {
+        AddTarget::Tracks { ids } => return membership_of(&pool, ids).await,
+        AddTarget::Folder { id } => ("folder", id),
+        AddTarget::Album { id } => ("album", id),
+        AddTarget::Artist { id } => ("artist", id),
+    };
+    let ids = SqliteTrackRepository::new((*pool).clone())
+        .list_ids_in_source(track_source(source, id)?)
+        .await?;
+    membership_of(&pool, ids).await
+}
+
+async fn membership_of(
+    pool: &sqlx::SqlitePool,
+    mut ids: Vec<i64>,
+) -> AppResult<PlaylistMembership> {
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(PlaylistMembership {
+        total: ids.len() as i64,
+        playlists: count_held(pool, &ids).await?,
+    })
 }
 
 /// Refuse to add tracks to a smart playlist. Its tracks are rebuilt from
@@ -472,23 +525,36 @@ pub async fn add_track_to_playlist(
 
 /// Bulk variant of [`add_track_to_playlist`]. Inserts every track one by one
 /// (so positions stay contiguous even if some are duplicates) and returns
-/// the count that were actually inserted.
+/// the ids that were actually inserted, which is what an undo of this add
+/// takes out again.
 #[tauri::command]
 pub async fn add_tracks_to_playlist(
     state: tauri::State<'_, AppState>,
     playlist_id: i64,
     track_ids: Vec<i64>,
-) -> AppResult<u32> {
-    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    expected_profile_id: Option<i64>,
+) -> AppResult<Vec<i64>> {
+    add_tracks(&state, playlist_id, &track_ids, expected_profile_id).await
+}
+
+async fn add_tracks(
+    state: &AppState,
+    playlist_id: i64,
+    track_ids: &[i64],
+    expected_profile_id: Option<i64>,
+) -> AppResult<Vec<i64>> {
+    let (pool, profile_id) = state
+        .require_profile_pool_with_id(expected_profile_id)
+        .await?;
     let now = now_millis();
 
     let mut tx = pool.begin().await?;
     refuse_smart_playlist(&mut tx, playlist_id).await?;
-    let inserted = append_tracks_conn(&mut tx, playlist_id, &track_ids, now).await?;
+    let inserted = append_tracks_conn(&mut tx, playlist_id, track_ids, now).await?;
     let entity_id = crate::sync::canonical::ensure_local_playlist(&mut tx, playlist_id).await?;
     // Phase 1.j.b — per-track snapshots for the public share
     // preview. See [`add_track_to_playlist`] for the rationale.
-    let snapshots = crate::sync::track_snapshots::build_snapshots(&mut tx, &track_ids).await?;
+    let snapshots = crate::sync::track_snapshots::build_snapshots(&mut tx, track_ids).await?;
     // One coalesced op for the whole batch — emitting N ops would
     // cost N Lamport draws and bloat the queue without giving the
     // server side any extra signal.
@@ -559,6 +625,47 @@ pub async fn remove_track_from_playlist(
     Ok(())
 }
 
+/// Bulk variant of [`remove_track_from_playlist`]: one transaction and one
+/// queued operation for the whole batch. Returns how many were in the
+/// playlist.
+#[tauri::command]
+pub async fn remove_tracks_from_playlist(
+    state: tauri::State<'_, AppState>,
+    playlist_id: i64,
+    track_ids: Vec<i64>,
+    expected_profile_id: Option<i64>,
+) -> AppResult<u32> {
+    let (pool, profile_id) = state
+        .require_profile_pool_with_id(expected_profile_id)
+        .await?;
+
+    let mut tx = pool.begin().await?;
+    let removed = remove_tracks_conn(&mut tx, playlist_id, &track_ids, now_millis()).await?;
+    // As for one track: nothing removed, nothing to say.
+    if !removed.is_empty() {
+        let entity_id = crate::sync::canonical::ensure_local_playlist(&mut tx, playlist_id).await?;
+        crate::sync::hooks::enqueue_op_in_tx(
+            &mut tx,
+            &crate::sync::hooks::PendingOpDraft {
+                entity: "playlist".into(),
+                entity_id,
+                field: Some("tracks".into()),
+                op: "delete".into(),
+                payload: Some(serde_json::json!({ "track_ids": removed })),
+            },
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    state.drain.notify();
+
+    if !removed.is_empty() {
+        super::playlist_cover::maybe_regen_auto_cover(&pool, &state.paths, profile_id, playlist_id)
+            .await;
+    }
+    Ok(removed.len() as u32)
+}
+
 /// Move a track to a new absolute position inside a playlist, shifting
 /// the surrounding rows so positions stay dense. Used by the
 /// drag-and-drop UI. `new_position` is clamped to `[0, length - 1]`
@@ -573,8 +680,11 @@ pub async fn reorder_playlist_track(
     playlist_id: i64,
     track_id: i64,
     new_position: i64,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
-    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    let (pool, profile_id) = state
+        .require_profile_pool_with_id(expected_profile_id)
+        .await?;
 
     // Atomic move + outbox enqueue in one tx. `reorder_track_conn`
     // returns the effective position (the value after the repo's
@@ -614,31 +724,36 @@ pub async fn reorder_playlist_track(
     Ok(())
 }
 
+fn track_source(source_type: &str, source_id: i64) -> AppResult<TrackSource> {
+    match source_type {
+        "folder" => Ok(TrackSource::Folder(source_id)),
+        "album" => Ok(TrackSource::Album(source_id)),
+        "artist" => Ok(TrackSource::Artist(source_id)),
+        other => Err(AppError::Other(format!(
+            "unknown source_type '{other}', expected folder/album/artist"
+        ))),
+    }
+}
+
 /// Add every available track matching a source (folder, album, artist) to a
 /// playlist in one server-side transaction — avoids round-tripping thousands
 /// of track IDs through the IPC bridge.
 ///
 /// `source_type` must be one of `"folder"`, `"album"`, `"artist"`.
-/// Returns the number of tracks actually inserted (duplicates are skipped).
+/// Returns the ids actually inserted (duplicates are skipped).
 #[tauri::command]
 pub async fn add_source_to_playlist(
     state: tauri::State<'_, AppState>,
     playlist_id: i64,
     source_type: String,
     source_id: i64,
-) -> AppResult<u32> {
-    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    expected_profile_id: Option<i64>,
+) -> AppResult<Vec<i64>> {
+    let (pool, profile_id) = state
+        .require_profile_pool_with_id(expected_profile_id)
+        .await?;
 
-    let source = match source_type.as_str() {
-        "folder" => TrackSource::Folder(source_id),
-        "album" => TrackSource::Album(source_id),
-        "artist" => TrackSource::Artist(source_id),
-        other => {
-            return Err(AppError::Other(format!(
-                "unknown source_type '{other}', expected folder/album/artist"
-            )));
-        }
-    };
+    let source = track_source(&source_type, source_id)?;
     let track_ids = SqliteTrackRepository::new(pool.clone())
         .list_ids_in_source(source)
         .await?;

@@ -3,10 +3,10 @@ import {
   type FolderListing,
   type FolderNode,
 } from "../../../lib/tauri/browse";
+import { folderLeaf } from "../../../lib/folderLeaf";
 import { openTagWorkshop } from "../../../lib/tagWorkshop";
 import type { Translator } from "../../../lib/translator";
-import { type Playlist } from "../../../lib/tauri/playlist";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   displayTrackPath,
   useNetworkSources,
@@ -53,12 +53,11 @@ interface FolderBrowserProps {
   onOpen: (path: string) => void;
   /** Back out to the list of configured roots. */
   onRoots: () => void;
-  playlists: Playlist[];
   onPlay: (path: string) => void;
   onQueue: (path: string) => void;
   onPlayNext: (path: string) => void;
-  onAddToPlaylist: (playlistId: number, path: string) => void;
-  onCreatePlaylist: (path: string) => void;
+  /** Opens the shared window beside `anchor`. */
+  onAddToPlaylist: (path: string, anchor: HTMLElement, label: string) => void;
   onBatchTag: (path: string) => void;
 }
 
@@ -90,18 +89,14 @@ export function FolderBrowser({
   locale,
   onOpen,
   onRoots,
-  playlists: allPlaylists,
   onPlay,
   onQueue,
   onPlayNext,
   onAddToPlaylist,
-  onCreatePlaylist,
   onBatchTag,
 }: FolderBrowserProps) {
-  // Only playlists a track can be added to: a smart playlist is rebuilt
-  // from its rules and would drop the track at the next regeneration.
-  const playlists = allPlaylists.filter((pl) => pl.is_smart !== 1);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   // Escape closes it, like every other menu here. Bound only while it is
   // open, so the app carries no listener for a menu nobody opened.
@@ -252,6 +247,7 @@ export function FolderBrowser({
               <Tooltip label={t("library.folderBrowser.actions")}>
                 <button
                   type="button"
+                  ref={menuButtonRef}
                   onClick={() => setMenuOpen((open) => !open)}
                   aria-expanded={menuOpen}
                   aria-label={t("library.folderBrowser.actions")}
@@ -329,28 +325,18 @@ export function FolderBrowser({
                     <div className="my-1 h-px bg-zinc-100 dark:bg-zinc-700/60" />
                     <MenuActionItem
                       icon={<Plus size={15} />}
-                      label={t("library.folderBrowser.newPlaylist")}
+                      label={t("trackActions.addToPlaylist")}
                       onClick={() => {
-                        onCreatePlaylist(here);
+                        if (menuButtonRef.current) {
+                          onAddToPlaylist(
+                            here,
+                            menuButtonRef.current,
+                            folderLeaf(displayTrackPath(here, networkSources)),
+                          );
+                        }
                         setMenuOpen(false);
                       }}
                     />
-                    {/* Bounded like `AddToPlaylistPopover`: a user with
-                        fifty playlists would otherwise get a menu taller
-                        than the window, with its last rows unreachable. */}
-                    <div className="max-h-64 overflow-y-auto">
-                      {playlists.map((playlist) => (
-                        <MenuActionItem
-                          key={playlist.id}
-                          icon={<ListMusic size={15} />}
-                          label={playlist.name}
-                          onClick={() => {
-                            onAddToPlaylist(playlist.id, here);
-                            setMenuOpen(false);
-                          }}
-                        />
-                      ))}
-                    </div>
                   </div>
                 </>
               )}

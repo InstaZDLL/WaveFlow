@@ -45,3 +45,16 @@ export function toLocalTrack(row: LibraryTrackRow): Track {
     rating: row.rating,
   };
 }
+
+/** Whether `row` is the playing track. Never for a server row: its id is
+ *  text of another kind, and what plays from the server has no rowid. */
+export function isPlayingRow(
+  row: LibraryTrackRow,
+  currentTrackId: number | null,
+): boolean {
+  return (
+    row.source !== "remote" &&
+    currentTrackId != null &&
+    Number(row.id) === currentTrackId
+  );
+}

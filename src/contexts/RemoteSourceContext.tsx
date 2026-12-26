@@ -12,10 +12,26 @@ import {
   remoteGetStatus,
   remoteListPlaylists,
 } from "../lib/tauri/remoteServer";
+import { useProfile } from "../hooks/useProfile";
 import {
   RemoteSourceContext,
   type RemoteSourceState,
 } from "../hooks/useRemoteSource";
+
+interface Source {
+  /** The profile it was read for. */
+  profileId: number | null;
+  available: boolean;
+  serverName: string | null;
+  playlists: RemoteSourceState["playlists"];
+}
+
+const NO_SOURCE: Source = {
+  profileId: null,
+  available: false,
+  serverName: null,
+  playlists: [],
+};
 
 /**
  * Single owner of the "Remote source" state (RFC-005). Holds the status +
@@ -29,21 +45,21 @@ import {
  * renders nothing.
  */
 export function RemoteSourceProvider({ children }: { children: ReactNode }) {
-  const [available, setAvailable] = useState(false);
-  const [serverName, setServerName] = useState<string | null>(null);
-  const [playlists, setPlaylists] = useState<RemoteSourceState["playlists"]>(
-    [],
-  );
+  const profileId = useProfile().activeProfile?.id ?? null;
+  // The binding is the profile's, and so are the folders its playlists are
+  // filed in: what was read for one profile is not shown to another.
+  const [source, setSource] = useState<Source>(NO_SOURCE);
+  const { available, serverName, playlists } =
+    source.profileId === profileId ? source : NO_SOURCE;
   // Monotonic token so a slow pass can't overwrite a newer one: bursts of
   // `waveflow:remote-changed` fire overlapping refreshes, and without this
   // an older status/list response landing last would clobber fresher data.
   const seqRef = useRef(0);
-  // Once we've resolved as available, sync_v2 is compiled in — so a later
-  // status failure is transient (never "command absent"), and must not
-  // make the section vanish under the user.
-  const everAvailableRef = useRef(false);
-
+  // The profile on screen: a refresh asked for by what was done in the last
+  // one would get this one's playlists under that one's name.
+  const shownRef = useRef(profileId);
   const refresh = useCallback(() => {
+    if (shownRef.current !== profileId) return;
     const seq = ++seqRef.current;
     const isCurrent = () => seq === seqRef.current;
     void (async () => {
@@ -51,37 +67,35 @@ export function RemoteSourceProvider({ children }: { children: ReactNode }) {
         const status = await remoteGetStatus();
         if (!isCurrent()) return;
         if (!status.signed_in) {
-          setAvailable(false);
-          setServerName(null);
-          setPlaylists([]);
+          setSource(NO_SOURCE);
           return;
         }
-        everAvailableRef.current = true;
-        setAvailable(true);
-        setServerName(hostOf(status.server_url) ?? status.username ?? "Remote");
+        const serverName =
+          hostOf(status.server_url) ?? status.username ?? "Remote";
+        setSource((prev) => ({
+          profileId,
+          available: true,
+          serverName,
+          playlists: prev.profileId === profileId ? prev.playlists : [],
+        }));
         try {
           const list = await remoteListPlaylists();
-          if (isCurrent()) setPlaylists(list);
+          if (isCurrent()) setSource((prev) => ({ ...prev, playlists: list }));
         } catch {
           // Signed in but the list call failed (offline, transient): keep
           // the section visible with whatever we last had rather than
           // making it vanish under the user.
         }
       } catch {
-        if (!isCurrent()) return;
-        // Only hide when we've never resolved: the command may be absent
-        // (sync_v2 off). Once we've been available, this is a transient
-        // status failure — keep the last state instead of flipping off.
-        if (!everAvailableRef.current) {
-          setAvailable(false);
-          setServerName(null);
-          setPlaylists([]);
-        }
+        // The command may be absent (sync_v2 off), and nothing was ever
+        // shown. Once this profile's source has been, the failure is
+        // transient: the last state stays instead of flipping off.
       }
     })();
-  }, []);
+  }, [profileId]);
 
   useEffect(() => {
+    shownRef.current = profileId;
     refresh();
     const onChange = () => refresh();
     window.addEventListener("waveflow:remote-changed", onChange);
@@ -95,7 +109,7 @@ export function RemoteSourceProvider({ children }: { children: ReactNode }) {
       void settled.then((stop) => stop());
       void synced.then((stop) => stop());
     };
-  }, [refresh]);
+  }, [refresh, profileId]);
 
   const value = useMemo<RemoteSourceState>(
     () => ({ available, serverName, playlists, refresh }),

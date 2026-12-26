@@ -14,6 +14,7 @@ import { useSleepTimer } from "../../hooks/useSleepTimer";
 import { usePlayerBarLayout } from "../../hooks/usePlayerBarLayout";
 import { useWebRadioFavorites } from "../../hooks/useWebRadioFavorites";
 import { Artwork } from "../common/Artwork";
+import { NowPlayingPlaylistButton } from "./NowPlayingPlaylistButton";
 import { NowPlayingTitleLink } from "./NowPlayingTitleLink";
 import { ArtistLink } from "../common/ArtistLink";
 import { HiResBadge } from "../common/HiResBadge";
@@ -247,6 +248,7 @@ export function PlayerBar({
                 <Heart size={18} className={isLiked ? "fill-current" : ""} />
               </button>
             ) : null}
+            {layout.showAddToPlaylist && <NowPlayingPlaylistButton />}
           </div>
 
           {/* Center: Controls */}
@@ -338,6 +340,7 @@ export function PlayerBar({
               empty and always renders — it is one of the places a
               locked overlay can be unlocked from. */}
             <MoreActionsMenu
+              pinAddToPlaylist={layout.showAddToPlaylist}
               pinAbLoop={layout.showAbLoop}
               pinSleepTimer={layout.showSleepTimer}
               pinEqPreset={layout.showEqPreset}

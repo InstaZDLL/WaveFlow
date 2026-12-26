@@ -25,9 +25,6 @@ import {
   type ContextMenuPoint,
 } from "./ContextMenu";
 import type { Track } from "../../lib/tauri/track";
-import type { Playlist } from "../../lib/tauri/playlist";
-import { resolvePlaylistColor } from "../../lib/playlistVisuals";
-import { PlaylistIcon } from "../../lib/PlaylistIcon";
 import { isNetworkPath } from "../../lib/networkTracks";
 import { isRemoteTrack } from "../../lib/playerSources";
 import { TrackMoodSubmenu } from "./TrackMoodSubmenu";
@@ -39,7 +36,6 @@ import { openClipForTrack } from "../../lib/clipPlayer";
 export interface TrackContextMenuProps {
   point: ContextMenuPoint;
   track: Track;
-  playlists: Playlist[];
   isLiked: boolean;
   /** Set when the menu is opened from inside a playlist view; enables
    *  the "Remove from this playlist" item. */
@@ -48,9 +44,8 @@ export interface TrackContextMenuProps {
   onPlayNext: (trackId: number) => void;
   onAddToQueue: (trackId: number) => void;
   onStartRadio: (trackId: number) => void;
-  onAddToPlaylist: (playlistId: number, trackId: number) => void;
-  /** "New playlist" with this track in it. */
-  onCreatePlaylist: (trackId: number) => void;
+  /** Opens the "Add to playlist" window where the menu was. */
+  onAddToPlaylist: (trackId: number) => void;
   onToggleLike: (trackId: number) => void;
   /** Set a 0-5 star rating, or `null` to clear. Wired through to
    *  the `set_track_rating` backend command (which writes POPM into
@@ -84,14 +79,13 @@ interface ArtistEntry {
 /**
  * Spotify-style right-click menu for a track row. Composes the generic
  * ContextMenu primitive with the track-specific actions: queue ops,
- * playlist add (submenu), like toggle, navigation to album/artist
+ * playlist add, like toggle, navigation to album/artist
  * (submenu when multi-artist), reveal-in-explorer, and remove-from-playlist
  * when relevant.
  */
 export function TrackContextMenu({
   point,
   track,
-  playlists,
   isLiked,
   currentPlaylistId,
   onClose,
@@ -99,7 +93,6 @@ export function TrackContextMenu({
   onAddToQueue,
   onStartRadio,
   onAddToPlaylist,
-  onCreatePlaylist,
   onToggleLike,
   onSetRating,
   ratingUnread,
@@ -117,9 +110,6 @@ export function TrackContextMenu({
   // entry appears once the disk has answered, and only when there is one.
   const clip = useTrackClip(track);
   const artists = parseArtistList(track.artist_ids, track.artist_name);
-  // A smart playlist is rebuilt from its rules, so a track added by hand
-  // would vanish at the next regeneration. The backend refuses it too.
-  const editablePlaylists = playlists.filter((pl) => pl.is_smart !== 1);
   // Round POPM 0-255 to the nearest integer star (0-5) for the
   // current-rating chip on the submenu trigger. Sub-star precision
   // (half stars) is supported via the modal's slider — the context
@@ -176,46 +166,11 @@ export function TrackContextMenu({
 
       <ContextMenuSeparator />
 
-      <ContextMenuSub
+      <ContextMenuItem
         icon={<Plus size={14} />}
         label={t("trackActions.addToPlaylist")}
-      >
-        {/* `overscroll-contain`: reaching the end of the list must not
-            scroll the page behind it, which closes the menu. */}
-        <div className="max-h-64 overflow-y-auto overscroll-contain">
-          {editablePlaylists.length === 0 ? (
-            <div className="px-3 py-2 text-xs text-zinc-400">
-              {t("trackActions.noPlaylists")}
-            </div>
-          ) : (
-            editablePlaylists.map((pl) => {
-              const color = resolvePlaylistColor(pl.color_id);
-              return (
-                <button
-                  key={pl.id}
-                  type="button"
-                  role="menuitem"
-                  onClick={closeAfter(() => onAddToPlaylist(pl.id, track.id))}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-start text-sm text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-                >
-                  <span
-                    className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${color.tileBg} ${color.tileText}`}
-                  >
-                    <PlaylistIcon iconId={pl.icon_id} size={12} />
-                  </span>
-                  <span className="truncate">{pl.name}</span>
-                </button>
-              );
-            })
-          )}
-        </div>
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          icon={<Plus size={14} />}
-          label={t("trackActions.createPlaylist")}
-          onSelect={closeAfter(() => onCreatePlaylist(track.id))}
-        />
-      </ContextMenuSub>
+        onSelect={closeAfter(() => onAddToPlaylist(track.id))}
+      />
 
       <ContextMenuItem
         icon={

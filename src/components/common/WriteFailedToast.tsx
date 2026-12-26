@@ -19,10 +19,10 @@ interface Shown {
 }
 
 /**
- * Says that a like or an addition to a playlist was not saved. The heart
- * and the playlist stay as they were either way, so without a word the user
- * would take the click for one the app ignored, or count on a change that
- * never landed.
+ * Says that a like, tracks put in a playlist or taken out of it, or a
+ * change to the folders was not saved. The view stays as it was either way,
+ * so without a word the user would take the click for one the app ignored,
+ * or count on a change that never landed.
  *
  * Fed by `waveflow:write-failed`, which the like and playlist wrappers
  * dispatch when their command rejects.
@@ -69,13 +69,7 @@ export function WriteFailedToast() {
             className="shrink-0 text-amber-500"
             aria-hidden="true"
           />
-          <span>
-            {t(
-              shown.kind === "like"
-                ? "writeFailed.like"
-                : "writeFailed.playlist",
-            )}
-          </span>
+          <span>{t(`writeFailed.${shown.kind}`)}</span>
         </div>
       )}
     </div>,

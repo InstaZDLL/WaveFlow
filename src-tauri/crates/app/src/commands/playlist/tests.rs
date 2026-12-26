@@ -111,3 +111,130 @@ async fn an_order_read_before_the_playlist_changed_exports_nothing() {
         })
     ));
 }
+
+async fn stored(pool: &sqlx::SqlitePool) -> Vec<(i64, i64)> {
+    sqlx::query_as(
+        "SELECT track_id, position FROM playlist_track WHERE playlist_id = 10 ORDER BY position",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Taking back what an add put in leaves the playlist as it was, the tracks
+/// it already held included: the add names what it inserted, not what it was
+/// asked for.
+#[tokio::test]
+async fn an_add_taken_back_leaves_what_was_there_before() {
+    let pool = profile(&[
+        (1, "/music/a.flac", true),
+        (2, "/music/b.flac", true),
+        (3, "/music/c.flac", true),
+        (4, "/music/d.flac", true),
+    ])
+    .await;
+    let mut conn = pool.acquire().await.unwrap();
+    remove_tracks_conn(&mut conn, 10, &[3, 4], 2).await.unwrap();
+    assert_eq!(
+        append_tracks_conn(&mut conn, 10, &[2, 3, 4, 3], 3)
+            .await
+            .unwrap(),
+        [3, 4]
+    );
+    let removed = remove_tracks_conn(&mut conn, 10, &[3, 4, 99], 4)
+        .await
+        .unwrap();
+    assert_eq!(removed, [4, 3]);
+    drop(conn);
+    assert_eq!(stored(&pool).await, [(1, 0), (2, 1)]);
+}
+
+#[tokio::test]
+async fn removing_from_the_middle_keeps_the_positions_dense() {
+    let pool = profile(&[
+        (1, "/music/a.flac", true),
+        (2, "/music/b.flac", true),
+        (3, "/music/c.flac", true),
+        (4, "/music/d.flac", true),
+    ])
+    .await;
+    let mut conn = pool.acquire().await.unwrap();
+    remove_tracks_conn(&mut conn, 10, &[1, 3], 2).await.unwrap();
+    drop(conn);
+    assert_eq!(stored(&pool).await, [(2, 0), (4, 1)]);
+}
+
+/// Counted once each however often the target names a track, and a smart
+/// playlist is never offered as a place something is already in.
+#[tokio::test]
+async fn a_membership_counts_each_track_once_and_no_smart_playlist() {
+    let pool = profile(&[(1, "/music/a.flac", true), (2, "/music/b.flac", true)]).await;
+    sqlx::raw_sql(
+        "INSERT INTO playlist (id, name, is_smart, created_at, updated_at)
+         VALUES (11, 'Empty', 0, 1, 1), (12, 'Smart', 1, 1, 1);
+         INSERT INTO playlist_track (playlist_id, track_id, position, added_at)
+         VALUES (12, 1, 0, 1);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let membership = membership_of(&pool, vec![1, 1, 2, 77]).await.unwrap();
+    assert_eq!(membership.total, 3);
+    assert_eq!(
+        membership.playlists,
+        [PlaylistHolding {
+            playlist_id: 10,
+            held: 2
+        }]
+    );
+}
+
+/// "New playlist" in the window makes the playlist, then fills it. A switch
+/// between the two leaves the playlist of that number in the other profile as
+/// it was, and the right profile takes the tracks.
+#[cfg(feature = "sync_v2")]
+#[tokio::test]
+async fn an_add_for_a_profile_since_left_is_refused() {
+    use crate::state::ActiveProfile;
+
+    let tracks = [(1, "/music/a.flac", true), (2, "/music/b.flac", true)];
+    let (a, b) = (profile(&tracks).await, profile(&tracks).await);
+    for pool in [&a, &b] {
+        sqlx::raw_sql(
+            "INSERT INTO playlist (id, name, created_at, updated_at) VALUES (11, 'New', 1, 1)",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    let held = |pool: sqlx::SqlitePool| async move {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM playlist_track WHERE playlist_id = 11")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let app_db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    let state = AppState::for_test(dir.path().to_path_buf(), app_db).await;
+    *state.profile.write().await = Some(ActiveProfile::for_test(2, b.clone()));
+
+    let refused = add_tracks(&state, 11, &[1, 2], Some(1)).await;
+    assert!(
+        matches!(
+            refused,
+            Err(AppError::ProfileChanged {
+                expected: 1,
+                active: Some(2)
+            })
+        ),
+        "unexpected outcome: {refused:?}",
+    );
+    assert_eq!(held(b).await, 0);
+
+    *state.profile.write().await = Some(ActiveProfile::for_test(1, a.clone()));
+    assert_eq!(
+        add_tracks(&state, 11, &[1, 2], Some(1)).await.unwrap(),
+        [1, 2]
+    );
+    assert_eq!(held(a).await, 2);
+}

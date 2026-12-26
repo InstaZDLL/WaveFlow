@@ -669,7 +669,6 @@
       "play": "폴더 재생",
       "queue": "재생 대기열에 추가",
       "playNext": "다음에 재생",
-      "newPlaylist": "새 재생 목록",
       "batchTag": "태그 일괄 편집",
       "densityList": "목록"
     },
@@ -1364,12 +1363,11 @@
     "rating": "평점",
     "ratingNone": "평점 없음",
     "batchEdit": "{{count}}곡의 태그 편집…",
-    "addToPlaylistNamed": "“{{name}}”에 추가",
-    "removeFromPlaylistNamed": "“{{name}}”에서 제거",
     "moods": "분위기",
     "moodAddTo": "추가할 분위기",
     "moodRemoveFrom": "제외할 분위기",
-    "replaceFile": "파일 바꾸기…"
+    "replaceFile": "파일 바꾸기…",
+    "locateCurrent": "현재 곡 보기"
   },
   "batchTagEdit": {
     "title": "태그 일괄 편집",
@@ -4297,7 +4295,9 @@
   },
   "writeFailed": {
     "like": "좋아요를 저장하지 못했습니다. 잠시 후 다시 시도하세요.",
-    "playlist": "플레이리스트에 트랙을 추가하지 못했습니다. 잠시 후 다시 시도하세요."
+    "playlist": "플레이리스트에 트랙을 추가하지 못했습니다. 잠시 후 다시 시도하세요.",
+    "playlistRemoval": "플레이리스트에서 트랙을 제거하지 못했습니다. 잠시 후 다시 시도하세요.",
+    "playlistFolder": "재생 목록 폴더를 변경하지 못했습니다. 잠시 후 다시 시도하세요."
   },
   "moodCuration": {
     "open": "분위기 편집",
@@ -5273,5 +5273,39 @@
     "failedHelp": "여기에는 만들어졌습니다. 원인은 WaveFlow 로그에 있습니다.",
     "noAccount": "여기에는 만들어졌지만, 로그인한 서버 계정이 없습니다.",
     "notFilled": "이곳의 재생목록에 곡을 추가하지 못했습니다."
+  },
+  "playlistFolders": {
+    "new": "새 폴더",
+    "newEllipsis": "새 폴더…",
+    "newInside": "안에 새 폴더…",
+    "create": "만들기",
+    "rename": "이름 바꾸기…",
+    "renameTitle": "폴더 이름 바꾸기",
+    "nameLabel": "폴더 이름",
+    "delete": "폴더 삭제",
+    "deleteEllipsis": "폴더 삭제…",
+    "deleteTitle": "‘{{name}}’ 폴더를 삭제할까요?",
+    "deleteKeeps": "재생 목록은 삭제되지 않으며, 안의 모든 항목이 최상위로 이동합니다.",
+    "deleteKeepsIn": "재생 목록은 삭제되지 않으며, 안의 모든 항목이 ‘{{name}}’(으)로 이동합니다.",
+    "moveTo": "이동",
+    "topLevel": "최상위",
+    "trail": "열린 폴더",
+    "emptyTitle": "빈 폴더입니다",
+    "emptyHint": "재생 목록을 여기로 끌어오거나 메뉴의 ‘이동’을 사용하세요."
+  },
+  "playlistPicker": {
+    "search": "재생 목록 또는 폴더 찾기",
+    "sortLabel": "재생 목록 정렬",
+    "sortName": "이름순",
+    "sortRecent": "최근 사용",
+    "noMatch": "재생 목록을 찾을 수 없음",
+    "holds": "이 폴더의 재생 목록에 이미 있음",
+    "unavailable": {
+      "radio": "라디오 방송국은 재생 목록에 추가할 수 없습니다",
+      "podcast": "에피소드는 재생 목록에 추가할 수 없습니다",
+      "file": "재생 목록에 추가하려면 이 파일을 가져오세요",
+      "server": "이 곡은 라이브러리가 아니라 서버에 있습니다"
+    },
+    "unreadable": "재생 목록의 내용을 읽지 못했습니다. 다시 시도하려면 재생 목록을 클릭하세요."
   }
 }

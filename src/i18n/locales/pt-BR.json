@@ -703,7 +703,6 @@
       "play": "Reproduzir a pasta",
       "queue": "Adicionar à fila",
       "playNext": "Reproduzir a seguir",
-      "newPlaylist": "Nova playlist",
       "batchTag": "Editar tags em lote",
       "densityList": "Lista"
     },
@@ -1420,12 +1419,11 @@
     "rating": "Avaliação",
     "ratingNone": "Sem avaliação",
     "batchEdit": "Editar tags de {{count}} faixas…",
-    "addToPlaylistNamed": "Adicionar a “{{name}}”",
-    "removeFromPlaylistNamed": "Remover de “{{name}}”",
     "moods": "Humores",
     "moodAddTo": "Adicionar a",
     "moodRemoveFrom": "Remover de",
-    "replaceFile": "Substituir arquivo…"
+    "replaceFile": "Substituir arquivo…",
+    "locateCurrent": "Mostrar a faixa atual"
   },
   "batchTagEdit": {
     "title": "Editar tags em lote",
@@ -4436,7 +4434,9 @@
   },
   "writeFailed": {
     "like": "As curtidas não foram atualizadas. Tente de novo daqui a pouco.",
-    "playlist": "As faixas não foram adicionadas à playlist. Tente de novo daqui a pouco."
+    "playlist": "As faixas não foram adicionadas à playlist. Tente de novo daqui a pouco.",
+    "playlistRemoval": "As faixas não foram removidas da playlist. Tente de novo daqui a pouco.",
+    "playlistFolder": "Pastas de playlists não alteradas. Tente de novo em instantes."
   },
   "moodCuration": {
     "open": "Editar humores",
@@ -5447,5 +5447,39 @@
     "failedHelp": "Ela foi criada aqui mesmo assim. A causa está no log do WaveFlow.",
     "noAccount": "Ela foi criada aqui mesmo assim, mas nenhuma conta do servidor está conectada.",
     "notFilled": "Não foi possível adicionar as faixas à playlist daqui."
+  },
+  "playlistFolders": {
+    "new": "Nova pasta",
+    "newEllipsis": "Nova pasta…",
+    "newInside": "Nova pasta dentro desta…",
+    "create": "Criar",
+    "rename": "Renomear…",
+    "renameTitle": "Renomear pasta",
+    "nameLabel": "Nome da pasta",
+    "delete": "Excluir pasta",
+    "deleteEllipsis": "Excluir pasta…",
+    "deleteTitle": "Excluir a pasta “{{name}}”?",
+    "deleteKeeps": "Nenhuma playlist é excluída: todo o conteúdo vai para o primeiro nível.",
+    "deleteKeepsIn": "Nenhuma playlist é excluída: todo o conteúdo vai para “{{name}}”.",
+    "moveTo": "Mover para",
+    "topLevel": "Primeiro nível",
+    "trail": "Pasta aberta",
+    "emptyTitle": "Esta pasta está vazia",
+    "emptyHint": "Arraste playlists para cá ou use “Mover para” no menu delas."
+  },
+  "playlistPicker": {
+    "search": "Buscar uma playlist ou pasta",
+    "sortLabel": "Ordenar as playlists",
+    "sortName": "Alfabética",
+    "sortRecent": "Recentes",
+    "noMatch": "Nenhuma playlist encontrada",
+    "holds": "Já está em uma playlist desta pasta",
+    "unavailable": {
+      "radio": "Uma rádio não pode ir para uma playlist",
+      "podcast": "Um episódio não pode ir para uma playlist",
+      "file": "Importe este arquivo para adicioná-lo a uma playlist",
+      "server": "Esta faixa está no servidor, não na sua biblioteca"
+    },
+    "unreadable": "Não foi possível ler o conteúdo das playlists. Clique em uma playlist para tentar de novo."
   }
 }

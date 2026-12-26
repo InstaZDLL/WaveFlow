@@ -17,9 +17,11 @@ export type CoverAction = "none" | "now_playing" | "immersive";
  * choice is per-listener (a kid's profile may want a calmer bar).
  *
  * Defaults are picked to match the pre-customization behaviour so
- * existing users see zero change after the upgrade.
+ * existing users see zero change after the upgrade. "Add to playlist"
+ * came later, and is shown.
  */
 export interface PlayerBarLayout {
+  showAddToPlaylist: boolean;
   showLyrics: boolean;
   showQueue: boolean;
   showDevice: boolean;
@@ -41,6 +43,7 @@ type BoolKey = Exclude<keyof PlayerBarLayout, "coverAction">;
  * under its own non-`show_` key because it isn't a boolean.
  */
 export const PLAYER_BAR_LAYOUT_KEYS = {
+  showAddToPlaylist: "ui.show_add_to_playlist",
   showLyrics: "ui.show_lyrics",
   showQueue: "ui.show_queue",
   showDevice: "ui.show_device",
