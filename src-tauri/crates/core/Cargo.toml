@@ -186,9 +186,9 @@ ape-decoder = "=0.3.2"
 # AAC that symphonia refuses at the open: more than two channels, PCE
 # layouts, explicit HE-AAC, Main, LTP, LD, ELD. Pure Rust, no dependency,
 # no build script. Pinned exactly: `audio_format::aac` reads its public
-# layout tables, and the measurements behind adopting it are of this
-# release (see that module).
-rusty_aac = "=2.3.0"
+# layout tables, and a new release is compared with the one measured before
+# it is taken (see that module).
+rusty_aac = "=2.3.1"
 
 # Resampling for playback (`playback` feature).
 rubato = { version = "5.0", optional = true }
@@ -265,7 +265,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"], optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"], optional = true }
-mdns-sd = { version = "0.22", optional = true }
+mdns-sd = { version = "0.23", optional = true }
 if-addrs = { version = "0.16", optional = true }
 socket2 = { version = "0.6", optional = true }
 spake2 = { version = "0.4", optional = true }
