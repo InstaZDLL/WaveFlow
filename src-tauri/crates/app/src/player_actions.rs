@@ -623,7 +623,7 @@ pub(crate) fn volume_writes() -> std::sync::MutexGuard<'static, u64> {
 pub async fn set_volume(app: &AppHandle, value: f32) -> AppResult<f32> {
     let engine = app.state::<Arc<AudioEngine>>();
     let clamped = value.clamp(0.0, 1.0);
-    {
+    let write = {
         // Counted under the lock the sleep timer's fade writes under, so
         // the fade sees this choice before its next step and leaves it.
         let mut writes = volume_writes();
@@ -634,7 +634,8 @@ pub async fn set_volume(app: &AppHandle, value: f32) -> AppResult<f32> {
         // old value and three presses would move the volume one step.
         engine.shared().set_volume(clamped);
         *writes += 1;
-    }
+        *writes
+    };
     // Emitted after the clamp so every listener adopts the value the
     // engine really got.
     let _ = app.emit(
@@ -642,23 +643,51 @@ pub async fn set_volume(app: &AppHandle, value: f32) -> AppResult<f32> {
         commands::player::VolumeChangedPayload { volume: clamped },
     );
 
-    if let Ok(pool) = app.state::<AppState>().require_profile_pool().await {
-        let as_int = (clamped * 100.0).round() as i64;
-        let now = chrono::Utc::now().timestamp_millis();
-        if let Err(err) = sqlx::query(
-            "UPDATE profile_setting
-                SET value = ?, updated_at = ?
-              WHERE key = 'player.volume'",
-        )
-        .bind(as_int.to_string())
-        .bind(now)
-        .execute(&*pool)
-        .await
-        {
+    if let Ok((pool, profile_id)) = app.state::<AppState>().require_profile_snapshot().await {
+        if let Err(err) = save_volume(&pool, profile_id, clamped, write).await {
             tracing::warn!(%err, "player.volume not saved");
         }
     }
     Ok(clamped)
+}
+
+/// Save the level of the `write`th volume the user set, unless a later one
+/// was asked to be saved in the same profile: of two at once, the last one heard is the one
+/// kept, and a slider's moves do not queue up behind a busy database.
+///
+/// In an order of its own, not the other settings' turn: the volume is
+/// heard before it is saved, so what orders it is its count.
+pub(crate) async fn save_volume(
+    pool: &sqlx::SqlitePool,
+    profile_id: i64,
+    volume: f32,
+    write: u64,
+) -> sqlx::Result<()> {
+    /// The profile saved into last, and the newest write asked for in it.
+    static NEWEST: std::sync::Mutex<(i64, u64)> = std::sync::Mutex::new((0, 0));
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let newest = || NEWEST.lock().unwrap_or_else(|e| e.into_inner());
+    {
+        let mut newest = newest();
+        if newest.0 != profile_id || newest.1 < write {
+            *newest = (profile_id, write);
+        }
+    }
+    let _saving = ONE_AT_A_TIME.lock().await;
+    let (profile, latest) = *newest();
+    if profile == profile_id && latest > write {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE profile_setting
+            SET value = ?, updated_at = ?
+          WHERE key = 'player.volume'",
+    )
+    .bind(((volume * 100.0).round() as i64).to_string())
+    .bind(chrono::Utc::now().timestamp_millis())
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Move the volume by `delta` points of 100, the step the in-app arrow

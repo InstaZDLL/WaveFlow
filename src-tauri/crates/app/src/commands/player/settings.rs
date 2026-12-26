@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::RwLock;
 
 use crate::{
-    audio::{replay_gain::GainMode, AudioEngine},
+    audio::{engine::AudioCmd, replay_gain::GainMode, state::SharedPlayback, AudioEngine},
     error::{AppError, AppResult},
     queue::{self},
     state::{lease_profile, while_profile_is, ActiveProfile},
@@ -135,15 +135,8 @@ impl SettingType {
     }
 }
 
-/// Upsert one `profile_setting` row, and report a failure to the caller.
-///
-/// The commands call it **before** they hand the value to the engine, and
-/// return its error: a value the database refuses then never reaches the
-/// engine, and the control that asked rolls back to what both still hold.
-/// It used to run after, with its error dropped — the pre-amp, the fallback
-/// gain and the playback speed were written with a marker the table's
-/// CHECK refuses, every write failed, and the switch, the engine and a
-/// page reset all reported a success the next launch undid.
+/// [`write_setting`] in a statement of its own, for a setting that is one
+/// row and not saved in a turn: the output device and the exclusive mode.
 pub(super) async fn persist_setting(
     pool: &sqlx::SqlitePool,
     key: &str,
@@ -153,8 +146,17 @@ pub(super) async fn persist_setting(
     write_setting(pool, key, value, value_type).await
 }
 
-/// [`persist_setting`] on whatever runs the statement: a transaction's
-/// connection, for rows that are saved together or not at all.
+/// Upsert one `profile_setting` row, and report a failure to the caller.
+/// On whatever runs the statement: a transaction's connection, for rows
+/// that are saved together or not at all.
+///
+/// A setting is saved **before** the engine gets it, and the error of the
+/// write is returned: a value the database refuses then never reaches the
+/// engine, and the control that asked rolls back to what both still hold.
+/// It used to run after, with its error dropped — the pre-amp, the fallback
+/// gain and the playback speed were written with a marker the table's
+/// CHECK refuses, every write failed, and the switch, the engine and a
+/// page reset all reported a success the next launch undid.
 pub(super) async fn write_setting<'e>(
     executor: impl sqlx::SqliteExecutor<'e>,
     key: &str,
@@ -192,8 +194,40 @@ pub(super) fn bool_row(key: &'static str, enabled: bool) -> (&'static str, Strin
     )
 }
 
+/// Held by whatever takes an audio setting from its row to the engine or
+/// from the engine to its row, over the whole way: of two changes at once,
+/// the one saved last is the one that plays, and a restore never puts back
+/// what it read before a change.
+///
+/// One turn for all of them, since a restore covers them all. Taken before
+/// the profile lock, which is only ever held under it for a moment. A
+/// profile switch takes the profile lock alone, then restores the next
+/// profile's settings in a turn of its own.
+///
+/// Not reentrant: what runs in a turn already saves through
+/// [`save_in_turn`], never through [`save_then_apply`], which takes one.
+pub(super) static SETTING_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Wait for the turn of a change to the profile `expected`, or to the one
+/// active as the change is asked for (`None` back: there was none). The
+/// change then goes to that profile or fails: another one may be active by
+/// the time the turn comes.
+///
+/// Its id only, never a lease over the wait: a switch waits for the leases
+/// of the profile it leaves.
+pub(super) async fn turn_for(
+    slot: &RwLock<Option<ActiveProfile>>,
+    expected: Option<i64>,
+) -> (tokio::sync::MutexGuard<'static, ()>, Option<i64>) {
+    let profile_id = match expected {
+        Some(id) => Some(id),
+        None => lease_profile(slot, None).await.ok().map(|(_, id)| id),
+    };
+    (SETTING_TURN.lock().await, profile_id)
+}
+
 /// Save a setting into the profile its control was acted on, then apply
-/// it to the engine (issue #996).
+/// it to the engine (issue #996), in a turn of its own ([`SETTING_TURN`]).
 ///
 /// `expected` is that profile's id, as the frontend captured it when the
 /// user acted:
@@ -204,34 +238,65 @@ pub(super) fn bool_row(key: &'static str, enabled: bool) -> (&'static str, Strin
 ///   neither saves nor applies anything. A switch landing between the
 ///   click and the command can no longer write one profile's choice into
 ///   the next one.
-/// - **`None`** — whatever profile is active, for a caller with no profile
-///   in mind. With none active at all the setting is applied without being
-///   saved, the contract these commands have always had.
-///
-/// Saved first, then applied: a value the database refuses never reaches
-/// the engine. The lease is released before the engine is touched, and
-/// the engine is touched only while the profile the rows went into is
-/// still the active one ([`while_profile_is`]): a switch that got in
-/// between has restored, or is about to restore, the next profile's own
-/// values, and a stale command must not overwrite them. The rows are saved
-/// either way — they belong to that profile.
+/// - **`None`** — whatever profile is active as the command is called, for
+///   a caller with no profile in mind; one that is left before the turn
+///   comes fails the same way. With none active at all the setting is
+///   applied without being saved, the contract these commands have always
+///   had.
 pub(super) async fn save_then_apply(
     profile: &RwLock<Option<ActiveProfile>>,
     expected: Option<i64>,
     rows: &[(&str, String, SettingType)],
     apply: impl FnOnce() -> AppResult<()>,
 ) -> AppResult<()> {
-    let written = match lease_profile(profile, expected).await {
-        Ok((pool, profile_id)) => {
-            for (key, value, value_type) in rows {
-                persist_setting(&pool, key, value, *value_type).await?;
-            }
-            Some(profile_id)
+    let (_turn, profile_id) = turn_for(profile, expected).await;
+    save_in_turn(profile, profile_id, rows, apply).await
+}
+
+/// [`save_then_apply`] for a setting that needs a profile to be kept in:
+/// with none active it fails, and nothing is applied.
+pub(super) async fn save_to_profile_then_apply(
+    profile: &RwLock<Option<ActiveProfile>>,
+    expected: Option<i64>,
+    rows: &[(&str, String, SettingType)],
+    apply: impl FnOnce() -> AppResult<()>,
+) -> AppResult<()> {
+    let (_turn, profile_id) = turn_for(profile, expected).await;
+    let profile_id = profile_id.ok_or(AppError::NoActiveProfile)?;
+    save_in_turn(profile, Some(profile_id), rows, apply).await
+}
+
+/// [`save_then_apply`] for a change whose turn it is, `profile_id` as
+/// [`turn_for`] gave it: with no profile it is applied without being saved,
+/// unless one was opened in the meantime.
+///
+/// Saved first, all the rows or none, then applied: a value the database
+/// refuses never reaches the engine. The lease is released before the
+/// engine is touched, and the engine is touched only while the profile the
+/// rows went into is still the active one ([`while_profile_is`]): a switch
+/// that got in between has restored, or is about to restore, the next
+/// profile's own values, and a stale command must not overwrite them. The
+/// rows are saved either way — they belong to that profile.
+pub(super) async fn save_in_turn(
+    profile: &RwLock<Option<ActiveProfile>>,
+    profile_id: Option<i64>,
+    rows: &[(&str, String, SettingType)],
+    apply: impl FnOnce() -> AppResult<()>,
+) -> AppResult<()> {
+    if profile_id.is_none() {
+        return while_profile_is(profile, None, apply)
+            .await
+            .unwrap_or(Err(AppError::NoActiveProfile));
+    }
+    {
+        let (pool, _) = lease_profile(profile, profile_id).await?;
+        let mut tx = pool.begin().await?;
+        for (key, value, value_type) in rows {
+            write_setting(&mut *tx, key, value, *value_type).await?;
         }
-        Err(AppError::NoActiveProfile) => None,
-        Err(err) => return Err(err),
-    };
-    while_profile_is(profile, written, apply)
+        tx.commit().await?;
+    }
+    while_profile_is(profile, profile_id, apply)
         .await
         .unwrap_or(Ok(()))
 }
@@ -262,6 +327,30 @@ pub(super) async fn read_bool_setting(pool: &sqlx::SqlitePool, key: &str, defaul
         .unwrap_or(default)
 }
 
+/// What [`restore_profile_audio_settings`] is run for.
+#[derive(Clone, Copy)]
+pub(crate) enum SettingsRestore {
+    /// A launch or a profile switch: everything, whatever the engine holds.
+    ///
+    /// The volume comes back whatever the sleep timer's fade is doing, and
+    /// counts as a level the user chose, so a fade under way leaves it alone
+    /// and does not restore over it. Not over a level the user set once the
+    /// profile was there: `volume_writes` is their count
+    /// ([`crate::player_actions::volume_writes`]) as it became active.
+    Activate { volume_writes: u64 },
+    /// A page reading the player's state (a main window rebuilt from the
+    /// tray, the mini-player): the profile's settings came back when it was
+    /// activated, and two of them are left as they are.
+    ///
+    /// - The volume: a level the user set is heard before it is saved, and
+    ///   the sleep timer's fade is never saved, so the row can be older than
+    ///   what the engine holds.
+    /// - The speed: a change made while a track plays is the decoder's to
+    ///   apply, which moves the clock at the speed before it. Stored ahead of
+    ///   its command, it would move the position.
+    Rehydrate,
+}
+
 /// Restore the active profile's audio settings into the engine's
 /// process-wide atomics.
 ///
@@ -275,268 +364,235 @@ pub(super) async fn read_bool_setting(pool: &sqlx::SqlitePool, key: &str, defaul
 /// than left to whichever `player_get_state` the frontend makes
 /// next — because every getter reads these atomics and nothing
 /// orders those reads against that call.
-/// Whose volume [`restore_profile_audio_settings`] puts back.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum VolumeRestore {
-    /// A launch or a profile switch: the profile's level, whatever the
-    /// sleep timer's fade is doing, and counted as a level the user chose,
-    /// so a fade under way leaves it alone and does not restore over it.
-    Activate,
-    /// A page reading the player's state (a main window rebuilt from the
-    /// tray, the mini-player): not under a fade, which holds the volume
-    /// and puts the level back itself.
-    Rehydrate,
-}
-
 pub(crate) async fn restore_profile_audio_settings(
     slot: &RwLock<Option<ActiveProfile>>,
     profile_id: i64,
     pool: &sqlx::SqlitePool,
     engine: &AudioEngine,
-    restore: VolumeRestore,
+    restore: SettingsRestore,
 ) {
-    // Volume first, and unconditionally: a profile that never moved the
-    // knob is at full volume, not at the level the profile before it
-    // chose. `1.0` is what `SharedPlayback::new` starts from. Read here
-    // rather than through a helper of its own so a failed query is
-    // logged like every other setting in this function; the row is an
-    // int 0-100, written by `player_set_volume` below and by MPD.
-    let volume = read_setting(pool, "player.volume")
-        .await
-        .and_then(|v| v.parse::<i64>().ok())
-        .map(|v| (v.clamp(0, 100) as f32) / 100.0)
-        .unwrap_or(1.0);
-    match restore {
-        VolumeRestore::Activate => {
-            let mut writes = crate::player_actions::volume_writes();
-            engine.shared().set_volume(volume);
-            *writes += 1;
+    restore_settings(
+        slot,
+        profile_id,
+        pool,
+        engine.shared(),
+        restore,
+        // Refused only by a decoder that is gone, which plays nothing.
+        |cmd| drop(engine.send(cmd)),
+        |stored| {
+            // The two that live outside `SharedPlayback`.
+            engine.set_pause_on_device_loss(stored.pause_on_device_loss);
+            crate::power::set_enabled(stored.keep_awake);
+        },
+    )
+    .await;
+}
+
+/// [`restore_profile_audio_settings`] on the shared playback state rather
+/// than on the engine, so a test can drive it: `send` hands a command to the
+/// decoder, `apply_rest` applies what is not in the shared state.
+///
+/// In one turn ([`SETTING_TURN`]) from the first row read to the last value
+/// applied: a change cannot fall in between and be undone. Applied in one
+/// step, and only while `profile_id` is the active profile.
+///
+/// A profile that is activated has the settings of [`StoredSettings::queued`]
+/// both stored, for the views that read them next, and sent: a change made in
+/// the profile before it may still be in the decoder's queue, behind a track
+/// slow to open, and would otherwise be applied over them.
+pub(super) async fn restore_settings(
+    slot: &RwLock<Option<ActiveProfile>>,
+    profile_id: i64,
+    pool: &sqlx::SqlitePool,
+    shared: &SharedPlayback,
+    restore: SettingsRestore,
+    send: impl Fn(AudioCmd),
+    apply_rest: impl FnOnce(&StoredSettings),
+) {
+    let _turn = SETTING_TURN.lock().await;
+    let stored = StoredSettings::read(pool).await;
+    while_profile_is(slot, Some(profile_id), || {
+        if let SettingsRestore::Activate { volume_writes } = restore {
+            {
+                let mut writes = crate::player_actions::volume_writes();
+                if *writes == volume_writes {
+                    shared.set_volume(stored.volume);
+                    send(AudioCmd::SetVolume(stored.volume));
+                    *writes += 1;
+                }
+            }
+            // The raw store and not `set_playback_speed`, which would also
+            // rebase `samples_played` / `base_offset_ms` against a position
+            // we haven't loaded yet, moving the resume point off the
+            // persisted value. The first track's lazy resampler init picks
+            // the speed up from there.
+            shared.restore_user_speed(stored.speed);
+            stored.queued().into_iter().for_each(&send);
         }
-        // Checked and written in one hold of the timer's lock, which every
-        // fade step also takes.
-        VolumeRestore::Rehydrate => {
-            crate::sleep_timer::unless_fading(|| engine.shared().set_volume(volume));
+        apply_rest(&stored);
+        stored.apply(shared);
+    })
+    .await;
+}
+
+/// The audio settings of a profile as its rows have them, each one at the
+/// engine's boot default when its row is missing or cannot be read. A
+/// hand-edited one is brought into bounds, here or by the setter that takes
+/// it, where the mixer or the resampler needs them.
+pub(super) struct StoredSettings {
+    volume: f32,
+    normalize: bool,
+    mono: bool,
+    balance: i32,
+    stereo_width: i32,
+    crossfade_ms: u32,
+    dsd_taps: u32,
+    dsd_dop: bool,
+    match_source_rate: bool,
+    pause_on_device_loss: bool,
+    keep_awake: bool,
+    replaygain: bool,
+    replaygain_preamp_db: f32,
+    replaygain_fallback_db: f32,
+    replaygain_prevent_clipping: bool,
+    replaygain_mode: GainMode,
+    gapless: bool,
+    speed: f32,
+    keep_pitch: bool,
+    pitch_semitones: i32,
+    eq: StoredEq,
+    smart_crossfade: bool,
+    dynamic_crossfade: bool,
+    automix: bool,
+    visualizer: bool,
+}
+
+impl StoredSettings {
+    async fn read(pool: &sqlx::SqlitePool) -> Self {
+        async fn parsed<T: std::str::FromStr>(pool: &sqlx::SqlitePool, key: &str) -> Option<T> {
+            read_setting(pool, key).await.and_then(|v| v.parse().ok())
         }
-    }
-    // Restore audio settings (normalize, mono, crossfade). Each
-    // one resolves to its boot default when the row is missing
-    // or unparseable and is stored either way — see the block
-    // comment on `audio.dsd_dop` below for why a conditional
-    // store leaks across a profile switch (#698).
-    {
-        let normalize = read_bool_setting(pool, "audio.normalize", false).await;
-        engine
-            .shared()
-            .normalize_enabled
-            .store(normalize, std::sync::atomic::Ordering::Release);
-
-        let mono = read_bool_setting(pool, "audio.mono", false).await;
-        engine
-            .shared()
-            .mono_enabled
-            .store(mono, std::sync::atomic::Ordering::Release);
-
-        // Balance and width: the centre and 100 % when the row is
-        // missing or unparseable, clamped by the setters either way.
-        let balance = read_setting(pool, "audio.balance")
-            .await
-            .and_then(|v| v.parse::<i32>().ok())
-            .unwrap_or(0);
-        engine.shared().stereo.set_balance(balance);
-        let width = read_setting(pool, "audio.stereo_width")
-            .await
-            .and_then(|v| v.parse::<i32>().ok())
-            .unwrap_or(i32::from(crate::audio::stereo::WIDTH_NEUTRAL));
-        engine.shared().stereo.set_width(width);
-
-        let crossfade_ms = read_setting(pool, "audio.crossfade_ms")
-            .await
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(0);
-        engine
-            .shared()
-            .crossfade_ms
-            .store(crossfade_ms, std::sync::atomic::Ordering::Release);
-    }
-    // DSD converter precision. `player_get_state` re-runs on
-    // every hydration (incl. after a profile switch), so resolve
-    // to a definite value every time: a missing / corrupt / out-
-    // of-set row must reset the atomic to 256 rather than leak
-    // the previous profile's choice.
-    let dsd_taps = read_setting(pool, "audio.dsd_precision")
-        .await
-        .and_then(|v| v.parse::<u32>().ok())
-        .filter(|t| DSD_TAPS_ALLOWED.contains(t))
-        .unwrap_or(256);
-    engine
-        .shared()
-        .dsd_taps
-        .store(dsd_taps, std::sync::atomic::Ordering::Release);
-    // Native DSD via DoP defaults OFF (#495) — only override the
-    // boot-time default when an explicit `true` row is found, and
-    // reset to false otherwise so a profile switch can't leak the
-    // previous profile's opt-in.
-    {
-        let dop = read_bool_setting(pool, "audio.dsd_dop", false).await;
-        engine
-            .shared()
-            .dsd_dop_enabled
-            .store(dop, std::sync::atomic::Ordering::Release);
-    }
-    // Per-track rate matching (#600), same shape and same
-    // reasoning as `dsd_dop` above: stored either way, so a
-    // profile switch cannot leak the previous profile's opt-in.
-    {
-        let match_rate = read_bool_setting(pool, "audio.match_source_rate", false).await;
-        engine
-            .shared()
-            .match_source_rate
-            .store(match_rate, std::sync::atomic::Ordering::Release);
-    }
-    // Pause on device loss (#617). It lives on the engine rather
-    // than in `SharedPlayback`, but it is profile-scoped like the
-    // two above, and this block is the one that runs on a profile
-    // *switch* — the boot read in `lib.rs` only covers the first
-    // profile of the session, so without this the second profile
-    // kept the first one's answer. Absent means on.
-    {
-        let pause_on_loss = read_bool_setting(pool, "audio.pause_on_device_loss", true).await;
-        engine.set_pause_on_device_loss(pause_on_loss);
-    }
-    // Keep the machine awake while playing (`power.rs`). Profile-scoped
-    // and read here for the same reason as the setting above. Absent
-    // means on.
-    crate::power::set_enabled(read_bool_setting(pool, "playback.keep_awake", true).await);
-    // Every ReplayGain setting resolves to its default when the
-    // row is missing or unparseable, and is stored either way —
-    // the `dsd_dop` pattern above, for the same reason: this
-    // block also runs on a profile *switch*, so a value left
-    // conditional would keep the previous profile's setting on
-    // a profile that never set one.
-    {
-        let shared = engine.shared();
-        let enabled = read_bool_setting(pool, "audio.replaygain", false).await;
-        shared
-            .replaygain_enabled
-            .store(enabled, std::sync::atomic::Ordering::Release);
-
-        // The two dB knobs default to 0.0 and are clamped on the
-        // way in for the same reason playback speed is: a
-        // hand-edited row must not reach the mixer intact.
-        for (key, target) in [
-            ("audio.replaygain_preamp", &shared.replaygain_preamp_db_bits),
-            (
-                "audio.replaygain_fallback",
-                &shared.replaygain_fallback_db_bits,
-            ),
-        ] {
-            let value = read_setting(pool, key)
+        Self {
+            // Full volume, not the level the profile before it chose, for a
+            // profile that never moved the knob. An int 0-100.
+            volume: parsed::<i64>(pool, "player.volume")
                 .await
-                .and_then(|v| v.parse::<f32>().ok())
-                .map(clamp_replaygain_adjust)
-                .unwrap_or(0.0);
-            target.store(value.to_bits(), std::sync::atomic::Ordering::Release);
+                .map_or(1.0, |v| (v.clamp(0, 100) as f32) / 100.0),
+            normalize: read_bool_setting(pool, "audio.normalize", false).await,
+            mono: read_bool_setting(pool, "audio.mono", false).await,
+            // Both clamped by their setters.
+            balance: parsed(pool, "audio.balance").await.unwrap_or(0),
+            stereo_width: parsed(pool, "audio.stereo_width")
+                .await
+                .unwrap_or(i32::from(crate::audio::stereo::WIDTH_NEUTRAL)),
+            crossfade_ms: parsed(pool, "audio.crossfade_ms").await.unwrap_or(0),
+            dsd_taps: parsed(pool, "audio.dsd_precision")
+                .await
+                .filter(|t| DSD_TAPS_ALLOWED.contains(t))
+                .unwrap_or(256),
+            dsd_dop: read_bool_setting(pool, "audio.dsd_dop", false).await,
+            match_source_rate: read_bool_setting(pool, "audio.match_source_rate", false).await,
+            pause_on_device_loss: read_bool_setting(pool, "audio.pause_on_device_loss", true).await,
+            keep_awake: read_bool_setting(pool, "playback.keep_awake", true).await,
+            replaygain: read_bool_setting(pool, "audio.replaygain", false).await,
+            replaygain_preamp_db: parsed(pool, "audio.replaygain_preamp")
+                .await
+                .map_or(0.0, clamp_replaygain_adjust),
+            replaygain_fallback_db: parsed(pool, "audio.replaygain_fallback")
+                .await
+                .map_or(0.0, clamp_replaygain_adjust),
+            replaygain_prevent_clipping: read_bool_setting(
+                pool,
+                "audio.replaygain_prevent_clipping",
+                true,
+            )
+            .await,
+            replaygain_mode: read_setting(pool, "audio.replaygain_mode")
+                .await
+                .map(|v| GainMode::from_setting(&v))
+                .unwrap_or_default(),
+            gapless: read_bool_setting(pool, "audio.gapless", true).await,
+            // Clamped so a hand-edited row can't resurrect the rubato
+            // instability range.
+            speed: parsed::<f32>(pool, "audio.playback_speed")
+                .await
+                .filter(|s| s.is_finite())
+                .map_or(1.0, |s| s.clamp(0.5, 2.0)),
+            // A profile that never touched them keeps the pitch and does
+            // not transpose.
+            keep_pitch: read_setting(pool, "audio.keep_pitch")
+                .await
+                .map_or(true, |v| v != "0" && !v.eq_ignore_ascii_case("false")),
+            pitch_semitones: parsed(pool, "audio.pitch_semitones").await.unwrap_or(0),
+            eq: StoredEq::read(pool).await,
+            smart_crossfade: read_bool_setting(pool, "audio.smart_crossfade", false).await,
+            dynamic_crossfade: read_bool_setting(pool, "audio.dynamic_crossfade", false).await,
+            automix: read_bool_setting(pool, "audio.automix", false).await,
+            // Default ON so the spectrum is found without a trip to
+            // Settings. The analysis runs on the decoder thread, up to ~30
+            // FFTs and spectrum events a second (`EMIT_INTERVAL` in
+            // `audio/spectrum.rs`); turning it off short-circuits it
+            // entirely.
+            visualizer: read_bool_setting(pool, "ui.visualizer", true).await,
         }
+    }
 
-        // Clipping prevention defaults to ON, so only an
-        // explicit `false` row turns it off.
-        let prevent_clipping =
-            read_bool_setting(pool, "audio.replaygain_prevent_clipping", true).await;
+    /// The settings a command changes through the decoder's queue, as the
+    /// commands it takes them from. Not the volume, whose order is its own.
+    fn queued(&self) -> [AudioCmd; 10] {
+        [
+            AudioCmd::SetNormalize(self.normalize),
+            AudioCmd::SetMono(self.mono),
+            AudioCmd::SetBalance(self.balance),
+            AudioCmd::SetStereoWidth(self.stereo_width),
+            AudioCmd::SetCrossfade(self.crossfade_ms),
+            AudioCmd::SetReplayGain(self.replaygain),
+            AudioCmd::SetGapless(self.gapless),
+            AudioCmd::SetSpeed(self.speed),
+            AudioCmd::SetKeepPitch(self.keep_pitch),
+            AudioCmd::SetPitchSemitones(self.pitch_semitones),
+        ]
+    }
+
+    /// Everything [`SharedPlayback`] holds but the volume and the speed,
+    /// which [`restore_settings`] sees to.
+    fn apply(self, shared: &SharedPlayback) {
+        use std::sync::atomic::Ordering::Release;
+
+        shared.normalize_enabled.store(self.normalize, Release);
+        shared.mono_enabled.store(self.mono, Release);
+        shared.stereo.set_balance(self.balance);
+        shared.stereo.set_width(self.stereo_width);
+        shared.crossfade_ms.store(self.crossfade_ms, Release);
+        shared.dsd_taps.store(self.dsd_taps, Release);
+        shared.dsd_dop_enabled.store(self.dsd_dop, Release);
+        shared
+            .match_source_rate
+            .store(self.match_source_rate, Release);
+        shared.replaygain_enabled.store(self.replaygain, Release);
+        shared
+            .replaygain_preamp_db_bits
+            .store(self.replaygain_preamp_db.to_bits(), Release);
+        shared
+            .replaygain_fallback_db_bits
+            .store(self.replaygain_fallback_db.to_bits(), Release);
         shared
             .replaygain_prevent_clipping
-            .store(prevent_clipping, std::sync::atomic::Ordering::Release);
-
-        // Which of a file's two gains to apply. Defaults to
-        // `Auto`, and an unparseable row reads as the default
-        // rather than as an error — same rule as the knobs
-        // above, and the reason this is stored unconditionally.
-        let mode = read_setting(pool, "audio.replaygain_mode")
-            .await
-            .map(|v| GainMode::from_setting(&v))
-            .unwrap_or_default();
+            .store(self.replaygain_prevent_clipping, Release);
         shared
             .replaygain_mode_bits
-            .store(mode.as_bits(), std::sync::atomic::Ordering::Release);
+            .store(self.replaygain_mode.as_bits(), Release);
+        shared.gapless_enabled.store(self.gapless, Release);
+        shared.keep_pitch.store(self.keep_pitch, Release);
+        shared.set_pitch_semitones(self.pitch_semitones);
+        self.eq.apply(&shared.eq);
+        shared
+            .smart_crossfade_enabled
+            .store(self.smart_crossfade, Release);
+        shared
+            .dynamic_crossfade_enabled
+            .store(self.dynamic_crossfade, Release);
+        shared.automix.enabled.store(self.automix, Release);
+        shared.visualizer_enabled.store(self.visualizer, Release);
     }
-    // Gapless defaults to ON, so an absent row reads as `true`.
-    let gapless = read_bool_setting(pool, "audio.gapless", true).await;
-    engine
-        .shared()
-        .gapless_enabled
-        .store(gapless, std::sync::atomic::Ordering::Release);
-    // Playback speed defaults to 1.0. Out-of-range values are
-    // re-clamped on the way in so a hand-edited DB can't
-    // resurrect the rubato instability range, and an absent or
-    // unparseable row resolves to 1.0 rather than leaving the
-    // previous profile's speed in place.
-    {
-        let speed = read_setting(pool, "audio.playback_speed")
-            .await
-            .and_then(|v| v.parse::<f32>().ok())
-            .filter(|s| s.is_finite())
-            .map(|s| s.clamp(0.5, 2.0))
-            .unwrap_or(1.0);
-        // Use the raw atomic store here instead of
-        // `set_playback_speed` — the latter would also
-        // rebase `samples_played` / `base_offset_ms`
-        // against a position we haven't loaded yet,
-        // moving the resume point off the persisted
-        // value. `speed_dirty` stays false because no
-        // stream is decoding yet; the first track's
-        // lazy resampler init picks up the speed via
-        // `stream.playback_speed = shared.playback_speed()`.
-        engine.shared().restore_user_speed(speed);
-        // The same raw stores for what goes with the speed. A profile that
-        // never touched them keeps the pitch and does not transpose.
-        let keep_pitch = read_setting(pool, "audio.keep_pitch")
-            .await
-            .map_or(true, |v| v != "0" && !v.eq_ignore_ascii_case("false"));
-        engine
-            .shared()
-            .keep_pitch
-            .store(keep_pitch, std::sync::atomic::Ordering::Release);
-        let semitones = read_setting(pool, "audio.pitch_semitones")
-            .await
-            .and_then(|v| v.parse::<i32>().ok())
-            .map_or(0, |v| {
-                v.clamp(
-                    -crate::audio::state::MAX_PITCH_SEMITONES,
-                    crate::audio::state::MAX_PITCH_SEMITONES,
-                )
-            });
-        engine
-            .shared()
-            .pitch_semitones
-            .store(semitones, std::sync::atomic::Ordering::Release);
-    }
-    // The equalizer, in its own turn: a change of it cannot fall between
-    // the read and the store.
-    restore_eq(slot, profile_id, pool, &engine.shared().eq).await;
-    // The crossfade refinements default OFF.
-    let smart_crossfade = read_bool_setting(pool, "audio.smart_crossfade", false).await;
-    engine
-        .shared()
-        .smart_crossfade_enabled
-        .store(smart_crossfade, std::sync::atomic::Ordering::Release);
-    let dynamic_crossfade = read_bool_setting(pool, "audio.dynamic_crossfade", false).await;
-    engine
-        .shared()
-        .dynamic_crossfade_enabled
-        .store(dynamic_crossfade, std::sync::atomic::Ordering::Release);
-    // AutoMix, default OFF like the two above.
-    let automix = read_bool_setting(pool, "audio.automix", false).await;
-    engine
-        .shared()
-        .automix
-        .enabled
-        .store(automix, std::sync::atomic::Ordering::Release);
-    // Visualizer toggle. Default ON so the spectrum is found without a
-    // trip to Settings. The analysis runs on the decoder thread, up to ~30
-    // FFTs and spectrum events a second (`EMIT_INTERVAL` in
-    // `audio/spectrum.rs`); turning it off short-circuits it entirely.
-    let visualizer = read_bool_setting(pool, "ui.visualizer", true).await;
-    engine
-        .shared()
-        .visualizer_enabled
-        .store(visualizer, std::sync::atomic::Ordering::Release);
 }

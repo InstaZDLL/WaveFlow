@@ -118,55 +118,6 @@ pub async fn player_get_eq(engine: tauri::State<'_, Arc<AudioEngine>>) -> AppRes
     Ok(build_eq_snapshot(&engine))
 }
 
-/// Held by whatever takes a setting of the equalizer from the engine to its
-/// row or back, over the whole way: of two changes at once, the one saved
-/// last is the one that plays, and a restore never puts back what it read
-/// before a change.
-///
-/// Taken before the profile lock, which is only ever held under it for a
-/// moment. A profile switch takes the profile lock alone, then restores the
-/// next profile's settings in a turn of its own.
-pub(super) static EQ_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// Wait for the turn of a change to the profile `expected`, or to the one
-/// active as the change is asked for (`None` back: there was none). The
-/// change then goes to that profile or fails: another one may be active by
-/// the time the turn comes.
-///
-/// Its id only, never a lease over the wait: a switch waits for the leases
-/// of the profile it leaves.
-async fn turn_for(
-    slot: &RwLock<Option<ActiveProfile>>,
-    expected: Option<i64>,
-) -> (tokio::sync::MutexGuard<'static, ()>, Option<i64>) {
-    let profile_id = match expected {
-        Some(id) => Some(id),
-        None => lease_profile(slot, None).await.ok().map(|(_, id)| id),
-    };
-    (EQ_TURN.lock().await, profile_id)
-}
-
-/// [`save_then_apply`] for a change whose turn it is, `profile_id` as
-/// [`turn_for`] gave it: with no profile it is applied without being saved,
-/// unless one was opened in the meantime.
-async fn save_in_turn(
-    slot: &RwLock<Option<ActiveProfile>>,
-    profile_id: Option<i64>,
-    row: (&str, String, SettingType),
-    apply: impl FnOnce(),
-) -> AppResult<()> {
-    if profile_id.is_none() {
-        return while_profile_is(slot, None, apply)
-            .await
-            .ok_or(AppError::NoActiveProfile);
-    }
-    save_then_apply(slot, profile_id, &[row], || {
-        apply();
-        Ok(())
-    })
-    .await
-}
-
 #[tauri::command]
 pub async fn player_set_eq_enabled(
     app: AppHandle,
@@ -292,49 +243,58 @@ async fn persist_bands(pool: &ProfilePool, eq: &EqShared) -> AppResult<()> {
     Ok(())
 }
 
-/// Put the equalizer of profile `profile_id` back into the engine from its
-/// rows, unless another profile is active by then.
+/// The equalizer of a profile as its rows have it.
 ///
 /// Every setting resolves to its default when its row is missing or cannot
 /// be read: a profile with no curve of its own must hear a flat one, not
 /// the one the previous profile left in the filters.
-pub(super) async fn restore_eq(
-    slot: &RwLock<Option<ActiveProfile>>,
-    profile_id: i64,
-    pool: &sqlx::SqlitePool,
-    eq: &EqShared,
-) {
-    let _turn = EQ_TURN.lock().await;
-    let enabled = read_bool_setting(pool, "audio.eq_enabled", false).await;
-    // `set_all_bands_db` only writes the bands the slice covers, so a short
-    // (or missing, or malformed) row is padded to a full flat curve first:
-    // otherwise the bands it doesn't reach keep their previous values.
-    let mut bands = [0.0_f32; crate::audio::eq::BAND_COUNT];
-    if let Some(stored) = read_setting(pool, "audio.eq_bands")
-        .await
-        .and_then(|v| serde_json::from_str::<Vec<f32>>(&v).ok())
-    {
-        for (slot, g) in bands.iter_mut().zip(stored) {
-            *slot = g;
+pub(super) struct StoredEq {
+    enabled: bool,
+    bands: [f32; crate::audio::eq::BAND_COUNT],
+    parametric: ParametricEq,
+    profiles: Vec<EqProfile>,
+    advanced: bool,
+}
+
+impl StoredEq {
+    pub(super) async fn read(pool: &sqlx::SqlitePool) -> Self {
+        let enabled = read_bool_setting(pool, "audio.eq_enabled", false).await;
+        // `set_all_bands_db` only writes the bands the slice covers, so a
+        // short (or missing, or malformed) row is padded to a full flat
+        // curve first: otherwise the bands it doesn't reach keep their
+        // previous values.
+        let mut bands = [0.0_f32; crate::audio::eq::BAND_COUNT];
+        if let Some(stored) = read_setting(pool, "audio.eq_bands")
+            .await
+            .and_then(|v| serde_json::from_str::<Vec<f32>>(&v).ok())
+        {
+            for (slot, g) in bands.iter_mut().zip(stored) {
+                *slot = g;
+            }
+        }
+        let parametric = read_setting(pool, KEY_PARAMETRIC)
+            .await
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        let profiles = read_setting(pool, KEY_PROFILES).await;
+        Self {
+            enabled,
+            bands,
+            parametric,
+            profiles: stored_profiles(profiles.as_deref().unwrap_or("[]")),
+            advanced: read_bool_setting(pool, KEY_ADVANCED, false).await,
         }
     }
-    let parametric = read_setting(pool, KEY_PARAMETRIC)
-        .await
-        .and_then(|v| serde_json::from_str(&v).ok())
-        .unwrap_or_default();
-    let profiles = read_setting(pool, KEY_PROFILES).await;
-    let profiles = stored_profiles(profiles.as_deref().unwrap_or("[]"));
-    let advanced = read_bool_setting(pool, KEY_ADVANCED, false).await;
-    while_profile_is(slot, Some(profile_id), || {
-        eq.set_enabled(enabled);
-        eq.set_all_bands_db(&bands);
+
+    pub(super) fn apply(self, eq: &EqShared) {
+        eq.set_enabled(self.enabled);
+        eq.set_all_bands_db(&self.bands);
         // The setting before the switch, so that the filters of the
         // previous profile never play under this one's.
-        eq.set_parametric(parametric);
-        eq.set_profiles(profiles);
-        eq.set_advanced(advanced);
-    })
-    .await;
+        eq.set_parametric(self.parametric);
+        eq.set_profiles(self.profiles);
+        eq.set_advanced(self.advanced);
+    }
 }
 
 // ─── Advanced equalizer ─────────────────────────────────────────────
@@ -355,17 +315,6 @@ fn json<T: Serialize>(value: &T) -> AppResult<String> {
     serde_json::to_string(value).map_err(|err| AppError::Other(format!("eq json: {err}")))
 }
 
-/// Save one row of the equalizer, then apply it, in a turn of its own.
-pub(super) async fn save_eq(
-    slot: &RwLock<Option<ActiveProfile>>,
-    expected_profile_id: Option<i64>,
-    row: (&str, String, SettingType),
-    apply: impl FnOnce(),
-) -> AppResult<()> {
-    let (_turn, profile_id) = turn_for(slot, expected_profile_id).await;
-    save_in_turn(slot, profile_id, row, apply).await
-}
-
 /// Let the parametric filters take the place of the six bands, or give it
 /// back. Neither setting is touched.
 #[tauri::command]
@@ -376,11 +325,14 @@ pub async fn player_set_eq_advanced(
     advanced: bool,
     expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
-    save_eq(
+    save_then_apply(
         &state.profile,
         expected_profile_id,
-        bool_row(KEY_ADVANCED, advanced),
-        || engine.shared().eq.set_advanced(advanced),
+        &[bool_row(KEY_ADVANCED, advanced)],
+        || {
+            engine.shared().eq.set_advanced(advanced);
+            Ok(())
+        },
     )
     .await?;
     emit_eq(&app, &engine);
@@ -397,11 +349,14 @@ pub async fn player_set_parametric_eq(
     expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
     let setting = setting.sanitized();
-    save_eq(
+    save_then_apply(
         &state.profile,
         expected_profile_id,
-        (KEY_PARAMETRIC, json(&setting)?, SettingType::Json),
-        || engine.shared().eq.set_parametric(setting),
+        &[(KEY_PARAMETRIC, json(&setting)?, SettingType::Json)],
+        || {
+            engine.shared().eq.set_parametric(setting);
+            Ok(())
+        },
     )
     .await?;
     emit_eq(&app, &engine);
@@ -517,8 +472,11 @@ pub(super) async fn edit_profiles(
     save_in_turn(
         slot,
         profile_id,
-        (KEY_PROFILES, json(&profiles)?, SettingType::Json),
-        || eq.set_profiles(profiles),
+        &[(KEY_PROFILES, json(&profiles)?, SettingType::Json)],
+        || {
+            eq.set_profiles(profiles);
+            Ok(())
+        },
     )
     .await
 }

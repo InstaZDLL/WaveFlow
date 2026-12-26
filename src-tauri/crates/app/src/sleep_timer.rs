@@ -123,16 +123,6 @@ fn status_of(mode: Mode, now: Instant) -> Status {
     }
 }
 
-/// Run `write` unless a fade holds the engine's volume, under the timer's
-/// lock, which every fade step takes too: a page reading the player's state
-/// meanwhile must not put the stored level back under it.
-pub fn unless_fading(write: impl FnOnce()) {
-    let timer = timer();
-    if timer.fades == 0 && !matches!(timer.mode, Mode::Fading) {
-        write();
-    }
-}
-
 /// The timer as the interface shows it.
 pub fn status() -> Status {
     status_of(timer().mode, Instant::now())

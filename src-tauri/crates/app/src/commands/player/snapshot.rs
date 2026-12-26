@@ -29,15 +29,14 @@ pub async fn player_get_state(
     let snapshot = state.require_profile_snapshot().await;
     let (shuffle, repeat_mode, current_track, resumed_position) = match snapshot {
         Ok((pool, profile_id)) => {
-            // Restores the persisted volume into the atomic shared with
-            // the cpal callback (without which the knob jumps back to
-            // 100 % on every launch), and every other audio setting.
+            // Every audio setting but the volume and the speed, which came
+            // back when the profile was activated.
             restore_profile_audio_settings(
                 &state.profile,
                 profile_id,
                 &pool,
                 &engine,
-                VolumeRestore::Rehydrate,
+                SettingsRestore::Rehydrate,
             )
             .await;
             // The OS overlay's shuffle and repeat: at launch it has none
