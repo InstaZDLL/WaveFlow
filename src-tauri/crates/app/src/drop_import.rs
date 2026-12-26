@@ -38,7 +38,7 @@ use serde::Serialize;
 use waveflow_core::scanner::extract::FOLDER_COVER_EXTENSIONS;
 use waveflow_core::scanner::folders::{overlap, FolderRelation};
 
-use crate::commands::scan::{read_duration_ms, MinDuration, ScanSummary};
+use crate::commands::scan::{read_duration_ms, Held, MinDuration, ScanSummary};
 
 /// The managed folder's name under the user's music folder.
 pub const MANAGED_FOLDER_NAME: &str = "WaveFlow";
@@ -258,27 +258,35 @@ fn plan_folder(
 /// Take out of `plan` the audio files `min_duration` keeps out of the library,
 /// with their lyrics, and the covers and loose lyrics of a folder that has no
 /// other audio left: copied, they would lie in the music folder with no view to
-/// show them. Says how many audio files that is. One already at its target is
-/// left in, to be told as already copied. Blocking: reads the length of each
-/// file, asking `should_stop` as it goes.
+/// show them. Says how many audio files that is. One the managed folder already
+/// has is left in, to be told as already copied, and so is one with the bytes
+/// of a track (`held`), which the scan takes: a file put back from a backup
+/// finds its row again. Blocking: reads the length of each file, asking
+/// `should_stop` as it goes.
 pub fn leave_short_out(
     plan: &mut Plan,
     managed: &Path,
     min_duration: MinDuration,
+    held: &Held,
     should_stop: &dyn Fn() -> bool,
 ) -> u32 {
     if !min_duration.is_on() {
         return 0;
     }
-    let size = |path: &Path| std::fs::metadata(path).ok().map(|m| m.len());
     let mut short: HashSet<PathBuf> = HashSet::new();
     for copy in plan.copies.iter().filter(|copy| is_audio(&copy.from)) {
         if should_stop() {
             plan.stopped = true;
             return 0;
         }
-        let there = size(&copy.to).is_some_and(|there| size(&copy.from) == Some(there));
-        if !there && read_duration_ms(&copy.from).is_some_and(|ms| min_duration.keeps_out(ms)) {
+        if !read_duration_ms(&copy.from).is_some_and(|ms| min_duration.keeps_out(ms)) {
+            continue;
+        }
+        // A file that cannot be asked stays in: its copy reports the error.
+        let kept = !matches!(landing(&copy.from, &copy.to), Ok(Copied::New(_)))
+            || std::fs::metadata(&copy.from)
+                .is_ok_and(|meta| held.has(&copy.from, meta.len() as i64, None));
+        if !kept {
             short.insert(copy.from.clone());
         }
     }
@@ -321,7 +329,12 @@ pub fn leave_short_out(
                 return false;
             }
             if let Some(theirs) = stem_key(&copy.from).and_then(|key| lyrics.remove(&key)) {
-                copy.lyrics.extend(theirs);
+                for path in theirs {
+                    // Files dropped one by one each have them already.
+                    if !copy.lyrics.contains(&path) {
+                        copy.lyrics.push(path);
+                    }
+                }
             }
             return true;
         }
@@ -407,6 +420,15 @@ pub enum Copied {
 /// Copy `from` to `to`, or to `to` numbered when another file holds that
 /// name, through a temporary name renamed when complete.
 pub fn copy_one(from: &Path, to: &Path) -> std::io::Result<Copied> {
+    let landing = landing(from, to)?;
+    if let Copied::New(target) = &landing {
+        write_through_part(from, target)?;
+    }
+    Ok(landing)
+}
+
+/// Where [`copy_one`] puts `from`, before anything is written.
+fn landing(from: &Path, to: &Path) -> std::io::Result<Copied> {
     let size = std::fs::metadata(from)?.len();
     let mut target = to.to_path_buf();
     let mut n = 1u32;
@@ -426,7 +448,6 @@ pub fn copy_one(from: &Path, to: &Path) -> std::io::Result<Copied> {
             Err(err) => return Err(err),
         }
     }
-    write_through_part(from, &target)?;
     Ok(Copied::New(target))
 }
 

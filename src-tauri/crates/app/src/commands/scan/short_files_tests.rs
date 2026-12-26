@@ -1,7 +1,7 @@
 //! The minimum length a file needs to enter the library, through the real
 //! scan and the real drop, on the migrated schema, with real files.
 
-use super::{scan_folder_inner, MinDuration, ScanSummary};
+use super::{scan_folder_inner, Held, MinDuration, ScanSummary};
 use crate::drop_import::{apply, leave_short_out, plan, DropImportSummary};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
@@ -236,7 +236,8 @@ async fn a_drop_leaves_a_short_file_and_its_lyrics_where_they_were() {
     std::fs::write(dropped.join("jingle.wav"), wav(3, 2)).unwrap();
     std::fs::write(dropped.join("jingle.lrc"), b"[00:00.00]la").unwrap();
     // Lyrics two files of one name share go with the one that is copied.
-    std::fs::write(dropped.join("song.wv"), wav(2, 4)).unwrap();
+    // (The length is read from the content, whatever the extension says.)
+    std::fs::write(dropped.join("song.flac"), wav(2, 4)).unwrap();
     std::fs::write(dropped.join("song.lrc"), b"[00:00.00]la").unwrap();
     // No reader takes this one: its length is unknown, so it is copied, and
     // the scan has the last word on it.
@@ -252,7 +253,10 @@ async fn a_drop_leaves_a_short_file_and_its_lyrics_where_they_were() {
 
     let managed = library.dir.path().join("WaveFlow");
     let mut plan = plan(std::slice::from_ref(&dropped), &managed, &[], &|| false);
-    assert_eq!(leave_short_out(&mut plan, &managed, min, &|| false), 3);
+    assert_eq!(
+        leave_short_out(&mut plan, &managed, min, &Held::default(), &|| false),
+        3
+    );
     let mut summary = DropImportSummary::default();
     for copy in &plan.copies {
         apply(copy, &mut summary);
@@ -261,7 +265,7 @@ async fn a_drop_leaves_a_short_file_and_its_lyrics_where_they_were() {
     let pack = managed.join("Pack");
     assert!(pack.join("song.wav").is_file());
     assert!(pack.join("song.lrc").is_file());
-    assert!(!pack.join("song.wv").exists());
+    assert!(!pack.join("song.flac").exists());
     assert!(pack.join("broken.wav").is_file());
     assert!(pack.join("cover.jpg").is_file());
     assert!(!pack.join("jingle.wav").exists());
@@ -300,4 +304,67 @@ async fn a_short_track_whose_move_cannot_be_followed_still_enters() {
     .unwrap();
     let again = library.scan().await;
     assert_eq!((again.moved, again.added, again.too_short), (0, 2, 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drop_copies_a_short_file_the_library_knows() {
+    let library = Library::new().await;
+    // A short track whose file is gone, dropped again from a backup.
+    let jingle = library.put("jingle.wav", &wav(5, 1));
+    library.scan().await;
+    std::fs::remove_file(&jingle).unwrap();
+    library.min_seconds(30).await;
+    let min = MinDuration::load(&library.pool).await.unwrap();
+    let held = Held::load(&library.pool).await.unwrap();
+
+    let backup = library.dir.path().join("Backup");
+    std::fs::create_dir_all(&backup).unwrap();
+    std::fs::write(backup.join("jingle.wav"), wav(5, 1)).unwrap();
+    std::fs::write(backup.join("other.wav"), wav(5, 2)).unwrap();
+    let managed = library.dir.path().join("WaveFlow");
+    // Another file took its name last time, so its copy has a number.
+    std::fs::create_dir_all(managed.join("Backup")).unwrap();
+    std::fs::write(managed.join("Backup").join("ring.wav"), wav(9, 3)).unwrap();
+    std::fs::write(managed.join("Backup").join("ring (2).wav"), wav(4, 4)).unwrap();
+    std::fs::write(backup.join("ring.wav"), wav(4, 4)).unwrap();
+
+    let mut plan = plan(std::slice::from_ref(&backup), &managed, &[], &|| false);
+    assert_eq!(
+        leave_short_out(&mut plan, &managed, min, &held, &|| false),
+        1
+    );
+    let mut summary = DropImportSummary::default();
+    for copy in &plan.copies {
+        apply(copy, &mut summary);
+    }
+    assert_eq!((summary.copied, summary.already_copied), (1, 1));
+    assert!(managed.join("Backup").join("jingle.wav").is_file());
+    assert!(!managed.join("Backup").join("other.wav").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn lyrics_two_files_share_are_copied_once() {
+    let library = Library::new().await;
+    library.min_seconds(30).await;
+    let min = MinDuration::load(&library.pool).await.unwrap();
+    let dir = library.dir.path().join("Downloads");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("song.wav"), wav(31, 1)).unwrap();
+    std::fs::write(dir.join("song.flac"), wav(2, 2)).unwrap();
+    std::fs::write(dir.join("song.lrc"), b"[00:00.00]la").unwrap();
+
+    // Dropped as files, not as a folder: both come with the lyrics.
+    let managed = library.dir.path().join("WaveFlow");
+    let dropped = [dir.join("song.wav"), dir.join("song.flac")];
+    let mut plan = plan(&dropped, &managed, &[], &|| false);
+    let held = Held::default();
+    assert_eq!(
+        leave_short_out(&mut plan, &managed, min, &held, &|| false),
+        1
+    );
+    let mut summary = DropImportSummary::default();
+    for copy in &plan.copies {
+        apply(copy, &mut summary);
+    }
+    assert_eq!((summary.copied, summary.already_copied), (2, 0));
 }

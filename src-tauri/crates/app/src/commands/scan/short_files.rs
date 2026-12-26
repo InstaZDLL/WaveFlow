@@ -16,6 +16,8 @@ use std::sync::Mutex;
 
 use sqlx::SqlitePool;
 
+use waveflow_core::scanner::{hash_file, hash_file_full};
+
 /// `profile_setting` key, in whole seconds; mirrored in the frontend's
 /// `settingsRegistry.ts`. Absent or 0: every file enters.
 const MIN_DURATION_KEY: &str = "library.min_track_duration_s";
@@ -60,14 +62,15 @@ impl MinDuration {
 }
 
 /// The bytes the profile's tracks hold, by size: what a short file is compared
-/// with before it is kept out.
-pub(super) struct Held(HashMap<i64, Vec<String>>);
+/// with before it is kept out. Empty while the setting is off.
+#[derive(Default)]
+pub(crate) struct Held(HashMap<i64, Vec<String>>);
 
 impl Held {
-    pub(super) async fn load(conn: &mut sqlx::SqliteConnection) -> Result<Self, sqlx::Error> {
+    pub(crate) async fn load(pool: &SqlitePool) -> Result<Self, sqlx::Error> {
         let rows: Vec<(i64, String)> =
             sqlx::query_as("SELECT DISTINCT file_size, file_hash FROM track")
-                .fetch_all(conn)
+                .fetch_all(pool)
                 .await?;
         let mut held: HashMap<i64, Vec<String>> = HashMap::new();
         for (size, hash) in rows {
@@ -76,27 +79,29 @@ impl Held {
         Ok(Self(held))
     }
 
-    /// Does a track hold the bytes of this file? `hash` is the scanner's
-    /// digest of it. A row may hold the editor's instead, over the whole file,
-    /// which is then computed from the file, never compared with the other; a
-    /// share's file is not on this disk, and no editor wrote its row.
-    pub(super) async fn has(&self, path: &str, size: i64, hash: &str) -> bool {
+    /// Does a track hold the bytes of the file at `path`? `scanned` is the
+    /// scanner's digest of it, read here when it is not known yet. A row may
+    /// hold the editor's instead, over the whole file, which is then computed
+    /// from the file, never compared with the other.
+    ///
+    /// A share's file is compared on the scanner's digest alone: the other
+    /// would mean downloading it.
+    ///
+    /// Blocking: it can read the whole file, so never under SQLite's write
+    /// lock.
+    pub(crate) fn has(&self, path: &Path, size: i64, scanned: Option<&str>) -> bool {
         let Some(hashes) = self.0.get(&size) else {
             return false;
         };
-        if hashes.iter().any(|held| held == hash) {
+        let holds = |hash: &str| hashes.iter().any(|held| held == hash);
+        if scanned.is_some_and(holds) {
             return true;
         }
-        if waveflow_core::network_locator::is_locator(path) {
+        if waveflow_core::network_locator::is_locator(path.to_string_lossy().as_ref()) {
             return false;
         }
-        let path = PathBuf::from(path);
-        let whole =
-            tokio::task::spawn_blocking(move || waveflow_core::scanner::hash_file_full(&path).ok())
-                .await
-                .ok()
-                .flatten();
-        whole.is_some_and(|whole| hashes.contains(&whole))
+        let read = scanned.is_none() && hash_file(path).is_ok_and(|hash| holds(&hash));
+        read || hash_file_full(path).is_ok_and(|hash| holds(&hash))
     }
 }
 

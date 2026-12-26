@@ -19,7 +19,7 @@ pub(crate) use extract::read_file_rating;
 use extract::*;
 pub use folder::*;
 pub use progress::*;
-pub(crate) use short_files::MinDuration;
+pub(crate) use short_files::{Held, MinDuration};
 use walk::*;
 
 #[cfg(test)]

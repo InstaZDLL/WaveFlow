@@ -28,7 +28,7 @@ use crate::{
 };
 
 use super::moved::relink_moved_files;
-use super::short_files::{self, ShortFile};
+use super::short_files::{self, Held, ShortFile};
 use super::*;
 
 /// Walk an existing `library_folder` on disk, extract tags from every audio
@@ -753,16 +753,29 @@ async fn scan_folder_run(
     };
     const TX_BATCH: usize = 200;
 
+    // Read before the write lock is taken, and asked while a file is
+    // extracted: the answer can take reading the file whole.
+    let held = Arc::new(if min_duration.is_on() && !to_extract.is_empty() {
+        Held::load(pool).await?
+    } else {
+        Held::default()
+    });
     let extraction_stream = futures::stream::iter(to_extract)
         .map(|path: PathBuf| {
             let artwork_dir = artwork_dir.to_path_buf();
             let timings = Arc::clone(&timings);
             let p = path.clone();
             let network = network.clone();
+            let held = Arc::clone(&held);
             async move {
-                let res = tokio::task::spawn_blocking(move || match network.as_ref() {
-                    Some(listing) => extract_network_file(&p, listing, &artwork_dir, &timings),
-                    None => extract_file(&p, &artwork_dir, &timings),
+                let res = tokio::task::spawn_blocking(move || {
+                    let read = match network.as_ref() {
+                        Some(listing) => extract_network_file(&p, listing, &artwork_dir, &timings),
+                        None => extract_file(&p, &artwork_dir, &timings),
+                    }?;
+                    let bytes_held = min_duration.keeps_out(read.duration_ms)
+                        && held.has(&p, read.size, Some(&read.hash));
+                    Ok::<_, String>((read, bytes_held))
                 })
                 .await;
                 (path, res)
@@ -788,8 +801,6 @@ async fn scan_folder_run(
     // every one of them.
     let mut reread_unchanged = false;
     let mut processed: usize = (summary.skipped + summary.too_short) as usize;
-    // Read when a first short file asks.
-    let mut held: Option<short_files::Held> = None;
     // Memo for artist / genre id lookups — see `UpsertCache`. Lives as
     // long as the scan holds the write lock (a batch), so every track on
     // the same album / by the same artist reuses the first resolution,
@@ -909,8 +920,8 @@ async fn scan_folder_run(
             emit_tick(processed, &summary, &path);
             continue;
         }
-        let extracted = match result {
-            Ok(Ok(e)) => e,
+        let (extracted, bytes_held) = match result {
+            Ok(Ok(read)) => read,
             Ok(Err(err)) => {
                 tracing::warn!(path = %path.display(), error = %err, "extraction failed");
                 if rg_backfill.pending && rg_missing.contains(path.to_string_lossy().as_ref()) {
@@ -990,19 +1001,8 @@ async fn scan_folder_run(
         let existing = existing_probe.remove(&extracted.abs_path);
         // Too short for this profile, unless it is a track of the library
         // whose move could not be followed.
-        let too_short = existing.is_none() && min_duration.keeps_out(extracted.duration_ms) && {
-            if held.is_none() {
-                held = Some(short_files::Held::load(&mut tx).await?);
-            }
-            match &held {
-                Some(held) => {
-                    !held
-                        .has(&extracted.abs_path, extracted.size, &extracted.hash)
-                        .await
-                }
-                None => true,
-            }
-        };
+        let too_short =
+            existing.is_none() && min_duration.keeps_out(extracted.duration_ms) && !bytes_held;
 
         if let Some((existing_track_id, mtime, ref hash, existing_added_at, old_album_id)) =
             existing

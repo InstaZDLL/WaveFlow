@@ -612,6 +612,11 @@ pub async fn import_dropped(
     // The rule the scan applies, asked before the copy: a file it would keep
     // out is not put in the user's music folder for no view to show.
     let min_duration = crate::commands::scan::MinDuration::load(&pool).await?;
+    let held = if min_duration.is_on() {
+        crate::commands::scan::Held::load(&pool).await?
+    } else {
+        Default::default()
+    };
 
     let dropped: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
     let library: Vec<std::path::PathBuf> = folders.into_iter().map(|(_, path)| path).collect();
@@ -633,7 +638,13 @@ pub async fn import_dropped(
         let too_short = if plan.stopped {
             0
         } else {
-            drop_import::leave_short_out(&mut plan, &copy_managed, min_duration, &should_stop)
+            drop_import::leave_short_out(
+                &mut plan,
+                &copy_managed,
+                min_duration,
+                &held,
+                &should_stop,
+            )
         };
         let mut out = DropImportSummary {
             in_library: plan.in_library,
