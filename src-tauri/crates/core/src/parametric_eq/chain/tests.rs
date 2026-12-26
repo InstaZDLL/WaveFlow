@@ -272,17 +272,28 @@ fn a_filter_at_the_end_of_the_band_is_read_as_it_is() {
             }
         }
     }
-    // The cut that was read as a boost of 2,929 dB, and muted everything.
-    let mut setting = bare(vec![filter(FilterKind::Peaking, 23_995.0, -12.0, 30.0)]);
-    setting.preamp.auto = true;
-    assert_eq!(response(&setting, 48_000.0).preamp_db, 0.0);
+    // Both read as a boost of over 2,900 dB, which muted everything.
+    for (freq, gain, rate, preamp) in [
+        (23_995.0, -12.0, 48_000.0, 0.0),
+        (22_040.0, 12.0, 44_100.0, -13.0),
+    ] {
+        let mut setting = bare(vec![filter(FilterKind::Peaking, freq, gain, 30.0)]);
+        setting.preamp.auto = true;
+        let read = response(&setting, rate).preamp_db;
+        assert!((read - preamp).abs() < 1e-3, "{freq} Hz: {read}");
+    }
 }
 
 /// A shelf of high Q rings beside its own frequency, not at it.
 #[test]
 fn the_ring_of_a_narrow_shelf_is_found_and_drawn() {
-    for (freq, ring, height) in [(22_000.0, 21_979.34, 39.04), (1_000.0, 708.2, 39.04)] {
-        let mut setting = bare(vec![filter(FilterKind::LowShelf, freq, 12.0, 30.0)]);
+    use FilterKind::{HighShelf, LowShelf};
+    for (kind, freq, ring, height) in [
+        (LowShelf, 22_000.0, 21_979.34, 39.04),
+        (LowShelf, 1_000.0, 708.2, 39.04),
+        (HighShelf, 19_000.0, 19_875.0, 39.04),
+    ] {
+        let mut setting = bare(vec![filter(kind, freq, 12.0, 30.0)]);
         setting.preamp.auto = true;
         let read = response(&setting, 44_100.0);
         assert!(
@@ -418,6 +429,65 @@ fn a_filter_that_stays_goes_on_where_it_was() {
             assert!((a - b).abs() < 1e-6, "sample {n}: {a} for {b}");
         }
     }
+}
+
+/// A second filter takes the automatic preamp 12 dB down, and gives them
+/// back when it goes: what the first one remembers is at the level of
+/// before. Left there, a tone at 0.9 came out at 1.24.
+#[test]
+fn a_new_preamp_does_not_leave_the_old_level_in_a_filter() {
+    let bell = filter(FilterKind::Peaking, 30.0, 12.0, 8.0);
+    let automatic = |count| {
+        let mut setting = bare(vec![bell; count]);
+        setting.preamp.auto = true;
+        setting
+    };
+    for (from, to) in [(1, 2), (2, 1), (1, 4), (4, 1)] {
+        // The change falls anywhere in the wave.
+        for cut in (88_200..88_200 + 1_470).step_by(70) {
+            let mut buf: Vec<f32> = (0..cut + 44_100)
+                .map(|n| (0.9 * (2.0 * PI * 30.0 * n as f64 / 44_100.0).sin()) as f32)
+                .collect();
+            let (before, after) = buf.split_at_mut(cut);
+            let mut playing = Chain::new(&automatic(from), 44_100.0, 1);
+            playing.process(before);
+            let mut next = Chain::new(&automatic(to), 44_100.0, 1);
+            next.take_over(&playing);
+            next.process(after);
+            let peak = loudest(after);
+            assert!(peak < 0.85, "{from} to {to} filters, cut at {cut}: {peak}");
+        }
+    }
+}
+
+/// Dragging a filter makes a new chain every 20 ms, less than what follows
+/// it takes to settle: those must not start again each time.
+#[test]
+fn a_filter_dragged_does_not_empty_the_next_ones() {
+    let setting = |freq| {
+        let mut setting = bare(vec![
+            filter(FilterKind::Peaking, freq, -6.0, 1.0),
+            filter(FilterKind::Peaking, 30.0, 12.0, 8.0),
+        ]);
+        setting.preamp.auto = true;
+        setting
+    };
+    let tone: Vec<f32> = (0..88_200)
+        .map(|n| (0.9 * (2.0 * PI * 30.0 * n as f64 / 44_100.0).sin()) as f32)
+        .collect();
+    let mut chain = Chain::new(&setting(400.0), 44_100.0, 1);
+    chain.process(&mut tone.clone());
+    let mut dragged = tone.clone();
+    for (step, packet) in dragged.chunks_mut(882).enumerate() {
+        let mut next = Chain::new(&setting(400.0 - 3.0 * step as f64), 44_100.0, 1);
+        next.take_over(&chain);
+        next.process(packet);
+        chain = next;
+    }
+    let mut steady = tone;
+    Chain::new(&setting(400.0 - 3.0 * 99.0), 44_100.0, 1).process(&mut steady);
+    let (last, steady) = (loudest(&dragged[79_380..]), loudest(&steady[79_380..]));
+    assert!((last / steady - 1.0).abs() < 0.1, "{last} for {steady}");
 }
 
 /// A filter sent from the treble to the bass in one step does not turn what

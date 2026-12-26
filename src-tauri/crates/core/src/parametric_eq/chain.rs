@@ -434,6 +434,17 @@ impl Chain {
     /// there are as many as before, was moved: it goes on from the filter at
     /// its place if it is still [`close`] to it. Any other starts from
     /// silence.
+    ///
+    /// What a filter remembers is as loud as what it was given, and the
+    /// preamp or a filter before it can have changed that. A narrow filter
+    /// remembers mostly what is at its own frequency, so its memory is
+    /// brought to the new level there. A wide one remembers the rest of the
+    /// band too, which that level can be wrong for, but not for longer than
+    /// the crossfade between the two chains.
+    ///
+    /// Clearing the memory instead, behind every filter that changed, was
+    /// measured on random pairs and is worse than leaving it as it was:
+    /// dragging one filter would empty all the next.
     pub fn take_over(&mut self, playing: &Chain) {
         if !playing.fits(self.rate, self.channels) {
             return;
@@ -450,10 +461,26 @@ impl Chain {
             } else {
                 continue;
             };
+            let place = Place::at(filter.freq_hz, self.rate);
+            let level = self.level_before(stage, place) / playing.level_before(from, place);
             for channel in 0..self.channels {
-                self.memory[channel * new + stage] = playing.memory[channel * old + from];
+                let Memory { z1, z2 } = playing.memory[channel * old + from];
+                self.memory[channel * new + stage] = Memory {
+                    z1: z1 * level,
+                    z2: z2 * level,
+                };
             }
         }
+    }
+
+    /// How much louder what is at `place` is when it reaches `stage` than
+    /// when it came in.
+    fn level_before(&self, stage: usize, place: Place) -> f64 {
+        let power: f64 = self.stages[..stage]
+            .iter()
+            .map(|s| s.power(place))
+            .product();
+        self.preamp * power.sqrt()
     }
 
     /// Run the chain over an interleaved buffer, in place.
