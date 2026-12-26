@@ -24,7 +24,7 @@ const NO_BOOST_DB: f64 = 0.01;
 /// States below this are silence. Flushed so that a filter ringing out
 /// never leaves the processor on denormal numbers, which are slow. Far
 /// under what the loudest setting can bring back: its automatic preamp
-/// takes the first filters down to 1e-48.
+/// takes the first filters down to 1e-95.
 const SILENCE: f64 = 1e-200;
 
 /// What a sample is held to. Far over anything the clamp at the end of the
@@ -99,20 +99,64 @@ fn design(filter: &EqFilter, rate: f64) -> Option<Biquad> {
     })
 }
 
+/// Somewhere in the band: the squared sine and cosine of half its angle.
+///
+/// The angle itself loses what is next to it at both ends of the band: near
+/// zero its cosine is 1 to the last digit, near the Nyquist frequency -1.
+/// Each of these is small at one end, and exact there.
+#[derive(Debug, Clone, Copy)]
+struct Place {
+    sin2: f64,
+    cos2: f64,
+}
+
+impl Place {
+    const ZERO: Self = Self {
+        sin2: 0.0,
+        cos2: 1.0,
+    };
+    const NYQUIST: Self = Self {
+        sin2: 1.0,
+        cos2: 0.0,
+    };
+
+    fn at(freq: f64, rate: f64) -> Self {
+        let (sin, cos) = (PI * freq / rate).sin_cos();
+        Self {
+            sin2: sin * sin,
+            cos2: cos * cos,
+        }
+    }
+
+    /// The one whose frequency on the analogue axis, `tan(w/2)`, has `log`
+    /// for a logarithm.
+    fn warped(log: f64) -> Self {
+        let squared = (2.0 * log).exp();
+        let cos2 = 1.0 / (1.0 + squared);
+        Self {
+            sin2: squared * cos2,
+            cos2,
+        }
+    }
+}
+
 impl Biquad {
-    /// The gain at `w` radians per sample, squared.
+    /// The gain at `place`, squared.
     ///
-    /// Written on `sin²(w/2)` rather than on the cosines: near zero these
-    /// are all 1 to the last digit, and the terms they are summed with
-    /// cancel.
-    fn power(&self, w: f64) -> f64 {
-        let phi = (w / 2.0).sin().powi(2);
+    /// Two squares added, with nothing for them to cancel; the first is of
+    /// a difference, taken from the end of the band that is nearer, where
+    /// both of its terms are small.
+    fn power(&self, place: Place) -> f64 {
+        let Place { sin2, cos2 } = place;
         let part = |c0: f64, c1: f64, c2: f64| {
-            let sum = c0 + c1 + c2;
-            sum * sum - 4.0 * (c0 * c1 + 4.0 * c0 * c2 + c1 * c2) * phi + 16.0 * c0 * c2 * phi * phi
+            let real = if sin2 <= cos2 {
+                (c0 + c1 + c2) - 2.0 * (c0 + c2) * sin2
+            } else {
+                2.0 * (c0 + c2) * cos2 - (c0 - c1 + c2)
+            };
+            real * real + 4.0 * sin2 * cos2 * (c0 - c2) * (c0 - c2)
         };
-        part(self.b0, self.b1, self.b2).max(0.0)
-            / part(1.0, self.a1, self.a2).max(f64::MIN_POSITIVE)
+        part(self.b0, self.b1, self.b2) / part(1.0, self.a1, self.a2).max(f64::MIN_POSITIVE)
     }
 }
 
@@ -125,16 +169,121 @@ fn stages(setting: &ParametricEq, rate: f64) -> impl Iterator<Item = (EqFilter, 
         .filter_map(move |f| Some((*f, design(f, rate)?)))
 }
 
+/// The gain in dB of `filters` together at `place`.
+///
+/// Multiplied before the one logarithm, which an `f64` has room for: the
+/// most a setting can boost, 32 narrow shelves at +30 dB, is 1e190.
+fn gain_db(filters: &[Biquad], place: Place) -> f64 {
+    10.0 * filters
+        .iter()
+        .map(|f| f.power(place))
+        .product::<f64>()
+        .log10()
+}
+
 /// The gain in dB of `filters` together at each of `freqs`. Zero over the
 /// Nyquist frequency, where there is no signal.
 fn gains_db(filters: &[Biquad], rate: f64, freqs: impl Iterator<Item = f64>) -> Vec<f64> {
     freqs
         .map(|freq| {
             if freq > rate * 0.5 {
-                return 0.0;
+                0.0
+            } else {
+                gain_db(filters, Place::at(freq, rate))
             }
-            let w = 2.0 * PI * freq / rate;
-            filters.iter().map(|f| 10.0 * f.power(w).log10()).sum()
+        })
+        .collect()
+}
+
+/// Where the response of `filter` turns at `rate`, as logarithms of
+/// `tan(w/2)`: at its poles, where it is at its highest or on its way
+/// there, and at its zeros. Around each, close enough to follow the turn of
+/// a narrow filter.
+///
+/// A bell has both at its frequency. A shelf has them on either side of it,
+/// and rings there when its Q is high.
+fn turns(filter: &EqFilter, rate: f64) -> Vec<f64> {
+    /// Over this Q, a turn is narrower than the sweeps are fine.
+    const NARROW: f64 = 5.0;
+    if filter.freq_hz >= rate * 0.4999 {
+        return Vec::new();
+    }
+    let a = 10f64.powf(filter.gain_db / 40.0);
+    let own = (PI * filter.freq_hz / rate).tan().ln();
+    let apart = 0.5 * a.ln();
+    let both = match filter.kind {
+        FilterKind::Peaking => [(own, filter.q * a), (own, filter.q / a)],
+        FilterKind::LowShelf | FilterKind::HighShelf => {
+            [(own - apart, filter.q), (own + apart, filter.q)]
+        }
+    };
+    both.into_iter()
+        .flat_map(|(at, q)| {
+            let around: &[f64] = if q > NARROW {
+                &[-4.0, -2.0, -1.0, -0.5, -0.25, 0.0, 0.25, 0.5, 1.0, 2.0, 4.0]
+            } else {
+                &[0.0]
+            };
+            around.iter().map(move |by| at + by / (2.0 * q))
+        })
+        .collect()
+}
+
+/// The highest points of the response of `stages` between its two ends, as
+/// logarithms of `tan(w/2)`, each with its gain in dB.
+///
+/// On that axis a filter is as wide wherever it is, while in Hz one next to
+/// the Nyquist frequency is squeezed against it. The sweep goes over the
+/// band, and over every place a filter [turns](turns); then each crest is
+/// followed up to its top.
+fn crests(stages: &[(EqFilter, Biquad)], rate: f64) -> Vec<(f64, f64)> {
+    const SWEEP: usize = 512;
+    /// Each leaves 62 % of the space the top is in.
+    const STEPS: usize = 16;
+    /// A rise smaller than this is rounding, or as good as at its top.
+    const FLAT_DB: f64 = 1e-6;
+    let filters: Vec<Biquad> = stages.iter().map(|(_, b)| *b).collect();
+    let gain = |log: f64| gain_db(&filters, Place::warped(log));
+    // From 1 Hz to so close to the Nyquist frequency that nothing turns any
+    // more.
+    let (low, high) = ((PI / rate).tan().ln(), 1e5_f64.ln());
+    let mut logs: Vec<f64> = (0..SWEEP)
+        .map(|i| low + (high - low) * i as f64 / (SWEEP - 1) as f64)
+        .chain(stages.iter().flat_map(|(f, _)| turns(f, rate)))
+        .collect();
+    logs.sort_by(f64::total_cmp);
+    logs.dedup();
+    let gains: Vec<f64> = logs.iter().map(|&log| gain(log)).collect();
+    (1..logs.len() - 1)
+        .filter(|&i| gains[i] >= gains[i - 1] && gains[i] >= gains[i + 1])
+        .filter(|&i| gains[i] - gains[i - 1].min(gains[i + 1]) > FLAT_DB)
+        .map(|i| {
+            // A golden-section search, one new point a step.
+            let golden = (5f64.sqrt() - 1.0) / 2.0;
+            let (mut from, mut to) = (logs[i - 1], logs[i + 1]);
+            let mut top = (logs[i], gains[i]);
+            let mut left = to - golden * (to - from);
+            let mut right = from + golden * (to - from);
+            let (mut at_left, mut at_right) = (gain(left), gain(right));
+            for _ in 0..STEPS {
+                for found in [(left, at_left), (right, at_right)] {
+                    if found.1 > top.1 {
+                        top = found;
+                    }
+                }
+                if at_left > at_right {
+                    to = right;
+                    (right, at_right) = (left, at_left);
+                    left = to - golden * (to - from);
+                    at_left = gain(left);
+                } else {
+                    from = left;
+                    (left, at_left) = (right, at_right);
+                    right = from + golden * (to - from);
+                    at_right = gain(right);
+                }
+            }
+            top
         })
         .collect()
 }
@@ -147,22 +296,19 @@ fn spread(low: f64, high: f64, count: usize) -> impl Iterator<Item = f64> {
 
 /// The highest gain, in dB, of the filters of `setting` together, the
 /// preamp left out. Under 0 for a setting that cuts everywhere.
-///
-/// Read over the whole band the rate carries, both ends included, and at
-/// every filter's own frequency, where a narrow bell peaks between two
-/// points of the sweep.
 fn peak_db(setting: &ParametricEq, rate: f64) -> f64 {
-    let filters: Vec<Biquad> = stages(setting, rate).map(|(_, b)| b).collect();
-    if filters.is_empty() {
-        return 0.0;
-    }
-    let nyquist = rate * 0.5;
-    let own = setting.filters.iter().map(|f| f.freq_hz.min(nyquist));
-    let freqs = std::iter::once(0.0)
-        .chain(spread(5.0_f64.min(nyquist), nyquist, 1024))
-        .chain(own);
-    gains_db(&filters, rate, freqs)
+    let stages: Vec<_> = stages(setting, rate).collect();
+    highest_db(&stages, &crests(&stages, rate))
+}
+
+/// The highest gain of `stages`: at one of their `crests`, or at an end of
+/// the band.
+fn highest_db(stages: &[(EqFilter, Biquad)], crests: &[(f64, f64)]) -> f64 {
+    let filters: Vec<Biquad> = stages.iter().map(|(_, b)| *b).collect();
+    [Place::ZERO, Place::NYQUIST]
         .into_iter()
+        .map(|end| gain_db(&filters, end))
+        .chain(crests.iter().map(|&(_, gain)| gain))
         .fold(f64::NEG_INFINITY, f64::max)
 }
 
@@ -189,20 +335,25 @@ pub struct Response {
     pub over_db: f64,
 }
 
-/// The response of `setting` at `rate`, from 20 Hz to 20 kHz.
+/// The response of `setting` at `rate`, from 20 Hz to 20 kHz: at points
+/// evenly spread by ear, and at the turns and the crests between them.
 pub fn response(setting: &ParametricEq, rate: f64) -> Response {
-    let filters: Vec<Biquad> = stages(setting, rate).map(|(_, b)| b).collect();
+    let stages: Vec<_> = stages(setting, rate).collect();
+    let crests = crests(&stages, rate);
+    let filters: Vec<Biquad> = stages.iter().map(|(_, b)| *b).collect();
     let mut freqs: Vec<f64> = spread(20.0, 20_000.0, 256).collect();
     freqs.extend(
-        setting
-            .filters
+        stages
             .iter()
-            .map(|f| f.freq_hz)
+            .flat_map(|(f, _)| turns(f, rate))
+            .chain(crests.iter().map(|&(log, _)| log))
+            .map(|log| log.exp().atan() * rate / PI)
+            .chain(setting.filters.iter().map(|f| f.freq_hz))
             .filter(|f| (20.0..=20_000.0).contains(f)),
     );
     freqs.sort_by(f64::total_cmp);
     let gains = gains_db(&filters, rate, freqs.iter().copied());
-    let peak = peak_db(setting, rate);
+    let peak = highest_db(&stages, &crests);
     let preamp_db = if setting.preamp.auto {
         headroom_db(peak)
     } else {

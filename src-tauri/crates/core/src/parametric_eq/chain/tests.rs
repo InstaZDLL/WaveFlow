@@ -40,11 +40,14 @@ fn bare(filters: Vec<EqFilter>) -> ParametricEq {
 /// prototype under the bilinear transform: nothing of the coefficients the
 /// chain uses.
 fn theory_db(f: &EqFilter, rate: f64, freq: f64) -> f64 {
-    let a = 10f64.powf(f.gain_db / 40.0);
     let warp = |hz: f64| (PI * hz / rate).tan();
-    // The frequency relative to the filter's, on the analogue axis. The Q
-    // is the digital one, which the cookbook applies as it is.
-    let s = warp(freq) / warp(f.freq_hz);
+    prototype_db(f, warp(freq) / warp(f.freq_hz))
+}
+
+/// The gain in dB of the analogue prototype of `f` at `s` times its own
+/// frequency. The Q is the digital one, which the cookbook applies as it is.
+fn prototype_db(f: &EqFilter, s: f64) -> f64 {
+    let a = 10f64.powf(f.gain_db / 40.0);
     let modulus = |re: f64, im: f64| re * re + im * im;
     let (num, den) = match f.kind {
         FilterKind::Peaking => (
@@ -239,6 +242,127 @@ fn the_automatic_preamp_covers_the_peak_and_its_margin() {
     // Cuts ask for nothing.
     setting.filters = vec![filter(FilterKind::LowShelf, 100.0, -9.0, 0.7)];
     assert_eq!(response(&setting, 44_100.0).preamp_db, 0.0);
+}
+
+/// Next to the Nyquist frequency as next to zero, where the terms of a
+/// response cancel.
+#[test]
+fn a_filter_at_the_end_of_the_band_is_read_as_it_is() {
+    for rate in [44_100.0, 48_000.0] {
+        for under in [2.5, 5.0, 50.0, 500.0] {
+            let at = rate * 0.5 - under;
+            for kind in KINDS {
+                for (gain, q) in [(-12.0, 30.0), (12.0, 30.0), (-30.0, 0.1), (30.0, 0.7)] {
+                    let f = filter(kind, at, gain, q);
+                    if at >= rate * 0.4999 || at > super::super::FREQ_HZ.1 {
+                        continue;
+                    }
+                    let filters: Vec<Biquad> =
+                        stages(&bare(vec![f]), rate).map(|(_, b)| b).collect();
+                    for off in [-20.0, -1.0, 0.0, 1.0] {
+                        let freq = at + off;
+                        let read = gains_db(&filters, rate, std::iter::once(freq))[0];
+                        let theory = theory_db(&f, rate, freq);
+                        assert!(
+                            (read - theory).abs() < 1e-2,
+                            "{kind:?} {at} Hz {gain} dB Q {q} at {rate}: {read} for {theory} at {freq}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // The cut that was read as a boost of 2,929 dB, and muted everything.
+    let mut setting = bare(vec![filter(FilterKind::Peaking, 23_995.0, -12.0, 30.0)]);
+    setting.preamp.auto = true;
+    assert_eq!(response(&setting, 48_000.0).preamp_db, 0.0);
+}
+
+/// A shelf of high Q rings beside its own frequency, not at it.
+#[test]
+fn the_ring_of_a_narrow_shelf_is_found_and_drawn() {
+    for (freq, ring, height) in [(22_000.0, 21_979.34, 39.04), (1_000.0, 708.2, 39.04)] {
+        let mut setting = bare(vec![filter(FilterKind::LowShelf, freq, 12.0, 30.0)]);
+        setting.preamp.auto = true;
+        let read = response(&setting, 44_100.0);
+        assert!(
+            (read.preamp_db + height + TRANSIENT_MARGIN_DB).abs() < 0.01,
+            "{freq} Hz: {}",
+            read.preamp_db
+        );
+        if ring < 20_000.0 {
+            let (at, top) = read
+                .points
+                .into_iter()
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            assert!((at - ring).abs() < 0.5, "drawn at {at} Hz");
+            assert!((top - height).abs() < 0.01, "drawn at {top} dB");
+        }
+    }
+}
+
+/// Any setting in bounds, its highest gain against a very fine sweep of the
+/// analogue prototypes.
+#[test]
+fn the_highest_gain_is_the_one_a_dense_sweep_finds() {
+    const CASES: usize = 80;
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let (mut under, mut over) = (0.0_f64, 0.0_f64);
+    for case in 0..CASES {
+        let rate = [32_000.0, 44_100.0, 48_000.0, 192_000.0][case % 4];
+        let count = 1 + (random() * 6.0) as usize;
+        let near = 10f64.powf(1.0 + 3.38 * random());
+        let filters: Vec<EqFilter> = (0..count)
+            .map(|_| {
+                // Every other setting has its filters on top of one another,
+                // where a crest is the work of several.
+                let freq = if case % 2 == 0 {
+                    near * (0.97 + 0.06 * random())
+                } else {
+                    10f64.powf(1.0 + 3.38 * random())
+                };
+                filter(
+                    KINDS[(random() * 3.0) as usize],
+                    freq.clamp(10.0, 24_000.0_f64.min(rate * 0.4998)),
+                    60.0 * random() - 30.0,
+                    10f64.powf(-1.0 + 2.477 * random()),
+                )
+            })
+            .collect();
+        // On the logarithm of the warped frequency, where every filter is
+        // as wide wherever it is, and far enough to stand for both ends.
+        let warped: Vec<f64> = filters
+            .iter()
+            .map(|f| (PI * f.freq_hz / rate).tan())
+            .collect();
+        let (low, high) = (1e-7_f64.ln(), 1e7_f64.ln());
+        let points = 80_000;
+        let swept = (0..=points)
+            .map(|i| (low + (high - low) * f64::from(i) / f64::from(points)).exp())
+            .map(|t| {
+                filters
+                    .iter()
+                    .zip(&warped)
+                    .map(|(f, own)| prototype_db(f, t / own))
+                    .sum::<f64>()
+            })
+            .fold(f64::NEG_INFINITY, f64::max);
+        let read = peak_db(&bare(filters.clone()), rate);
+        under = under.max(swept - read);
+        over = over.max(read - swept);
+        assert!(
+            swept - read < 0.01 && read - swept < 0.1,
+            "{read} for {swept} at {rate}: {filters:?}"
+        );
+    }
+    println!("under the sweep by {under:.5} dB at most, over it by {over:.5}");
 }
 
 #[test]
