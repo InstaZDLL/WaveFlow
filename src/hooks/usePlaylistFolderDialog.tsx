@@ -14,11 +14,13 @@ export function usePlaylistFolderDialog() {
   // fades out. `turn` mounts a fresh one per opening: the name typed last
   // time must not come back.
   const [request, setRequest] = useState<FolderDialogRequest | null>(null);
-  // Its folder is one profile's: the same number is another in the next.
+  // Its folder is one profile's: the same number is another in the next,
+  // so a switch closes it.
   const profileId = useProfile().activeProfile?.id ?? null;
   const [openedFor, setOpenedFor] = useState<number | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [turn, setTurn] = useState(0);
+  if (isOpen && openedFor !== profileId) setIsOpen(false);
 
   const open = useCallback(
     (next: FolderDialogRequest) => {
@@ -36,12 +38,12 @@ export function usePlaylistFolderDialog() {
       request && (
         <PlaylistFolderDialog
           key={turn}
-          isOpen={isOpen && openedFor === profileId}
+          isOpen={isOpen}
           request={request}
           onClose={close}
         />
       ),
-    [request, turn, isOpen, openedFor, profileId, close],
+    [request, turn, isOpen, close],
   );
 
   return { open, render };

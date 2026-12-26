@@ -39,17 +39,17 @@ export function PlaylistPickerProvider({ children }: { children: ReactNode }) {
   } | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
 
-  const shown = picker?.profileId === profileId ? picker : null;
-  const target = shown?.target ?? null;
+  // Their ids are one profile's: a switch closes both, or they would open
+  // again on the way back.
+  if (picker && picker.profileId !== profileId) setPicker(null);
+  if (isCreateOpen && creating?.profileId !== profileId) setIsCreateOpen(false);
+  const target = picker?.target ?? null;
 
   const close = useCallback(() => setPicker(null), []);
   const toggle = useCallback(
     (next: AddToPlaylistTarget, anchor: PickerAnchor, label?: string) =>
       setPicker((prev) =>
-        prev &&
-        prev.profileId === profileId &&
-        prev.anchor === anchor &&
-        sameTarget(prev.target, next)
+        prev && prev.anchor === anchor && sameTarget(prev.target, next)
           ? null
           : {
               target: next,
@@ -97,20 +97,19 @@ export function PlaylistPickerProvider({ children }: { children: ReactNode }) {
   return (
     <PlaylistPickerContext.Provider value={value}>
       {children}
-      {shown && (
+      {picker && (
         <PlaylistPicker
-          key={shown.turn}
-          target={shown.target}
-          anchor={shown.anchor}
-          anchorToggles={shown.anchorToggles}
-          label={shown.label}
+          key={picker.turn}
+          target={picker.target}
+          anchor={picker.anchor}
+          anchorToggles={picker.anchorToggles}
+          label={picker.label}
           onClose={close}
           onCreate={startCreating}
         />
       )}
       <CreatePlaylistModal
-        // Its tracks are one profile's too.
-        isOpen={isCreateOpen && creating?.profileId === profileId}
+        isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
         incomingTrackCount={creating ? creating.count : undefined}
         onCreate={(data) =>

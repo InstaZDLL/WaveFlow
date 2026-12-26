@@ -66,7 +66,7 @@ export function useTrackContextMenu({
   enableRating = true,
 }: UseTrackContextMenuArgs) {
   const picker = usePlaylistPicker();
-  const openPicker = picker.toggle;
+  const openPicker = picker.open;
   const [state, setState] = useState<{
     point: ContextMenuPoint;
     track: Track;
