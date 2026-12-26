@@ -209,6 +209,7 @@ function toPlaylist(
     total_duration_ms: rows.reduce((sum, r) => sum + (r.duration_ms ?? 0), 0),
     placeholder_count: 0,
     smart_rules: null,
+    folder_id: summary.folder_id,
   };
 }
 
@@ -267,7 +268,7 @@ export function PlaylistView({
     deletePlaylist,
     getPlaylistTracks,
     playlists,
-    removeTrackFromPlaylist,
+    removeTracksFromPlaylist,
     addTracksToPlaylist,
     refresh: refreshPlaylists,
   } = usePlaylist();
@@ -535,14 +536,14 @@ export function PlaylistView({
   const handleRemoveFromPlaylist = useCallback(
     async (pid: number, trackId: number) => {
       try {
-        await removeTrackFromPlaylist(pid, trackId);
+        await removeTracksFromPlaylist(pid, [trackId]);
         setTracks((prev) => prev.filter((t) => t.id !== trackId));
         reloadPlaceholders(pid);
       } catch (err) {
         console.error("[PlaylistView] remove track from playlist failed", err);
       }
     },
-    [removeTrackFromPlaylist, reloadPlaceholders],
+    [removeTracksFromPlaylist, reloadPlaceholders],
   );
 
   const handleReorder = useCallback(

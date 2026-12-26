@@ -1,11 +1,18 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   usePlaylistContextMenu,
   type ContextPlaylist,
 } from "../../../hooks/usePlaylistContextMenu";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ListMusic } from "lucide-react";
+import { ChevronRight, Folder, ListMusic } from "lucide-react";
 
 import { usePageScroll } from "../../../hooks/usePageScroll";
 import { PlaylistIcon } from "../../../lib/PlaylistIcon";
@@ -17,6 +24,21 @@ import { resolveRemoteImage } from "../../../lib/tauri/artwork";
 import { formatPlaylistDuration } from "../../../lib/playlistDuration";
 import type { SortState } from "../../../hooks/useSortMemory";
 import type { LibraryPlaylistRow } from "../../../hooks/useLibraryPlaylists";
+import { usePlaylist } from "../../../hooks/usePlaylist";
+import { usePlaylistFolders } from "../../../hooks/usePlaylistFolders";
+import { usePlaylistFolderMenu } from "../../../hooks/usePlaylistFolderMenu";
+import {
+  useFolderDrag,
+  useFolderDrop,
+} from "../../../hooks/usePlaylistFolderDrag";
+import { useRemoteSource } from "../../../hooks/useRemoteSource";
+import {
+  buildFolderTree,
+  folderBranch,
+  folderPath,
+  type FolderNode,
+} from "../../../lib/playlistFolders";
+import { PlaylistFolderDnd } from "../../playlists/playlistFolderDnd";
 import { EmptyState } from "../../common/EmptyState";
 
 interface PlaylistGridProps {
@@ -32,7 +54,19 @@ interface PlaylistGridProps {
   /** Whether the list is empty because the source filter narrowed it, rather
    *  than because there is nothing to show. Two different messages. */
   sourceFiltered: boolean;
+  /** The folder shown, `null` for the top level. The library holds it: its
+   *  "New folder" button creates in there. */
+  openFolderId: number | null;
+  onOpenFolder: (folderId: number | null) => void;
 }
+
+type FolderCardNode = FolderNode<LibraryPlaylistRow>;
+
+/** What the grid lays out: the folders of the level first, then its
+ *  playlists. */
+type GridEntry =
+  | { kind: "folder"; node: FolderCardNode }
+  | { kind: "playlist"; playlist: LibraryPlaylistRow };
 
 /**
  * Grid of the user's own playlists, as a tile per playlist rather than
@@ -53,6 +87,7 @@ function subjectOf(playlist: LibraryPlaylistRow): ContextPlaylist {
     id: playlist.id,
     name: playlist.name,
     isRemote: playlist.source === "remote",
+    folderId: playlist.folder_id,
   };
 }
 
@@ -62,10 +97,16 @@ export function PlaylistGrid({
   onOpen,
   onOpenRemote,
   sourceFiltered,
+  openFolderId,
+  onOpenFolder,
 }: PlaylistGridProps) {
   const { t, i18n } = useTranslation();
-  // The same menu the sidebar rows open (#737).
+  // The same menus the sidebar rows open (#737).
   const menu = usePlaylistContextMenu({ onOpenRemote });
+  const folderMenu = usePlaylistFolderMenu();
+  const { folders, collator: folderCollator } = usePlaylistFolders();
+  const { playlists: everyLocal } = usePlaylist();
+  const { playlists: everyRemote } = useRemoteSource();
 
   const sorted = useMemo(() => {
     // Locale-aware compare: a byte comparison sorts "Été" after "Zoo".
@@ -115,7 +156,55 @@ export function PlaylistGrid({
     return [...playlists].sort(compare);
   }, [playlists, sort.orderBy, sort.direction, i18n.language]);
 
+  const path = useMemo(
+    () => folderPath(folders, openFolderId),
+    [folders, openFolderId],
+  );
+  const entries = useMemo<GridEntry[]>(() => {
+    const tree = buildFolderTree(
+      folders,
+      sorted,
+      (pl) => pl.folder_id,
+      folderCollator,
+    );
+    let level: Pick<FolderCardNode, "folders" | "items"> = tree;
+    for (const step of path) {
+      const next = level.folders.find((n) => n.folder.id === step.id);
+      if (next) level = next;
+    }
+    // A folder this tab has nothing of (the other source's playlists, or
+    // mixes, which live on Home) would open on an empty page. One that holds
+    // nothing at all stays: it was just made, and waits for its playlists.
+    const occupied = new Set(
+      [...everyLocal, ...everyRemote].map((pl) => pl.folder_id),
+    );
+    const shown = level.folders.filter(
+      (node) =>
+        node.total > 0 ||
+        (!sourceFiltered &&
+          ![...folderBranch(folders, node.folder.id)].some((id) =>
+            occupied.has(id),
+          )),
+    );
+    return [
+      ...shown.map((node) => ({ kind: "folder" as const, node })),
+      ...level.items.map((playlist) => ({
+        kind: "playlist" as const,
+        playlist,
+      })),
+    ];
+  }, [
+    folders,
+    sorted,
+    folderCollator,
+    path,
+    everyLocal,
+    everyRemote,
+    sourceFiltered,
+  ]);
+
   const pageScrollRef = usePageScroll();
+  const rootRef = useRef<HTMLDivElement>(null);
   const parentRef = useRef<HTMLDivElement>(null);
   const [colCount, setColCount] = useState(1);
   const [tileWidth, setTileWidth] = useState(180);
@@ -160,9 +249,10 @@ export function PlaylistGrid({
     ro.observe(parent);
     ro.observe(scroller);
     return () => ro.disconnect();
-  }, [pageScrollRef, sorted.length]);
+    // The trail above the grid comes and goes with the folder opened.
+  }, [pageScrollRef, entries.length, path.length]);
 
-  const rowCount = Math.ceil(sorted.length / colCount);
+  const rowCount = Math.ceil(entries.length / colCount);
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: rowCount,
@@ -178,7 +268,20 @@ export function PlaylistGrid({
     virtualizer.measure();
   }, [virtualizer, tileHeight]);
 
-  if (playlists.length === 0) {
+  // Opening a folder shows other cards in place of these: from its start,
+  // and not from wherever the page was scrolled to.
+  const shownFolderRef = useRef(openFolderId);
+  useLayoutEffect(() => {
+    if (shownFolderRef.current === openFolderId) return;
+    shownFolderRef.current = openFolderId;
+    const top = rootRef.current?.getBoundingClientRect().top;
+    const scroller = pageScrollRef?.current;
+    if (top == null || !scroller) return;
+    const above = top - scroller.getBoundingClientRect().top;
+    if (above < 0) scroller.scrollTop += above;
+  }, [openFolderId, pageScrollRef]);
+
+  if (entries.length === 0 && path.length === 0) {
     return (
       <EmptyState
         icon={<ListMusic size={32} />}
@@ -196,60 +299,293 @@ export function PlaylistGrid({
   }
 
   return (
-    <div ref={parentRef}>
-      <div
-        style={{
-          height: `${virtualizer.getTotalSize()}px`,
-          position: "relative",
-        }}
-      >
-        {virtualizer.getVirtualItems().map((row) => {
-          const startIdx = row.index * colCount;
-          const rowItems = sorted.slice(startIdx, startIdx + colCount);
-          return (
-            <div
-              key={row.key}
-              style={{
-                position: "absolute",
-                top: 0,
-                left: 0,
-                width: "100%",
-                transform: `translateY(${row.start - scrollMargin}px)`,
-                display: "grid",
-                gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))`,
-                gap: `${GAP}px`,
-                paddingBottom: `${GAP}px`,
-              }}
-            >
-              {rowItems.map((playlist) => (
-                <PlaylistCard
-                  key={`${playlist.source}:${playlist.id}`}
-                  playlist={playlist}
-                  onOpen={onOpen}
-                  onOpenRemote={onOpenRemote}
-                  onContextMenu={(e) => menu.open(e, subjectOf(playlist))}
-                  onKeyDown={(e) =>
-                    void menu.openFromKeyboard(e, subjectOf(playlist))
-                  }
+    <PlaylistFolderDnd>
+      <div ref={rootRef}>
+        {path.length > 0 && (
+          <nav
+            aria-label={t("playlistFolders.trail")}
+            className="mb-4 flex flex-wrap items-center gap-1 text-sm"
+          >
+            <Crumb
+              folderId={null}
+              name={t("library.tabs.playlists")}
+              onOpen={onOpenFolder}
+            />
+            {path.map((folder, i) => (
+              <Fragment key={folder.id}>
+                <ChevronRight
+                  size={14}
+                  aria-hidden="true"
+                  className="shrink-0 text-zinc-400 rtl:rotate-180"
                 />
-              ))}
-            </div>
-          );
-        })}
+                <Crumb
+                  folderId={folder.id}
+                  name={folder.name}
+                  current={i === path.length - 1}
+                  onOpen={onOpenFolder}
+                />
+              </Fragment>
+            ))}
+          </nav>
+        )}
+        {entries.length === 0 && (
+          <EmptyState
+            icon={<Folder size={32} />}
+            title={t("playlistFolders.emptyTitle")}
+            description={t(
+              sourceFiltered
+                ? "library.empty.sourceFiltered.description"
+                : "playlistFolders.emptyHint",
+            )}
+          />
+        )}
+        <div ref={parentRef}>
+          <div
+            style={{
+              height: `${virtualizer.getTotalSize()}px`,
+              position: "relative",
+            }}
+          >
+            {virtualizer.getVirtualItems().map((row) => {
+              const startIdx = row.index * colCount;
+              const rowItems = entries.slice(startIdx, startIdx + colCount);
+              return (
+                <div
+                  key={row.key}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${row.start - scrollMargin}px)`,
+                    display: "grid",
+                    gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))`,
+                    gap: `${GAP}px`,
+                    paddingBottom: `${GAP}px`,
+                  }}
+                >
+                  {rowItems.map((entry) =>
+                    entry.kind === "folder" ? (
+                      <FolderCard
+                        key={`folder:${entry.node.folder.id}`}
+                        node={entry.node}
+                        parentId={openFolderId}
+                        onOpen={() => onOpenFolder(entry.node.folder.id)}
+                        onContextMenu={(e) =>
+                          folderMenu.open(e, entry.node.folder)
+                        }
+                        onKeyDown={(e) =>
+                          void folderMenu.openFromKeyboard(e, entry.node.folder)
+                        }
+                      />
+                    ) : (
+                      <PlaylistCard
+                        key={`${entry.playlist.source}:${entry.playlist.id}`}
+                        playlist={entry.playlist}
+                        folderId={openFolderId}
+                        onOpen={onOpen}
+                        onOpenRemote={onOpenRemote}
+                        onContextMenu={(e) =>
+                          menu.open(e, subjectOf(entry.playlist))
+                        }
+                        onKeyDown={(e) =>
+                          void menu.openFromKeyboard(
+                            e,
+                            subjectOf(entry.playlist),
+                          )
+                        }
+                      />
+                    ),
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        {menu.render()}
+        {folderMenu.render()}
       </div>
-      {menu.render()}
+    </PlaylistFolderDnd>
+  );
+}
+
+/** One step of the trail: goes back to that folder, and takes a playlist
+ *  dropped on it, which is how one leaves the folder on screen. */
+function Crumb({
+  folderId,
+  name,
+  current = false,
+  onOpen,
+}: {
+  folderId: number | null;
+  name: string;
+  current?: boolean;
+  onOpen: (folderId: number | null) => void;
+}) {
+  const { setDropRef, isTarget } = useFolderDrop(
+    `crumb:${folderId ?? "top"}`,
+    folderId,
+  );
+  return (
+    <button
+      ref={setDropRef}
+      type="button"
+      aria-current={current ? "page" : undefined}
+      onClick={() => onOpen(folderId)}
+      className={`max-w-60 truncate rounded-lg px-2 py-1 transition-colors focus-visible:outline-2 focus-visible:outline-emerald-500 ${
+        current
+          ? "font-semibold text-zinc-900 dark:text-white"
+          : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
+      } ${isTarget ? "ring-2 ring-inset ring-emerald-500" : ""}`}
+    >
+      {name}
+    </button>
+  );
+}
+
+/** Up to four playlists of the branch, those directly inside first, for the
+ *  folder's tile. */
+function firstPlaylists(node: FolderCardNode): LibraryPlaylistRow[] {
+  const out = node.items.slice(0, 4);
+  for (const child of node.folders) {
+    if (out.length >= 4) break;
+    out.push(...firstPlaylists(child).slice(0, 4 - out.length));
+  }
+  return out;
+}
+
+function FolderCard({
+  node,
+  parentId,
+  onOpen,
+  onContextMenu,
+  onKeyDown,
+}: {
+  node: FolderCardNode;
+  parentId: number | null;
+  onOpen: () => void;
+  onContextMenu: (event: React.MouseEvent) => void;
+  onKeyDown: (event: React.KeyboardEvent) => void;
+}) {
+  const { t } = useTranslation();
+  const { folder } = node;
+  const key = `folder:${folder.id}`;
+  const { setDragRef, listeners, isDragging } = useFolderDrag(key, {
+    kind: "folder",
+    id: folder.id,
+    name: folder.name,
+    folderId: parentId,
+  });
+  const { setDropRef, isTarget } = useFolderDrop(key, folder.id);
+  const preview = firstPlaylists(node);
+  return (
+    <button
+      ref={(el) => {
+        setDragRef(el);
+        setDropRef(el);
+      }}
+      {...listeners}
+      type="button"
+      onClick={onOpen}
+      data-playlist-card
+      onContextMenu={onContextMenu}
+      onKeyDown={onKeyDown}
+      className={`group flex flex-col space-y-2 text-start cursor-pointer rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+        isDragging ? "opacity-50" : ""
+      }`}
+    >
+      <div
+        className={`w-full aspect-square rounded-2xl p-3 bg-zinc-100 dark:bg-zinc-800/60 shadow-sm group-hover:shadow-md transition-shadow ${
+          isTarget ? "ring-2 ring-emerald-500" : ""
+        }`}
+      >
+        {preview.length === 0 ? (
+          <div className="w-full h-full flex items-center justify-center text-zinc-400">
+            <Folder size={44} aria-hidden="true" />
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 grid-rows-2 gap-2 w-full h-full">
+            {preview.map((playlist) => (
+              <PlaylistTile
+                key={`${playlist.source}:${playlist.id}`}
+                playlist={playlist}
+                iconSize={20}
+                className="w-full h-full min-h-0 rounded-lg"
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      <div data-playlist-caption className="min-w-0 w-full">
+        <div className="text-sm font-medium text-zinc-900 dark:text-white flex items-center gap-1.5">
+          <Folder
+            size={14}
+            className="shrink-0 text-zinc-400"
+            aria-hidden="true"
+          />
+          <span className="truncate">{folder.name}</span>
+        </div>
+        <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+          {t("library.header.subtext.playlists", { count: node.total })}
+        </div>
+      </div>
+    </button>
+  );
+}
+
+/** A playlist's cover or, without one, the icon + gradient tile the sidebar
+ *  already uses for it, so the same playlist looks the same everywhere. */
+function PlaylistTile({
+  playlist,
+  iconSize,
+  className,
+}: {
+  playlist: LibraryPlaylistRow;
+  iconSize: number;
+  className: string;
+}) {
+  const coverUrl = resolveRemoteImage(playlist.cover_path, null);
+  if (coverUrl) {
+    return (
+      <img
+        src={coverUrl}
+        alt=""
+        loading="lazy"
+        // The webview's own drag of a picture would take the pointer away
+        // from the card's.
+        draggable={false}
+        className={`object-cover ${className}`}
+      />
+    );
+  }
+  // A server playlist carries no `color_id`; the colour is derived from its
+  // identifier so it is stable and not the same swatch for all of them.
+  const color =
+    playlist.source === "remote"
+      ? colorForPlaylistId(playlist.id)
+      : resolvePlaylistColor(playlist.color_id);
+  return (
+    <div
+      className={`flex items-center justify-center ${color.tileBg} ${color.tileText} ${className}`}
+    >
+      {/* A server playlist has no icon of its own; the default one keeps
+          the tile from being an empty colour block. */}
+      <PlaylistIcon iconId={playlist.icon_id ?? "music"} size={iconSize} />
     </div>
   );
 }
 
 function PlaylistCard({
   playlist,
+  folderId,
   onOpen,
   onOpenRemote,
   onContextMenu,
   onKeyDown,
 }: {
   playlist: LibraryPlaylistRow;
+  /** The folder on screen, which is where the card is. */
+  folderId: number | null;
   onOpen: (playlistId: number) => void;
   onOpenRemote: (remotePlaylistId: string) => void;
   /** The menu lives in the grid, not the card: the grid is virtualized,
@@ -259,18 +595,25 @@ function PlaylistCard({
 }) {
   const { t } = useTranslation();
   const remote = playlist.source === "remote";
-  // A server playlist carries no `color_id`; the colour is derived from its
-  // identifier so it is stable and not the same swatch for all of them.
-  const color = remote
-    ? colorForPlaylistId(playlist.id)
-    : resolvePlaylistColor(playlist.color_id);
-  const coverUrl = resolveRemoteImage(playlist.cover_path, null);
+  const { setDragRef, listeners, isDragging } = useFolderDrag(
+    `playlist:${playlist.source}:${playlist.id}`,
+    {
+      kind: "playlist",
+      ref: remote
+        ? { source: "remote", id: playlist.id }
+        : { source: "local", id: Number(playlist.id) },
+      name: playlist.name,
+      folderId,
+    },
+  );
 
   return (
     // A button rather than a div with onClick: this is the whole point of
     // the tile, so it should be tabbable and Enter/Space-activatable
     // without bolting a keydown handler onto a non-interactive element.
     <button
+      ref={setDragRef}
+      {...listeners}
       type="button"
       onClick={() =>
         remote ? onOpenRemote(playlist.id) : onOpen(Number(playlist.id))
@@ -278,26 +621,15 @@ function PlaylistCard({
       data-playlist-card
       onContextMenu={onContextMenu}
       onKeyDown={onKeyDown}
-      className="group flex flex-col space-y-2 text-start cursor-pointer rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+      className={`group flex flex-col space-y-2 text-start cursor-pointer rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+        isDragging ? "opacity-50" : ""
+      }`}
     >
-      {coverUrl ? (
-        <img
-          src={coverUrl}
-          alt=""
-          loading="lazy"
-          className="w-full aspect-square rounded-2xl object-cover shadow-sm group-hover:shadow-md transition-shadow"
-        />
-      ) : (
-        // No cover: the icon + gradient tile the sidebar already uses for
-        // this playlist, so the same playlist looks the same everywhere.
-        <div
-          className={`w-full aspect-square rounded-2xl flex items-center justify-center shadow-sm group-hover:shadow-md transition-shadow ${color.tileBg} ${color.tileText}`}
-        >
-          {/* A server playlist has no icon of its own; the default one keeps
-              the tile from being an empty colour block. */}
-          <PlaylistIcon iconId={playlist.icon_id ?? "music"} size={44} />
-        </div>
-      )}
+      <PlaylistTile
+        playlist={playlist}
+        iconSize={44}
+        className="w-full aspect-square rounded-2xl shadow-sm group-hover:shadow-md transition-shadow"
+      />
       <div data-playlist-caption className="min-w-0 w-full">
         <div className="text-sm font-medium text-zinc-900 dark:text-white truncate flex items-center gap-1.5">
           <span className="truncate">{playlist.name}</span>

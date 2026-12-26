@@ -182,6 +182,8 @@ export interface RemotePlaylistSummary {
    * one of the changes made here.
    */
   refusal: "creation" | "change" | null;
+  /** The folder of this profile it is filed in; the server knows of none. */
+  folder_id: number | null;
 }
 
 export interface RemoteTrack {

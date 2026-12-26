@@ -19,8 +19,8 @@ interface Shown {
 }
 
 /**
- * Says that a like or an addition to a playlist was not saved. The heart
- * and the playlist stay as they were either way, so without a word the user
+ * Says that a like, an addition to a playlist or a change to the folders
+ * was not saved. The heart and the playlist stay as they were either way, so without a word the user
  * would take the click for one the app ignored, or count on a change that
  * never landed.
  *
@@ -69,13 +69,7 @@ export function WriteFailedToast() {
             className="shrink-0 text-amber-500"
             aria-hidden="true"
           />
-          <span>
-            {t(
-              shown.kind === "like"
-                ? "writeFailed.like"
-                : "writeFailed.playlist",
-            )}
-          </span>
+          <span>{t(`writeFailed.${shown.kind}`)}</span>
         </div>
       )}
     </div>,

@@ -2,7 +2,7 @@ import { useBlockedTrackIds } from "../../../lib/networkTracks";
 import { type LibraryTrackRow } from "../../../lib/tauri/browse";
 import { type TracksView } from "./libraryTypes";
 import {
-  listPlaylistsContainingTrack,
+  getPlaylistMembership,
   type Playlist,
 } from "../../../lib/tauri/playlist";
 import { formatDuration, type Track } from "../../../lib/tauri/track";
@@ -822,11 +822,17 @@ export function TrackTable({
                         // popover is opened. Subsequent opens reuse the cached
                         // set (kept in sync via optimistic updates on toggle).
                         if (opening && !trackMembership.has(localId)) {
-                          listPlaylistsContainingTrack(localId)
-                            .then((ids) => {
+                          getPlaylistMembership({
+                            kind: "tracks",
+                            ids: [localId],
+                          })
+                            .then(({ playlists: held }) => {
                               setTrackMembership((prev) => {
                                 const next = new Map(prev);
-                                next.set(localId, new Set(ids));
+                                next.set(
+                                  localId,
+                                  new Set(held.map((p) => p.playlist_id)),
+                                );
                                 return next;
                               });
                             })

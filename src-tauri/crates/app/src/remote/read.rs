@@ -59,6 +59,9 @@ pub struct RemotePlaylistSummary {
     /// What the server refused about it for good, if anything. With
     /// `pending_creation`, a playlist that will never be sent as it is.
     pub refusal: Option<super::mutation::PlaylistRefusal>,
+    /// The folder of this profile it is filed in, which the server knows
+    /// nothing of. `None` at the top level.
+    pub folder_id: Option<i64>,
 }
 
 /// One entry of a playlist, in position order.
@@ -124,8 +127,10 @@ pub async fn playlists(conn: &mut SqliteConnection) -> AppResult<Vec<RemotePlayl
                 COALESCE((SELECT SUM(rt.duration_ms)
                             FROM remote_playlist_track t
                             JOIN remote_track rt ON rt.remote_id = t.track_remote_id
-                           WHERE t.playlist_remote_id = p.remote_id), 0) AS duration_ms
+                           WHERE t.playlist_remote_id = p.remote_id), 0) AS duration_ms,
+                f.folder_id
            FROM remote_playlist p
+           LEFT JOIN remote_playlist_folder f ON f.remote_id = p.remote_id
           ORDER BY COALESCE(p.updated_at, p.created_at, 0) DESC, p.name",
     )
     .fetch_all(&mut *conn)
@@ -144,6 +149,7 @@ pub async fn playlists(conn: &mut SqliteConnection) -> AppResult<Vec<RemotePlayl
                 is_public: row.try_get::<i64, _>("is_public")? != 0,
                 track_count: row.try_get("track_count")?,
                 duration_ms: row.try_get("duration_ms")?,
+                folder_id: row.try_get("folder_id")?,
             })
         })
         .collect()

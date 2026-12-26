@@ -36,6 +36,7 @@
 //! the second application is the same as the first.
 
 use sqlx::SqliteConnection;
+use waveflow_core::repository::sqlite::playlist_folder;
 
 use crate::{
     error::{AppError, AppResult},
@@ -600,6 +601,7 @@ pub async fn delete_playlist_in_tx(
         .bind(playlist_id)
         .execute(&mut *conn)
         .await?;
+    playlist_folder::forget_remote(&mut *conn, playlist_id).await?;
 
     if mutation::is_placeholder(playlist_id) {
         mutation::discard_for_placeholder(&mut *conn, playlist_id).await?;

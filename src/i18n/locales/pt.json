@@ -4359,7 +4359,8 @@
   },
   "writeFailed": {
     "like": "Os favoritos não foram atualizados. Tente novamente daqui a pouco.",
-    "playlist": "As faixas não foram adicionadas à playlist. Tente novamente daqui a pouco."
+    "playlist": "As faixas não foram adicionadas à playlist. Tente novamente daqui a pouco.",
+    "playlistFolder": "Pastas de listas de reprodução não alteradas. Tente de novo dentro de momentos."
   },
   "moodCuration": {
     "open": "Editar humores",
@@ -5363,5 +5364,24 @@
     "failedHelp": "Aqui foi criada na mesma. A causa está no registo do WaveFlow.",
     "noAccount": "Aqui foi criada na mesma, mas não há nenhuma conta do servidor com sessão iniciada.",
     "notFilled": "Não foi possível adicionar as faixas à playlist daqui."
+  },
+  "playlistFolders": {
+    "new": "Nova pasta",
+    "newEllipsis": "Nova pasta…",
+    "newInside": "Nova pasta dentro desta…",
+    "create": "Criar",
+    "rename": "Mudar o nome…",
+    "renameTitle": "Mudar o nome da pasta",
+    "nameLabel": "Nome da pasta",
+    "delete": "Eliminar pasta",
+    "deleteEllipsis": "Eliminar pasta…",
+    "deleteTitle": "Eliminar a pasta “{{name}}”?",
+    "deleteKeeps": "Nenhuma lista de reprodução é eliminada: todo o conteúdo passa para o primeiro nível.",
+    "deleteKeepsIn": "Nenhuma lista de reprodução é eliminada: todo o conteúdo passa para “{{name}}”.",
+    "moveTo": "Mover para",
+    "topLevel": "Primeiro nível",
+    "trail": "Pasta aberta",
+    "emptyTitle": "Esta pasta está vazia",
+    "emptyHint": "Arraste listas de reprodução para aqui ou use “Mover para” no menu delas."
   }
 }

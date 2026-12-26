@@ -4361,7 +4361,8 @@
   },
   "writeFailed": {
     "like": "Preferiti non aggiornati. Riprova tra un attimo.",
-    "playlist": "Brani non aggiunti alla playlist. Riprova tra un attimo."
+    "playlist": "Brani non aggiunti alla playlist. Riprova tra un attimo.",
+    "playlistFolder": "Cartelle delle playlist non modificate. Riprova tra un momento."
   },
   "moodCuration": {
     "open": "Modifica i mood",
@@ -5365,5 +5366,24 @@
     "failedHelp": "Qui è stata comunque creata. La causa è nel registro di WaveFlow.",
     "noAccount": "Qui è stata comunque creata, ma nessun account del server è connesso.",
     "notFilled": "Non è stato possibile aggiungere i brani alla playlist qui."
+  },
+  "playlistFolders": {
+    "new": "Nuova cartella",
+    "newEllipsis": "Nuova cartella…",
+    "newInside": "Nuova cartella all’interno…",
+    "create": "Crea",
+    "rename": "Rinomina…",
+    "renameTitle": "Rinomina cartella",
+    "nameLabel": "Nome della cartella",
+    "delete": "Elimina cartella",
+    "deleteEllipsis": "Elimina cartella…",
+    "deleteTitle": "Eliminare la cartella “{{name}}”?",
+    "deleteKeeps": "Nessuna playlist viene eliminata: tutto il contenuto passa al primo livello.",
+    "deleteKeepsIn": "Nessuna playlist viene eliminata: tutto il contenuto passa in “{{name}}”.",
+    "moveTo": "Sposta in",
+    "topLevel": "Primo livello",
+    "trail": "Cartella aperta",
+    "emptyTitle": "Questa cartella è vuota",
+    "emptyHint": "Trascina qui delle playlist o usa “Sposta in” nel loro menu."
   }
 }

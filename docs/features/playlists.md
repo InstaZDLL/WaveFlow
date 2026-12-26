@@ -14,6 +14,19 @@ User-curated playlists live in the per-profile `playlist` table alongside the au
 - Tracks deleted from the library leave every playlist by cascade (`playlist_track` is `ON DELETE CASCADE`). The three commands that delete tracks — `remove_folder_inner`, `delete_library` and `move_tracks_to_trash` — read which playlists held them in the deleting transaction and bump their `updated_at` there ([`touch_playlists_holding`](../../src-tauri/crates/app/src/commands/library.rs)), then compose their auto-covers again and emit `playlist:changed` for each once it commits, so the sidebar's counts and covers and an open playlist (which refetches on its `updated_at`) follow; the refresh of the custom smart playlists after them announces only the ones it rewrote.
 - `add_source_to_playlist` — bulk-add by `(source_type, source_id)`: every available track of a library folder (subfolders included, by `folder_id`), an album, or an artist (every track crediting them in `track_artist`, guest appearances included, once each and in the artist page's order: the set the artist list counts) in one round-trip.
 
+## Folders
+
+Playlists can be filed in folders, and folders in folders ([`playlist_folder.rs`](../../src-tauri/crates/core/src/repository/sqlite/playlist_folder.rs), commands in [`playlist_folders.rs`](../../src-tauri/crates/app/src/commands/playlist_folders.rs)). They are the profile's own: nothing about them is sent to a server.
+
+- **Every kind of playlist the sidebar lists can be filed**: the user's own, smart ones, the generated mixes and the server's. A generated mix is refreshed in place and keeps its folder; one whose slot disappears loses it, as it loses its pin. Pinned rows are shortcuts and are filed nowhere.
+- **Deleting a folder never deletes a playlist.** Its folders and playlists move up to its parent, and the confirmation says where.
+- **A folder cannot go into itself or into one it holds.** The backend refuses it; the drop and the "Move to" list do not offer it.
+- **Order**: folders first at each level, by name in the interface's language ([`playlistFolders.ts`](../../src/lib/playlistFolders.ts)), then the playlists in the order the list already had. A drop files, it never reorders.
+
+Two ways to move one: drag it ([`PlaylistFolderDnd`](../../src/components/playlists/playlistFolderDnd.tsx)) onto a folder, onto a playlist lying in one, or onto the free area of the list for the top level; or "Move to" in its right-click menu ([`MoveToFolderSub`](../../src/components/playlists/MoveToFolderSub.tsx)), which is also the keyboard's way and can create the folder on the spot.
+
+In the **sidebar** a folder is a row that folds what is under it; the fold is kept per profile. With the sidebar at its icon width a folder is a tile, with no indentation. In the **library's Playlists tab** a folder is a card, with up to four covers of what it holds, that opens on its content under a trail back up; the crumbs take drops too. That tab leaves out a folder with nothing it can show (only mixes, or only the other source's playlists under the source filter), but keeps an empty one.
+
 ## The right-click menu
 
 Every playlist action used to live only as an icon button in [`PlaylistView`](../../src/components/views/PlaylistView.tsx)'s header, so reaching any of them meant opening the playlist first, and a right-click on a sidebar row or a library card did nothing — inert in a release build, and in a dev build the webview's own menu came through instead (#737).

@@ -4358,7 +4358,8 @@
   },
   "writeFailed": {
     "like": "Coup de cœur non enregistré. Réessayez dans un instant.",
-    "playlist": "Titres non ajoutés à la playlist. Réessayez dans un instant."
+    "playlist": "Titres non ajoutés à la playlist. Réessayez dans un instant.",
+    "playlistFolder": "Dossiers de playlists non modifiés. Réessayez dans un instant."
   },
   "moodCuration": {
     "open": "Modifier les humeurs",
@@ -5362,5 +5363,24 @@
     "failedHelp": "Elle est bien créée ici. La cause est dans le journal de WaveFlow.",
     "noAccount": "Elle est bien créée ici, mais aucun compte serveur n'est connecté.",
     "notFilled": "Les titres n'ont pas pu être ajoutés à la playlist d'ici."
+  },
+  "playlistFolders": {
+    "new": "Nouveau dossier",
+    "newEllipsis": "Nouveau dossier…",
+    "newInside": "Nouveau dossier dedans…",
+    "create": "Créer",
+    "rename": "Renommer…",
+    "renameTitle": "Renommer le dossier",
+    "nameLabel": "Nom du dossier",
+    "delete": "Supprimer le dossier",
+    "deleteEllipsis": "Supprimer le dossier…",
+    "deleteTitle": "Supprimer le dossier « {{name}} » ?",
+    "deleteKeeps": "Aucune playlist n’est supprimée : tout son contenu remonte au premier niveau.",
+    "deleteKeepsIn": "Aucune playlist n’est supprimée : tout son contenu remonte dans « {{name}} ».",
+    "moveTo": "Déplacer vers",
+    "topLevel": "Premier niveau",
+    "trail": "Dossier ouvert",
+    "emptyTitle": "Ce dossier est vide",
+    "emptyHint": "Glissez-y des playlists, ou utilisez « Déplacer vers » dans leur menu."
   }
 }

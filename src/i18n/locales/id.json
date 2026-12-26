@@ -4229,7 +4229,8 @@
   },
   "writeFailed": {
     "like": "Disukai tidak diperbarui. Coba lagi sebentar lagi.",
-    "playlist": "Lagu tidak ditambahkan ke playlist. Coba lagi sebentar lagi."
+    "playlist": "Lagu tidak ditambahkan ke playlist. Coba lagi sebentar lagi.",
+    "playlistFolder": "Folder daftar putar tidak diubah. Coba lagi sebentar lagi."
   },
   "moodCuration": {
     "open": "Sunting mood",
@@ -5202,5 +5203,24 @@
     "failedHelp": "Di sini playlist tetap dibuat. Penyebabnya ada di log WaveFlow.",
     "noAccount": "Di sini playlist tetap dibuat, tetapi tidak ada akun server yang masuk.",
     "notFilled": "Lagu tidak bisa ditambahkan ke playlist di sini."
+  },
+  "playlistFolders": {
+    "new": "Folder baru",
+    "newEllipsis": "Folder baru…",
+    "newInside": "Folder baru di dalamnya…",
+    "create": "Buat",
+    "rename": "Ganti nama…",
+    "renameTitle": "Ganti nama folder",
+    "nameLabel": "Nama folder",
+    "delete": "Hapus folder",
+    "deleteEllipsis": "Hapus folder…",
+    "deleteTitle": "Hapus folder “{{name}}”?",
+    "deleteKeeps": "Tidak ada daftar putar yang dihapus: semua isinya pindah ke tingkat teratas.",
+    "deleteKeepsIn": "Tidak ada daftar putar yang dihapus: semua isinya pindah ke “{{name}}”.",
+    "moveTo": "Pindahkan ke",
+    "topLevel": "Tingkat teratas",
+    "trail": "Folder yang dibuka",
+    "emptyTitle": "Folder ini kosong",
+    "emptyHint": "Seret daftar putar ke sini, atau gunakan “Pindahkan ke” di menunya."
   }
 }

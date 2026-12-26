@@ -20,6 +20,8 @@ import {
 } from "../../lib/tauri/inventory";
 import { type QualitySummary } from "../../lib/tauri/quality";
 import { useLibraryPlaylists } from "../../hooks/useLibraryPlaylists";
+import { useOpenPlaylistFolder } from "../../hooks/useOpenPlaylistFolder";
+import { usePlaylistFolderDialog } from "../../hooks/usePlaylistFolderDialog";
 import {
   Music2,
   Disc,
@@ -27,6 +29,7 @@ import {
   Tags,
   CalendarDays,
   Folder,
+  FolderPlus,
   AlertTriangle,
   Gauge,
   RefreshCcw,
@@ -219,7 +222,7 @@ export function LibraryView({
   const {
     playlists,
     addTracksToPlaylist,
-    removeTrackFromPlaylist,
+    removeTracksFromPlaylist,
     addSourceToPlaylist,
   } = usePlaylist();
   const [isImporting, setIsImporting] = useState(false);
@@ -959,6 +962,8 @@ export function LibraryView({
     userPlaylists,
     librarySource.source,
   );
+  const [openPlaylistFolder, setOpenPlaylistFolder] = useOpenPlaylistFolder();
+  const folderDialog = usePlaylistFolderDialog();
 
   // Browse one folder: its child directories, and the files directly
   // inside it. Two calls rather than one because the files come back in
@@ -1377,7 +1382,7 @@ export function LibraryView({
       }}
       onRemoveFromPlaylist={async (playlistId, trackId) => {
         try {
-          await removeTrackFromPlaylist(playlistId, trackId);
+          await removeTracksFromPlaylist(playlistId, [trackId]);
         } catch (err) {
           console.error("[LibraryView] remove from playlist failed", err);
         }
@@ -1648,6 +1653,21 @@ export function LibraryView({
               t={t}
             />
           )}
+          {activeTab === "playlists" && (
+            <button
+              type="button"
+              onClick={() =>
+                folderDialog.open({
+                  mode: "create",
+                  parentId: openPlaylistFolder,
+                })
+              }
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:text-white dark:hover:bg-zinc-800 transition-colors"
+            >
+              <FolderPlus size={16} aria-hidden="true" />
+              <span>{t("playlistFolders.new")}</span>
+            </button>
+          )}
           {activeTab === "playlists" && libraryPlaylists.length > 0 && (
             <SortDropdown
               options={playlistSortOptions(t)}
@@ -1753,6 +1773,8 @@ export function LibraryView({
                   onOpen={onNavigateToPlaylist}
                   onOpenRemote={onNavigateToRemotePlaylist}
                   sourceFiltered={librarySource.source !== "all"}
+                  openFolderId={openPlaylistFolder}
+                  onOpenFolder={setOpenPlaylistFolder}
                 />
               </>
             )}
@@ -1962,6 +1984,7 @@ export function LibraryView({
       )}
 
       {trackContextMenu.render()}
+      {folderDialog.render()}
 
       {/* Batch tag editor, scoped to a folder: the selection someone
           wants to act on is usually exactly one folder (#578). */}

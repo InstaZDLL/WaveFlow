@@ -20,6 +20,7 @@ import {
   PlayCircle,
   FileAudio,
   FolderOpen,
+  FolderPlus,
   PinOff,
 } from "lucide-react";
 import {
@@ -54,6 +55,11 @@ import {
 } from "../../hooks/useCreatePlaylistFromModal";
 import { useLibraryPlaylists } from "../../hooks/useLibraryPlaylists";
 import { usePlaylistContextMenu } from "../../hooks/usePlaylistContextMenu";
+import { usePlaylistFolderMenu } from "../../hooks/usePlaylistFolderMenu";
+import { usePlaylistFolders } from "../../hooks/usePlaylistFolders";
+import { buildFolderTree } from "../../lib/playlistFolders";
+import { PlaylistTreeRows, SidebarPlaylistList } from "./SidebarPlaylistTree";
+import { SidebarRow } from "./SidebarRow";
 import { resolvePluginIcon } from "../../lib/pluginIcons";
 import { RELEASE_RADAR_PLUGIN_ID } from "../../lib/tauri/releaseRadar";
 import { getProfileColor } from "../../lib/profileColors";
@@ -292,6 +298,60 @@ export function Sidebar({
 
   const isPlaylistRowActive = (id: number) =>
     activeView === "playlist" && activePlaylistId === id;
+
+  const { folders, collator, setFolderCollapsed } = usePlaylistFolders();
+  const folderMenu = usePlaylistFolderMenu();
+  const playlistTree = useMemo(
+    () =>
+      buildFolderTree(
+        folders,
+        libraryPlaylists,
+        (pl) => pl.folder_id,
+        collator,
+      ),
+    [folders, libraryPlaylists, collator],
+  );
+
+  const renderPlaylistRow = (pl: LibraryPlaylistRow) => {
+    const subject = {
+      id: pl.id,
+      name: pl.name,
+      isRemote: pl.source === "remote",
+      folderId: pl.folder_id,
+    };
+    return (
+      <PlaylistSidebarRow
+        collapsed={collapsed}
+        playlist={pl}
+        active={
+          pl.source === "remote"
+            ? activeView === "remote-playlist" &&
+              activeRemotePlaylistId === pl.id
+            : isPlaylistRowActive(Number(pl.id))
+        }
+        onClick={() =>
+          pl.source === "remote"
+            ? navigateToRemotePlaylist(pl.id)
+            : handleSelectPlaylist(Number(pl.id))
+        }
+        subtext={
+          pl.refusal === "creation"
+            ? t("sidebar.myLibrary.playlistSubtextRefused", {
+                count: pl.track_count,
+              })
+            : pl.pending_creation
+              ? t("sidebar.myLibrary.playlistSubtextPending", {
+                  count: pl.track_count,
+                })
+              : t("sidebar.myLibrary.playlistSubtext", {
+                  count: pl.track_count,
+                })
+        }
+        onContextMenu={(e) => playlistMenu.open(e, subject)}
+        onKeyDown={(e) => void playlistMenu.openFromKeyboard(e, subject)}
+      />
+    );
+  };
 
   // Memoized pinned rows (liked + recent)
   const pinnedRows = useMemo<
@@ -617,6 +677,7 @@ export function Sidebar({
                     id: pl.id,
                     name: pl.name,
                     isRemote: false,
+                    folderId: pl.folder_id,
                   };
                   return (
                     <PlaylistSidebarRow
@@ -720,6 +781,15 @@ export function Sidebar({
                 </button>
                 <button
                   type="button"
+                  onClick={() => folderMenu.create(null)}
+                  aria-label={t("playlistFolders.new")}
+                  title={t("playlistFolders.new")}
+                  className="p-0.5 rounded hover:text-emerald-500 transition-colors"
+                >
+                  <FolderPlus size={14} />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setIsCreatePlaylistModalOpen(true)}
                   aria-label={t("sidebar.playlists.createPlaylistAria")}
                   className="p-0.5 rounded hover:text-emerald-500 transition-colors"
@@ -730,7 +800,7 @@ export function Sidebar({
             </div>
           )}
 
-          <div data-sidebar-playlists className="space-y-1">
+          <SidebarPlaylistList>
             {/* Pinned: Liked + Recent */}
             {pinnedRows.map((row) => {
               // They are queries, not stored playlists, so the menu
@@ -763,56 +833,23 @@ export function Sidebar({
                 One list: the server had its own section here, which is the
                 redundancy the unified library was aimed at — and it carried
                 hardcoded English, having been written when the feature was
-                off by default and unreachable in a release. */}
-            {libraryPlaylists.map((pl) => (
-              <PlaylistSidebarRow
-                key={`${pl.source}:${pl.id}`}
-                collapsed={collapsed}
-                playlist={pl}
-                active={
-                  pl.source === "remote"
-                    ? activeView === "remote-playlist" &&
-                      activeRemotePlaylistId === pl.id
-                    : isPlaylistRowActive(Number(pl.id))
-                }
-                onClick={() =>
-                  pl.source === "remote"
-                    ? navigateToRemotePlaylist(pl.id)
-                    : handleSelectPlaylist(Number(pl.id))
-                }
-                subtext={
-                  pl.refusal === "creation"
-                    ? t("sidebar.myLibrary.playlistSubtextRefused", {
-                        count: pl.track_count,
-                      })
-                    : pl.pending_creation
-                      ? t("sidebar.myLibrary.playlistSubtextPending", {
-                          count: pl.track_count,
-                        })
-                      : t("sidebar.myLibrary.playlistSubtext", {
-                          count: pl.track_count,
-                        })
-                }
-                onContextMenu={(e) =>
-                  playlistMenu.open(e, {
-                    id: pl.id,
-                    name: pl.name,
-                    isRemote: pl.source === "remote",
-                  })
-                }
-                onKeyDown={(e) =>
-                  void playlistMenu.openFromKeyboard(e, {
-                    id: pl.id,
-                    name: pl.name,
-                    isRemote: pl.source === "remote",
-                  })
-                }
-              />
-            ))}
-          </div>
+                off by default and unreachable in a release. The folders
+                come first at each level, by name. */}
+            <PlaylistTreeRows
+              tree={playlistTree}
+              collapsed={collapsed}
+              playlistRow={renderPlaylistRow}
+              onToggle={(folder) =>
+                setFolderCollapsed(folder.id, !folder.is_collapsed)
+              }
+              onFolderMenu={folderMenu.open}
+              onFolderKey={folderMenu.openFromKeyboard}
+            />
+          </SidebarPlaylistList>
         </div>
       </div>
 
+      {folderMenu.render()}
       {playlistMenu.render()}
 
       {pinMenu && (
@@ -907,69 +944,6 @@ function SectionRule() {
   );
 }
 
-function SidebarRow({
-  icon,
-  label,
-  subtext,
-  active,
-  onClick,
-  onContextMenu,
-  onKeyDown,
-  collapsed,
-  kind,
-}: {
-  /** What the row stands for, for the skins that lay the two kinds out
-   *  differently: the pinned pair as tiles, every other row — a
-   *  playlist, or an album or artist pinned by the user — as a row with
-   *  its cover. */
-  kind: "pinned" | "playlist";
-  icon: React.ReactNode;
-  label: string;
-  subtext?: string;
-  active?: boolean;
-  /** The tile alone; the name stays the button's name and its tooltip. */
-  collapsed?: boolean;
-  onClick?: () => void;
-  /** Optional: a row given neither has no menu. */
-  onContextMenu?: (event: React.MouseEvent) => void;
-  onKeyDown?: (event: React.KeyboardEvent) => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-sidebar-row={kind}
-      data-active={active ? "" : undefined}
-      onClick={onClick}
-      onContextMenu={onContextMenu}
-      onKeyDown={onKeyDown}
-      title={collapsed ? label : undefined}
-      className={`w-full flex items-center p-2 rounded-xl text-start transition-colors ${
-        collapsed ? "justify-center" : "space-x-3"
-      } ${
-        active
-          ? "bg-emerald-50 dark:bg-emerald-900/20"
-          : "hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
-      }`}
-    >
-      <div className="shrink-0">{icon}</div>
-      <div className={collapsed ? "sr-only" : "flex-1 min-w-0"}>
-        <div
-          className={`text-sm font-medium truncate ${
-            active
-              ? "text-emerald-700 dark:text-emerald-400"
-              : "text-zinc-800 dark:text-zinc-200"
-          }`}
-        >
-          {label}
-        </div>
-        {subtext && (
-          <div className="text-[11px] text-zinc-500 truncate">{subtext}</div>
-        )}
-      </div>
-    </button>
-  );
-}
-
 /** A pinned album's cover or artist's picture, a rounded square or a
  *  circle; the kind's icon when there is none, or when the file is gone
  *  (a broken image would otherwise stand in the row). */
@@ -1033,6 +1007,9 @@ function PlaylistSidebarRow({
       alt=""
       className="w-8 h-8 rounded-lg object-cover"
       loading="lazy"
+      // The webview's own drag of a picture would take the pointer away
+      // from the row's.
+      draggable={false}
     />
   ) : (
     <div

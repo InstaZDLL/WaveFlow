@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { listen } from "@tauri-apps/api/event";
 import { PlaylistContext } from "../hooks/usePlaylist";
 import { useProfile } from "../hooks/useProfile";
@@ -9,29 +15,50 @@ import {
   deletePlaylist as apiDeletePlaylist,
   listPlaylists,
   listPlaylistTracks,
-  removeTrackFromPlaylist as apiRemoveTrackFromPlaylist,
+  removeTracksFromPlaylist as apiRemoveTracksFromPlaylist,
   updatePlaylist as apiUpdatePlaylist,
   type CreatePlaylistInput,
   type Playlist,
   type UpdatePlaylistInput,
 } from "../lib/tauri/playlist";
+import {
+  listPlaylistFolders,
+  setPlaylistFolderCollapsed,
+  type PlaylistFolder,
+} from "../lib/tauri/playlistFolders";
 
 export function PlaylistProvider({ children }: { children: ReactNode }) {
   const { activeProfile } = useProfile();
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [folders, setFolders] = useState<PlaylistFolder[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Only the newest read lands: two changes in a row (a window ticking one
+   *  playlist after another) overlap their reads, and the older list must
+   *  not come back over the newer one. A profile switch counts as one. */
+  const readRef = useRef(0);
 
+  /** Playlists and folders are read together and shown together: a
+   *  playlist filed in a folder the list does not have yet would stand at
+   *  the top level for a frame. */
   const refresh = useCallback(async () => {
+    const mine = ++readRef.current;
     if (!activeProfile) {
       setPlaylists([]);
+      setFolders([]);
       return;
     }
     try {
-      const list = await listPlaylists();
+      const [list, tree] = await Promise.all([
+        listPlaylists(),
+        listPlaylistFolders(),
+      ]);
+      if (readRef.current !== mine) return;
       setPlaylists(list);
+      setFolders(tree);
       setError(null);
     } catch (err) {
+      if (readRef.current !== mine) return;
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
       console.error("[PlaylistContext] refresh failed", err);
@@ -42,30 +69,16 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
   // to the profile's `data.db` which is swapped on profile switch.
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      setIsLoading(true);
-      try {
-        if (!activeProfile) {
-          if (!cancelled) setPlaylists([]);
-          return;
-        }
-        const list = await listPlaylists();
-        if (cancelled) return;
-        setPlaylists(list);
-        setError(null);
-      } catch (err) {
-        if (cancelled) return;
-        const message = err instanceof Error ? err.message : String(err);
-        setError(message);
-        console.error("[PlaylistContext] initial load failed", err);
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    })();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setIsLoading(true);
+    void refresh().finally(() => {
+      if (!cancelled) setIsLoading(false);
+    });
     return () => {
       cancelled = true;
+      readRef.current += 1;
     };
-  }, [activeProfile]);
+  }, [refresh]);
 
   // A playlist's contents changed without the frontend asking: a scan
   // brought in a track an imported playlist was waiting for, or a mix
@@ -130,10 +143,27 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
     [refresh],
   );
 
-  const removeTrackFromPlaylist = useCallback(
-    async (playlistId: number, trackId: number) => {
-      await apiRemoveTrackFromPlaylist(playlistId, trackId);
+  const removeTracksFromPlaylist = useCallback(
+    async (playlistId: number, trackIds: number[]) => {
+      await apiRemoveTracksFromPlaylist(playlistId, trackIds);
       await refresh();
+    },
+    [refresh],
+  );
+
+  // Shown at once: the click folds the list under it. A write that fails
+  // is announced and the list is read again, which puts it back.
+  const setFolderCollapsed = useCallback(
+    (folderId: number, collapsed: boolean) => {
+      setFolders((prev) =>
+        prev.map((f) =>
+          f.id === folderId ? { ...f, is_collapsed: collapsed } : f,
+        ),
+      );
+      setPlaylistFolderCollapsed(folderId, collapsed).catch((err: unknown) => {
+        console.error("[PlaylistContext] fold failed", err);
+        void refresh();
+      });
     },
     [refresh],
   );
@@ -170,7 +200,9 @@ export function PlaylistProvider({ children }: { children: ReactNode }) {
         updatePlaylist,
         deletePlaylist,
         addTracksToPlaylist,
-        removeTrackFromPlaylist,
+        removeTracksFromPlaylist,
+        folders,
+        setFolderCollapsed,
         getPlaylistTracks,
         addSourceToPlaylist,
       }}

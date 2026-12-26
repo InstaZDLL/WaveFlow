@@ -4232,7 +4232,8 @@
   },
   "writeFailed": {
     "like": "Favorieten niet bijgewerkt. Probeer het zo meteen opnieuw.",
-    "playlist": "Nummers niet aan de playlist toegevoegd. Probeer het zo meteen opnieuw."
+    "playlist": "Nummers niet aan de playlist toegevoegd. Probeer het zo meteen opnieuw.",
+    "playlistFolder": "Mappen met afspeellijsten niet gewijzigd. Probeer het zo opnieuw."
   },
   "moodCuration": {
     "open": "Stemmingen bewerken",
@@ -5208,5 +5209,24 @@
     "failedHelp": "Hier is hij wel aangemaakt. De oorzaak staat in het logboek van WaveFlow.",
     "noAccount": "Hier is hij wel aangemaakt, maar er is geen serveraccount aangemeld.",
     "notFilled": "De nummers konden niet aan de afspeellijst hier worden toegevoegd."
+  },
+  "playlistFolders": {
+    "new": "Nieuwe map",
+    "newEllipsis": "Nieuwe map…",
+    "newInside": "Nieuwe map hierin…",
+    "create": "Aanmaken",
+    "rename": "Naam wijzigen…",
+    "renameTitle": "Naam van map wijzigen",
+    "nameLabel": "Naam van de map",
+    "delete": "Map verwijderen",
+    "deleteEllipsis": "Map verwijderen…",
+    "deleteTitle": "Map ‘{{name}}’ verwijderen?",
+    "deleteKeeps": "Er wordt geen afspeellijst verwijderd: alles in de map gaat naar het hoogste niveau.",
+    "deleteKeepsIn": "Er wordt geen afspeellijst verwijderd: alles in de map gaat naar ‘{{name}}’.",
+    "moveTo": "Verplaatsen naar",
+    "topLevel": "Hoogste niveau",
+    "trail": "Geopende map",
+    "emptyTitle": "Deze map is leeg",
+    "emptyHint": "Sleep er afspeellijsten in of gebruik ‘Verplaatsen naar’ in hun menu."
   }
 }

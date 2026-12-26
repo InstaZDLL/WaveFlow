@@ -564,3 +564,42 @@ async fn discarding_refused_changes_spares_the_pending_ones() {
         "a pending change is still owed to the server"
     );
 }
+
+/// A playlist created offline and filed before the server answered stays in
+/// its folder once it has its real identifier.
+#[tokio::test]
+async fn a_resolved_playlist_stays_in_its_folder() {
+    use waveflow_core::repository::sqlite::playlist_folder::{self, PlaylistRef};
+
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let folder = playlist_folder::create(&mut conn, "Folder", None, 1)
+        .await
+        .unwrap();
+    let local_id = new_placeholder();
+    sqlx::query("INSERT INTO remote_playlist (remote_id, name) VALUES (?, 'Offline mix')")
+        .bind(&local_id)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    playlist_folder::file_playlist(
+        &mut conn,
+        &PlaylistRef::Remote {
+            id: local_id.clone(),
+        },
+        Some(folder),
+    )
+    .await
+    .unwrap();
+
+    resolve_placeholder(&mut conn, &local_id, "server-uuid")
+        .await
+        .unwrap();
+
+    let filed: Vec<(String, i64)> =
+        sqlx::query_as("SELECT remote_id, folder_id FROM remote_playlist_folder")
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+    assert_eq!(filed, [("server-uuid".to_owned(), folder)]);
+}

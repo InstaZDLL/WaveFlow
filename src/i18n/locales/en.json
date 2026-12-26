@@ -4232,7 +4232,8 @@
   },
   "writeFailed": {
     "like": "Liked tracks not updated. Try again in a moment.",
-    "playlist": "Tracks not added to the playlist. Try again in a moment."
+    "playlist": "Tracks not added to the playlist. Try again in a moment.",
+    "playlistFolder": "Playlist folders not changed. Try again in a moment."
   },
   "moodCuration": {
     "open": "Edit moods",
@@ -5208,5 +5209,24 @@
     "failedHelp": "It was created here all the same. The cause is in WaveFlow's log.",
     "noAccount": "It was created here all the same, but no server account is signed in.",
     "notFilled": "The tracks could not be added to the playlist here."
+  },
+  "playlistFolders": {
+    "new": "New folder",
+    "newEllipsis": "New folder…",
+    "newInside": "New folder inside…",
+    "create": "Create",
+    "rename": "Rename…",
+    "renameTitle": "Rename folder",
+    "nameLabel": "Folder name",
+    "delete": "Delete folder",
+    "deleteEllipsis": "Delete folder…",
+    "deleteTitle": "Delete the folder “{{name}}”?",
+    "deleteKeeps": "No playlist is deleted: everything inside moves up to the top level.",
+    "deleteKeepsIn": "No playlist is deleted: everything inside moves up to “{{name}}”.",
+    "moveTo": "Move to",
+    "topLevel": "Top level",
+    "trail": "Open folder",
+    "emptyTitle": "This folder is empty",
+    "emptyHint": "Drag playlists into it, or use “Move to” in their menu."
   }
 }

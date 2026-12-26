@@ -4232,7 +4232,8 @@
   },
   "writeFailed": {
     "like": "Favoriten nicht aktualisiert. Versuche es gleich noch einmal.",
-    "playlist": "Titel nicht zur Playlist hinzugefügt. Versuche es gleich noch einmal."
+    "playlist": "Titel nicht zur Playlist hinzugefügt. Versuche es gleich noch einmal.",
+    "playlistFolder": "Playlist-Ordner nicht geändert. Versuche es gleich noch einmal."
   },
   "moodCuration": {
     "open": "Stimmungen bearbeiten",
@@ -5208,5 +5209,24 @@
     "failedHelp": "Hier wurde sie trotzdem erstellt. Die Ursache steht im Protokoll von WaveFlow.",
     "noAccount": "Hier wurde sie trotzdem erstellt, aber es ist kein Serverkonto angemeldet.",
     "notFilled": "Die Titel konnten der Playlist hier nicht hinzugefügt werden."
+  },
+  "playlistFolders": {
+    "new": "Neuer Ordner",
+    "newEllipsis": "Neuer Ordner …",
+    "newInside": "Neuer Ordner darin …",
+    "create": "Erstellen",
+    "rename": "Umbenennen …",
+    "renameTitle": "Ordner umbenennen",
+    "nameLabel": "Name des Ordners",
+    "delete": "Ordner löschen",
+    "deleteEllipsis": "Ordner löschen …",
+    "deleteTitle": "Ordner „{{name}}“ löschen?",
+    "deleteKeeps": "Es wird keine Playlist gelöscht: Der gesamte Inhalt wandert auf die oberste Ebene.",
+    "deleteKeepsIn": "Es wird keine Playlist gelöscht: Der gesamte Inhalt wandert nach „{{name}}“.",
+    "moveTo": "Verschieben nach",
+    "topLevel": "Oberste Ebene",
+    "trail": "Geöffneter Ordner",
+    "emptyTitle": "Dieser Ordner ist leer",
+    "emptyHint": "Zieh Playlists hinein oder nutze „Verschieben nach“ in ihrem Menü."
   }
 }

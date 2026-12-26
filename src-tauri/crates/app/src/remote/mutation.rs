@@ -43,6 +43,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
+use waveflow_core::repository::sqlite::playlist_folder;
 
 use super::{
     drain::{CreatedPlaylist, FIELD_COMMENT},
@@ -983,9 +984,9 @@ pub async fn discard_failed(conn: &mut SqliteConnection) -> AppResult<u64> {
 
 /// Give a created playlist its real identifier, everywhere it is named.
 ///
-/// Three places, and missing any one of them breaks something specific:
-/// the projection row itself, its ordered tracks, and any mutation still
-/// queued behind the creation. That last rewrite is the only time a
+/// Four places, and missing any one of them breaks something specific:
+/// the projection row itself, its ordered tracks, the folder it is filed
+/// in, and any mutation still queued behind the creation. That last rewrite is the only time a
 /// queued payload is edited, and it is sound because FIFO order
 /// guarantees those entries have never been presented to the server —
 /// so no fingerprint exists for them to conflict with.
@@ -1048,6 +1049,7 @@ pub async fn resolve_placeholder(
             .await?;
     }
 
+    playlist_folder::carry_remote(&mut *conn, placeholder, remote_id).await?;
     rewrite_queued_references(conn, placeholder, remote_id).await
 }
 

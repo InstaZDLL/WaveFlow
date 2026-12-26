@@ -4367,7 +4367,8 @@
   },
   "writeFailed": {
     "like": "As curtidas não foram atualizadas. Tente de novo daqui a pouco.",
-    "playlist": "As faixas não foram adicionadas à playlist. Tente de novo daqui a pouco."
+    "playlist": "As faixas não foram adicionadas à playlist. Tente de novo daqui a pouco.",
+    "playlistFolder": "Pastas de playlists não alteradas. Tente de novo em instantes."
   },
   "moodCuration": {
     "open": "Editar humores",
@@ -5375,5 +5376,24 @@
     "failedHelp": "Ela foi criada aqui mesmo assim. A causa está no log do WaveFlow.",
     "noAccount": "Ela foi criada aqui mesmo assim, mas nenhuma conta do servidor está conectada.",
     "notFilled": "Não foi possível adicionar as faixas à playlist daqui."
+  },
+  "playlistFolders": {
+    "new": "Nova pasta",
+    "newEllipsis": "Nova pasta…",
+    "newInside": "Nova pasta dentro desta…",
+    "create": "Criar",
+    "rename": "Renomear…",
+    "renameTitle": "Renomear pasta",
+    "nameLabel": "Nome da pasta",
+    "delete": "Excluir pasta",
+    "deleteEllipsis": "Excluir pasta…",
+    "deleteTitle": "Excluir a pasta “{{name}}”?",
+    "deleteKeeps": "Nenhuma playlist é excluída: todo o conteúdo vai para o primeiro nível.",
+    "deleteKeepsIn": "Nenhuma playlist é excluída: todo o conteúdo vai para “{{name}}”.",
+    "moveTo": "Mover para",
+    "topLevel": "Primeiro nível",
+    "trail": "Pasta aberta",
+    "emptyTitle": "Esta pasta está vazia",
+    "emptyHint": "Arraste playlists para cá ou use “Mover para” no menu delas."
   }
 }

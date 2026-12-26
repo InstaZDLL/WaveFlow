@@ -1445,3 +1445,60 @@ async fn a_handmade_picture_that_is_none_is_left_out() {
         .unwrap();
     assert_eq!(hash, None);
 }
+
+/// The folders are rows of `data.db` like the playlists, so an archive holds
+/// the tree, what is folded, and where each playlist is filed, the server's
+/// included.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_playlist_folders_travel_with_the_archive() {
+    use std::io::Read;
+
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("profile");
+    std::fs::create_dir_all(profile.join("artwork")).unwrap();
+    let db = extracted(&profile).await;
+    exec(
+        &db,
+        "INSERT INTO playlist_folder (id, parent_id, name, is_collapsed, created_at, updated_at)
+         VALUES (1, NULL, 'Outer', 1, 1, 1), (2, 1, 'Inner', 0, 1, 1);
+         INSERT INTO playlist (name, is_smart, created_at, updated_at, folder_id)
+         VALUES ('Filed', 0, 1, 1, 2);
+         INSERT INTO remote_playlist_folder (remote_id, folder_id) VALUES ('r1', 1);",
+    )
+    .await;
+    let archive = dir.path().join("folders.waveflow");
+    let target = archive.clone();
+    tokio::task::spawn_blocking(move || {
+        write_archive(
+            &target,
+            &profile,
+            &db,
+            &profile.join("artwork"),
+            None,
+            &manifest(ARCHIVE_VERSION),
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let mut bytes = Vec::new();
+    zip::ZipArchive::new(File::open(&archive).unwrap())
+        .unwrap()
+        .by_name("data.db")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    let restored = dir.path().join("restored.db");
+    std::fs::write(&restored, &bytes).unwrap();
+    assert_eq!(
+        count(
+            &restored,
+            "SELECT COUNT(*) FROM playlist p
+               JOIN playlist_folder i ON i.id = p.folder_id AND i.name = 'Inner'
+               JOIN playlist_folder o ON o.id = i.parent_id AND o.is_collapsed = 1
+               JOIN remote_playlist_folder r ON r.folder_id = o.id AND r.remote_id = 'r1'",
+        )
+        .await,
+        1
+    );
+}

@@ -4229,7 +4229,8 @@
   },
   "writeFailed": {
     "like": "未能更新“已喜欢”。请稍后再试。",
-    "playlist": "未能将曲目添加到播放列表。请稍后再试。"
+    "playlist": "未能将曲目添加到播放列表。请稍后再试。",
+    "playlistFolder": "播放列表文件夹未更改，请稍后重试。"
   },
   "moodCuration": {
     "open": "编辑心情",
@@ -5202,5 +5203,24 @@
     "failedHelp": "本机上已创建。原因记录在 WaveFlow 的日志中。",
     "noAccount": "本机上已创建，但没有登录任何服务器账户。",
     "notFilled": "无法将曲目添加到本机的播放列表。"
+  },
+  "playlistFolders": {
+    "new": "新建文件夹",
+    "newEllipsis": "新建文件夹…",
+    "newInside": "在其中新建文件夹…",
+    "create": "创建",
+    "rename": "重命名…",
+    "renameTitle": "重命名文件夹",
+    "nameLabel": "文件夹名称",
+    "delete": "删除文件夹",
+    "deleteEllipsis": "删除文件夹…",
+    "deleteTitle": "删除文件夹“{{name}}”？",
+    "deleteKeeps": "不会删除任何播放列表：其中的所有内容会移到顶层。",
+    "deleteKeepsIn": "不会删除任何播放列表：其中的所有内容会移到“{{name}}”。",
+    "moveTo": "移动到",
+    "topLevel": "顶层",
+    "trail": "已打开的文件夹",
+    "emptyTitle": "此文件夹为空",
+    "emptyHint": "将播放列表拖到这里，或使用其菜单中的“移动到”。"
   }
 }

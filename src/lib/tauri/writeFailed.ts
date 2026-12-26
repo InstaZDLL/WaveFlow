@@ -12,7 +12,7 @@
 export const WRITE_FAILED_EVENT = "waveflow:write-failed";
 
 /** What did not land, for the sentence the toast picks. */
-export type WriteFailedKind = "like" | "playlist";
+export type WriteFailedKind = "like" | "playlist" | "playlistFolder";
 
 export interface WriteFailedDetail {
   kind: WriteFailedKind;
