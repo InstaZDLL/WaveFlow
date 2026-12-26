@@ -64,6 +64,19 @@ pub struct Playlist {
     /// parses the `kind` discriminant to distinguish Daily Mix slots,
     /// On Repeat, and custom rule sets without an extra round-trip.
     pub smart_rules: Option<String>,
+    /// The folder the playlist is filed in, `None` at the top level.
+    /// `#[sqlx(default)]` for the backends without the column.
+    #[cfg_attr(any(feature = "sqlite", feature = "postgres"), sqlx(default))]
+    #[serde(default)]
+    pub folder_id: Option<i64>,
+}
+
+/// How many tracks of a selection a playlist holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(any(feature = "sqlite", feature = "postgres"), derive(sqlx::FromRow))]
+pub struct PlaylistHolding {
+    pub playlist_id: i64,
+    pub held: i64,
 }
 
 #[derive(Debug, Deserialize)]

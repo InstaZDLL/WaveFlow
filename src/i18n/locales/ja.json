@@ -669,7 +669,6 @@
       "play": "フォルダを再生",
       "queue": "キューに追加",
       "playNext": "次に再生",
-      "newPlaylist": "新しいプレイリスト",
       "batchTag": "タグの一括編集",
       "densityList": "一覧"
     },
@@ -1364,12 +1363,11 @@
     "rating": "評価",
     "ratingNone": "評価なし",
     "batchEdit": "{{count}}曲のタグを編集…",
-    "addToPlaylistNamed": "「{{name}}」に追加",
-    "removeFromPlaylistNamed": "「{{name}}」から削除",
     "moods": "ムード",
     "moodAddTo": "追加先",
     "moodRemoveFrom": "除外元",
-    "replaceFile": "ファイルを置き換え…"
+    "replaceFile": "ファイルを置き換え…",
+    "locateCurrent": "再生中の曲を表示"
   },
   "batchTagEdit": {
     "title": "タグの一括編集",
@@ -4295,7 +4293,9 @@
   },
   "writeFailed": {
     "like": "「いいね」を保存できませんでした。少し待ってからもう一度お試しください。",
-    "playlist": "プレイリストに追加できませんでした。少し待ってからもう一度お試しください。"
+    "playlist": "プレイリストに追加できませんでした。少し待ってからもう一度お試しください。",
+    "playlistRemoval": "プレイリストから削除できませんでした。少し待ってからもう一度お試しください。",
+    "playlistFolder": "プレイリストのフォルダを変更できませんでした。しばらくしてからもう一度お試しください。"
   },
   "moodCuration": {
     "open": "ムードを編集",
@@ -5270,5 +5270,39 @@
     "failedHelp": "この端末には作成されています。原因は WaveFlow のログにあります。",
     "noAccount": "この端末には作成されていますが、サーバーのアカウントにログインしていません。",
     "notFilled": "この端末のプレイリストに曲を追加できませんでした。"
+  },
+  "playlistFolders": {
+    "new": "新しいフォルダ",
+    "newEllipsis": "新しいフォルダ…",
+    "newInside": "この中に新しいフォルダ…",
+    "create": "作成",
+    "rename": "名前を変更…",
+    "renameTitle": "フォルダの名前を変更",
+    "nameLabel": "フォルダ名",
+    "delete": "フォルダを削除",
+    "deleteEllipsis": "フォルダを削除…",
+    "deleteTitle": "フォルダ「{{name}}」を削除しますか？",
+    "deleteKeeps": "プレイリストは削除されません。中身はすべて最上位に移動します。",
+    "deleteKeepsIn": "プレイリストは削除されません。中身はすべて「{{name}}」に移動します。",
+    "moveTo": "移動先",
+    "topLevel": "最上位",
+    "trail": "開いているフォルダ",
+    "emptyTitle": "このフォルダは空です",
+    "emptyHint": "プレイリストをドラッグするか、メニューの「移動先」を使ってください。"
+  },
+  "playlistPicker": {
+    "search": "プレイリストやフォルダを検索",
+    "sortLabel": "プレイリストの並べ替え",
+    "sortName": "名前順",
+    "sortRecent": "最近使用",
+    "noMatch": "プレイリストが見つかりません",
+    "holds": "このフォルダ内のプレイリストに追加済み",
+    "unavailable": {
+      "radio": "ラジオ局はプレイリストに追加できません",
+      "podcast": "エピソードはプレイリストに追加できません",
+      "file": "プレイリストに追加するには、このファイルを取り込んでください",
+      "server": "この曲はライブラリではなくサーバーにあります"
+    },
+    "unreadable": "プレイリストの内容を読み込めませんでした。プレイリストをクリックするともう一度試せます。"
   }
 }

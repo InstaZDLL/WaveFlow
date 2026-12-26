@@ -671,7 +671,6 @@
       "play": "Play folder",
       "queue": "Add to queue",
       "playNext": "Play next",
-      "newPlaylist": "New playlist",
       "batchTag": "Batch edit tags",
       "densityList": "List"
     },
@@ -1367,12 +1366,11 @@
     "rating": "Rating",
     "ratingNone": "No rating",
     "batchEdit": "Edit tags for {{count}} tracks…",
-    "addToPlaylistNamed": "Add to “{{name}}”",
-    "removeFromPlaylistNamed": "Remove from “{{name}}”",
     "moods": "Moods",
     "moodAddTo": "Add to",
     "moodRemoveFrom": "Remove from",
-    "replaceFile": "Replace file…"
+    "replaceFile": "Replace file…",
+    "locateCurrent": "Show the current track"
   },
   "batchTagEdit": {
     "title": "Batch edit tags",
@@ -4298,7 +4296,9 @@
   },
   "writeFailed": {
     "like": "Liked tracks not updated. Try again in a moment.",
-    "playlist": "Tracks not added to the playlist. Try again in a moment."
+    "playlist": "Tracks not added to the playlist. Try again in a moment.",
+    "playlistRemoval": "Tracks not removed from the playlist. Try again in a moment.",
+    "playlistFolder": "Playlist folders not changed. Try again in a moment."
   },
   "moodCuration": {
     "open": "Edit moods",
@@ -5276,5 +5276,39 @@
     "failedHelp": "It was created here all the same. The cause is in WaveFlow's log.",
     "noAccount": "It was created here all the same, but no server account is signed in.",
     "notFilled": "The tracks could not be added to the playlist here."
+  },
+  "playlistFolders": {
+    "new": "New folder",
+    "newEllipsis": "New folder…",
+    "newInside": "New folder inside…",
+    "create": "Create",
+    "rename": "Rename…",
+    "renameTitle": "Rename folder",
+    "nameLabel": "Folder name",
+    "delete": "Delete folder",
+    "deleteEllipsis": "Delete folder…",
+    "deleteTitle": "Delete the folder “{{name}}”?",
+    "deleteKeeps": "No playlist is deleted: everything inside moves up to the top level.",
+    "deleteKeepsIn": "No playlist is deleted: everything inside moves up to “{{name}}”.",
+    "moveTo": "Move to",
+    "topLevel": "Top level",
+    "trail": "Open folder",
+    "emptyTitle": "This folder is empty",
+    "emptyHint": "Drag playlists into it, or use “Move to” in their menu."
+  },
+  "playlistPicker": {
+    "search": "Find a playlist or a folder",
+    "sortLabel": "Sort playlists",
+    "sortName": "Alphabetical",
+    "sortRecent": "Recent",
+    "noMatch": "No playlist found",
+    "holds": "Already in a playlist of this folder",
+    "unavailable": {
+      "radio": "A radio station can’t go into a playlist",
+      "podcast": "An episode can’t go into a playlist",
+      "file": "Import this file to add it to a playlist",
+      "server": "This track is on the server, not in your library"
+    },
+    "unreadable": "Couldn't read what the playlists hold. Click a playlist to try again."
   }
 }

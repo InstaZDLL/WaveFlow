@@ -1,5 +1,5 @@
 import { useBlockedTrackIds } from "../../lib/networkTracks";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Heart, Clock, Play } from "lucide-react";
 import { EmptyState } from "../common/EmptyState";
@@ -15,6 +15,8 @@ import { useTrackContextMenu } from "../../hooks/useTrackContextMenu";
 import { useTrackUpdated } from "../../hooks/useTrackUpdated";
 import { useLikedChanged } from "../../hooks/useLikedTracks";
 import { usePageVirtualizer } from "../../hooks/usePageVirtualizer";
+import { useLocateRow, type LocateRowRef } from "../../hooks/useLocateRow";
+import { LocateCurrentButton } from "../common/LocateCurrentButton";
 import {
   listLikedTracks,
   toggleLikeTrack,
@@ -102,6 +104,7 @@ export function LikedView({
   };
 
   const unknown = t("library.table.unknown");
+  const locateRowRef = useRef<(() => void) | null>(null);
 
   return (
     <div className="space-y-8 animate-fade-in pb-20">
@@ -136,6 +139,12 @@ export function LikedView({
         )}
       </div>
 
+      {tracks.some((track) => track.id === currentTrack?.id) && (
+        <div className="flex justify-end -my-4">
+          <LocateCurrentButton locateRef={locateRowRef} />
+        </div>
+      )}
+
       {/* Tracks */}
       {tracks.length === 0 && isLoading ? (
         <LikedSkeleton t={t} />
@@ -159,6 +168,7 @@ export function LikedView({
             tracks={tracks}
             isLoading={isLoading}
             currentTrackId={currentTrack?.id ?? null}
+            locateRef={locateRowRef}
             onPlayTrack={(index) =>
               playTracks(tracks, index, { type: "liked", id: null })
             }
@@ -194,6 +204,8 @@ interface LikedTrackListProps {
   tracks: Track[];
   isLoading: boolean;
   currentTrackId: number | null;
+  /** Scrolls the page to the playing row, for the view's button. */
+  locateRef: LocateRowRef;
   onPlayTrack: (index: number) => void;
   onUnlike: (trackId: number) => void;
   onNavigateToArtist: (artistId: number) => void;
@@ -211,6 +223,7 @@ function LikedTrackList({
   tracks,
   isLoading,
   currentTrackId,
+  locateRef,
   onPlayTrack,
   onUnlike,
   onNavigateToArtist,
@@ -227,6 +240,11 @@ function LikedTrackList({
       count: tracks.length,
       estimateSize: () => LIKED_ROW_HEIGHT,
     });
+  useLocateRow(
+    locateRef,
+    virtualizer,
+    tracks.findIndex((track) => track.id === currentTrackId),
+  );
 
   return (
     <ul

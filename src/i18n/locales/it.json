@@ -702,7 +702,6 @@
       "play": "Riproduci la cartella",
       "queue": "Aggiungi alla coda",
       "playNext": "Riproduci subito dopo",
-      "newPlaylist": "Nuova playlist",
       "batchTag": "Modifica i tag in blocco",
       "densityList": "Elenco"
     },
@@ -1418,12 +1417,11 @@
     "rating": "Valutazione",
     "ratingNone": "Nessuna valutazione",
     "batchEdit": "Modifica i tag di {{count}} brani…",
-    "addToPlaylistNamed": "Aggiungi a «{{name}}»",
-    "removeFromPlaylistNamed": "Rimuovi da «{{name}}»",
     "moods": "Mood",
     "moodAddTo": "Aggiungi a",
     "moodRemoveFrom": "Rimuovi da",
-    "replaceFile": "Sostituisci file…"
+    "replaceFile": "Sostituisci file…",
+    "locateCurrent": "Mostra il brano in riproduzione"
   },
   "batchTagEdit": {
     "title": "Modifica i tag in blocco",
@@ -4428,7 +4426,9 @@
   },
   "writeFailed": {
     "like": "Preferiti non aggiornati. Riprova tra un attimo.",
-    "playlist": "Brani non aggiunti alla playlist. Riprova tra un attimo."
+    "playlist": "Brani non aggiunti alla playlist. Riprova tra un attimo.",
+    "playlistRemoval": "Brani non rimossi dalla playlist. Riprova tra un attimo.",
+    "playlistFolder": "Cartelle delle playlist non modificate. Riprova tra un momento."
   },
   "moodCuration": {
     "open": "Modifica i mood",
@@ -5434,5 +5434,39 @@
     "failedHelp": "Qui è stata comunque creata. La causa è nel registro di WaveFlow.",
     "noAccount": "Qui è stata comunque creata, ma nessun account del server è connesso.",
     "notFilled": "Non è stato possibile aggiungere i brani alla playlist qui."
+  },
+  "playlistFolders": {
+    "new": "Nuova cartella",
+    "newEllipsis": "Nuova cartella…",
+    "newInside": "Nuova cartella all’interno…",
+    "create": "Crea",
+    "rename": "Rinomina…",
+    "renameTitle": "Rinomina cartella",
+    "nameLabel": "Nome della cartella",
+    "delete": "Elimina cartella",
+    "deleteEllipsis": "Elimina cartella…",
+    "deleteTitle": "Eliminare la cartella “{{name}}”?",
+    "deleteKeeps": "Nessuna playlist viene eliminata: tutto il contenuto passa al primo livello.",
+    "deleteKeepsIn": "Nessuna playlist viene eliminata: tutto il contenuto passa in “{{name}}”.",
+    "moveTo": "Sposta in",
+    "topLevel": "Primo livello",
+    "trail": "Cartella aperta",
+    "emptyTitle": "Questa cartella è vuota",
+    "emptyHint": "Trascina qui delle playlist o usa “Sposta in” nel loro menu."
+  },
+  "playlistPicker": {
+    "search": "Cerca una playlist o una cartella",
+    "sortLabel": "Ordina le playlist",
+    "sortName": "Alfabetico",
+    "sortRecent": "Recenti",
+    "noMatch": "Nessuna playlist trovata",
+    "holds": "Già in una playlist di questa cartella",
+    "unavailable": {
+      "radio": "Una radio non può andare in una playlist",
+      "podcast": "Un episodio non può andare in una playlist",
+      "file": "Importa questo file per aggiungerlo a una playlist",
+      "server": "Questo brano è sul server, non nella tua libreria"
+    },
+    "unreadable": "Impossibile leggere il contenuto delle playlist. Fai clic su una playlist per riprovare."
   }
 }

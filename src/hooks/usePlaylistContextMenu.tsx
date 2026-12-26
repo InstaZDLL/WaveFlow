@@ -43,7 +43,10 @@ import {
   exportPlaylistAsShown,
   readPlaylistSortMode,
 } from "../lib/playlistOrder";
+import { MoveToFolderSub } from "../components/playlists/MoveToFolderSub";
 import { usePlaylist } from "./usePlaylist";
+import { usePlaylistFolderDialog } from "./usePlaylistFolderDialog";
+import { usePlaylistFolders } from "./usePlaylistFolders";
 import { toggleSidebarPin, useSidebarPins } from "./useSidebarPins";
 import { usePlayer } from "./usePlayer";
 import { listLikedTrackIds } from "../lib/tauri/track";
@@ -63,6 +66,9 @@ export interface ContextPlaylist {
    *  played and queued, and nothing else — there is no row to rename,
    *  export or delete. */
   virtual?: "liked" | "recent";
+  /** The folder it is filed in, `null` at the top level. Unread for the
+   *  pinned rows, which are filed nowhere. */
+  folderId?: number | null;
 }
 
 /** How many tracks a "play recently played" gathers.
@@ -92,12 +98,11 @@ interface UsePlaylistContextMenuArgs {
  * Right-clicking one did nothing: inert in a release build, and in a dev
  * build the webview's own menu came through instead (#737).
  *
- * A server playlist gets one item, Open. Every other action here takes a
- * local rowid it does not have, and its playback runs through the view's
- * own remote path rather than `player_play_tracks`. Offering the same
- * list greyed out would be a menu where nothing can be chosen, which is
- * worse than the inert right-click this replaces — so it offers the one
- * thing that does work and leads to where the rest already live.
+ * A server playlist gets two items, Open and "Move to". Every other action
+ * here takes a local rowid it does not have, and its playback runs through
+ * the view's own remote path rather than `player_play_tracks`. Offering the
+ * same list greyed out would be a menu where hardly anything can be chosen,
+ * so it offers what does work and leads to where the rest already live.
  */
 export function usePlaylistContextMenu({
   onAfterDelete,
@@ -107,6 +112,10 @@ export function usePlaylistContextMenu({
   const { deletePlaylist, refresh } = usePlaylist();
   const { isShuffled, toggleShuffle } = usePlayer();
   const { isPinned } = useSidebarPins();
+  const { movePlaylist } = usePlaylistFolders();
+  const folderDialog = usePlaylistFolderDialog();
+  const openFolderDialog = folderDialog.open;
+  const renderFolderDialog = folderDialog.render;
   const [state, setState] = useState<{
     point: ContextMenuPoint;
     playlist: ContextPlaylist;
@@ -231,6 +240,35 @@ export function usePlaylistContextMenu({
         );
       }
 
+      // Filing one is this device's own business, so a server playlist can
+      // be moved like any other.
+      const move = (folderId: number | null) =>
+        movePlaylist(
+          localId == null
+            ? { source: "remote", id: playlist.id }
+            : { source: "local", id: localId },
+          folderId,
+        );
+      const moveTo = (
+        <MoveToFolderSub
+          current={playlist.folderId ?? null}
+          onMove={(folderId) =>
+            act(() => {
+              move(folderId).catch((err: unknown) =>
+                console.error("[usePlaylistContextMenu] move failed", err),
+              );
+            })()
+          }
+          onNewFolder={act(() =>
+            openFolderDialog({
+              mode: "create",
+              parentId: playlist.folderId ?? null,
+              then: move,
+            }),
+          )}
+        />
+      );
+
       // Everything past here needs a local rowid, so the remote case is
       // its own short menu rather than the same one with every item
       // switched off.
@@ -242,6 +280,7 @@ export function usePlaylistContextMenu({
               label={t("common.open")}
               onSelect={act(() => onOpenRemote?.(playlist.id))}
             />
+            {moveTo}
           </ContextMenu>
         );
       }
@@ -316,6 +355,7 @@ export function usePlaylistContextMenu({
               );
             })}
           />
+          {moveTo}
           <ContextMenuItem
             icon={<Pencil size={16} aria-hidden="true" />}
             label={t("playlistView.actions.edit")}
@@ -387,6 +427,7 @@ export function usePlaylistContextMenu({
     return (
       <>
         {menu}
+        {renderFolderDialog()}
         {/* Mounted beside the menu rather than by each caller, so the
             sidebar and the grid cannot drift apart on what Edit opens. */}
         {editing && (
@@ -439,6 +480,9 @@ export function usePlaylistContextMenu({
     isShuffled,
     toggleShuffle,
     isPinned,
+    movePlaylist,
+    openFolderDialog,
+    renderFolderDialog,
   ]);
 
   return { open, openFromKeyboard, close, render };

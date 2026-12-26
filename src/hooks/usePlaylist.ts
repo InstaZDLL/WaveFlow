@@ -5,6 +5,7 @@ import type {
   Playlist,
   UpdatePlaylistInput,
 } from "../lib/tauri/playlist";
+import type { PlaylistFolder } from "../lib/tauri/playlistFolders";
 
 interface PlaylistContextValue {
   /** All playlists belonging to the currently active profile. */
@@ -20,33 +21,39 @@ interface PlaylistContextValue {
   ) => Promise<void>;
   deletePlaylist: (playlistId: number) => Promise<void>;
   /**
-   * Append tracks to the end of a playlist. Resolves with the number of
-   * rows actually inserted (duplicates are ignored by `INSERT OR IGNORE`
-   * in the backend).
+   * Append tracks to the end of a playlist. Resolves with the ids
+   * actually inserted (duplicates are ignored by `INSERT OR IGNORE` in
+   * the backend).
    */
   addTracksToPlaylist: (
     playlistId: number,
     trackIds: number[],
-  ) => Promise<number>;
+  ) => Promise<number[]>;
   /**
    * One-shot fetch of the tracks in a playlist. Not cached — callers
    * (e.g. PlaylistView) manage their own loading state.
    */
   getPlaylistTracks: (playlistId: number) => Promise<Track[]>;
-  /** Remove a single track from a playlist and renumber the tail. */
-  removeTrackFromPlaylist: (
+  /** Remove tracks from a playlist and renumber the tail. */
+  removeTracksFromPlaylist: (
     playlistId: number,
-    trackId: number,
+    trackIds: number[],
   ) => Promise<void>;
+  /** The profile's folders of playlists, in no order meant for display:
+   *  `buildFolderTree` sorts them. Their other writes are in
+   *  `usePlaylistFolders`, which also reads the server's playlists again. */
+  folders: PlaylistFolder[];
+  /** Fold or unfold one, everywhere the playlists are listed. */
+  setFolderCollapsed: (folderId: number, collapsed: boolean) => void;
   /**
    * Add all tracks from a source (folder, album, artist) to a playlist.
-   * Runs entirely server-side — no track IDs round-trip through IPC.
+   * Expanded by the backend. Resolves with the ids actually inserted.
    */
   addSourceToPlaylist: (
     playlistId: number,
     sourceType: "folder" | "album" | "artist",
     sourceId: number,
-  ) => Promise<number>;
+  ) => Promise<number[]>;
 }
 
 export const PlaylistContext = createContext<PlaylistContextValue | null>(null);

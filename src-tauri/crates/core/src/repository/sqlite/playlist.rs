@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 use crate::{
-    domain::playlist::Playlist,
+    domain::playlist::{Playlist, PlaylistHolding},
     error::CoreResult,
     repository::playlist::{PlaylistDraft, PlaylistRepository, PlaylistUpdate},
 };
@@ -130,16 +130,17 @@ pub async fn append_track_conn(
     Ok(())
 }
 
-/// Bulk append. Returns the count of rows that were actually
-/// inserted (duplicates skipped by `INSERT OR IGNORE` don't count).
+/// Bulk append. Returns the ids that were actually inserted, in order
+/// (duplicates skipped by `INSERT OR IGNORE` are not among them), so a
+/// caller that offers to take the add back removes only what it added.
 pub async fn append_tracks_conn(
     conn: &mut SqliteConnection,
     playlist_id: i64,
     track_ids: &[i64],
     now_ms: i64,
-) -> CoreResult<u32> {
+) -> CoreResult<Vec<i64>> {
     if track_ids.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     let current_max: Option<i64> =
         sqlx::query_scalar("SELECT MAX(position) FROM playlist_track WHERE playlist_id = ?")
@@ -147,7 +148,7 @@ pub async fn append_tracks_conn(
             .fetch_one(&mut *conn)
             .await?;
     let mut next_position = current_max.map(|p| p + 1).unwrap_or(0);
-    let mut inserted: u32 = 0;
+    let mut inserted = Vec::new();
 
     for track_id in track_ids {
         let result = sqlx::query(
@@ -161,7 +162,7 @@ pub async fn append_tracks_conn(
         .execute(&mut *conn)
         .await?;
         if result.rows_affected() > 0 {
-            inserted += 1;
+            inserted.push(*track_id);
             next_position += 1;
         }
     }
@@ -214,6 +215,48 @@ pub async fn remove_track_conn(
         .execute(conn)
         .await?;
     Ok(true)
+}
+
+/// Remove several tracks. Returns the ids that were in the playlist.
+///
+/// Last position first: each removal renumbers what follows it, and
+/// taking back a batch that was just appended this way renumbers nothing
+/// but the batch itself.
+pub async fn remove_tracks_conn(
+    conn: &mut SqliteConnection,
+    playlist_id: i64,
+    track_ids: &[i64],
+    now_ms: i64,
+) -> CoreResult<Vec<i64>> {
+    let present: Vec<i64> = sqlx::query_scalar(
+        "SELECT track_id FROM playlist_track
+          WHERE playlist_id = ? AND track_id IN (SELECT value FROM json_each(?))
+          ORDER BY position DESC",
+    )
+    .bind(playlist_id)
+    .bind(serde_json::json!(track_ids).to_string())
+    .fetch_all(&mut *conn)
+    .await?;
+    for track_id in &present {
+        remove_track_conn(&mut *conn, playlist_id, *track_id, now_ms).await?;
+    }
+    Ok(present)
+}
+
+/// How many of `track_ids` each user playlist holds, for the playlists that
+/// hold at least one. Smart playlists are left out: nothing can be added to
+/// one, so what it holds is no state to show there.
+pub async fn count_held(pool: &SqlitePool, track_ids: &[i64]) -> CoreResult<Vec<PlaylistHolding>> {
+    Ok(sqlx::query_as(
+        "SELECT pt.playlist_id, COUNT(*) AS held
+           FROM playlist_track pt
+           JOIN playlist p ON p.id = pt.playlist_id AND p.is_smart = 0
+          WHERE pt.track_id IN (SELECT value FROM json_each(?))
+          GROUP BY pt.playlist_id",
+    )
+    .bind(serde_json::json!(track_ids).to_string())
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Move a track to `new_position`. Returns the effective position
@@ -325,7 +368,7 @@ SELECT p.id, p.name, p.description, p.color_id, p.color_mode, p.icon_id,
        COALESCE(pc.total_duration_ms, 0) AS total_duration_ms,
        (SELECT COUNT(*) FROM playlist_placeholder ph
          WHERE ph.playlist_id = p.id) AS placeholder_count,
-       p.smart_rules
+       p.smart_rules, p.folder_id
   FROM playlist p
   LEFT JOIN (
       SELECT pt.playlist_id,
@@ -437,7 +480,7 @@ impl PlaylistRepository for SqlitePlaylistRepository {
         let mut tx = self.pool.begin().await?;
         let inserted = append_tracks_conn(&mut tx, playlist_id, track_ids, now_ms).await?;
         tx.commit().await?;
-        Ok(inserted)
+        Ok(inserted.len() as u32)
     }
 
     async fn remove_track(&self, playlist_id: i64, track_id: i64, now_ms: i64) -> CoreResult<bool> {

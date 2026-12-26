@@ -824,3 +824,69 @@ async fn a_patch_reply_for_an_unmirrored_track_creates_nothing() {
         .unwrap();
     assert_eq!(rows, 0);
 }
+
+/// Where a playlist is filed was decided here: no snapshot carries it, so a
+/// snapshot must not lose it either, and only a playlist that is gone takes
+/// its place with it.
+#[tokio::test]
+async fn a_snapshot_keeps_the_folder_of_each_playlist_it_brings_back() {
+    use waveflow_core::repository::sqlite::playlist_folder::{self, PlaylistRef};
+
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let folder = playlist_folder::create(&mut conn, "Folder", None, 1)
+        .await
+        .unwrap();
+    for id in ["kept", "gone", "deleted"] {
+        apply_change(
+            &mut conn,
+            &change(
+                "playlist",
+                "upsert",
+                id,
+                serde_json::json!({"id": id, "name": id, "track_ids": []}),
+            ),
+        )
+        .await
+        .unwrap();
+        playlist_folder::file_playlist(
+            &mut conn,
+            &PlaylistRef::Remote { id: id.into() },
+            Some(folder),
+        )
+        .await
+        .unwrap();
+    }
+    apply_change(
+        &mut conn,
+        &change("playlist", "delete", "deleted", serde_json::json!({})),
+    )
+    .await
+    .unwrap();
+    let filed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM remote_playlist_folder")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(filed, 2);
+
+    let snapshot: SyncSnapshot = serde_json::from_value(serde_json::json!({
+        "cursor": 12,
+        "playlists": [
+            {"id": "kept", "name": "Renamed", "public": false, "created_at": 1,
+             "updated_at": 2, "songs": []}
+        ],
+        "favorites": [], "ratings": [], "history": [], "shares": []
+    }))
+    .unwrap();
+    apply_snapshot(&mut conn, &snapshot).await.unwrap();
+
+    let filed: Vec<(String, i64)> =
+        sqlx::query_as("SELECT remote_id, folder_id FROM remote_playlist_folder")
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap();
+    assert_eq!(filed, [("kept".to_owned(), folder)]);
+    // And the list the interface reads says so.
+    let listed = crate::remote::read::playlists(&mut conn).await.unwrap();
+    assert_eq!(listed[0].folder_id, Some(folder));
+}

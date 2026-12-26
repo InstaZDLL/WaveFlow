@@ -702,7 +702,6 @@
       "play": "Lire le dossier",
       "queue": "Ajouter à la file d'attente",
       "playNext": "Lire ensuite",
-      "newPlaylist": "Nouvelle playlist",
       "batchTag": "Modifier les tags en lot",
       "densityList": "Liste"
     },
@@ -1418,12 +1417,11 @@
     "rating": "Note",
     "ratingNone": "Aucune note",
     "batchEdit": "Modifier les tags de {{count}} titres…",
-    "addToPlaylistNamed": "Ajouter à « {{name}} »",
-    "removeFromPlaylistNamed": "Retirer de « {{name}} »",
     "moods": "Humeurs",
     "moodAddTo": "Ajouter à",
     "moodRemoveFrom": "Retirer de",
-    "replaceFile": "Remplacer le fichier…"
+    "replaceFile": "Remplacer le fichier…",
+    "locateCurrent": "Retrouver le morceau en cours"
   },
   "batchTagEdit": {
     "title": "Modifier les tags en lot",
@@ -4425,7 +4423,9 @@
   },
   "writeFailed": {
     "like": "Coup de cœur non enregistré. Réessayez dans un instant.",
-    "playlist": "Titres non ajoutés à la playlist. Réessayez dans un instant."
+    "playlist": "Titres non ajoutés à la playlist. Réessayez dans un instant.",
+    "playlistRemoval": "Titres non retirés de la playlist. Réessayez dans un instant.",
+    "playlistFolder": "Dossiers de playlists non modifiés. Réessayez dans un instant."
   },
   "moodCuration": {
     "open": "Modifier les humeurs",
@@ -5431,5 +5431,39 @@
     "failedHelp": "Elle est bien créée ici. La cause est dans le journal de WaveFlow.",
     "noAccount": "Elle est bien créée ici, mais aucun compte serveur n'est connecté.",
     "notFilled": "Les titres n'ont pas pu être ajoutés à la playlist d'ici."
+  },
+  "playlistFolders": {
+    "new": "Nouveau dossier",
+    "newEllipsis": "Nouveau dossier…",
+    "newInside": "Nouveau dossier dedans…",
+    "create": "Créer",
+    "rename": "Renommer…",
+    "renameTitle": "Renommer le dossier",
+    "nameLabel": "Nom du dossier",
+    "delete": "Supprimer le dossier",
+    "deleteEllipsis": "Supprimer le dossier…",
+    "deleteTitle": "Supprimer le dossier « {{name}} » ?",
+    "deleteKeeps": "Aucune playlist n’est supprimée : tout son contenu remonte au premier niveau.",
+    "deleteKeepsIn": "Aucune playlist n’est supprimée : tout son contenu remonte dans « {{name}} ».",
+    "moveTo": "Déplacer vers",
+    "topLevel": "Premier niveau",
+    "trail": "Dossier ouvert",
+    "emptyTitle": "Ce dossier est vide",
+    "emptyHint": "Glissez-y des playlists, ou utilisez « Déplacer vers » dans leur menu."
+  },
+  "playlistPicker": {
+    "search": "Chercher une playlist ou un dossier",
+    "sortLabel": "Trier les playlists",
+    "sortName": "Alphabétique",
+    "sortRecent": "Récentes",
+    "noMatch": "Aucune playlist trouvée",
+    "holds": "Déjà dans une playlist de ce dossier",
+    "unavailable": {
+      "radio": "Une radio ne peut pas aller dans une playlist",
+      "podcast": "Un épisode ne peut pas aller dans une playlist",
+      "file": "Importez ce fichier pour l’ajouter à une playlist",
+      "server": "Ce titre est sur le serveur, pas dans votre bibliothèque"
+    },
+    "unreadable": "Impossible de lire le contenu des playlists. Cliquez sur une playlist pour réessayer."
   }
 }

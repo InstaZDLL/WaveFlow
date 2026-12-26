@@ -1,24 +1,16 @@
 import { type FolderRow } from "../../../lib/tauri/browse";
+import { folderLeaf } from "../../../lib/folderLeaf";
 import type { Translator } from "../../../lib/translator";
-import { type Playlist } from "../../../lib/tauri/playlist";
 import { useEffect, useState } from "react";
 import { countFolderPlayEvents } from "../../../lib/tauri/library";
-import {
-  Eye,
-  EyeOff,
-  Folder,
-  Loader2,
-  Plus,
-  RefreshCcw,
-  Trash2,
-} from "lucide-react";
+import { Eye, EyeOff, Folder, Loader2, RefreshCcw, Trash2 } from "lucide-react";
 import {
   displayTrackPath,
   isNetworkPath,
   useNetworkSources,
 } from "../../../lib/networkTracks";
 import { Tooltip } from "../../common/Tooltip";
-import { AddToPlaylistPopover } from "./AddToPlaylistPopover";
+import { AddToPlaylistButton } from "../../playlists/AddToPlaylistButton";
 
 interface FolderListProps {
   /** Descend into a root and start browsing it (#578). */
@@ -26,9 +18,6 @@ interface FolderListProps {
   folders: FolderRow[];
   isLoading: boolean;
   t: Translator;
-  playlists: Playlist[];
-  onAddToPlaylist: (playlistId: number, folderId: number) => void;
-  onCreatePlaylist: (folderId: number) => void;
   onToggleWatched: (folderId: number, enable: boolean) => void;
   onRemove: (folderId: number) => void;
   /** Issue #366 — force a full re-hash/re-read of every file in the
@@ -42,23 +31,11 @@ interface FolderListProps {
   isAnyRescanActive: boolean;
 }
 
-/** The last segment of a root's path: the name a card leads with, the
- *  full path staying underneath to tell two roots of one name apart. */
-function folderLeaf(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
-  const cut = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
-  // A root such as "/" trims to nothing: the path itself is its name.
-  return (cut >= 0 ? trimmed.slice(cut + 1) : trimmed) || trimmed || path;
-}
-
 export function FolderList({
   folders,
   onOpen,
   isLoading,
   t,
-  playlists,
-  onAddToPlaylist,
-  onCreatePlaylist,
   onToggleWatched,
   onRemove,
   onDeepRescan,
@@ -66,7 +43,6 @@ export function FolderList({
   isAnyRescanActive,
 }: FolderListProps) {
   const networkSources = useNetworkSources();
-  const [openMenuFolderId, setOpenMenuFolderId] = useState<number | null>(null);
   // Two-step delete: first click arms the confirm state, second click
   // commits. Auto-clears after 3 s so the button doesn't stay armed
   // forever after the user wandered off.
@@ -107,25 +83,6 @@ export function FolderList({
     };
   }, [confirmDeleteId]);
 
-  useEffect(() => {
-    if (openMenuFolderId == null) return;
-    const handleMouseDown = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (target.closest("[data-add-to-playlist-popover]")) return;
-      if (target.closest("[data-add-to-playlist-trigger]")) return;
-      setOpenMenuFolderId(null);
-    };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpenMenuFolderId(null);
-    };
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [openMenuFolderId]);
-
   const formatScannedAt = (ts: number | null): string => {
     if (ts == null) return t("library.folderList.neverScanned");
     const d = new Date(ts);
@@ -138,7 +95,6 @@ export function FolderList({
       }`}
     >
       {folders.map((folder) => {
-        const isMenuOpen = openMenuFolderId === folder.id;
         return (
           <div
             key={folder.id}
@@ -265,39 +221,19 @@ export function FolderList({
                     <Trash2 size={16} />
                   </button>
                 </Tooltip>
-                <div className="relative">
-                  <button
-                    type="button"
-                    data-add-to-playlist-trigger
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setOpenMenuFolderId(isMenuOpen ? null : folder.id);
-                    }}
-                    aria-label={t("trackActions.addToPlaylist")}
-                    className={`p-1.5 rounded-full transition-all ${
-                      isMenuOpen
+                <AddToPlaylistButton
+                  target={{ kind: "folder", id: folder.id }}
+                  label={folderLeaf(
+                    displayTrackPath(folder.path, networkSources),
+                  )}
+                  className={(open) =>
+                    `p-1.5 rounded-full transition-all ${
+                      open
                         ? "opacity-100 bg-emerald-500 text-white"
                         : "opacity-0 reveal:opacity-100 text-zinc-400 hover:text-zinc-800 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-zinc-700"
-                    }`}
-                  >
-                    <Plus size={16} />
-                  </button>
-                  {isMenuOpen && (
-                    <AddToPlaylistPopover
-                      playlists={playlists}
-                      trackId={folder.id}
-                      onPick={(playlistId) => {
-                        onAddToPlaylist(playlistId, folder.id);
-                        setOpenMenuFolderId(null);
-                      }}
-                      onCreate={() => {
-                        setOpenMenuFolderId(null);
-                        onCreatePlaylist(folder.id);
-                      }}
-                      t={t}
-                    />
-                  )}
-                </div>{" "}
+                    }`
+                  }
+                />
               </div>
             </div>
             <div className="min-w-0">
