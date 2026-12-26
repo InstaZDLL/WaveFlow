@@ -13,7 +13,7 @@ import { BatchTagEditModal } from "../components/common/BatchTagEditModal";
 import { ReplaceFileModal } from "../components/common/ReplaceFileModal";
 import type { Track } from "../lib/tauri/track";
 import { isContextMenuKey, menuAnchorForElement } from "../lib/contextMenuKeys";
-import { setTrackRating, toggleLikeTrack } from "../lib/tauri/track";
+import { getTrack, setTrackRating, toggleLikeTrack } from "../lib/tauri/track";
 import {
   playerAddToQueue,
   playerPlayNext,
@@ -88,14 +88,38 @@ export function useTrackContextMenu({
   // the menu doesn't dismiss a modal the user just opened.
   const [batchEditIds, setBatchEditIds] = useState<number[] | null>(null);
 
-  const open = useCallback((event: ReactMouseEvent, track: Track) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setState({
-      point: { x: event.clientX, y: event.clientY },
-      track,
-    });
+  /**
+   * Opens the menu on a row. A surface that lists something other than
+   * library rows (a play, a queue entry) hands over a `Track` widened from
+   * a slimmer one, with no rating, codec or size, and says so with
+   * `library_id: 0`, which no library has. The full row is read behind the
+   * menu, so its rating submenu and the Properties it opens are the
+   * track's own rather than blanks.
+   */
+  const openAt = useCallback((point: ContextMenuPoint, track: Track) => {
+    setState({ point, track });
+    if (track.library_id !== 0 || track.id < 0) return;
+    getTrack(track.id)
+      .then((full) => {
+        if (!full) return;
+        // Only the menu still open on this very row.
+        setState((prev) =>
+          prev?.track === track ? { ...prev, track: full } : prev,
+        );
+      })
+      .catch((err) =>
+        console.error("[trackContextMenu] read track failed", err),
+      );
   }, []);
+
+  const open = useCallback(
+    (event: ReactMouseEvent, track: Track) => {
+      event.preventDefault();
+      event.stopPropagation();
+      openAt({ x: event.clientX, y: event.clientY }, track);
+    },
+    [openAt],
+  );
 
   /**
    * Keyboard counterpart of {@link open}: answers the Menu key and
@@ -121,13 +145,10 @@ export function useTrackContextMenu({
       if (!isContextMenuKey(event)) return false;
       event.preventDefault();
       event.stopPropagation();
-      setState({
-        point: menuAnchorForElement(event.currentTarget as HTMLElement),
-        track,
-      });
+      openAt(menuAnchorForElement(event.currentTarget as HTMLElement), track);
       return true;
     },
-    [],
+    [openAt],
   );
 
   const close = useCallback(() => setState(null), []);

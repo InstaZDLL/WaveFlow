@@ -6,6 +6,8 @@ import { ArtistLink } from "../../../common/ArtistLink";
 import { PrecomputedBlur } from "../../../common/PrecomputedBlur";
 import type { Track } from "../../../../lib/tauri/track";
 import type { QueueTrackPayload } from "../../../../lib/tauri/player";
+import { queuePayloadToTrack } from "../../../../lib/queueTrack";
+import type { HomeTrackMenu } from "../homeTrackMenu";
 import { blurSourceUrl, clock, longDate } from "./format";
 
 function greetingKey(): "morning" | "afternoon" | "evening" | "night" {
@@ -62,6 +64,8 @@ interface ListeningCanvasProps {
   onNavigateToArtist: (artistId: number) => void;
   upNext: QueueTrackPayload[];
   onPlayQueueItem: (index: number) => void;
+  /** The page's track menu, on the rows to come. */
+  trackMenu: HomeTrackMenu;
   strip: StripAlbum[];
   onPlayStrip: (playIndex: number) => void;
   /**
@@ -93,6 +97,7 @@ export function ListeningCanvas({
   onNavigateToArtist,
   upNext,
   onPlayQueueItem,
+  trackMenu,
   strip,
   onPlayStrip,
   masthead = false,
@@ -243,6 +248,12 @@ export function ListeningCanvas({
                 <button
                   type="button"
                   onClick={() => onPlayQueueItem(i)}
+                  onContextMenu={(e) =>
+                    trackMenu.open(e, queuePayloadToTrack(q))
+                  }
+                  onKeyDown={(e) =>
+                    void trackMenu.openFromKeyboard(e, queuePayloadToTrack(q))
+                  }
                   className="group flex w-full items-center gap-3 py-1.5 text-start"
                 >
                   <Artwork

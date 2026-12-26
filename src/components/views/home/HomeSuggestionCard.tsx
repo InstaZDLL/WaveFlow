@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Loader2, Play, Shuffle } from "lucide-react";
 import { Artwork } from "../../common/Artwork";
+import type { HomeTrackMenu } from "./homeTrackMenu";
 import { useHomeSuggestion } from "./useHomeSuggestion";
 
 /**
@@ -12,7 +13,11 @@ import { useHomeSuggestion } from "./useHomeSuggestion";
  * in [`useHomeSuggestion`](./useHomeSuggestion.ts), shared with the
  * Fluid skin's card.
  */
-export function HomeSuggestionCard() {
+export function HomeSuggestionCard({
+  trackMenu,
+}: {
+  trackMenu: HomeTrackMenu;
+}) {
   const { t } = useTranslation();
   const view = useHomeSuggestion();
   if (!view) return null;
@@ -25,6 +30,9 @@ export function HomeSuggestionCard() {
   return (
     <section
       aria-label={t("home.suggestion.label")}
+      onContextMenu={(e) => trackMenu.open(e, track)}
+      // From any of its buttons: the card itself is no tab stop.
+      onKeyDown={(e) => void trackMenu.openFromKeyboard(e, track)}
       className="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
     >
       <div className="flex flex-wrap items-center gap-4 p-4">

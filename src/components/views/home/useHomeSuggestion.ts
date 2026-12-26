@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useProfile } from "../../../hooks/useProfile";
 import { useSuggestionDraw } from "../../../hooks/useSuggestionDraw";
+import { useTrackUpdated } from "../../../hooks/useTrackUpdated";
 import {
   getHomeSuggestion,
   localDayIndex,
@@ -127,6 +128,11 @@ export function useHomeSuggestion(): HomeSuggestionView | null {
     replaces: number | null;
   } | null>(null);
 
+  // The same suggestion, read again: its track was edited, from the card's
+  // own menu or elsewhere.
+  const [revision, setRevision] = useState(0);
+  useTrackUpdated(useCallback(() => setRevision((n) => n + 1), []));
+
   useEffect(() => {
     if (!draw.ready || profileId == null || foreignDraw) return;
     let cancelled = false;
@@ -173,7 +179,16 @@ export function useHomeSuggestion(): HomeSuggestionView | null {
     return () => {
       cancelled = true;
     };
-  }, [draw.ready, profileId, foreignDraw, today, attempt, pinned, setDraw]);
+  }, [
+    draw.ready,
+    profileId,
+    foreignDraw,
+    today,
+    attempt,
+    pinned,
+    setDraw,
+    revision,
+  ]);
 
   const suggestion =
     loaded && loaded.profileId === profileId && loaded.day === today

@@ -16,6 +16,8 @@ import { usePlaylist } from "../../../../hooks/usePlaylist";
 import { useWrappedBannerVisibility } from "../../../../hooks/useWrappedBannerVisibility";
 import { useSkin } from "../../../../hooks/useSkin";
 import { useProfileStats } from "../../../../hooks/useProfileStats";
+import { usePlayerTrackContextMenu } from "../../../../hooks/usePlayerTrackContextMenu";
+import { useTrackUpdated } from "../../../../hooks/useTrackUpdated";
 import { regenerateAllSmartPlaylists } from "../../../../lib/tauri/smart_playlists";
 import { smartPlaylistKind } from "../../../../lib/tauri/playlist";
 import { availableWrappedYears } from "../../../../lib/tauri/wrapped";
@@ -108,6 +110,17 @@ export function FluidHome({
   const profileId = activeProfile?.id;
   const hasLibrary = libraries.length > 0;
 
+  // One track menu for the page: the recent plays, what is up next and the
+  // suggestion.
+  const trackMenu = usePlayerTrackContextMenu({
+    enableRating: true,
+    onNavigateToAlbum,
+    onNavigateToArtist,
+  });
+  // A track edited from that menu (or anywhere) shows as edited.
+  const [tracksRevision, setTracksRevision] = useState(0);
+  useTrackUpdated(useCallback(() => setTracksRevision((n) => n + 1), []));
+
   // Recent plays + counters: same triggers as the classic Home, so the
   // page updates in lockstep with the history view.
   useEffect(() => {
@@ -138,7 +151,7 @@ export function FluidHome({
     return () => {
       cancelled = true;
     };
-  }, [profileId, playbackState]);
+  }, [profileId, playbackState, tracksRevision]);
 
   // Recently added — refetched when any library is rescanned.
   const librariesSignature = libraries
@@ -311,6 +324,7 @@ export function FluidHome({
               console.error("[FluidHome] jump failed", err),
             )
           }
+          trackMenu={trackMenu}
           strip={strip}
           onPlayStrip={(i) => void playRecent(i)}
         />
@@ -322,6 +336,7 @@ export function FluidHome({
           empty one in the stack. */}
       <SuggestionOfTheDay
         onNavigateToArtist={onNavigateToArtist}
+        trackMenu={trackMenu}
         style={rise(1)}
       />
 
@@ -394,10 +409,12 @@ export function FluidHome({
           loading={recentPlaysLoading}
           currentTrackId={currentTrack?.id ?? null}
           onPlay={(i) => void playRecent(i)}
+          trackMenu={trackMenu}
           onNavigateToArtist={onNavigateToArtist}
           onSeeAll={() => onNavigate("recent")}
         />
       </div>
+      {trackMenu.render()}
     </div>
   );
 }
