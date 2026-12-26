@@ -19,10 +19,10 @@ interface Shown {
 }
 
 /**
- * Says that a like, an addition to a playlist or a change to the folders
- * was not saved. The heart and the playlist stay as they were either way, so without a word the user
- * would take the click for one the app ignored, or count on a change that
- * never landed.
+ * Says that a like, tracks put in a playlist or taken out of it, or a
+ * change to the folders was not saved. The view stays as it was either way,
+ * so without a word the user would take the click for one the app ignored,
+ * or count on a change that never landed.
  *
  * Fed by `waveflow:write-failed`, which the like and playlist wrappers
  * dispatch when their command rejects.

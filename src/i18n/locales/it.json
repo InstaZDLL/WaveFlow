@@ -4360,6 +4360,7 @@
   "writeFailed": {
     "like": "Preferiti non aggiornati. Riprova tra un attimo.",
     "playlist": "Brani non aggiunti alla playlist. Riprova tra un attimo.",
+    "playlistRemoval": "Brani non rimossi dalla playlist. Riprova tra un attimo.",
     "playlistFolder": "Cartelle delle playlist non modificate. Riprova tra un momento."
   },
   "moodCuration": {
@@ -5396,6 +5397,7 @@
       "podcast": "Un episodio non può andare in una playlist",
       "file": "Importa questo file per aggiungerlo a una playlist",
       "server": "Questo brano è sul server, non nella tua libreria"
-    }
+    },
+    "unreadable": "Impossibile leggere il contenuto delle playlist. Fai clic su una playlist per riprovare."
   }
 }

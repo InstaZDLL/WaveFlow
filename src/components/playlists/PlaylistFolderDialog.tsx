@@ -38,7 +38,7 @@ export function PlaylistFolderDialog({
   const { t } = useTranslation();
   const { folders, createFolder, renameFolder, deleteFolder } =
     usePlaylistFolders();
-  const dialogRef = useModalA11y<HTMLFormElement>(isOpen, onClose);
+  const dialogRef = useModalA11y<HTMLDivElement>(isOpen, onClose);
   const titleId = useId();
   const inputId = useId();
   const [name, setName] = useState(
@@ -57,7 +57,11 @@ export function PlaylistFolderDialog({
     try {
       if (request.mode === "create") {
         const id = await createFolder(name.trim(), request.parentId);
-        await request.then?.(id);
+        // The folder is there now: what fails from here is announced, and
+        // the dialog closes, since asking again would make a second one.
+        await request.then?.(id).catch((err: unknown) => {
+          console.error("[PlaylistFolderDialog] filing failed", err);
+        });
       } else if (request.mode === "rename") {
         await renameFolder(request.folder.id, name.trim());
       } else {
@@ -73,14 +77,14 @@ export function PlaylistFolderDialog({
 
   return (
     <AnimatedModalShell isOpen={isOpen} onBackdropClick={onClose}>
-      <AnimatedModalContent className="relative w-full max-w-sm rounded-3xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-surface-dark-elevated">
-        <form
-          ref={dialogRef}
-          onSubmit={(e) => void submit(e)}
-          role={deleting ? "alertdialog" : "dialog"}
-          aria-modal="true"
-          aria-labelledby={titleId}
-        >
+      <AnimatedModalContent
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="relative w-full max-w-sm rounded-3xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-surface-dark-elevated"
+      >
+        <form onSubmit={(e) => void submit(e)}>
           <h2
             id={titleId}
             className="text-lg font-bold text-zinc-900 dark:text-white mb-4 wrap-break-word"

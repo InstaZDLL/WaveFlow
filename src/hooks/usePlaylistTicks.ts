@@ -40,6 +40,8 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
   const { refresh } = usePlaylist();
   // The window is mounted anew for each target.
   const [total, setTotal] = useState<number | null>(null);
+  const [unreadable, setUnreadable] = useState(false);
+  const [reading, setReading] = useState(0);
   const [rows, setRows] = useState<ReadonlyMap<number, Row>>(new Map());
   /** One write at a time per playlist: the next click needs the ids the
    *  last one answers with. */
@@ -50,6 +52,7 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
     getPlaylistMembership(target)
       .then((membership) => {
         if (cancelled) return;
+        setUnreadable(false);
         setTotal(membership.total);
         setRows(
           new Map(
@@ -60,13 +63,14 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
           ),
         );
       })
-      .catch((err: unknown) =>
-        console.error("[usePlaylistTicks] membership failed", err),
-      );
+      .catch((err: unknown) => {
+        console.error("[usePlaylistTicks] membership failed", err);
+        if (!cancelled) setUnreadable(true);
+      });
     return () => {
       cancelled = true;
     };
-  }, [target]);
+  }, [target, reading]);
 
   const single =
     target.kind === "tracks" && target.ids.length === 1 ? target.ids[0] : null;
@@ -87,8 +91,9 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
 
   const toggle = useCallback(
     async (playlistId: number) => {
-      // Unknown until the read lands, or for good when it failed: without
-      // it a click could not tell an addition from a removal.
+      // Without the read a click could not tell an addition from a removal:
+      // it asks for it again when it failed, and does nothing until it lands.
+      if (total == null && unreadable) setReading((n) => n + 1);
       if (!total || busy.current.has(playlistId)) return;
       const before = rows.get(playlistId) ?? NOTHING;
       const { state, settled } = tickOf(playlistId);
@@ -118,7 +123,7 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
         void refresh();
       }
     },
-    [total, rows, tickOf, single, target, refresh],
+    [total, unreadable, rows, tickOf, single, target, refresh],
   );
 
   /** Playlists that hold at least one of the tracks, for the folders. */
@@ -127,5 +132,5 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
     [rows],
   );
 
-  return { total, tickOf, toggle, holding };
+  return { total, unreadable, tickOf, toggle, holding };
 }

@@ -4231,6 +4231,7 @@
   "writeFailed": {
     "like": "Beğeniler güncellenmedi. Birazdan tekrar deneyin.",
     "playlist": "Parçalar çalma listesine eklenmedi. Birazdan tekrar deneyin.",
+    "playlistRemoval": "Parçalar çalma listesinden kaldırılamadı. Birazdan tekrar deneyin.",
     "playlistFolder": "Çalma listesi klasörleri değiştirilemedi. Birazdan yeniden deneyin."
   },
   "moodCuration": {
@@ -5239,6 +5240,7 @@
       "podcast": "Bölüm çalma listesine eklenemez",
       "file": "Çalma listesine eklemek için bu dosyayı içe aktarın",
       "server": "Bu parça kitaplığınızda değil, sunucuda"
-    }
+    },
+    "unreadable": "Çalma listelerinin içeriği okunamadı. Tekrar denemek için bir çalma listesine tıklayın."
   }
 }

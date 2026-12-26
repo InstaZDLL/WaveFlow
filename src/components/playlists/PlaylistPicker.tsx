@@ -40,6 +40,8 @@ const GAP = 6;
 interface PlaylistPickerProps {
   target: AddToPlaylistTarget;
   anchor: PickerAnchor;
+  /** Whether a click on the anchor is the one that closes the window. */
+  anchorToggles: boolean;
   /** The track, album, artist or folder being added. */
   label?: string;
   onClose: () => void;
@@ -59,6 +61,7 @@ interface PlaylistPickerProps {
 export function PlaylistPicker({
   target,
   anchor,
+  anchorToggles,
   label,
   onClose,
   onCreate,
@@ -68,7 +71,8 @@ export function PlaylistPicker({
   const { folders, collator, setFolderCollapsed } = usePlaylistFolders();
   const [sort, setSort] = usePlaylistPickerSort();
   const [query, setQuery] = useState("");
-  const { total, tickOf, toggle, holding } = usePlaylistTicks(target);
+  const { total, unreadable, tickOf, toggle, holding } =
+    usePlaylistTicks(target);
   const rootRef = useModalA11y<HTMLDivElement>(true, onClose);
   const style = usePlacement(rootRef, anchor);
 
@@ -116,13 +120,19 @@ export function PlaylistPicker({
     const onMouseDown = (event: MouseEvent) => {
       const at = event.target as Node;
       if (rootRef.current?.contains(at)) return;
-      // The control that opened it closes it with its own click.
-      if (anchor instanceof HTMLElement && anchor.contains(at)) return;
+      // A control that toggles it closes it with its own click.
+      if (
+        anchorToggles &&
+        anchor instanceof HTMLElement &&
+        anchor.contains(at)
+      ) {
+        return;
+      }
       onClose();
     };
     document.addEventListener("mousedown", onMouseDown);
     return () => document.removeEventListener("mousedown", onMouseDown);
-  }, [anchor, onClose, rootRef]);
+  }, [anchor, anchorToggles, onClose, rootRef]);
 
   /** Up and Down go through the search field and the rows. */
   const onKeyDown = (event: ReactKeyboardEvent) => {
@@ -234,6 +244,11 @@ export function PlaylistPicker({
             className="w-full rounded-lg border border-zinc-200 bg-zinc-50 py-2 ps-9 pe-3 text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-zinc-700 dark:bg-zinc-800/50 dark:text-white"
           />
         </div>
+        {unreadable && (
+          <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+            {t("playlistPicker.unreadable")}
+          </p>
+        )}
         <SortSwitch sort={sort} onChange={(next) => void setSort(next)} />
       </div>
       <div
@@ -316,11 +331,15 @@ function usePlacement(
       const fits = room >= Math.min(smallest, 280);
       const maxHeight = Math.min(TALLEST, fits ? room : vh - 2 * MARGIN);
       const height = Math.min(Math.max(el.offsetHeight, smallest), maxHeight);
-      const top = !fits
-        ? Math.max(MARGIN, Math.min(at.bottom + GAP, vh - MARGIN - height))
-        : above
-          ? at.top - GAP - height
-          : at.bottom + GAP;
+      // In the window whatever the anchor does: a row still mounted can be
+      // scrolled past its edge.
+      const top = Math.max(
+        MARGIN,
+        Math.min(
+          fits && above ? at.top - GAP - height : at.bottom + GAP,
+          vh - MARGIN - height,
+        ),
+      );
       const left =
         anchor instanceof HTMLElement
           ? leftAligned(at, WIDTH, MARGIN, "end")

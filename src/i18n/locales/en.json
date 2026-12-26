@@ -4231,6 +4231,7 @@
   "writeFailed": {
     "like": "Liked tracks not updated. Try again in a moment.",
     "playlist": "Tracks not added to the playlist. Try again in a moment.",
+    "playlistRemoval": "Tracks not removed from the playlist. Try again in a moment.",
     "playlistFolder": "Playlist folders not changed. Try again in a moment."
   },
   "moodCuration": {
@@ -5239,6 +5240,7 @@
       "podcast": "An episode can’t go into a playlist",
       "file": "Import this file to add it to a playlist",
       "server": "This track is on the server, not in your library"
-    }
+    },
+    "unreadable": "Couldn't read what the playlists hold. Click a playlist to try again."
   }
 }

@@ -231,15 +231,16 @@ export function removeTrackFromPlaylist(
   return invoke<void>("remove_track_from_playlist", { playlistId, trackId });
 }
 
-/** Resolves with how many were in the playlist. */
+/** Resolves with how many were in the playlist. One that did not land is
+ *  announced, for `WriteFailedToast`. */
 export function removeTracksFromPlaylist(
   playlistId: number,
   trackIds: number[],
 ): Promise<number> {
-  return invoke<number>("remove_tracks_from_playlist", {
-    playlistId,
-    trackIds,
-  });
+  return announceWriteFailure(
+    "playlistRemoval",
+    invoke<number>("remove_tracks_from_playlist", { playlistId, trackIds }),
+  );
 }
 
 /** What is about to go into a playlist: tracks, or a source the backend

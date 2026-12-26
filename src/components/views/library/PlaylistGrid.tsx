@@ -203,6 +203,7 @@ export function PlaylistGrid({
     sourceFiltered,
   ]);
 
+  const isEmpty = entries.length === 0 && path.length === 0;
   const pageScrollRef = usePageScroll();
   const rootRef = useRef<HTMLDivElement>(null);
   const parentRef = useRef<HTMLDivElement>(null);
@@ -230,7 +231,9 @@ export function PlaylistGrid({
     const ro = new ResizeObserver(recompute);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+    // The first folder or playlist brings the grid: there was none to
+    // measure while the tab was empty.
+  }, [isEmpty]);
 
   // Offset the virtual rows by this grid's position inside the page
   // scroller — without it the rows are placed as if the grid started at
@@ -281,7 +284,7 @@ export function PlaylistGrid({
     if (above < 0) scroller.scrollTop += above;
   }, [openFolderId, pageScrollRef]);
 
-  if (entries.length === 0 && path.length === 0) {
+  if (isEmpty) {
     return (
       <EmptyState
         icon={<ListMusic size={32} />}

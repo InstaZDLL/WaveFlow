@@ -4366,6 +4366,7 @@
   "writeFailed": {
     "like": "As curtidas não foram atualizadas. Tente de novo daqui a pouco.",
     "playlist": "As faixas não foram adicionadas à playlist. Tente de novo daqui a pouco.",
+    "playlistRemoval": "As faixas não foram removidas da playlist. Tente de novo daqui a pouco.",
     "playlistFolder": "Pastas de playlists não alteradas. Tente de novo em instantes."
   },
   "moodCuration": {
@@ -5406,6 +5407,7 @@
       "podcast": "Um episódio não pode ir para uma playlist",
       "file": "Importe este arquivo para adicioná-lo a uma playlist",
       "server": "Esta faixa está no servidor, não na sua biblioteca"
-    }
+    },
+    "unreadable": "Não foi possível ler o conteúdo das playlists. Clique em uma playlist para tentar de novo."
   }
 }

@@ -1,4 +1,5 @@
 import { type FolderRow } from "../../../lib/tauri/browse";
+import { folderLeaf } from "../../../lib/folderLeaf";
 import type { Translator } from "../../../lib/translator";
 import { useEffect, useState } from "react";
 import { countFolderPlayEvents } from "../../../lib/tauri/library";
@@ -28,15 +29,6 @@ interface FolderListProps {
    *  just a folder one. SQLite takes a single writer, so this row's
    *  button has to stand down for the global controls too. */
   isAnyRescanActive: boolean;
-}
-
-/** The last segment of a root's path: the name a card leads with, the
- *  full path staying underneath to tell two roots of one name apart. */
-function folderLeaf(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
-  const cut = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
-  // A root such as "/" trims to nothing: the path itself is its name.
-  return (cut >= 0 ? trimmed.slice(cut + 1) : trimmed) || trimmed || path;
 }
 
 export function FolderList({
@@ -231,7 +223,9 @@ export function FolderList({
                 </Tooltip>
                 <AddToPlaylistButton
                   target={{ kind: "folder", id: folder.id }}
-                  label={folderLeaf(folder.path)}
+                  label={folderLeaf(
+                    displayTrackPath(folder.path, networkSources),
+                  )}
                   className={(open) =>
                     `p-1.5 rounded-full transition-all ${
                       open

@@ -25,5 +25,9 @@ export function useAddPlayingToPlaylist() {
     toggle: (anchor: HTMLElement) => {
       if (!refusal) picker.toggle(target, anchor, currentTrack.title);
     },
+    /** From the menu, whose button is `anchor`. */
+    openFromMenu: (anchor: HTMLElement) => {
+      if (!refusal) picker.open(target, anchor, currentTrack.title);
+    },
   };
 }

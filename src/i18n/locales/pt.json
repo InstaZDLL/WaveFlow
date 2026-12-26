@@ -4358,6 +4358,7 @@
   "writeFailed": {
     "like": "Os favoritos não foram atualizados. Tente novamente daqui a pouco.",
     "playlist": "As faixas não foram adicionadas à playlist. Tente novamente daqui a pouco.",
+    "playlistRemoval": "As faixas não foram removidas da playlist. Tente novamente daqui a pouco.",
     "playlistFolder": "Pastas de listas de reprodução não alteradas. Tente de novo dentro de momentos."
   },
   "moodCuration": {
@@ -5394,6 +5395,7 @@
       "podcast": "Um episódio não pode ir para uma lista de reprodução",
       "file": "Importe este ficheiro para o adicionar a uma lista de reprodução",
       "server": "Esta faixa está no servidor, não na sua biblioteca"
-    }
+    },
+    "unreadable": "Não foi possível ler o conteúdo das listas de reprodução. Clique numa lista para tentar novamente."
   }
 }

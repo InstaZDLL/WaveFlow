@@ -4357,6 +4357,7 @@
   "writeFailed": {
     "like": "Coup de cœur non enregistré. Réessayez dans un instant.",
     "playlist": "Titres non ajoutés à la playlist. Réessayez dans un instant.",
+    "playlistRemoval": "Titres non retirés de la playlist. Réessayez dans un instant.",
     "playlistFolder": "Dossiers de playlists non modifiés. Réessayez dans un instant."
   },
   "moodCuration": {
@@ -5393,6 +5394,7 @@
       "podcast": "Un épisode ne peut pas aller dans une playlist",
       "file": "Importez ce fichier pour l’ajouter à une playlist",
       "server": "Ce titre est sur le serveur, pas dans votre bibliothèque"
-    }
+    },
+    "unreadable": "Impossible de lire le contenu des playlists. Cliquez sur une playlist pour réessayer."
   }
 }

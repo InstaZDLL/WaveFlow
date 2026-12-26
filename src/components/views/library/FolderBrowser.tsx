@@ -3,6 +3,7 @@ import {
   type FolderListing,
   type FolderNode,
 } from "../../../lib/tauri/browse";
+import { folderLeaf } from "../../../lib/folderLeaf";
 import { openTagWorkshop } from "../../../lib/tagWorkshop";
 import type { Translator } from "../../../lib/translator";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -56,7 +57,7 @@ interface FolderBrowserProps {
   onQueue: (path: string) => void;
   onPlayNext: (path: string) => void;
   /** Opens the shared window beside `anchor`. */
-  onAddToPlaylist: (path: string, anchor: HTMLElement) => void;
+  onAddToPlaylist: (path: string, anchor: HTMLElement, label: string) => void;
   onBatchTag: (path: string) => void;
 }
 
@@ -327,7 +328,11 @@ export function FolderBrowser({
                       label={t("trackActions.addToPlaylist")}
                       onClick={() => {
                         if (menuButtonRef.current) {
-                          onAddToPlaylist(here, menuButtonRef.current);
+                          onAddToPlaylist(
+                            here,
+                            menuButtonRef.current,
+                            folderLeaf(displayTrackPath(here, networkSources)),
+                          );
                         }
                         setMenuOpen(false);
                       }}

@@ -66,7 +66,7 @@ export function useTrackContextMenu({
   enableRating = true,
 }: UseTrackContextMenuArgs) {
   const picker = usePlaylistPicker();
-  const togglePicker = picker.toggle;
+  const openPicker = picker.toggle;
   const [state, setState] = useState<{
     point: ContextMenuPoint;
     track: Track;
@@ -128,13 +128,13 @@ export function useTrackContextMenu({
   const handleAddToPlaylist = useCallback(
     (trackId: number) => {
       if (!state) return;
-      togglePicker(
+      openPicker(
         { kind: "tracks", ids: [trackId] },
         state.point,
         state.track.title,
       );
     },
-    [state, togglePicker],
+    [state, openPicker],
   );
 
   const handlePlayNext = useCallback((trackId: number) => {

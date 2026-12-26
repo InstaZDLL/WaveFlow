@@ -17,6 +17,17 @@ export interface PlaylistPickerValue {
     anchor: PickerAnchor,
     label?: string,
   ) => void;
+  /**
+   * Open it from a menu's entry, at the menu's point or beside its button.
+   * That button opens the menu and not this window, so clicking it again
+   * does not close this one the way `toggle` does. It takes the focus the
+   * entry is about to lose, and has it again when the window closes.
+   */
+  open: (
+    target: AddToPlaylistTarget,
+    anchor: PickerAnchor,
+    label?: string,
+  ) => void;
   /** Whether it is open for that target: a button's `aria-expanded`. */
   isOpenFor: (target: AddToPlaylistTarget) => boolean;
 }

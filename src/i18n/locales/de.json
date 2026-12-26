@@ -4231,6 +4231,7 @@
   "writeFailed": {
     "like": "Favoriten nicht aktualisiert. Versuche es gleich noch einmal.",
     "playlist": "Titel nicht zur Playlist hinzugefügt. Versuche es gleich noch einmal.",
+    "playlistRemoval": "Titel nicht aus der Playlist entfernt. Versuche es gleich noch einmal.",
     "playlistFolder": "Playlist-Ordner nicht geändert. Versuche es gleich noch einmal."
   },
   "moodCuration": {
@@ -5239,6 +5240,7 @@
       "podcast": "Eine Folge kann nicht in eine Playlist",
       "file": "Importiere diese Datei, um sie einer Playlist hinzuzufügen",
       "server": "Dieser Titel liegt auf dem Server, nicht in deiner Bibliothek"
-    }
+    },
+    "unreadable": "Der Inhalt der Playlists konnte nicht gelesen werden. Klicke auf eine Playlist, um es erneut zu versuchen."
   }
 }

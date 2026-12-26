@@ -4228,6 +4228,7 @@
   "writeFailed": {
     "like": "Disukai tidak diperbarui. Coba lagi sebentar lagi.",
     "playlist": "Lagu tidak ditambahkan ke playlist. Coba lagi sebentar lagi.",
+    "playlistRemoval": "Lagu tidak dihapus dari playlist. Coba lagi sebentar lagi.",
     "playlistFolder": "Folder daftar putar tidak diubah. Coba lagi sebentar lagi."
   },
   "moodCuration": {
@@ -5233,6 +5234,7 @@
       "podcast": "Episode tidak bisa masuk ke daftar putar",
       "file": "Impor file ini untuk menambahkannya ke daftar putar",
       "server": "Lagu ini ada di server, bukan di pustaka Anda"
-    }
+    },
+    "unreadable": "Isi daftar putar tidak dapat dibaca. Klik salah satu daftar putar untuk mencoba lagi."
   }
 }

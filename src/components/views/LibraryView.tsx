@@ -1759,10 +1759,10 @@ export function LibraryView({
                       if (ids.length > 0) void playerPlayNext(ids);
                     });
                   }}
-                  onAddToPlaylist={(path, anchor) => {
+                  onAddToPlaylist={(path, anchor, label) => {
                     void idsUnderFolder(path).then((ids) => {
                       if (ids.length > 0) {
-                        picker.toggle({ kind: "tracks", ids }, anchor);
+                        picker.open({ kind: "tracks", ids }, anchor, label);
                       }
                     });
                   }}

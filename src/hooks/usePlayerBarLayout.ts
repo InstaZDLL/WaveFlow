@@ -17,7 +17,8 @@ export type CoverAction = "none" | "now_playing" | "immersive";
  * choice is per-listener (a kid's profile may want a calmer bar).
  *
  * Defaults are picked to match the pre-customization behaviour so
- * existing users see zero change after the upgrade.
+ * existing users see zero change after the upgrade. "Add to playlist"
+ * came later, and is shown.
  */
 export interface PlayerBarLayout {
   showAddToPlaylist: boolean;

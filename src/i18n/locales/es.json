@@ -4357,6 +4357,7 @@
   "writeFailed": {
     "like": "No se ha actualizado Me gusta. Inténtalo de nuevo en un momento.",
     "playlist": "No se han añadido las canciones a la playlist. Inténtalo de nuevo en un momento.",
+    "playlistRemoval": "No se han quitado las canciones de la playlist. Inténtalo de nuevo en un momento.",
     "playlistFolder": "Las carpetas de listas no se han modificado. Inténtalo de nuevo en un momento."
   },
   "moodCuration": {
@@ -5393,6 +5394,7 @@
       "podcast": "Un episodio no se puede añadir a una lista",
       "file": "Importa este archivo para añadirlo a una lista",
       "server": "Esta pista está en el servidor, no en tu biblioteca"
-    }
+    },
+    "unreadable": "No se ha podido leer el contenido de las listas. Haz clic en una lista para volver a intentarlo."
   }
 }

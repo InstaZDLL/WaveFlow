@@ -4231,6 +4231,7 @@
   "writeFailed": {
     "like": "Favorieten niet bijgewerkt. Probeer het zo meteen opnieuw.",
     "playlist": "Nummers niet aan de playlist toegevoegd. Probeer het zo meteen opnieuw.",
+    "playlistRemoval": "Nummers niet uit de playlist verwijderd. Probeer het zo meteen opnieuw.",
     "playlistFolder": "Mappen met afspeellijsten niet gewijzigd. Probeer het zo opnieuw."
   },
   "moodCuration": {
@@ -5239,6 +5240,7 @@
       "podcast": "Een aflevering kan niet in een afspeellijst",
       "file": "Importeer dit bestand om het aan een afspeellijst toe te voegen",
       "server": "Dit nummer staat op de server, niet in je bibliotheek"
-    }
+    },
+    "unreadable": "De inhoud van de afspeellijsten kon niet worden gelezen. Klik op een afspeellijst om het opnieuw te proberen."
   }
 }

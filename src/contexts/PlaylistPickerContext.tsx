@@ -14,6 +14,7 @@ import type { AddToPlaylistTarget } from "../lib/tauri/playlist";
 interface OpenPicker {
   target: AddToPlaylistTarget;
   anchor: PickerAnchor;
+  anchorToggles: boolean;
   label?: string;
   /** The ids are one profile's: the window goes with it. */
   profileId: number | null;
@@ -32,6 +33,7 @@ export function PlaylistPickerProvider({ children }: { children: ReactNode }) {
   // Kept after the dialog closes, so its closing animation keeps its count.
   const [creating, setCreating] = useState<{
     target: AddToPlaylistTarget;
+    profileId: number | null;
     /** `null` when it was not known in time: the dialog then names none. */
     count: number | null;
   } | null>(null);
@@ -52,6 +54,7 @@ export function PlaylistPickerProvider({ children }: { children: ReactNode }) {
           : {
               target: next,
               anchor,
+              anchorToggles: true,
               label,
               profileId,
               turn: (prev?.turn ?? 0) + 1,
@@ -59,19 +62,34 @@ export function PlaylistPickerProvider({ children }: { children: ReactNode }) {
       ),
     [profileId],
   );
+  const open = useCallback(
+    (next: AddToPlaylistTarget, anchor: PickerAnchor, label?: string) => {
+      if (anchor instanceof HTMLElement) anchor.focus();
+      setPicker((prev) => ({
+        target: next,
+        anchor,
+        anchorToggles: false,
+        label,
+        profileId,
+        turn: (prev?.turn ?? 0) + 1,
+      }));
+    },
+    [profileId],
+  );
 
   const value = useMemo(
     () => ({
       toggle,
+      open,
       isOpenFor: (other: AddToPlaylistTarget) =>
         target != null && sameTarget(target, other),
     }),
-    [toggle, target],
+    [toggle, open, target],
   );
 
   const startCreating = (count: number | null) => {
     if (!target) return;
-    setCreating({ target, count });
+    setCreating({ target, profileId, count });
     setIsCreateOpen(true);
     close();
   };
@@ -84,13 +102,15 @@ export function PlaylistPickerProvider({ children }: { children: ReactNode }) {
           key={shown.turn}
           target={shown.target}
           anchor={shown.anchor}
+          anchorToggles={shown.anchorToggles}
           label={shown.label}
           onClose={close}
           onCreate={startCreating}
         />
       )}
       <CreatePlaylistModal
-        isOpen={isCreateOpen}
+        // Its tracks are one profile's too.
+        isOpen={isCreateOpen && creating?.profileId === profileId}
         onClose={() => setIsCreateOpen(false)}
         incomingTrackCount={creating ? creating.count : undefined}
         onCreate={(data) =>

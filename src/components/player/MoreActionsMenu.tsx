@@ -239,7 +239,7 @@ export function MoreActionsMenu({
                   onClick={() => {
                     if (addPlaying.refused || !triggerRef.current) return;
                     setIsOpen(false);
-                    addPlaying.toggle(triggerRef.current);
+                    addPlaying.openFromMenu(triggerRef.current);
                   }}
                   className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-start text-sm transition-colors ${
                     addPlaying.refused
