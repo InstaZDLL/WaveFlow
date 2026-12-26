@@ -36,6 +36,10 @@ const NOTHING: Row = { held: 0, added: [] };
  * One track is a plain switch: in, or out. Several are added where some are
  * missing, and a second click takes back only what this window added, so a
  * playlist is never left with less than it had when the window opened.
+ *
+ * What an album, an artist or a folder holds can change while the window is
+ * open (a scan), and an addition takes what it holds by then. So the counts
+ * are read again after each change; only `added` is kept from the opening.
  */
 export function usePlaylistTicks(target: AddToPlaylistTarget) {
   const { refresh } = usePlaylist();
@@ -43,36 +47,52 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
   // The window is mounted anew for each target.
   const [total, setTotal] = useState<number | null>(null);
   const [unreadable, setUnreadable] = useState(false);
-  const [reading, setReading] = useState(0);
   const [rows, setRows] = useState<ReadonlyMap<number, Row>>(new Map());
   /** One write at a time per playlist: the next click needs the ids the
    *  last one answers with. */
   const busy = useRef(new Set<number>());
+  /** Only the newest read lands: each change asks for one. */
+  const readRef = useRef(0);
 
-  useEffect(() => {
-    let cancelled = false;
+  const read = useCallback(() => {
+    const mine = ++readRef.current;
     getPlaylistMembership(target)
       .then((membership) => {
-        if (cancelled) return;
+        if (readRef.current !== mine) return;
+        const held = new Map(
+          membership.playlists.map((p) => [p.playlist_id, p.held]),
+        );
+        // One being written shows where it is going, and is read again once
+        // it is there.
+        const writing = new Set(busy.current);
         setUnreadable(false);
         setTotal(membership.total);
-        setRows(
-          new Map(
-            membership.playlists.map(({ playlist_id, held }) => [
-              playlist_id,
-              { held, added: [] },
-            ]),
-          ),
-        );
+        setRows((prev) => {
+          const next = new Map<number, Row>();
+          for (const id of new Set([...held.keys(), ...prev.keys()])) {
+            const row = prev.get(id) ?? NOTHING;
+            next.set(
+              id,
+              writing.has(id)
+                ? row
+                : { held: held.get(id) ?? 0, added: row.added },
+            );
+          }
+          return next;
+        });
       })
       .catch((err: unknown) => {
         console.error("[usePlaylistTicks] membership failed", err);
-        if (!cancelled) setUnreadable(true);
+        if (readRef.current === mine) setUnreadable(true);
       });
+  }, [target]);
+
+  useEffect(() => {
+    read();
     return () => {
-      cancelled = true;
+      readRef.current += 1;
     };
-  }, [target, reading]);
+  }, [read]);
 
   const single =
     target.kind === "tracks" && target.ids.length === 1 ? target.ids[0] : null;
@@ -95,7 +115,7 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
     async (playlistId: number) => {
       // Without the read a click could not tell an addition from a removal:
       // it asks for it again when it failed, and does nothing until it lands.
-      if (total == null && unreadable) setReading((n) => n + 1);
+      if (total == null && unreadable) read();
       if (!total || busy.current.has(playlistId)) return;
       const before = rows.get(playlistId) ?? NOTHING;
       const { state, settled } = tickOf(playlistId);
@@ -106,7 +126,8 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
       try {
         if (state === "all") {
           const ids = single != null ? [single] : before.added;
-          show({ held: before.held - ids.length, added: [] });
+          // Not below none: some of them may have left the album since.
+          show({ held: Math.max(0, before.held - ids.length), added: [] });
           await removeTracksFromPlaylist(playlistId, ids, profileId);
         } else {
           show({ held: total, added: before.added });
@@ -126,11 +147,12 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
         show(before);
       } finally {
         busy.current.delete(playlistId);
+        read();
         // The lists show counts and covers, and an open playlist its rows.
         void refresh();
       }
     },
-    [total, unreadable, rows, tickOf, single, target, profileId, refresh],
+    [total, unreadable, read, rows, tickOf, single, target, profileId, refresh],
   );
 
   /** Playlists that hold at least one of the tracks, for the folders. */
@@ -139,5 +161,12 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
     [rows],
   );
 
-  return { total, unreadable, tickOf, toggle, holding };
+  // Once there are counts, a read that fails leaves the last ones on show.
+  return {
+    total,
+    unreadable: unreadable && total == null,
+    tickOf,
+    toggle,
+    holding,
+  };
 }
