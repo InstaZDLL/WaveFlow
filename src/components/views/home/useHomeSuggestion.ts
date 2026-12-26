@@ -174,7 +174,14 @@ export function useHomeSuggestion(): HomeSuggestionView | null {
       })
       .catch((err) => {
         console.error("[useHomeSuggestion] suggestion failed", err);
-        if (!stale()) setLoaded({ profileId, day: today, suggestion: null });
+        if (stale()) return;
+        // The card on screen is still this profile's and this day's, so a
+        // read again that fails leaves it there.
+        setLoaded((prev) =>
+          prev && prev.profileId === profileId && prev.day === today
+            ? prev
+            : { profileId, day: today, suggestion: null },
+        );
       });
     return () => {
       cancelled = true;
