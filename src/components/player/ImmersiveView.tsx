@@ -32,8 +32,8 @@ import {
   IMMERSIVE_PREFS_EVENT,
   useImmersivePrefs,
 } from "../../hooks/useImmersivePrefs";
-import { useProfile } from "../../hooks/useProfile";
-import { setProfileSetting } from "../../lib/tauri/profile";
+import { useProfileBooleanSetting } from "../../hooks/useProfileSetting";
+import { SETTINGS } from "../../lib/settingsRegistry";
 import { playerHoldDisplay } from "../../lib/tauri/player";
 import { useTrackCanvas } from "../../hooks/useTrackCanvas";
 import {
@@ -170,23 +170,20 @@ export function ImmersiveView({
     mergedLyrics,
     useNativeFullscreen,
     hideEmptyLyrics,
-    theaterMode,
-    queueColumn,
-    loaded: prefsLoaded,
+    loaded: rowsLoaded,
   } = useImmersivePrefs();
   const {
     value: theater,
-    overridden: theaterOverridden,
+    ready: theaterReady,
+    askedHere: theaterAskedHere,
     toggle: toggleTheater,
-  } = usePrefToggle(
-    IMMERSIVE_PREF_KEYS.theaterMode,
-    theaterMode,
-    startsInTheater ? true : null,
-  );
-  const { value: queueWanted, toggle: toggleQueuePref } = usePrefToggle(
-    IMMERSIVE_PREF_KEYS.queueColumn,
-    queueColumn,
-  );
+  } = usePrefToggle(IMMERSIVE_PREF_KEYS.theaterMode, startsInTheater);
+  const {
+    value: queueWanted,
+    ready: queueReady,
+    toggle: toggleQueuePref,
+  } = usePrefToggle(IMMERSIVE_PREF_KEYS.queueColumn);
+  const prefsLoaded = rowsLoaded && theaterReady && queueReady;
   const openClip = useOpenClip();
   const clipShown = openClip !== null;
   // The track's music video, when one is open over it: whether its lyrics
@@ -440,7 +437,7 @@ export function ImmersiveView({
     setTheaterShown(theater);
     if (theater) {
       setPanelOpen(true);
-      if (!queueBeside && (theaterOverridden || initialTab !== "lyrics")) {
+      if (!queueBeside && (theaterAskedHere || initialTab !== "lyrics")) {
         setActiveTab("tracklist");
       }
     }
@@ -989,39 +986,38 @@ function QueueColumn({
 }
 
 /**
- * A pref of the view toggled from the view itself: it answers at once, the
- * stored one catches up. `initial` stands in for it for this visit, without
- * writing anything (`overridden`: so does a toggle made here).
+ * A pref of the view toggled from the view itself, over the shared setting
+ * hook: it answers at once and goes back if it could not be saved.
  *
- * Writes go one after the other, so two quick toggles cannot store the
- * first value last; only the latest one's failure undoes the toggle.
+ * `startsOn` turns it on for this visit without writing anything; the first
+ * toggle ends that. `askedHere` tells a value this visit asked for, by
+ * `startsOn` or a toggle, from the one stored.
  */
 function usePrefToggle(
-  key: string,
-  stored: boolean,
-  initial: boolean | null = null,
+  key:
+    | typeof IMMERSIVE_PREF_KEYS.theaterMode
+    | typeof IMMERSIVE_PREF_KEYS.queueColumn,
+  startsOn = false,
 ) {
-  const profileId = useProfile().activeProfile?.id ?? null;
-  const [override, setOverride] = useState<boolean | null>(initial);
-  const value = override ?? stored;
-  const writesRef = useRef<Promise<void>>(Promise.resolve());
-  const seqRef = useRef(0);
+  const {
+    value: stored,
+    ready,
+    setValue,
+  } = useProfileBooleanSetting({
+    key,
+    defaultValue: SETTINGS[key].defaultValue,
+    event: IMMERSIVE_PREFS_EVENT,
+    label: "ImmersiveView",
+  });
+  const [forced, setForced] = useState(startsOn);
+  const [asked, setAsked] = useState<boolean | null>(startsOn ? true : null);
+  const value = forced || stored;
   const toggle = useCallback(() => {
-    const next = !value;
-    const seq = ++seqRef.current;
-    setOverride(next);
-    const write = writesRef.current.then(async () => {
-      await setProfileSetting(key, next ? "true" : "false", "bool", profileId);
-      window.dispatchEvent(new CustomEvent(IMMERSIVE_PREFS_EVENT));
-    });
-    writesRef.current = write.catch(() => undefined);
-    write.catch((err) => {
-      console.error(`[ImmersiveView] save ${key} failed`, err);
-      // Back to what is stored, which the failed write did not change.
-      if (seq === seqRef.current) setOverride(null);
-    });
-  }, [key, value, profileId]);
-  return { value, overridden: override !== null, toggle };
+    setForced(false);
+    setAsked(!value);
+    void setValue(!value);
+  }, [value, setValue]);
+  return { value, ready, askedHere: asked === value, toggle };
 }
 
 /**
