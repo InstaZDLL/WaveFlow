@@ -50,6 +50,9 @@ pub enum SkipReason {
     TooMany,
     /// Not a line of this format, or one with a value missing.
     Unreadable,
+    /// A value in a unit this format does not give it in: read without it,
+    /// it would be another value.
+    UnknownUnit,
     /// A usable part of a preamp whose other part is not: alone it would be
     /// another preamp.
     PartialPreamp,
@@ -173,7 +176,7 @@ pub fn parse(text: &str) -> EqFile {
 /// The value of the automatic preamp a file was written with.
 fn read_automatic(line: &str) -> Option<f64> {
     let value = line.trim().strip_prefix(AUTOMATIC)?;
-    next_number(&mut value.split_whitespace()).ok()
+    next_value(&mut value.split_whitespace().peekable(), &["db"]).ok()
 }
 
 /// `setting` as a file of this format, for a preamp of `preamp_db`: the one
@@ -304,7 +307,7 @@ fn is_filter(command: &str) -> bool {
 /// The preamp once this line's is added to the one `so_far`. In the bounds
 /// of one set by hand, unless it is the `automatic` one.
 fn read_preamp(value: &str, so_far: f64, automatic: Option<f64>) -> Result<f64, SkipReason> {
-    let db = so_far + next_number(&mut value.split_whitespace())?;
+    let db = so_far + next_value(&mut value.split_whitespace().peekable(), &["db"])?;
     if within(db, PREAMP_DB) || automatic == Some(db) {
         Ok(db)
     } else {
@@ -353,31 +356,26 @@ fn read_filter(value: &str) -> Result<Option<EqFilter>, SkipReason> {
     let mut width = None;
     // The slope is the one value with no name: it comes right after the
     // type.
-    if let Some(slope) = words.peek().and_then(|word| number(word)) {
-        width = Some(Width::Slope(slope));
-        words.next();
+    if words
+        .peek()
+        .is_some_and(|word| !split_number(word).0.is_empty())
+    {
+        width = Some(Width::Slope(next_value(&mut words, &["db"])?));
     }
     while let Some(word) = words.next() {
         match word.to_ascii_lowercase().as_str() {
-            "fc" => {
-                let word = words.next().ok_or(SkipReason::Unreadable)?;
-                let unit = words.peek().copied().unwrap_or_default();
-                freq = Some(frequency(word, unit).ok_or(SkipReason::Unreadable)?);
-            }
-            "gain" => gain = Some(next_number(&mut words)?),
+            "fc" => freq = Some(next_frequency(&mut words)?),
+            "gain" => gain = Some(next_value(&mut words, &["db"])?),
             // A slope wins over a Q, as in Equalizer APO.
             "q" => {
-                let q = next_number(&mut words)?;
+                let q = next_value(&mut words, &[])?;
                 if !matches!(width, Some(Width::Slope(_))) {
                     width = Some(Width::Q(q));
                 }
             }
             "bw" => {
-                let mut value = words.next().ok_or(SkipReason::Unreadable)?;
-                if value.eq_ignore_ascii_case("oct") {
-                    value = words.next().ok_or(SkipReason::Unreadable)?;
-                }
-                width = Some(Width::Octaves(number(value).ok_or(SkipReason::Unreadable)?));
+                words.next_if(|word| word.eq_ignore_ascii_case("oct"));
+                width = Some(Width::Octaves(next_value(&mut words, &["oct"])?));
             }
             _ => {}
         }
@@ -443,10 +441,6 @@ fn corner_to_middle(kind: FilterKind, freq_hz: f64, gain_db: f64, q: f64) -> f64
     }
 }
 
-fn next_number<'a>(words: &mut impl Iterator<Item = &'a str>) -> Result<f64, SkipReason> {
-    words.next().and_then(number).ok_or(SkipReason::Unreadable)
-}
-
 /// Whether `c` is one of the spaces that group thousands without ending
 /// the number.
 fn groups_digits(c: char) -> bool {
@@ -468,48 +462,76 @@ fn join_grouped_digits(value: &str) -> String {
         .collect()
 }
 
-/// The number `word` starts with and the unit stuck to it, if any. `None`
-/// when what is stuck to it is no unit: the `e3` of `1e3` read as one would
-/// leave a 1 nobody wrote.
-fn split_unit(word: &str) -> Option<(&str, &str)> {
+/// The words of a line, one ahead.
+type Words<'a> = std::iter::Peekable<std::str::SplitWhitespace<'a>>;
+
+/// What names a value in the line of a filter: after a number, the next
+/// value and not a unit.
+const NAMES: &[&str] = &["fc", "gain", "q", "bw"];
+
+/// The number `word` starts with, and what is stuck to it.
+fn split_number(word: &str) -> (&str, &str) {
     let end = word
         .find(|c: char| !(c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | ',')))
         .unwrap_or(word.len());
-    let (digits, unit) = word.split_at(end);
-    unit.chars()
-        .all(char::is_alphabetic)
-        .then_some((digits, unit))
+    word.split_at(end)
 }
 
-/// A number, with a point or a comma before its decimals and possibly its
-/// unit stuck to it. No exponent, no `inf`, no `nan`.
-fn number(word: &str) -> Option<f64> {
-    plain_number(split_unit(word)?.0)
+/// The next number as it is written, and its unit in lower case: stuck to
+/// it, or the word after it. Empty for a number with none.
+///
+/// A unit has no digit in it: what is stuck to a number and has one, like
+/// the `e3` of `1e3`, makes it no number.
+fn next_with_unit<'a>(words: &mut Words<'a>) -> Result<(&'a str, String), SkipReason> {
+    let has_digit = |word: &str| word.contains(|c: char| c.is_ascii_digit());
+    let (digits, stuck) = split_number(words.next().ok_or(SkipReason::Unreadable)?);
+    if plain_number(digits).is_none() || has_digit(stuck) {
+        return Err(SkipReason::Unreadable);
+    }
+    if !stuck.is_empty() {
+        return Ok((digits, stuck.to_lowercase()));
+    }
+    let after = words.next_if(|word| {
+        !has_digit(word) && !NAMES.iter().any(|name| word.eq_ignore_ascii_case(name))
+    });
+    Ok((digits, after.unwrap_or_default().to_lowercase()))
 }
 
+/// The next number, which can do without a unit but not have one that is
+/// not in `units`.
+fn next_value(words: &mut Words, units: &[&str]) -> Result<f64, SkipReason> {
+    let (digits, unit) = next_with_unit(words)?;
+    if !unit.is_empty() && !units.contains(&unit.as_str()) {
+        return Err(SkipReason::UnknownUnit);
+    }
+    plain_number(digits).ok_or(SkipReason::Unreadable)
+}
+
+/// A number, with a point or a comma before its decimals. No exponent, no
+/// `inf`, no `nan`.
 fn plain_number(digits: &str) -> Option<f64> {
     let value: f64 = digits.replace(',', ".").parse().ok()?;
     value.is_finite().then_some(value)
 }
 
-/// A frequency in Hz, from its word and the one after it.
+/// The next number as a frequency, in Hz.
 ///
 /// Three digits after the only separator are thousands, whichever it is:
 /// exporters write `1.000 Hz` or `1,000 Hz` for 1 kHz, and Equalizer APO
 /// reads them so. In kHz they are decimals: thousands of them would be past
 /// anything heard.
-fn frequency(word: &str, next: &str) -> Option<f64> {
-    let (digits, stuck) = split_unit(word)?;
-    let unit = if stuck.is_empty() { next } else { stuck };
+fn next_frequency(words: &mut Words) -> Result<f64, SkipReason> {
+    let (digits, unit) = next_with_unit(words)?;
+    let value = plain_number(digits).ok_or(SkipReason::Unreadable)?;
     let grouped = digits.len() >= 5
         && digits
             .rfind(['.', ','])
             .is_some_and(|at| at == digits.len() - 4);
-    let value = plain_number(digits)?;
-    if grouped || unit.eq_ignore_ascii_case("khz") {
-        Some(value * 1000.0)
-    } else {
-        Some(value)
+    match unit.as_str() {
+        "khz" => Ok(value * 1000.0),
+        "" | "hz" if grouped => Ok(value * 1000.0),
+        "" | "hz" => Ok(value),
+        _ => Err(SkipReason::UnknownUnit),
     }
 }
 

@@ -2825,6 +2825,7 @@
           "outOfRange": "valor fuera de los límites",
           "tooMany": "demasiados filtros",
           "unreadable": "línea no entendida",
+          "unknownUnit": "unidad desconocida",
           "partialPreamp": "el resto del preamplificador no se puede usar"
         }
       }

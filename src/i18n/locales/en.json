@@ -2758,6 +2758,7 @@
           "outOfRange": "value out of range",
           "tooMany": "too many filters",
           "unreadable": "line not understood",
+          "unknownUnit": "unknown unit",
           "partialPreamp": "the rest of the preamp cannot be used"
         }
       }

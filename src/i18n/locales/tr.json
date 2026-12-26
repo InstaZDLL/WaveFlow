@@ -2758,6 +2758,7 @@
           "outOfRange": "değer sınırların dışında",
           "tooMany": "çok fazla filtre",
           "unreadable": "satır anlaşılamadı",
+          "unknownUnit": "bilinmeyen birim",
           "partialPreamp": "ön yükseltmenin geri kalanı kullanılamıyor"
         }
       }

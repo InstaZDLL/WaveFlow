@@ -2758,6 +2758,7 @@
           "outOfRange": "waarde buiten bereik",
           "tooMany": "te veel filters",
           "unreadable": "regel niet begrepen",
+          "unknownUnit": "onbekende eenheid",
           "partialPreamp": "de rest van de voorversterking is onbruikbaar"
         }
       }

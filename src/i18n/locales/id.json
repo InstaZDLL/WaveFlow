@@ -2755,6 +2755,7 @@
           "outOfRange": "nilai di luar batas",
           "tooMany": "terlalu banyak filter",
           "unreadable": "baris tidak dipahami",
+          "unknownUnit": "satuan tidak dikenal",
           "partialPreamp": "sisa praamplifikasi tidak dapat digunakan"
         }
       }

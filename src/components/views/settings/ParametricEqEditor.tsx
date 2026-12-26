@@ -571,6 +571,7 @@ const SKIP_REASONS = {
   out_of_range: "settings.equalizer.advanced.skip.outOfRange",
   too_many: "settings.equalizer.advanced.skip.tooMany",
   unreadable: "settings.equalizer.advanced.skip.unreadable",
+  unknown_unit: "settings.equalizer.advanced.skip.unknownUnit",
   partial_preamp: "settings.equalizer.advanced.skip.partialPreamp",
 } as const;
 

@@ -2758,6 +2758,7 @@
           "outOfRange": "Wert außerhalb des Bereichs",
           "tooMany": "zu viele Filter",
           "unreadable": "Zeile nicht verstanden",
+          "unknownUnit": "unbekannte Einheit",
           "partialPreamp": "der Rest der Vorverstärkung ist nicht verwendbar"
         }
       }

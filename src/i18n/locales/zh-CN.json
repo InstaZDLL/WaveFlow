@@ -2657,6 +2657,7 @@
           "outOfRange": "数值超出范围",
           "tooMany": "滤波器过多",
           "unreadable": "无法识别的行",
+          "unknownUnit": "未知单位",
           "partialPreamp": "前级增益的其余部分不可用"
         }
       }

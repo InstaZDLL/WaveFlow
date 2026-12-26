@@ -2657,6 +2657,7 @@
           "outOfRange": "値が範囲外",
           "tooMany": "フィルターが多すぎます",
           "unreadable": "解釈できない行",
+          "unknownUnit": "不明な単位",
           "partialPreamp": "プリアンプの残りの部分が使用できません"
         }
       }

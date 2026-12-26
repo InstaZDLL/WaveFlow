@@ -371,6 +371,42 @@ fn an_exponent_is_not_a_unit() {
     assert_eq!(read.setting.filters[0].freq_hz, 1250.0);
 }
 
+/// `100 MHz` is not 100 Hz, nor `-6 %` a preamp of -6 dB.
+#[test]
+fn a_value_in_another_unit_is_refused() {
+    let filter = |fc: &str, gain: &str, q: &str| format!("Filter: ON PK Fc {fc} Gain {gain} Q {q}");
+    for line in [
+        filter("100MHz", "3dB", "1"),
+        filter("100 MHz", "3 dB", "1"),
+        filter("100k", "3 dB", "1"),
+        filter("100 rad/s", "3 dB", "1"),
+        filter("100 dB", "3 dB", "1"),
+        filter("100 Hz", "3 dBFS", "1"),
+        filter("100 Hz", "3 %", "1"),
+        filter("100 Hz", "3 Hz", "1"),
+        filter("100 Hz", "3 dB", "1oct"),
+        "Filter: ON PK Fc 100 Hz Gain 3 dB BW 20 Hz".to_string(),
+        "Filter: ON LS 12 dB/oct Fc 100 Hz Gain 3 dB".to_string(),
+        "Filter: ON LS 12dB/oct Fc 100 Hz Gain 3 dB".to_string(),
+        "Preamp: -6 %".to_string(),
+        "Preamp: -6Bel".to_string(),
+    ] {
+        assert_eq!(refused(&line), SkipReason::UnknownUnit, "{line}");
+    }
+    // No unit at all is the format's own, and what follows a value is not
+    // its unit when it names another.
+    let bell = self::filter(FilterKind::Peaking, 100.0, 3.0, 1.0);
+    for line in [
+        filter("100", "3", "1"),
+        filter("100HZ", "3DB", "1"),
+        filter("0.1 KHz", "3 db", "1 T60 target 300 ms"),
+        "Filter: ON PK Q 1 Gain 3 Fc 100".to_string(),
+    ] {
+        assert_eq!(only(&line), bell, "{line}");
+    }
+    assert_eq!(parse("Preamp: -6").setting.preamp.db, -6.0);
+}
+
 /// The automatic preamp has no bound: two bells at +30 dB ask for 61 dB.
 #[test]
 fn a_file_written_here_is_read_back_without_a_warning() {

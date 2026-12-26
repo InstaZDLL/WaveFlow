@@ -71,6 +71,7 @@ export type EqSkipReason =
   | "out_of_range"
   | "too_many"
   | "unreadable"
+  | "unknown_unit"
   | "partial_preamp";
 
 /** What a text file holds. Reading it changes nothing. */
