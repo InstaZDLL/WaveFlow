@@ -178,19 +178,34 @@ export function getPlaylist(playlistId: number): Promise<Playlist> {
   return invoke<Playlist>("get_playlist", { playlistId });
 }
 
-export function createPlaylist(input: CreatePlaylistInput): Promise<Playlist> {
-  return invoke<Playlist>("create_playlist", { input });
+/** `expectedProfileId`, here and on the writes below: the profile the user
+ *  acted in, taken as they did and not after an await. The backend refuses
+ *  the write once another one is active, where the same number is another
+ *  playlist. */
+export function createPlaylist(
+  input: CreatePlaylistInput,
+  expectedProfileId: number | null,
+): Promise<Playlist> {
+  return invoke<Playlist>("create_playlist", { input, expectedProfileId });
 }
 
 export function updatePlaylist(
   playlistId: number,
   input: UpdatePlaylistInput,
+  expectedProfileId: number | null,
 ): Promise<void> {
-  return invoke<void>("update_playlist", { playlistId, input });
+  return invoke<void>("update_playlist", {
+    playlistId,
+    input,
+    expectedProfileId,
+  });
 }
 
-export function deletePlaylist(playlistId: number): Promise<void> {
-  return invoke<void>("delete_playlist", { playlistId });
+export function deletePlaylist(
+  playlistId: number,
+  expectedProfileId: number | null,
+): Promise<void> {
+  return invoke<void>("delete_playlist", { playlistId, expectedProfileId });
 }
 
 export async function listPlaylistTracks(playlistId: number): Promise<Track[]> {
@@ -217,10 +232,15 @@ export function addTrackToPlaylist(
 export function addTracksToPlaylist(
   playlistId: number,
   trackIds: number[],
+  expectedProfileId: number | null,
 ): Promise<number[]> {
   return announceWriteFailure(
     "playlist",
-    invoke<number[]>("add_tracks_to_playlist", { playlistId, trackIds }),
+    invoke<number[]>("add_tracks_to_playlist", {
+      playlistId,
+      trackIds,
+      expectedProfileId,
+    }),
   );
 }
 
@@ -236,10 +256,15 @@ export function removeTrackFromPlaylist(
 export function removeTracksFromPlaylist(
   playlistId: number,
   trackIds: number[],
+  expectedProfileId: number | null,
 ): Promise<number> {
   return announceWriteFailure(
     "playlistRemoval",
-    invoke<number>("remove_tracks_from_playlist", { playlistId, trackIds }),
+    invoke<number>("remove_tracks_from_playlist", {
+      playlistId,
+      trackIds,
+      expectedProfileId,
+    }),
   );
 }
 
@@ -267,11 +292,13 @@ export function reorderPlaylistTrack(
   playlistId: number,
   trackId: number,
   newPosition: number,
+  expectedProfileId: number | null,
 ): Promise<void> {
   return invoke<void>("reorder_playlist_track", {
     playlistId,
     trackId,
     newPosition,
+    expectedProfileId,
   });
 }
 
@@ -286,6 +313,7 @@ export function addSourceToPlaylist(
   playlistId: number,
   sourceType: "folder" | "album" | "artist",
   sourceId: number,
+  expectedProfileId: number | null,
 ): Promise<number[]> {
   return announceWriteFailure(
     "playlist",
@@ -293,6 +321,7 @@ export function addSourceToPlaylist(
       playlistId,
       sourceType,
       sourceId,
+      expectedProfileId,
     }),
   );
 }
@@ -409,8 +438,13 @@ export function removePlaylistPlaceholder(
 export function setPlaylistCoverFromFile(
   playlistId: number,
   filePath: string,
+  expectedProfileId: number | null,
 ): Promise<void> {
-  return invoke<void>("set_playlist_cover_from_file", { playlistId, filePath });
+  return invoke<void>("set_playlist_cover_from_file", {
+    playlistId,
+    filePath,
+    expectedProfileId,
+  });
 }
 
 /** Safe, downscaled preview for a picked image outside the asset scope. */
@@ -433,6 +467,12 @@ export function regeneratePlaylistAutoCover(playlistId: number): Promise<void> {
  * Drop the manual cover and switch back to auto mode. Immediately
  * re-runs the auto-cover so the visual feedback is instant.
  */
-export function clearPlaylistCover(playlistId: number): Promise<void> {
-  return invoke<void>("clear_playlist_cover", { playlistId });
+export function clearPlaylistCover(
+  playlistId: number,
+  expectedProfileId: number | null,
+): Promise<void> {
+  return invoke<void>("clear_playlist_cover", {
+    playlistId,
+    expectedProfileId,
+  });
 }

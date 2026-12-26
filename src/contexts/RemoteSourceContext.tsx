@@ -55,7 +55,11 @@ export function RemoteSourceProvider({ children }: { children: ReactNode }) {
   // `waveflow:remote-changed` fire overlapping refreshes, and without this
   // an older status/list response landing last would clobber fresher data.
   const seqRef = useRef(0);
+  // The profile on screen: a refresh asked for by what was done in the last
+  // one would get this one's playlists under that one's name.
+  const shownRef = useRef(profileId);
   const refresh = useCallback(() => {
+    if (shownRef.current !== profileId) return;
     const seq = ++seqRef.current;
     const isCurrent = () => seq === seqRef.current;
     void (async () => {
@@ -91,6 +95,7 @@ export function RemoteSourceProvider({ children }: { children: ReactNode }) {
   }, [profileId]);
 
   useEffect(() => {
+    shownRef.current = profileId;
     refresh();
     const onChange = () => refresh();
     window.addEventListener("waveflow:remote-changed", onChange);
@@ -104,7 +109,7 @@ export function RemoteSourceProvider({ children }: { children: ReactNode }) {
       void settled.then((stop) => stop());
       void synced.then((stop) => stop());
     };
-  }, [refresh]);
+  }, [refresh, profileId]);
 
   const value = useMemo<RemoteSourceState>(
     () => ({ available, serverName, playlists, refresh }),

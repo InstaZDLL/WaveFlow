@@ -188,3 +188,53 @@ async fn a_membership_counts_each_track_once_and_no_smart_playlist() {
         }]
     );
 }
+
+/// "New playlist" in the window makes the playlist, then fills it. A switch
+/// between the two leaves the playlist of that number in the other profile as
+/// it was, and the right profile takes the tracks.
+#[cfg(feature = "sync_v2")]
+#[tokio::test]
+async fn an_add_for_a_profile_since_left_is_refused() {
+    use crate::state::ActiveProfile;
+
+    let tracks = [(1, "/music/a.flac", true), (2, "/music/b.flac", true)];
+    let (a, b) = (profile(&tracks).await, profile(&tracks).await);
+    for pool in [&a, &b] {
+        sqlx::raw_sql(
+            "INSERT INTO playlist (id, name, created_at, updated_at) VALUES (11, 'New', 1, 1)",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    let held = |pool: sqlx::SqlitePool| async move {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM playlist_track WHERE playlist_id = 11")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let app_db = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+    let state = AppState::for_test(dir.path().to_path_buf(), app_db).await;
+    *state.profile.write().await = Some(ActiveProfile::for_test(2, b.clone()));
+
+    let refused = add_tracks(&state, 11, &[1, 2], Some(1)).await;
+    assert!(
+        matches!(
+            refused,
+            Err(AppError::ProfileChanged {
+                expected: 1,
+                active: Some(2)
+            })
+        ),
+        "unexpected outcome: {refused:?}",
+    );
+    assert_eq!(held(b).await, 0);
+
+    *state.profile.write().await = Some(ActiveProfile::for_test(1, a.clone()));
+    assert_eq!(
+        add_tracks(&state, 11, &[1, 2], Some(1)).await.unwrap(),
+        [1, 2]
+    );
+    assert_eq!(held(a).await, 2);
+}

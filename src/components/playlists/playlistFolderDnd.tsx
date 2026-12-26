@@ -12,6 +12,7 @@ import {
 } from "@dnd-kit/core";
 import { Folder, ListMusic } from "lucide-react";
 import { usePlaylistFolders } from "../../hooks/usePlaylistFolders";
+import { useProfile } from "../../hooks/useProfile";
 import { folderBranch } from "../../lib/playlistFolders";
 import {
   FolderDropContext,
@@ -39,7 +40,14 @@ const underPointer: CollisionDetection = (args) => {
  */
 export function PlaylistFolderDnd({ children }: { children: ReactNode }) {
   const { folders, moveFolder, movePlaylist } = usePlaylistFolders();
-  const [dragged, setDragged] = useState<DraggedEntry | null>(null);
+  const profileId = useProfile().activeProfile?.id ?? null;
+  /** The profile goes with it: dropped after a switch, its number would be
+   *  another entry's, and the drop does nothing. */
+  const [drag, setDrag] = useState<{
+    entry: DraggedEntry;
+    profileId: number | null;
+  } | null>(null);
+  const dragged = drag && drag.profileId === profileId ? drag.entry : null;
   const [over, setOver] = useState<number | null | undefined>(undefined);
   // Far enough that a click with a shaky hand still opens the row.
   const sensors = useSensors(
@@ -48,8 +56,8 @@ export function PlaylistFolderDnd({ children }: { children: ReactNode }) {
 
   /** Where the entry would go, `undefined` when nowhere: over nothing, over
    *  the folder it is in already, or a folder over its own branch. */
-  const targetOf = (event: Pick<DragEndEvent, "active" | "over">) => {
-    const entry = event.active.data.current as DraggedEntry | undefined;
+  const targetOf = (event: Pick<DragEndEvent, "over">) => {
+    const entry = dragged;
     const place = event.over?.data.current as DropPlace | undefined;
     if (!entry || !place || place.folderId === entry.folderId) return undefined;
     if (
@@ -63,9 +71,9 @@ export function PlaylistFolderDnd({ children }: { children: ReactNode }) {
   };
 
   const drop = (event: DragEndEvent) => {
-    const entry = event.active.data.current as DraggedEntry | undefined;
+    const entry = dragged;
     const target = targetOf(event);
-    setDragged(null);
+    setDrag(null);
     setOver(undefined);
     if (!entry || target === undefined) return;
     const moved =
@@ -83,13 +91,14 @@ export function PlaylistFolderDnd({ children }: { children: ReactNode }) {
     <DndContext
       sensors={sensors}
       collisionDetection={underPointer}
-      onDragStart={(event) =>
-        setDragged((event.active.data.current as DraggedEntry) ?? null)
-      }
+      onDragStart={(event) => {
+        const entry = event.active.data.current as DraggedEntry | undefined;
+        setDrag(entry ? { entry, profileId } : null);
+      }}
       onDragOver={(event) => setOver(targetOf(event))}
       onDragEnd={drop}
       onDragCancel={() => {
-        setDragged(null);
+        setDrag(null);
         setOver(undefined);
       }}
     >

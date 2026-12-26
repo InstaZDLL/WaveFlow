@@ -7,6 +7,11 @@
 //!
 //! All mutations bump `playlist.updated_at` so the sidebar (which orders
 //! playlists by `updated_at DESC` as a tie-break) reflects recent edits.
+//!
+//! The writes behind a list, a window or a dialog take the profile the user
+//! acted in (`expected_profile_id`) and are refused once another is active:
+//! a playlist's number names another playlist there. Creating one and
+//! filling it are two commands, with room for a switch between them.
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -95,6 +100,7 @@ pub async fn get_playlist(
 pub async fn create_playlist(
     state: tauri::State<'_, AppState>,
     input: CreatePlaylistInput,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<Playlist> {
     let name = input.name.trim().to_string();
     if name.is_empty() {
@@ -122,7 +128,7 @@ pub async fn create_playlist(
     // same SQLite transaction; either both commit or both roll
     // back. Closes the drift window the fire-and-forget
     // `enqueue_op` had between two consecutive commits.
-    let pool = state.require_profile_pool().await?;
+    let pool = state.require_profile_pool_for(expected_profile_id).await?;
     let mut tx = pool.begin().await?;
     let id = insert_custom_conn(&mut tx, &draft).await?;
     // Mint the canonical id INSIDE the same tx so the playlist row +
@@ -194,6 +200,7 @@ pub async fn update_playlist(
     state: tauri::State<'_, AppState>,
     playlist_id: i64,
     input: UpdatePlaylistInput,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
     let trimmed_name = input.name.as_ref().map(|s| s.trim().to_string());
     if input
@@ -226,7 +233,7 @@ pub async fn update_playlist(
     // window. One Lamport bump per supplied field so the server can
     // replay them in order against concurrent updates from another
     // device.
-    let pool = state.require_profile_pool().await?;
+    let pool = state.require_profile_pool_for(expected_profile_id).await?;
     let mut tx = pool.begin().await?;
     let updated = update_conn(&mut tx, playlist_id, &patch, now_millis()).await?;
     if !updated {
@@ -296,8 +303,12 @@ pub async fn update_playlist(
 /// track links, but the underlying `track` rows are preserved — they still
 /// belong to their library.
 #[tauri::command]
-pub async fn delete_playlist(state: tauri::State<'_, AppState>, playlist_id: i64) -> AppResult<()> {
-    let pool = state.require_profile_pool().await?;
+pub async fn delete_playlist(
+    state: tauri::State<'_, AppState>,
+    playlist_id: i64,
+    expected_profile_id: Option<i64>,
+) -> AppResult<()> {
+    let pool = state.require_profile_pool_for(expected_profile_id).await?;
     let mut tx = pool.begin().await?;
     // Resolve canonical BEFORE the DELETE — the row (and any
     // canonical_id column on it) is gone after delete_conn.
@@ -521,17 +532,29 @@ pub async fn add_tracks_to_playlist(
     state: tauri::State<'_, AppState>,
     playlist_id: i64,
     track_ids: Vec<i64>,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<Vec<i64>> {
-    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    add_tracks(&state, playlist_id, &track_ids, expected_profile_id).await
+}
+
+async fn add_tracks(
+    state: &AppState,
+    playlist_id: i64,
+    track_ids: &[i64],
+    expected_profile_id: Option<i64>,
+) -> AppResult<Vec<i64>> {
+    let (pool, profile_id) = state
+        .require_profile_pool_with_id(expected_profile_id)
+        .await?;
     let now = now_millis();
 
     let mut tx = pool.begin().await?;
     refuse_smart_playlist(&mut tx, playlist_id).await?;
-    let inserted = append_tracks_conn(&mut tx, playlist_id, &track_ids, now).await?;
+    let inserted = append_tracks_conn(&mut tx, playlist_id, track_ids, now).await?;
     let entity_id = crate::sync::canonical::ensure_local_playlist(&mut tx, playlist_id).await?;
     // Phase 1.j.b — per-track snapshots for the public share
     // preview. See [`add_track_to_playlist`] for the rationale.
-    let snapshots = crate::sync::track_snapshots::build_snapshots(&mut tx, &track_ids).await?;
+    let snapshots = crate::sync::track_snapshots::build_snapshots(&mut tx, track_ids).await?;
     // One coalesced op for the whole batch — emitting N ops would
     // cost N Lamport draws and bloat the queue without giving the
     // server side any extra signal.
@@ -610,8 +633,11 @@ pub async fn remove_tracks_from_playlist(
     state: tauri::State<'_, AppState>,
     playlist_id: i64,
     track_ids: Vec<i64>,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<u32> {
-    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    let (pool, profile_id) = state
+        .require_profile_pool_with_id(expected_profile_id)
+        .await?;
 
     let mut tx = pool.begin().await?;
     let removed = remove_tracks_conn(&mut tx, playlist_id, &track_ids, now_millis()).await?;
@@ -654,8 +680,11 @@ pub async fn reorder_playlist_track(
     playlist_id: i64,
     track_id: i64,
     new_position: i64,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
-    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    let (pool, profile_id) = state
+        .require_profile_pool_with_id(expected_profile_id)
+        .await?;
 
     // Atomic move + outbox enqueue in one tx. `reorder_track_conn`
     // returns the effective position (the value after the repo's
@@ -718,8 +747,11 @@ pub async fn add_source_to_playlist(
     playlist_id: i64,
     source_type: String,
     source_id: i64,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<Vec<i64>> {
-    let (pool, profile_id) = state.require_profile_snapshot().await?;
+    let (pool, profile_id) = state
+        .require_profile_pool_with_id(expected_profile_id)
+        .await?;
 
     let source = track_source(&source_type, source_id)?;
     let track_ids = SqliteTrackRepository::new(pool.clone())

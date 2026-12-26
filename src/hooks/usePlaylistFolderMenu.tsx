@@ -18,6 +18,7 @@ import { parentFolder } from "../lib/playlistFolders";
 import type { PlaylistFolder } from "../lib/tauri/playlistFolders";
 import { usePlaylistFolderDialog } from "./usePlaylistFolderDialog";
 import { usePlaylistFolders } from "./usePlaylistFolders";
+import { useProfile } from "./useProfile";
 
 /**
  * Right-click menu of a folder of playlists, shared by the sidebar rows and
@@ -34,6 +35,13 @@ export function usePlaylistFolderMenu() {
     point: ContextMenuPoint;
     folder: PlaylistFolder;
   } | null>(null);
+  // Its folder is one profile's: a switch closes it, as it does the dialog.
+  const profileId = useProfile().activeProfile?.id ?? null;
+  const [shownFor, setShownFor] = useState(profileId);
+  if (shownFor !== profileId) {
+    setShownFor(profileId);
+    setState(null);
+  }
   const close = useCallback(() => setState(null), []);
 
   const open = useCallback((event: ReactMouseEvent, folder: PlaylistFolder) => {

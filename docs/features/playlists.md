@@ -22,6 +22,7 @@ Playlists can be filed in folders, and folders in folders ([`playlist_folder.rs`
 - **Deleting a folder never deletes a playlist.** Its folders and playlists move up to its parent, and the confirmation says where.
 - **A folder cannot go into itself or into one it holds.** The backend refuses it; the drop and the "Move to" list do not offer it.
 - **Order**: folders first at each level, by name in the interface's language ([`playlistFolders.ts`](../../src/lib/playlistFolders.ts)), then the playlists in the order the list already had. A drop files, it never reorders.
+- **A write lands in the profile the user acted in, or nowhere.** The commands take that profile (`expected_profile_id`, taken with the gesture and not after an await) and refuse with `ProfileChanged` once another is active, since the same number is another folder there: "Move to › New folder" is two commands, and a switch has room to land between them. The same holds for a playlist's own writes (create, edit, delete, fill, remove, reorder, cover). The lists, the open menus and a drag belong to one profile too: a switch drops them.
 
 Two ways to move one: drag it ([`PlaylistFolderDnd`](../../src/components/playlists/playlistFolderDnd.tsx)) onto a folder, onto a playlist lying in one, or onto the free area of the list for the top level; or "Move to" in its right-click menu ([`MoveToFolderSub`](../../src/components/playlists/MoveToFolderSub.tsx)), which is also the keyboard's way and can create the folder on the spot.
 

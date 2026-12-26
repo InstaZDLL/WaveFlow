@@ -10,6 +10,7 @@ import {
 } from "../lib/tauri/playlistFolders";
 import { nameCollator } from "../lib/playlistFolders";
 import { usePlaylist } from "./usePlaylist";
+import { useProfile } from "./useProfile";
 import { useRemoteSource } from "./useRemoteSource";
 
 /**
@@ -21,10 +22,17 @@ import { useRemoteSource } from "./useRemoteSource";
  *
  * Every action rejects when it did not land, after `WriteFailedToast` was
  * told; a caller with nothing to undo only has to catch it.
+ *
+ * And every one names the profile that was active as it was handed out: "Move
+ * to › New folder" makes the folder with one and moves the entry with
+ * another, and a switch between the two must not move what has the same
+ * number in the next profile. So a caller keeps the ones it had when the
+ * user acted.
  */
 export function usePlaylistFolders() {
   const { i18n } = useTranslation();
   const { folders, setFolderCollapsed, refresh } = usePlaylist();
+  const profileId = useProfile().activeProfile?.id ?? null;
   const { available: hasServer, refresh: refreshRemote } = useRemoteSource();
 
   const reread = useCallback(async () => {
@@ -51,15 +59,15 @@ export function usePlaylistFolders() {
       collator: nameCollator(i18n.language),
       setFolderCollapsed,
       createFolder: (name: string, parentId: number | null) =>
-        change(createPlaylistFolder(name, parentId)),
+        change(createPlaylistFolder(name, parentId, profileId)),
       renameFolder: (id: number, name: string) =>
-        change(renamePlaylistFolder(id, name)),
-      deleteFolder: (id: number) => change(deletePlaylistFolder(id)),
+        change(renamePlaylistFolder(id, name, profileId)),
+      deleteFolder: (id: number) => change(deletePlaylistFolder(id, profileId)),
       moveFolder: (id: number, parentId: number | null) =>
-        change(movePlaylistFolder(id, parentId)),
+        change(movePlaylistFolder(id, parentId, profileId)),
       movePlaylist: (playlist: PlaylistRef, folderId: number | null) =>
-        change(movePlaylistToFolder(playlist, folderId)),
+        change(movePlaylistToFolder(playlist, folderId, profileId)),
     }),
-    [folders, i18n.language, setFolderCollapsed, change],
+    [folders, i18n.language, setFolderCollapsed, change, profileId],
   );
 }

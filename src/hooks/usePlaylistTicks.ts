@@ -7,6 +7,7 @@ import {
   type AddToPlaylistTarget,
 } from "../lib/tauri/playlist";
 import { usePlaylist } from "./usePlaylist";
+import { useProfile } from "./useProfile";
 
 /** Whether a playlist holds what is being added: all of it, part or none. */
 export type TickState = "all" | "some" | "none";
@@ -38,6 +39,7 @@ const NOTHING: Row = { held: 0, added: [] };
  */
 export function usePlaylistTicks(target: AddToPlaylistTarget) {
   const { refresh } = usePlaylist();
+  const profileId = useProfile().activeProfile?.id ?? null;
   // The window is mounted anew for each target.
   const [total, setTotal] = useState<number | null>(null);
   const [unreadable, setUnreadable] = useState(false);
@@ -105,13 +107,18 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
         if (state === "all") {
           const ids = single != null ? [single] : before.added;
           show({ held: before.held - ids.length, added: [] });
-          await removeTracksFromPlaylist(playlistId, ids);
+          await removeTracksFromPlaylist(playlistId, ids, profileId);
         } else {
           show({ held: total, added: before.added });
           const added =
             target.kind === "tracks"
-              ? await addTracksToPlaylist(playlistId, target.ids)
-              : await addSourceToPlaylist(playlistId, target.kind, target.id);
+              ? await addTracksToPlaylist(playlistId, target.ids, profileId)
+              : await addSourceToPlaylist(
+                  playlistId,
+                  target.kind,
+                  target.id,
+                  profileId,
+                );
           show({ held: total, added: [...before.added, ...added] });
         }
       } catch (err) {
@@ -123,7 +130,7 @@ export function usePlaylistTicks(target: AddToPlaylistTarget) {
         void refresh();
       }
     },
-    [total, unreadable, rows, tickOf, single, target, refresh],
+    [total, unreadable, rows, tickOf, single, target, profileId, refresh],
   );
 
   /** Playlists that hold at least one of the tracks, for the folders. */

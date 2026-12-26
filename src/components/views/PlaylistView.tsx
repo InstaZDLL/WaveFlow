@@ -78,6 +78,7 @@ import {
 } from "../../hooks/useRemoteSource";
 import { useSortMemory } from "../../hooks/useSortMemory";
 import { useCreatePlaylistFromModal } from "../../hooks/useCreatePlaylistFromModal";
+import { useProfile } from "../../hooks/useProfile";
 import { useRemoteArtworkSrc } from "../../hooks/useRemoteArtworkSrc";
 import {
   playlistGradient,
@@ -287,6 +288,7 @@ export function PlaylistView({
   // left open must not go on saying "not sent yet" of a playlist the server
   // has just taken or refused.
   const { playlists: remotePlaylists } = useRemoteSource();
+  const profileId = useProfile().activeProfile?.id ?? null;
   const remoteSummary = remotePlaylists.find(
     (entry) => entry.id === remotePlaylistId,
   );
@@ -594,11 +596,11 @@ export function PlaylistView({
         return;
       }
       if (playlistId == null) return;
-      reorderPlaylistTrack(playlistId, moved.id, toIdx)
+      reorderPlaylistTrack(playlistId, moved.id, toIdx, profileId)
         .then(() => reloadPlaceholders(playlistId))
         .catch(rollback);
     },
-    [playlistId, remotePlaylistId, reloadPlaceholders, t],
+    [playlistId, remotePlaylistId, reloadPlaceholders, profileId, t],
   );
 
   const isCustomOrder = sortMode === "custom";

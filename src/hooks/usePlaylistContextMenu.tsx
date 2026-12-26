@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -30,7 +31,6 @@ import { pickSaveFile } from "../lib/tauri/dialog";
 import {
   getPlaylist,
   listPlaylistTracks,
-  updatePlaylist,
   type Playlist,
 } from "../lib/tauri/playlist";
 import {
@@ -47,6 +47,7 @@ import { MoveToFolderSub } from "../components/playlists/MoveToFolderSub";
 import { usePlaylist } from "./usePlaylist";
 import { usePlaylistFolderDialog } from "./usePlaylistFolderDialog";
 import { usePlaylistFolders } from "./usePlaylistFolders";
+import { useProfile } from "./useProfile";
 import { toggleSidebarPin, useSidebarPins } from "./useSidebarPins";
 import { usePlayer } from "./usePlayer";
 import { listLikedTrackIds } from "../lib/tauri/track";
@@ -109,7 +110,7 @@ export function usePlaylistContextMenu({
   onOpenRemote,
 }: UsePlaylistContextMenuArgs = {}) {
   const { t } = useTranslation();
-  const { deletePlaylist, refresh } = usePlaylist();
+  const { deletePlaylist, updatePlaylist, refresh } = usePlaylist();
   const { isShuffled, toggleShuffle } = usePlayer();
   const { isPinned } = useSidebarPins();
   const { movePlaylist } = usePlaylistFolders();
@@ -133,6 +134,23 @@ export function usePlaylistContextMenu({
   /** Delete is two-step. Cleared whenever the menu closes, so the next
    *  one never opens already armed. */
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Both name a playlist by a number that is another one's in the next
+  // profile: a switch closes them.
+  const profileId = useProfile().activeProfile?.id ?? null;
+  const [shownFor, setShownFor] = useState(profileId);
+  if (shownFor !== profileId) {
+    setShownFor(profileId);
+    setState(null);
+    setEditing(null);
+    setConfirmDelete(false);
+  }
+  // A row still being fetched for the editor does not open it either.
+  useEffect(
+    () => () => {
+      editLoadRef.current += 1;
+    },
+    [profileId],
+  );
 
   const open = useCallback(
     (event: ReactMouseEvent, playlist: ContextPlaylist) => {
@@ -443,7 +461,6 @@ export function usePlaylistContextMenu({
                 color_mode: data.colorMode,
                 icon_id: data.iconId,
               });
-              await refresh();
               closeEditing();
             }}
             onCoverChanged={() => {
@@ -472,6 +489,7 @@ export function usePlaylistContextMenu({
     editing,
     t,
     deletePlaylist,
+    updatePlaylist,
     refresh,
     onAfterDelete,
     onOpenRemote,
