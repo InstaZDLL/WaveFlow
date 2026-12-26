@@ -275,9 +275,19 @@ Anything that treats channels differently goes through `playback::channels::Chan
 
 ### The audio callback is hot
 
-The cpal callback (and the exclusive render threads) MUST NOT allocate, lock, or log. Only `rtrb::Consumer` reads and `Atomic*` loads. All heavy work (EQ, ReplayGain, resampling, FFT, BLAKE3) runs on the decoder thread before samples reach the SPSC ring. What the output does itself is one stage, [`output::render_period`](../../src-tauri/crates/app/src/audio/output/mod.rs): volume, normalization, the 5 ms fades and the latency estimate, arithmetic on what it pops, its state (`output::period::PeriodRenderer`) built before the stream starts. A latency that needs a system call the render thread must not make (CoreAudio's properties) is read once at open.
+The cpal callback (and the exclusive render threads, and the callbacks of the [simultaneous outputs](#an-added-output-never-holds-the-main-one-and-is-never-on-unasked)) MUST NOT allocate, lock, or log. Only `rtrb::Consumer` reads and `Atomic*` loads. All heavy work (EQ, ReplayGain, resampling, FFT, BLAKE3) runs on the decoder thread before samples reach the SPSC ring. What the output does itself is one stage, [`output::render_period`](../../src-tauri/crates/app/src/audio/output/mod.rs): volume, normalization, the 5 ms fades and the latency estimate, arithmetic on what it pops, its state (`output::period::PeriodRenderer`) built before the stream starts. A latency that needs a system call the render thread must not make (CoreAudio's properties) is read once at open.
 
 The decoder's last stage is a `[-1.0, 1.0]` safety clamp ([`decoder::clamp_to_unity`](../../src-tauri/crates/app/src/audio/decoder/track.rs)) applied to every buffer right before `push_samples` — identity for an untouched stream (so bit-perfect output is preserved), it only bites when a gain stage overshoots unity and would otherwise hard-clip the DAC.
+
+### An added output never holds the main one, and is never on unasked
+
+The [simultaneous audio outputs](../features/playback.md#simultaneous-audio-outputs) play what the main output plays on other devices. Two things about them are not up for negotiation.
+
+**Nothing an added output does reaches the main output or the decoder.** The copy is a write into a history that is always overwritten and never waited on ([`fan_out::tap`](../../src-tauri/crates/core/src/playback/fan_out/tap.rs)); the devices are opened and closed by a thread of their own; a callback is handed its history through [`fan_out::Handoff`](../../src-tauri/crates/core/src/playback/fan_out/handoff.rs), which allocates and frees nothing on the callback's side. So a device that is slow, stuck or unplugged costs silence on that device. Do not give the decoder a second ring to fill, do not open or close an added device from the main output's thread or under the engine's output lock, and do not make the follower's callback wait for anything: all three would let one bad device stop the music. An added output that fails is tried again **on its own device**; falling back to another one would send the music somewhere nobody chose.
+
+**The switch is never saved.** It is off at every launch and after every profile switch, whatever devices are selected (`ExtraOutputs::load_profile`), because the usual second device is a voice chat's input: music must not start going there because it did last week. Selections, volumes and delays are kept; a persisted "on" is not something to add for convenience. While they are on, the player bar's marker is always shown, in every layout of the bar.
+
+**And an output that owns its device is not copied**: nothing is read off an exclusive stream, and a DoP word is not audio. `fill_pcm_period` passes no history, and the added outputs are closed for as long as the main one is exclusive or carries DoP.
 
 ### Every load command carries its intent
 
