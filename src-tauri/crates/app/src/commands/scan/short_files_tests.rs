@@ -405,3 +405,69 @@ async fn a_file_kept_out_enters_once_a_copy_of_it_has() {
     let again = library.scan().await;
     assert_eq!((again.added, again.skipped, again.too_short), (0, 1, 2));
 }
+
+/// The server's half of the rule: what an import refuses before the transfer,
+/// what it waits for the bytes to decide, and what the scan then makes of it.
+#[cfg(feature = "sync_v2")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_track_too_short_is_imported_when_the_library_knows_its_file() {
+    use crate::remote::import::{check_length, holds_the_bytes, LengthCheck};
+
+    let library = Library::new().await;
+    let bytes = wav(5, 1);
+    let size = bytes.len() as i64;
+    let jingle = library.put("jingle.wav", &bytes);
+    library.scan().await;
+    let (id, _) = library.row(&jingle).await;
+    std::fs::remove_file(&jingle).unwrap();
+    // A folder that lost every file at once would read as a drive away.
+    library.put("song.wav", &wav(60, 3));
+    assert_eq!(library.scan().await.removed, 1);
+
+    let check = |duration_ms, size| check_length(&library.pool, duration_ms, size);
+    assert!(matches!(
+        check(5_000, Some(size)).await.unwrap(),
+        LengthCheck::Enters
+    ));
+    library.min_seconds(30).await;
+    for duration_ms in [0, 30_000] {
+        assert!(matches!(
+            check(duration_ms, Some(1)).await.unwrap(),
+            LengthCheck::Enters
+        ));
+    }
+    // No track has this size: nothing to fetch.
+    assert!(matches!(
+        check(5_000, Some(size + 1)).await.unwrap(),
+        LengthCheck::TooShort
+    ));
+    // A size the catalogue does not know rules nothing out.
+    for unknown in [None, Some(0)] {
+        assert!(matches!(
+            check(5_000, unknown).await.unwrap(),
+            LengthCheck::AskTheBytes(_)
+        ));
+    }
+
+    // The track whose file is gone has it: the bytes decide.
+    let part = library.dir.path().join("music").join("0.waveflow-part");
+    for (content, known) in [(wav(5, 2), false), (bytes, true)] {
+        std::fs::write(&part, &content).unwrap();
+        let LengthCheck::AskTheBytes(held) = check(5_000, Some(size)).await.unwrap() else {
+            panic!("the bytes must be asked");
+        };
+        assert_eq!(
+            holds_the_bytes(held, &part, content.len() as u64)
+                .await
+                .unwrap(),
+            known
+        );
+    }
+
+    // Copied under the name the import gives it, it is that track again.
+    let imported = library.dir.path().join("music").join("01 - Jingle.wav");
+    std::fs::rename(&part, &imported).unwrap();
+    let after = library.scan().await;
+    assert_eq!((after.moved, after.added, after.too_short), (1, 0, 0));
+    assert_eq!(library.row(&imported).await.0, id);
+}
