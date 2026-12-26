@@ -3352,7 +3352,9 @@
       "reset": "Görünümü sıfırla",
       "showNextLine": "Sonraki satırı göster",
       "showProgress": "İlerleme çubuğunu göster",
-      "hideOnPause": "Duraklatıldığında gizle"
+      "hideOnPause": "Duraklatıldığında gizle",
+      "hideTitle": "Senkronize söz yoksa başlığı ve sanatçıyı birkaç saniye sonra gizle",
+      "wrapLines": "Çok uzun satırları küçültmek yerine alt satıra geçir"
     },
     "testTone": {
       "title": "Çıkışı test et",

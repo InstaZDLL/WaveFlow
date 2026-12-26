@@ -3349,7 +3349,9 @@
       "reset": "重設外觀",
       "showNextLine": "顯示下一行",
       "showProgress": "顯示進度列",
-      "hideOnPause": "暫停時隱藏"
+      "hideOnPause": "暫停時隱藏",
+      "hideTitle": "沒有同步歌詞時，幾秒後隱藏標題與藝人",
+      "wrapLines": "過長的行自動換行，而不是縮小"
     },
     "testTone": {
       "title": "測試輸出",

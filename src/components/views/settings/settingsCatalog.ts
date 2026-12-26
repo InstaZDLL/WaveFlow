@@ -439,6 +439,8 @@ export const SETTINGS_CATEGORIES = [
           "settings.desktopLyrics.showNextLine",
           "settings.desktopLyrics.showProgress",
           "settings.desktopLyrics.hideOnPause",
+          "settings.desktopLyrics.hideTitle",
+          "settings.desktopLyrics.wrapLines",
         ],
       },
     ],

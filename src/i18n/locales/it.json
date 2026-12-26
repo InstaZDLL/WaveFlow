@@ -3426,7 +3426,9 @@
       "reset": "Ripristina aspetto",
       "showNextLine": "Mostra la riga successiva",
       "showProgress": "Mostra barra di avanzamento",
-      "hideOnPause": "Nascondi in pausa"
+      "hideOnPause": "Nascondi in pausa",
+      "hideTitle": "Nascondi titolo e artista dopo qualche secondo senza testo sincronizzato",
+      "wrapLines": "Manda a capo le righe troppo lunghe invece di rimpicciolirle"
     },
     "testTone": {
       "title": "Prova l'uscita",

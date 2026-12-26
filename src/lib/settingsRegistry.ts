@@ -725,7 +725,7 @@ export const SETTINGS = {
     null,
     "settings.lyricsHighlightColor.title",
   ),
-  /** One JSON row, twelve controls; each control that differs counts. */
+  /** One JSON row, fourteen controls; each control that differs counts. */
   "ui.desktop_lyrics_style": setting<DesktopLyricsStyle>(
     "media",
     "profile",
@@ -743,6 +743,8 @@ export const SETTINGS = {
       showNextLine: true,
       hideOnPause: false,
       showProgress: false,
+      hideTitle: false,
+      wrapLines: false,
     },
     "desktopLyrics.title",
   ),

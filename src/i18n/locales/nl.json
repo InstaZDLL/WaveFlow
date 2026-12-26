@@ -3352,7 +3352,9 @@
       "reset": "Weergave herstellen",
       "showNextLine": "Volgende regel tonen",
       "showProgress": "Voortgangsbalk tonen",
-      "hideOnPause": "Verbergen bij pauze"
+      "hideOnPause": "Verbergen bij pauze",
+      "hideTitle": "Titel en artiest verbergen na enkele seconden zonder gesynchroniseerde songtekst",
+      "wrapLines": "Te lange regels afbreken in plaats van verkleinen"
     },
     "testTone": {
       "title": "Uitvoer testen",

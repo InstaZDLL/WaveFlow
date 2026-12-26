@@ -3352,7 +3352,9 @@
       "reset": "Reset appearance",
       "showNextLine": "Show next line",
       "showProgress": "Show progress bar",
-      "hideOnPause": "Hide while paused"
+      "hideOnPause": "Hide while paused",
+      "hideTitle": "Hide the title and artist after a few seconds without synced lyrics",
+      "wrapLines": "Wrap lines that are too long instead of shrinking them"
     },
     "testTone": {
       "title": "Test the output",

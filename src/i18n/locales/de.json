@@ -3352,7 +3352,9 @@
       "reset": "Darstellung zurücksetzen",
       "showNextLine": "Nächste Zeile anzeigen",
       "showProgress": "Fortschrittsbalken anzeigen",
-      "hideOnPause": "Bei Pause ausblenden"
+      "hideOnPause": "Bei Pause ausblenden",
+      "hideTitle": "Titel und Interpret nach einigen Sekunden ohne synchronisierten Songtext ausblenden",
+      "wrapLines": "Zu lange Zeilen umbrechen statt verkleinern"
     },
     "testTone": {
       "title": "Ausgabe testen",

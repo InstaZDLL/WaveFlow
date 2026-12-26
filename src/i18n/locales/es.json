@@ -3423,7 +3423,9 @@
       "reset": "Restablecer apariencia",
       "showNextLine": "Mostrar la línea siguiente",
       "showProgress": "Mostrar barra de progreso",
-      "hideOnPause": "Ocultar en pausa"
+      "hideOnPause": "Ocultar en pausa",
+      "hideTitle": "Ocultar el título y el artista tras unos segundos sin letra sincronizada",
+      "wrapLines": "Partir las líneas demasiado largas en lugar de reducirlas"
     },
     "testTone": {
       "title": "Probar la salida",

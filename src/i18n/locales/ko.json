@@ -3349,7 +3349,9 @@
       "reset": "모양 초기화",
       "showNextLine": "다음 줄 표시",
       "showProgress": "진행 막대 표시",
-      "hideOnPause": "일시 정지 시 숨기기"
+      "hideOnPause": "일시 정지 시 숨기기",
+      "hideTitle": "동기화된 가사가 없으면 몇 초 후 제목과 아티스트 숨기기",
+      "wrapLines": "너무 긴 줄은 줄이지 않고 줄바꿈"
     },
     "testTone": {
       "title": "출력 테스트",

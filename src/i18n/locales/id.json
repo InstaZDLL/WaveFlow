@@ -3349,7 +3349,9 @@
       "reset": "Atur ulang tampilan",
       "showNextLine": "Tampilkan baris berikutnya",
       "showProgress": "Tampilkan bilah progres",
-      "hideOnPause": "Sembunyikan saat dijeda"
+      "hideOnPause": "Sembunyikan saat dijeda",
+      "hideTitle": "Sembunyikan judul dan artis setelah beberapa detik tanpa lirik tersinkron",
+      "wrapLines": "Pindahkan baris yang terlalu panjang ke baris baru, bukan mengecilkannya"
     },
     "testTone": {
       "title": "Uji keluaran",

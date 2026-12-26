@@ -3349,7 +3349,9 @@
       "reset": "外観をリセット",
       "showNextLine": "次の行を表示",
       "showProgress": "進行状況バーを表示",
-      "hideOnPause": "一時停止中は隠す"
+      "hideOnPause": "一時停止中は隠す",
+      "hideTitle": "同期歌詞がないとき、数秒後に曲名とアーティストを隠す",
+      "wrapLines": "長すぎる行は縮小せずに折り返す"
     },
     "testTone": {
       "title": "出力をテスト",

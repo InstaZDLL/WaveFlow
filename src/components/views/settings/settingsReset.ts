@@ -615,6 +615,8 @@ const DESKTOP_LYRICS_FIELD_LABELS: Record<keyof DesktopLyricsStyle, string> = {
   showNextLine: "settings.desktopLyrics.showNextLine",
   showProgress: "settings.desktopLyrics.showProgress",
   hideOnPause: "settings.desktopLyrics.hideOnPause",
+  hideTitle: "settings.desktopLyrics.hideTitle",
+  wrapLines: "settings.desktopLyrics.wrapLines",
 };
 
 function playerBarButton(
