@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use rtrb::Consumer;
+use waveflow_core::playback::fan_out::tap::PeriodWrite;
 
 /// Length of a micro-fade, in and out: long enough that the step becomes
 /// a slope the ear does not hear as a click, short enough that a pause
@@ -70,6 +71,18 @@ pub struct Cue {
     pub gain: f32,
 }
 
+/// Where a period is copied for the outputs that follow this one
+/// (`audio::extra_outputs`), and at what gain.
+///
+/// The copy is the period as the ring and the fades made it, without this
+/// output's volume: a follower has its own. Silence is copied as silence, so
+/// a pause, a drain and an underrun are in it too.
+pub struct Copy<'a, 'tap> {
+    pub to: &'a mut PeriodWrite<'tap>,
+    /// To be reached by the end of the period, like [`Cue::gain`].
+    pub gain: f32,
+}
+
 /// What one period did, for the caller to publish.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rendered {
@@ -96,6 +109,9 @@ pub struct PeriodRenderer {
     /// The gain the last period ended on, which the next one ramps from.
     /// `None` before the first.
     gain: Option<f32>,
+    /// The same for the copy, `None` while there is none: a copy that
+    /// starts takes its gain at once, as an output that opens does.
+    copy_gain: Option<f32>,
     /// The smoothed output latency, in frames. `None` until the backend
     /// has reported one, which a backend that cannot measure never does.
     latency_frames: Option<f32>,
@@ -194,6 +210,7 @@ impl PeriodRenderer {
             fade: 0,
             fade_frames: u32::try_from(fade_frames).unwrap_or(u32::MAX),
             gain: None,
+            copy_gain: None,
             latency_frames: None,
             queue: DeviceQueue::default(),
             last_mode: Mode::Play,
@@ -216,6 +233,11 @@ impl PeriodRenderer {
         });
     }
 
+    /// Channels of the output this renders for.
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
     /// The smoothed output latency.
     pub fn latency(&self) -> Duration {
         let frames = f64::from(self.latency_frames.unwrap_or(0.0));
@@ -233,6 +255,20 @@ impl PeriodRenderer {
         out: &mut [T],
         cue: Cue,
         restart: &AtomicU32,
+        put: impl FnMut(&mut T, f32),
+    ) -> Rendered {
+        self.render_copied(consumer, out, cue, restart, None, put)
+    }
+
+    /// [`Self::render`], with the period copied to `copy` when there is one.
+    /// What `out` is handed does not depend on it.
+    pub fn render_copied<T>(
+        &mut self,
+        consumer: &mut Consumer<f32>,
+        out: &mut [T],
+        cue: Cue,
+        restart: &AtomicU32,
+        mut copy: Option<Copy<'_, '_>>,
         mut put: impl FnMut(&mut T, f32),
     ) -> Rendered {
         let mut played: u64 = 0;
@@ -242,6 +278,17 @@ impl PeriodRenderer {
         let start = self.gain.unwrap_or(cue.gain);
         let frames = out.len().div_ceil(self.channels).max(1) as f32;
         let ramp = |index: usize| start + (cue.gain - start) * ((index + 1) as f32 / frames);
+        // The copy's gain moves the same way, from where its last period
+        // left it.
+        let copy_end = copy.as_ref().map_or(0.0, |copy| copy.gain);
+        let copy_start = self.copy_gain.unwrap_or(copy_end);
+        let copy_ramp =
+            |index: usize| copy_start + (copy_end - copy_start) * ((index + 1) as f32 / frames);
+        let mut copied = |sample: f32| {
+            if let Some(copy) = copy.as_mut() {
+                copy.to.push(sample);
+            }
+        };
         // What follows a drain is another position, whatever the fade had
         // got to: the ring can empty between the drain's last pop and its
         // check, and the decoder refill it at once, so the fade is ended
@@ -258,7 +305,10 @@ impl PeriodRenderer {
                     // so what comes next fades in.
                     if !self.follow_restart(consumer, restart) {
                         self.fade = 0;
-                        frame.iter_mut().for_each(|slot| put(slot, 0.0));
+                        frame.iter_mut().for_each(|slot| {
+                            put(slot, 0.0);
+                            copied(0.0);
+                        });
                         self.queue.push(false, frame.len() as u64);
                         continue;
                     }
@@ -267,6 +317,7 @@ impl PeriodRenderer {
                         self.fade += 1;
                     }
                     let gain = gain * self.fade_gain();
+                    let copy_gain = copy_ramp(index) * self.fade_gain();
                     let mut popped: u64 = 0;
                     let mut dry = false;
                     for slot in frame.iter_mut() {
@@ -274,10 +325,12 @@ impl PeriodRenderer {
                             Ok(sample) => {
                                 popped += 1;
                                 put(slot, sample * gain);
+                                copied(sample * copy_gain);
                             }
                             Err(_) => {
                                 dry = true;
                                 put(slot, 0.0);
+                                copied(0.0);
                             }
                         }
                     }
@@ -298,23 +351,29 @@ impl PeriodRenderer {
                         self.fade = 0;
                     }
                     if self.fade == 0 {
-                        frame.iter_mut().for_each(|slot| put(slot, 0.0));
+                        frame.iter_mut().for_each(|slot| {
+                            put(slot, 0.0);
+                            copied(0.0);
+                        });
                         self.queue.push(false, frame.len() as u64);
                         continue;
                     }
                     self.fade -= 1;
                     let gain = ramp(index) * self.fade_gain();
+                    let copy_gain = copy_ramp(index) * self.fade_gain();
                     let mut popped: u64 = 0;
                     for slot in frame.iter_mut() {
                         match consumer.pop() {
                             Ok(sample) => {
                                 popped += 1;
                                 put(slot, sample * gain);
+                                copied(sample * copy_gain);
                             }
                             // Nothing left to fade: the ring ran out first.
                             Err(_) => {
                                 self.fade = 0;
                                 put(slot, 0.0);
+                                copied(0.0);
                             }
                         }
                     }
@@ -337,6 +396,7 @@ impl PeriodRenderer {
             }
         }
         self.gain = Some(cue.gain);
+        self.copy_gain = copy.is_some().then_some(copy_end);
         self.last_mode = cue.mode;
         Rendered {
             credited: if cue.mode == Mode::Drain { 0 } else { played },

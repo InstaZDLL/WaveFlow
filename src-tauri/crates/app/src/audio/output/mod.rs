@@ -28,13 +28,14 @@ use cpal::{SampleFormat, Stream, StreamConfig};
 use crossbeam_channel::{bounded, Receiver, Sender};
 use rtrb::{Consumer, Producer, RingBuffer};
 use tauri::AppHandle;
-#[cfg(target_os = "linux")]
 use waveflow_core::playback::channels::ChannelLayout;
+use waveflow_core::playback::fan_out::{self, TapWriter};
 
 use crate::error::{AppError, AppResult};
 
+use super::extra_outputs::MainCopy;
 use super::state::SharedPlayback;
-use period::{Cue, Mode, PeriodRenderer};
+use period::{Copy, Cue, Mode, PeriodRenderer};
 
 mod devices;
 #[cfg(target_os = "linux")]
@@ -42,7 +43,7 @@ pub(super) mod linux_layout;
 pub(super) mod period;
 mod recovery;
 
-use devices::device_key;
+pub(in crate::audio) use devices::device_key;
 pub use devices::list_output_devices;
 pub(super) use recovery::{
     notify_device_lost, os_default_output_name, schedule_device_rebuild, RebuildTarget,
@@ -61,7 +62,7 @@ pub(super) use recovery::schedule_default_device_follow;
 ///
 /// On non-Linux platforms this is a passthrough.
 #[cfg(target_os = "linux")]
-fn silence_alsa_stderr<R, F: FnOnce() -> R>(f: F) -> R {
+pub(in crate::audio) fn silence_alsa_stderr<R, F: FnOnce() -> R>(f: F) -> R {
     use std::os::unix::io::AsRawFd;
 
     // Open /dev/null + dup the current stderr (fd 2) so we can put it
@@ -90,7 +91,7 @@ fn silence_alsa_stderr<R, F: FnOnce() -> R>(f: F) -> R {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn silence_alsa_stderr<R, F: FnOnce() -> R>(f: F) -> R {
+pub(in crate::audio) fn silence_alsa_stderr<R, F: FnOnce() -> R>(f: F) -> R {
     f()
 }
 
@@ -190,7 +191,33 @@ impl RequestedFormat {
 ///
 /// The fallback is silent at the caller level — the warning is logged
 /// so the user can see in `waveflow.log` why exclusive didn't engage.
+///
+/// The simultaneous outputs (`audio::extra_outputs`) are told on both sides
+/// of the open: an open that may take the device for itself closes them
+/// first, and they come back only once the output that opened turns out to
+/// share its device.
 pub fn spawn_output_with_mode(
+    shared: Arc<SharedPlayback>,
+    app: AppHandle,
+    device_name: Option<String>,
+    exclusive: bool,
+    requested: Option<RequestedFormat>,
+) -> AppResult<(Producer<f32>, OutputHandle)> {
+    let extra_outputs = shared.extra_outputs.clone();
+    if exclusive || requested.is_some_and(|request| request.dop) {
+        extra_outputs.before_exclusive_open();
+    }
+    let opened = spawn_with_mode(shared, app, device_name, exclusive, requested);
+    let mode = opened
+        .as_ref()
+        .ok()
+        .map(|(_, handle)| (handle.exclusive, handle.dop.is_some()));
+    extra_outputs.main_mode(mode);
+    opened
+}
+
+/// [`spawn_output_with_mode`]'s dispatch between the backends.
+fn spawn_with_mode(
     shared: Arc<SharedPlayback>,
     app: AppHandle,
     device_name: Option<String>,
@@ -359,6 +386,13 @@ fn record_refusal(shared: &SharedPlayback, reason: super::engine::ExclusiveRefus
 /// `latency` is the backend's reading of how long a sample handed over
 /// now takes to be heard, `None` when it has none this period.
 ///
+/// `copy` is the history the simultaneous outputs read
+/// (`audio::extra_outputs`), `None` while there are none, which is also all
+/// an exclusive backend ever passes. The period goes into it as the ring and
+/// the fades made it, under the normalization and without the volume: each of
+/// those outputs has its own. A main volume of zero, which is how the player
+/// is muted, silences the copy too, and the sleep timer's fade lowers it.
+///
 /// Advances `samples_played` by what was played and returns it. Silence
 /// written because the ring ran dry is deliberately NOT counted — every
 /// backend agrees on that, because `samples_played` is the only clock the
@@ -376,6 +410,7 @@ pub(super) fn render_period<T>(
     consumer: &mut Consumer<f32>,
     out: &mut [T],
     latency: Option<std::time::Duration>,
+    copy: Option<&mut TapWriter>,
     put: impl FnMut(&mut T, f32),
 ) -> u64 {
     let mode = if shared.paused_output.load(Ordering::Acquire) {
@@ -385,9 +420,22 @@ pub(super) fn render_period<T>(
     } else {
         Mode::Play
     };
-    let gain = shared.volume() * shared.normalize_gain();
+    let volume = shared.volume();
+    let gain = volume * shared.normalize_gain();
     renderer.note_latency(latency);
-    let rendered = renderer.render(consumer, out, Cue { mode, gain }, &shared.fade_restart, put);
+    let cue = Cue { mode, gain };
+    let rendered = match copy {
+        None => renderer.render(consumer, out, cue, &shared.fade_restart, put),
+        Some(writer) => {
+            let frames = out.len().div_ceil(renderer.channels());
+            let mut period = writer.period(frames, fan_out::now_ns());
+            let copy = Copy {
+                to: &mut period,
+                gain: shared.normalize_gain() * shared.extra_outputs.copy_level(volume),
+            };
+            renderer.render_copied(consumer, out, cue, &shared.fade_restart, Some(copy), put)
+        }
+    };
     if rendered.credited > 0 {
         shared
             .samples_played
@@ -412,9 +460,17 @@ pub(super) fn fill_pcm_period(
     samples: &mut [f32],
     latency: Option<std::time::Duration>,
 ) -> u64 {
-    render_period(shared, renderer, consumer, samples, latency, |slot, v| {
-        *slot = v
-    })
+    // Never copied: an output that owns its device is promised that
+    // nothing else reads what it plays.
+    render_period(
+        shared,
+        renderer,
+        consumer,
+        samples,
+        latency,
+        None,
+        |slot, v| *slot = v,
+    )
 }
 
 /// Handle retained by the engine so it can tear the output thread down
@@ -547,6 +603,9 @@ fn output_thread_main(
     // disconnects while the thread waits on it.
     let (stall_tx, stall_rx) = bounded::<()>(1);
     let notices = Arc::new(StreamNotices::default());
+    // The callback's end of the link to the simultaneous outputs; the
+    // other end is announced once the stream plays.
+    let (link, copy) = shared.extra_outputs.new_main();
     let (stream, opened_device, format) = match build_stream(
         shared.clone(),
         consumer,
@@ -554,6 +613,7 @@ fn output_thread_main(
         device_name,
         stall_tx.clone(),
         notices.clone(),
+        copy,
     ) {
         Ok(pair) => pair,
         Err(err) => {
@@ -575,6 +635,12 @@ fn output_thread_main(
     // refused format into it, 2-channel frames into an 8-channel ring at four
     // times the speed.
     format.publish(&shared);
+    let link = shared.extra_outputs.main_opened(
+        link,
+        format.sample_rate,
+        format.layout(),
+        opened_device.clone(),
+    );
 
     // Signal successful initialization, naming the endpoint that really
     // opened so the engine can report it rather than the request.
@@ -593,6 +659,7 @@ fn output_thread_main(
         }
     };
     drop(stream);
+    shared.extra_outputs.main_closed(link);
     drop(stall_tx);
     notices.log();
     if stalled {
@@ -732,9 +799,10 @@ fn build_stream(
     device_name: Option<String>,
     stall_tx: Sender<()>,
     notices: Arc<StreamNotices>,
+    copy: MainCopy,
 ) -> AppResult<(Stream, Option<String>, StreamFormat)> {
     silence_alsa_stderr(|| {
-        build_stream_inner(shared, consumer, app, device_name, stall_tx, notices)
+        build_stream_inner(shared, consumer, app, device_name, stall_tx, notices, copy)
     })
 }
 
@@ -771,6 +839,7 @@ fn build_stream_inner(
     device_name: Option<String>,
     stall_tx: Sender<()>,
     notices: Arc<StreamNotices>,
+    copy: MainCopy,
 ) -> AppResult<(Stream, Option<String>, StreamFormat)> {
     let host = cpal::default_host();
     // If a specific device was requested, look it up by name. If the
@@ -821,7 +890,7 @@ fn build_stream_inner(
     // cpal 0.18 ranks the integer formats by width when a device has no
     // `F32` (`I32` > `I24` > `I16`), so a raw `hw:` PCM now opens at its
     // widest format rather than at 16 bits.
-    let open = (consumer, shared, app, stall_tx, notices);
+    let open = (consumer, shared, app, stall_tx, notices, copy);
     let stream = match sample_format {
         SampleFormat::F32 => open_stream::<f32>(&device, config, open),
         SampleFormat::F64 => open_stream::<f64>(&device, config, open),
@@ -860,6 +929,17 @@ struct StreamFormat {
 }
 
 impl StreamFormat {
+    /// What a shared stream's channels are. On Windows the count is the mix
+    /// format's, in its WAVE order, and cpal's mask says to take the channels
+    /// as they come. An ALSA PCM has its own order.
+    fn layout(&self) -> ChannelLayout {
+        #[cfg(target_os = "linux")]
+        let layout = ChannelLayout::alsa_default(usize::from(self.channels));
+        #[cfg(not(target_os = "linux"))]
+        let layout = ChannelLayout::from_count(usize::from(self.channels));
+        layout
+    }
+
     /// Stamp the device config into the shared state so the decoder and
     /// position helper can compute timing without re-querying cpal.
     fn publish(&self, shared: &SharedPlayback) {
@@ -867,11 +947,10 @@ impl StreamFormat {
             .sample_rate
             .store(self.sample_rate, Ordering::Release);
         shared.channels.store(self.channels, Ordering::Release);
-        // What a shared stream's channels are. On Windows the count is the mix
-        // format's, in its WAVE order, and cpal's mask says to take the channels
-        // as they come. An ALSA PCM has its own order.
+        // Zero stands for the count's WAVE order, which is what
+        // [`Self::layout`] is everywhere but on ALSA.
         #[cfg(target_os = "linux")]
-        let layout = ChannelLayout::alsa_default(usize::from(self.channels)).pack();
+        let layout = self.layout().pack();
         #[cfg(not(target_os = "linux"))]
         let layout = 0;
         shared.output_layout.store(layout, Ordering::Release);
@@ -1049,15 +1128,17 @@ fn stream_error_class(kind: cpal::ErrorKind) -> StreamErrorClass {
 /// `(2^23 - 1) / 2^23`, exact in an `f32`.
 const I24_CEILING: f32 = 8_388_607.0 / 8_388_608.0;
 
-/// What a stream's two callbacks own: the ring's consumer and the shared
-/// state for the data callback; the app handle, the stall signal and the
-/// notices the output thread logs ([`StreamNotices`]) for the error callback.
+/// What a stream's two callbacks own: the ring's consumer, the shared state
+/// and the link to the simultaneous outputs for the data callback; the app
+/// handle, the stall signal and the notices the output thread logs
+/// ([`StreamNotices`]) for the error callback.
 type StreamParts = (
     Consumer<f32>,
     Arc<SharedPlayback>,
     AppHandle,
     Sender<()>,
     Arc<StreamNotices>,
+    MainCopy,
 );
 
 /// Generic stream builder parameterized by the device's native sample
@@ -1066,7 +1147,7 @@ type StreamParts = (
 fn open_stream<T>(
     device: &cpal::Device,
     config: StreamConfig,
-    (mut consumer, shared, app, stall_tx, notices): StreamParts,
+    (mut consumer, shared, app, stall_tx, notices, mut copy): StreamParts,
 ) -> AppResult<Stream>
 where
     T: cpal::SizedSample + cpal::FromSample<f32> + Send + 'static,
@@ -1194,6 +1275,7 @@ where
                     &mut consumer,
                     out,
                     latency,
+                    copy.writer(),
                     |slot, value| {
                         *slot = T::from_sample(if bound_i24 {
                             value.min(I24_CEILING)

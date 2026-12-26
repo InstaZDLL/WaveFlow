@@ -260,10 +260,40 @@ pub fn track_end_reached(app: &AppHandle) {
     }
 }
 
+/// What is left of the level at `step` of the fade, from 1 down to 0.
+fn fade_level(step: u32) -> f32 {
+    FADE_STEPS.saturating_sub(step) as f32 / FADE_STEPS as f32
+}
+
 /// The volume at `step` of the fade, from `start` down to silence.
 fn fade_volume(start: f32, step: u32) -> f32 {
-    let left = FADE_STEPS.saturating_sub(step) as f32 / FADE_STEPS as f32;
-    (start * left).clamp(0.0, 1.0)
+    (start * fade_level(step)).clamp(0.0, 1.0)
+}
+
+/// Give the simultaneous outputs their level back once the fade is over.
+///
+/// After a pause, only once the pause is heard: they play what the main
+/// output played a moment ago, so a level put back at once would let the
+/// last of the music through at full level before the pause reaches them.
+/// The output raises `paused_output` when it takes the pause, and its fade
+/// of 5 ms is over a period later. A pause that never comes (a music video
+/// or a WaveSync host took it over) is not waited for past a second.
+async fn restore_extra_outputs(engine: Arc<AudioEngine>, paused: bool) {
+    if paused {
+        let waited = Instant::now();
+        while !engine.shared().paused_output.load(Ordering::Acquire)
+            && waited.elapsed() < Duration::from_secs(1)
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Under the timer's lock, like every step: a fade that began meanwhile
+    // has set its own level, which stays.
+    let timer = timer();
+    if timer.fades == 0 {
+        engine.shared().extra_outputs.set_fade(1.0);
+    }
 }
 
 /// Set the engine's volume for the fade without storing it: the stored
@@ -320,6 +350,11 @@ async fn fade_out_and_pause(app: &AppHandle, generation: u64) {
             let writes = crate::player_actions::volume_writes();
             if *writes == user_writes {
                 apply_volume(app, &engine, fade_volume(start, step));
+                // The simultaneous outputs have volumes of their own, which
+                // the main one does not move: the fade lowers them itself.
+                engine.shared().extra_outputs.set_fade(fade_level(step));
+            } else {
+                engine.shared().extra_outputs.set_fade(1.0);
             }
         }
         if step == FADE_STEPS {
@@ -354,6 +389,9 @@ async fn fade_out_and_pause(app: &AppHandle, generation: u64) {
     }
     drop(writes);
     drop(state);
+    // On its own: it waits for the pause to be heard, and nothing here
+    // waits for it.
+    tauri::async_runtime::spawn(restore_extra_outputs(engine.clone(), paused));
     let finished = {
         let mut timer = timer();
         if timer.generation == generation {

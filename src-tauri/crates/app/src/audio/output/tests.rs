@@ -147,3 +147,63 @@ fn a_full_scale_sample_stays_in_range_as_i24() {
     assert_eq!(peak.inner(), 8_388_607);
     assert_eq!(cpal::I24::from_sample(-1.0_f32).inner(), -8_388_608);
 }
+
+/// One period of a stereo output on a ring of 1.0, copied: what the device
+/// and the history were handed.
+fn copied_period(
+    shared: &SharedPlayback,
+    renderer: &mut PeriodRenderer,
+    consumer: &mut Consumer<f32>,
+) -> ([f32; 2], [f32; 2]) {
+    use waveflow_core::playback::channels::ChannelLayout;
+    use waveflow_core::playback::fan_out::{Tap, TapWriter};
+
+    let tap = Tap::new(48_000, ChannelLayout::from_count(2));
+    let mut writer = TapWriter::new(tap.clone());
+    let mut samples = [0.0_f32; 960];
+    super::render_period(
+        shared,
+        renderer,
+        consumer,
+        &mut samples,
+        None,
+        Some(&mut writer),
+        |slot, v| *slot = v,
+    );
+    let mut copied = [0.0_f32; 960];
+    tap.read(0, &mut copied).expect("the period was copied");
+    ([samples[958], samples[959]], [copied[958], copied[959]])
+}
+
+#[test]
+fn the_copy_has_the_normalization_and_not_the_volume() {
+    let shared = SharedPlayback::new();
+    shared.set_volume(0.5);
+    shared.normalize_enabled.store(true, Ordering::Relaxed);
+    let (mut renderer, _producer, mut consumer) = opened(&shared);
+    let (device, copied) = copied_period(&shared, &mut renderer, &mut consumer);
+    let normalized = crate::audio::state::NORMALIZE_GAIN;
+    assert_eq!(device, [0.5 * normalized; 2]);
+    assert_eq!(copied, [normalized; 2]);
+    // The play clock is the device's, whether it is copied or not.
+    assert_eq!(shared.samples_played.load(Ordering::Relaxed), 960);
+}
+
+#[test]
+fn a_muted_player_and_the_sleep_fade_reach_the_copy() {
+    let shared = SharedPlayback::new();
+    let (mut renderer, _producer, mut consumer) = opened(&shared);
+    // The sleep timer's fade, half way down.
+    shared.extra_outputs.set_fade(0.5);
+    let (_, copied) = copied_period(&shared, &mut renderer, &mut consumer);
+    assert_eq!(copied, [0.5; 2]);
+    shared.extra_outputs.set_fade(1.0);
+    // A volume of zero is how the player is muted: every output is.
+    shared.set_volume(0.0);
+    let (device, copied) = copied_period(&shared, &mut renderer, &mut consumer);
+    assert_eq!((device, copied), ([0.0; 2], [0.0; 2]));
+    // Any other volume is the main output's alone.
+    shared.set_volume(0.01);
+    let (_, copied) = copied_period(&shared, &mut renderer, &mut consumer);
+    assert_eq!(copied, [1.0; 2]);
+}

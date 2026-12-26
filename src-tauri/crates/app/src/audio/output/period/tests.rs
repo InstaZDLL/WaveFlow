@@ -3,7 +3,12 @@ use std::time::Duration;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use super::{Cue, Mode, PeriodRenderer, Rendered, MAX_OUTPUT_LATENCY};
+use std::sync::Arc;
+
+use waveflow_core::playback::channels::ChannelLayout;
+use waveflow_core::playback::fan_out::{Tap, TapWriter};
+
+use super::{Copy, Cue, Mode, PeriodRenderer, Rendered, MAX_OUTPUT_LATENCY};
 
 const RATE: u32 = 48_000;
 const CHANNELS: usize = 2;
@@ -552,4 +557,254 @@ fn an_output_that_reports_no_latency_holds_nothing_back() {
     let mut renderer = PeriodRenderer::new(RATE, CHANNELS);
     let (_, rendered) = render(&mut renderer, &mut consumer, 480, play(1.0));
     assert_eq!(rendered.in_flight, 0);
+}
+
+/// A xorshift, so the scenario below is the same on every run.
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % sides
+    }
+}
+
+/// FNV-1a over everything an output hands on.
+struct Digest(u64);
+
+impl Digest {
+    fn take(&mut self, word: u64) {
+        for byte in word.to_le_bytes() {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+}
+
+/// Two thousand periods in the life of an output: every size of period,
+/// plays, pauses and drains of a few periods, the volume moving, the ring
+/// fed too little and running dry, the decoder moving on an empty ring, a
+/// latency that wanders. Each period is rendered by `period`, and what it
+/// wrote and reported goes into the digest returned.
+fn long_scenario(
+    mut period: impl FnMut(
+        &mut PeriodRenderer,
+        &mut Consumer<f32>,
+        &mut [f32],
+        Cue,
+        &AtomicU32,
+    ) -> Rendered,
+) -> u64 {
+    let mut dice = Dice(0x2545_F491_4F6C_DD1D);
+    let mut digest = Digest(0xCBF2_9CE4_8422_2325);
+    let (mut producer, mut consumer) = RingBuffer::<f32>::new(48_000);
+    let mut renderer = PeriodRenderer::new(RATE, CHANNELS);
+    let restart = AtomicU32::new(0);
+    let (mut mode, mut left, mut gain, mut fed) = (Mode::Play, 0u64, 1.0_f32, 0u64);
+    for _ in 0..2_000 {
+        if left == 0 {
+            (mode, left) = match dice.roll(10) {
+                0 => (Mode::Pause, 1 + dice.roll(4)),
+                1 => (Mode::Drain, 1 + dice.roll(3)),
+                _ => (Mode::Play, 1 + dice.roll(12)),
+            };
+        }
+        left -= 1;
+        if dice.roll(6) == 0 {
+            gain = dice.roll(101) as f32 / 100.0;
+        }
+        if dice.roll(40) == 0 && consumer.is_empty() {
+            restart.fetch_add(1, Ordering::Release);
+        }
+        if dice.roll(5) != 0 {
+            renderer.note_latency(Some(Duration::from_micros(dice.roll(60_000))));
+        }
+        // Most of the time more than a period, sometimes too little.
+        let feed = dice.roll(3_000) as usize;
+        for _ in 0..feed.min(producer.slots()) {
+            let sample = ((fed % 977) as f32 / 488.5 - 1.0) * 0.9;
+            producer.push(sample).expect("room was checked");
+            fed += 1;
+        }
+        let frames = 1 + dice.roll(1_024) as usize;
+        let mut out = vec![f32::NAN; frames * CHANNELS];
+        let rendered = period(
+            &mut renderer,
+            &mut consumer,
+            &mut out,
+            Cue { mode, gain },
+            &restart,
+        );
+        out.iter().for_each(|s| digest.take(u64::from(s.to_bits())));
+        digest.take(rendered.credited);
+        digest.take(rendered.in_flight);
+    }
+    digest.0
+}
+
+/// What [`long_scenario`] came to on the renderer as it was before an output
+/// could be copied to others. An output that is not copied must go on
+/// handing the device the same bits.
+const LONG_SCENARIO: u64 = 0x309B_8859_CCAF_42DF;
+
+#[test]
+fn an_output_that_is_not_copied_plays_the_same_bits_as_before() {
+    let digest = long_scenario(|renderer, consumer, out, cue, restart| {
+        renderer.render(consumer, out, cue, restart, |slot, v| *slot = v)
+    });
+    assert_eq!(digest, LONG_SCENARIO, "{digest:#018X}");
+}
+
+/// A history for a stereo output at [`RATE`], and its writing side.
+fn history() -> (Arc<Tap>, TapWriter) {
+    let tap = Tap::new(RATE, ChannelLayout::from_count(CHANNELS));
+    (tap.clone(), TapWriter::new(tap))
+}
+
+/// [`render`] with the period copied at `copy_gain`: what the device was
+/// handed, and what the history took.
+fn render_copied(
+    renderer: &mut PeriodRenderer,
+    consumer: &mut Consumer<f32>,
+    frames: usize,
+    cue: Cue,
+    (tap, writer): &mut (Arc<Tap>, TapWriter),
+    copy_gain: f32,
+) -> (Vec<f32>, Vec<f32>) {
+    let mut out = vec![f32::NAN; frames * CHANNELS];
+    let start = tap.written();
+    let mut period = writer.period(frames, 0);
+    let copy = Copy {
+        to: &mut period,
+        gain: copy_gain,
+    };
+    let restart = AtomicU32::new(0);
+    renderer.render_copied(consumer, &mut out, cue, &restart, Some(copy), |slot, v| {
+        *slot = v
+    });
+    drop(period);
+    let mut copied = vec![f32::NAN; frames * CHANNELS];
+    tap.read(start, &mut copied)
+        .expect("the period was written");
+    (out, copied)
+}
+
+#[test]
+fn an_output_that_is_copied_plays_the_same_bits_too() {
+    let (tap, mut writer) = history();
+    let mut frames = 0;
+    let digest = long_scenario(|renderer, consumer, out, cue, restart| {
+        frames += (out.len() / CHANNELS) as u64;
+        let mut period = writer.period(out.len() / CHANNELS, 0);
+        let copy = Copy {
+            to: &mut period,
+            gain: 0.37,
+        };
+        renderer.render_copied(consumer, out, cue, restart, Some(copy), |slot, v| *slot = v)
+    });
+    assert_eq!(digest, LONG_SCENARIO, "{digest:#018X}");
+    // Every frame handed to the device went into the history, silence
+    // included.
+    assert_eq!(tap.written(), frames);
+}
+
+#[test]
+fn the_copy_leaves_the_volume_out() {
+    let (_producer, mut consumer) = ones(48_000);
+    let mut renderer = open_renderer(&mut consumer);
+    let mut history = history();
+    let (out, copied) = render_copied(
+        &mut renderer,
+        &mut consumer,
+        480,
+        play(0.25),
+        &mut history,
+        1.0,
+    );
+    // The device gets the volume, reached by the end of the period; the
+    // history gets the ring as it is.
+    assert_eq!(out[out.len() - 1], 0.25);
+    assert!(copied.iter().all(|s| *s == 1.0), "{:?}", &copied[..4]);
+}
+
+#[test]
+fn the_copy_carries_the_fades_and_the_silences() {
+    let (_producer, mut consumer) = ones(48_000);
+    let mut renderer = open_renderer(&mut consumer);
+    let mut history = history();
+    // A pause: the 5 ms fade out, then silence, in the history as on the
+    // device.
+    let (out, copied) = render_copied(
+        &mut renderer,
+        &mut consumer,
+        480,
+        cue(Mode::Pause),
+        &mut history,
+        1.0,
+    );
+    assert_eq!(out, copied);
+    assert!(copied[0] < 1.0 && copied[0] > 0.9);
+    assert!(copied[(FADE_FRAMES - 1) * CHANNELS..]
+        .iter()
+        .all(|s| *s == 0.0));
+    // And the fade back in.
+    let (out, copied) = render_copied(
+        &mut renderer,
+        &mut consumer,
+        480,
+        play(1.0),
+        &mut history,
+        1.0,
+    );
+    assert_eq!(out, copied);
+    assert!(copied[0] > 0.0 && copied[0] < 0.01);
+    // A ring that runs dry: the frames it could not fill are silence there
+    // too.
+    let (_producer, mut short) = ones(100 * CHANNELS);
+    let (out, copied) = render_copied(&mut renderer, &mut short, 480, play(1.0), &mut history, 1.0);
+    assert_eq!(out, copied);
+    assert!(copied[100 * CHANNELS..].iter().all(|s| *s == 0.0));
+}
+
+#[test]
+fn the_copy_s_gain_moves_as_a_slope_of_its_own() {
+    let (_producer, mut consumer) = ones(48_000);
+    let mut renderer = open_renderer(&mut consumer);
+    let mut history = history();
+    // A copy that starts takes its gain at once: there is no last period to
+    // come from.
+    let (_, copied) = render_copied(
+        &mut renderer,
+        &mut consumer,
+        480,
+        play(1.0),
+        &mut history,
+        0.5,
+    );
+    assert!(copied.iter().all(|s| *s == 0.5));
+    // Then to silence over the period, as a mute does, while the device's
+    // own gain stays where it is.
+    let (out, copied) = render_copied(
+        &mut renderer,
+        &mut consumer,
+        480,
+        play(1.0),
+        &mut history,
+        0.0,
+    );
+    assert!(out.iter().all(|s| *s == 1.0));
+    assert_eq!(copied[copied.len() - 1], 0.0);
+    assert!(largest_step(&copied) < 0.5 / 479.0);
+    // A copy that stopped and starts again starts as a new one.
+    render(&mut renderer, &mut consumer, 480, play(1.0));
+    let (_, copied) = render_copied(
+        &mut renderer,
+        &mut consumer,
+        480,
+        play(1.0),
+        &mut history,
+        0.8,
+    );
+    assert!(copied.iter().all(|s| *s == 0.8));
 }
