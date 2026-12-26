@@ -84,6 +84,33 @@ fn a_preamp_that_cannot_be_used_whole_leaves_the_automatic_one() {
     }
 }
 
+/// The part that could have been used is said to be left out too, in its
+/// place among the lines.
+#[test]
+fn the_rest_of_a_preamp_that_cannot_be_used_is_not_dropped_in_silence() {
+    use SkipReason::*;
+    let file = parse("Preamp: -6 dB\nPreamp: lots\nCopy: L=R\nPreamp: -1 dB");
+    let left: Vec<_> = file.skipped.iter().map(|s| (s.number, s.reason)).collect();
+    assert_eq!(
+        left,
+        [
+            (1, PartialPreamp),
+            (2, Unreadable),
+            (3, Unsupported),
+            (4, PartialPreamp)
+        ]
+    );
+    assert_eq!(file.skipped[0].text, "Preamp: -6 dB");
+    assert_eq!(file.skipped_count, 4);
+
+    // All of them counted, the first ones quoted.
+    let usable = "Preamp: -1 dB\n".repeat(MAX_QUOTED + 5);
+    let file = parse(&format!("Copy: L=R\n{usable}Preamp: lots"));
+    assert_eq!(file.skipped_count, MAX_QUOTED + 7);
+    let quoted: Vec<_> = file.skipped.iter().map(|s| s.number).collect();
+    assert_eq!(quoted, (1..=MAX_QUOTED).collect::<Vec<_>>());
+}
+
 #[test]
 fn numbers_are_read_as_exporters_write_them() {
     let at = |hz: f64| filter(FilterKind::Peaking, hz, -3.5, 0.7);
@@ -342,4 +369,84 @@ fn an_exponent_is_not_a_unit() {
     );
     let read = parse("Filter: ON PK Fc 1.250 kHz Gain 3 dB Q 1");
     assert_eq!(read.setting.filters[0].freq_hz, 1250.0);
+}
+
+/// The automatic preamp has no bound: two bells at +30 dB ask for 61 dB.
+#[test]
+fn a_file_written_here_is_read_back_without_a_warning() {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut random = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let bell = filter(FilterKind::Peaking, 1000.0, 30.0, 1.0);
+    let mut settings = vec![
+        ParametricEq {
+            filters: vec![bell; 2],
+            ..Default::default()
+        },
+        ParametricEq {
+            filters: vec![bell; MAX_FILTERS],
+            ..Default::default()
+        },
+    ];
+    for _ in 0..300 {
+        let mut setting = ParametricEq::default();
+        setting.preamp.auto = random() < 0.5;
+        setting.preamp.db = PREAMP_DB.0 + (PREAMP_DB.1 - PREAMP_DB.0) * random();
+        for _ in 0..1 + (random() * 6.0) as usize {
+            let kind = [
+                FilterKind::Peaking,
+                FilterKind::LowShelf,
+                FilterKind::HighShelf,
+            ][(random() * 3.0) as usize];
+            // Past the bounds as often as not, to be brought to them.
+            setting.filters.push(filter(
+                kind,
+                10f64.powf(0.8 + 3.8 * random()),
+                100.0 * random() - 50.0,
+                10f64.powf(-1.5 + 3.5 * random()),
+            ));
+        }
+        settings.push(setting.sanitized());
+    }
+    for setting in settings {
+        let preamp_db = super::super::chain::response(&setting, 44_100.0).preamp_db;
+        let text = write(&setting, preamp_db);
+        let file = parse(&text);
+        assert_eq!(file.skipped, vec![], "{text}");
+        assert_eq!(file.setting.filters.len(), setting.filters.len(), "{text}");
+        assert_eq!(file.setting.preamp.auto, setting.preamp.auto, "{text}");
+        if !setting.preamp.auto {
+            assert!((file.setting.preamp.db - setting.preamp.db).abs() < 0.006);
+        }
+    }
+}
+
+/// What the file says of its preamp holds for the preamp it was written
+/// with, and for no other.
+#[test]
+fn a_preamp_changed_by_hand_is_no_longer_the_automatic_one() {
+    let setting = ParametricEq {
+        filters: vec![filter(FilterKind::Peaking, 1000.0, 30.0, 1.0); 2],
+        ..Default::default()
+    };
+    let text = write(&setting, -61.0);
+    assert!(text.starts_with("Preamp: -61.0 dB\nFilter 1: "), "{text}");
+    let changed = parse(&text.replace("Preamp: -61.0", "Preamp: -20.0"));
+    assert_eq!(
+        changed.setting.preamp,
+        Preamp {
+            auto: false,
+            db: -20.0
+        }
+    );
+    // Out of bounds, and written by nobody here.
+    let foreign = parse(&text.replace("Preamp: -61.0", "Preamp: -62.0"));
+    assert_eq!(foreign.skipped[0].reason, SkipReason::OutOfRange);
+    let more = parse(&format!("{text}Preamp: -3 dB\n"));
+    assert!(more.setting.preamp.auto);
+    assert_eq!(more.skipped_count, 2);
 }

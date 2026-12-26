@@ -2757,7 +2757,8 @@
           "scoped": "yalnızca bir kanal, çıkış veya koşul için",
           "outOfRange": "değer sınırların dışında",
           "tooMany": "çok fazla filtre",
-          "unreadable": "satır anlaşılamadı"
+          "unreadable": "satır anlaşılamadı",
+          "partialPreamp": "ön yükseltmenin geri kalanı kullanılamıyor"
         }
       }
     },

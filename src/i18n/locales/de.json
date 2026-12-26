@@ -2757,7 +2757,8 @@
           "scoped": "nur für einen Kanal, eine Ausgabe oder eine Bedingung",
           "outOfRange": "Wert außerhalb des Bereichs",
           "tooMany": "zu viele Filter",
-          "unreadable": "Zeile nicht verstanden"
+          "unreadable": "Zeile nicht verstanden",
+          "partialPreamp": "der Rest der Vorverstärkung ist nicht verwendbar"
         }
       }
     },

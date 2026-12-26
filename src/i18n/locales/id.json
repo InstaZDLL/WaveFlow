@@ -2754,7 +2754,8 @@
           "scoped": "hanya untuk satu kanal, keluaran, atau kondisi",
           "outOfRange": "nilai di luar batas",
           "tooMany": "terlalu banyak filter",
-          "unreadable": "baris tidak dipahami"
+          "unreadable": "baris tidak dipahami",
+          "partialPreamp": "sisa praamplifikasi tidak dapat digunakan"
         }
       }
     },

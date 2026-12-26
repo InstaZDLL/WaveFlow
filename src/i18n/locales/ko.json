@@ -2754,7 +2754,8 @@
           "scoped": "특정 채널, 출력 또는 조건에만 해당",
           "outOfRange": "범위를 벗어난 값",
           "tooMany": "필터가 너무 많음",
-          "unreadable": "이해할 수 없는 줄"
+          "unreadable": "이해할 수 없는 줄",
+          "partialPreamp": "프리앰프의 나머지 부분을 사용할 수 없음"
         }
       }
     },

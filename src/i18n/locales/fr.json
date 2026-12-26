@@ -2956,7 +2956,8 @@
           "scoped": "limité à un canal, une sortie ou une condition",
           "outOfRange": "valeur hors limites",
           "tooMany": "trop de filtres",
-          "unreadable": "ligne incomprise"
+          "unreadable": "ligne incomprise",
+          "partialPreamp": "le reste du préampli est inutilisable"
         }
       }
     },

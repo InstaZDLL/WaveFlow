@@ -2656,7 +2656,8 @@
           "scoped": "僅適用於特定聲道、輸出或條件",
           "outOfRange": "數值超出範圍",
           "tooMany": "濾波器過多",
-          "unreadable": "無法辨識的行"
+          "unreadable": "無法辨識的行",
+          "partialPreamp": "前級增益的其餘部分無法使用"
         }
       }
     },

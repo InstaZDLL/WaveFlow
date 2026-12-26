@@ -2757,7 +2757,8 @@
           "scoped": "for one channel, output or condition only",
           "outOfRange": "value out of range",
           "tooMany": "too many filters",
-          "unreadable": "line not understood"
+          "unreadable": "line not understood",
+          "partialPreamp": "the rest of the preamp cannot be used"
         }
       }
     },

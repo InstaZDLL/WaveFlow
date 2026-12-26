@@ -30,6 +30,11 @@ const MAX_QUOTED: usize = 20;
 /// How much of a skipped line is quoted, in characters.
 const MAX_QUOTE_CHARS: usize = 80;
 
+/// The comment [`write`] ends a file on whose preamp was the automatic one,
+/// before the value it had. The format has no way to say it, and the value
+/// can be under any this equalizer takes by hand.
+const AUTOMATIC: &str = "# WaveFlow: automatic preamp";
+
 /// Why a line of the file was left out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,6 +50,9 @@ pub enum SkipReason {
     TooMany,
     /// Not a line of this format, or one with a value missing.
     Unreadable,
+    /// A usable part of a preamp whose other part is not: alone it would be
+    /// another preamp.
+    PartialPreamp,
 }
 
 /// A line left out, and why.
@@ -71,11 +79,18 @@ pub struct EqFile {
 /// A file with a `Preamp` gets a preamp set by hand to its value (the sum,
 /// when there are several, as Equalizer APO has it). Without a usable one
 /// the preamp is automatic: the format's own answer, none at all, would
-/// let the filters clip.
+/// let the filters clip. It is automatic too for a file [written](write)
+/// here from an automatic one, as long as the value is still the one
+/// written.
 pub fn parse(text: &str) -> EqFile {
     let mut file = EqFile::default();
     let mut preamp: Option<f64> = None;
     let mut preamp_refused = false;
+    // The lines the preamp was read from: all of them counted, the first
+    // ones quoted.
+    let mut preamp_count = 0;
+    let mut preamp_lines = Vec::new();
+    let automatic = text.lines().find_map(read_automatic);
     let mut scope = Scope::default();
     for (index, raw) in text.lines().enumerate() {
         let line = raw.split('#').next().unwrap_or_default().trim();
@@ -98,8 +113,18 @@ pub fn parse(text: &str) -> EqFile {
                 } else if command == "preamp" {
                     scope
                         .check()
-                        .and_then(|()| read_preamp(value, preamp.unwrap_or(0.0)))
-                        .map(|db| preamp = Some(db))
+                        .and_then(|()| read_preamp(value, preamp.unwrap_or(0.0), automatic))
+                        .map(|db| {
+                            preamp = Some(db);
+                            preamp_count += 1;
+                            if preamp_lines.len() < MAX_QUOTED {
+                                preamp_lines.push(SkippedLine {
+                                    number: index + 1,
+                                    text: quote(line),
+                                    reason: SkipReason::PartialPreamp,
+                                });
+                            }
+                        })
                         .inspect_err(|_| preamp_refused = true)
                 } else if is_filter(&command) {
                     match scope.check().and_then(|()| read_filter(value)) {
@@ -132,15 +157,28 @@ pub fn parse(text: &str) -> EqFile {
             }
         }
     }
-    // Part of a preamp would be another preamp.
-    if let Some(db) = preamp.filter(|_| !preamp_refused) {
+    if preamp_refused {
+        // Part of a preamp would be another preamp: what could be read of
+        // it is left out with the rest, and said to be.
+        file.skipped_count += preamp_count;
+        file.skipped.append(&mut preamp_lines);
+        file.skipped.sort_by_key(|line| line.number);
+        file.skipped.truncate(MAX_QUOTED);
+    } else if let Some(db) = preamp.filter(|_| preamp != automatic) {
         file.setting.preamp = Preamp { auto: false, db };
     }
     file
 }
 
+/// The value of the automatic preamp a file was written with.
+fn read_automatic(line: &str) -> Option<f64> {
+    let value = line.trim().strip_prefix(AUTOMATIC)?;
+    next_number(&mut value.split_whitespace()).ok()
+}
+
 /// `setting` as a file of this format, for a preamp of `preamp_db`: the one
-/// in force, since the format has no automatic one.
+/// in force, since the format has no automatic one. That it was automatic
+/// is a comment, which only [`parse`] reads.
 pub fn write(setting: &ParametricEq, preamp_db: f64) -> String {
     let mut out = format!("Preamp: {} dB\n", written_db(preamp_db));
     for (index, filter) in setting.filters.iter().enumerate() {
@@ -157,6 +195,9 @@ pub fn write(setting: &ParametricEq, preamp_db: f64) -> String {
             written_db(filter.gain_db),
             written_q(filter.q),
         ));
+    }
+    if setting.preamp.auto {
+        out.push_str(&format!("{AUTOMATIC} {} dB\n", written_db(preamp_db)));
     }
     out
 }
@@ -260,10 +301,11 @@ fn is_filter(command: &str) -> bool {
         .is_some_and(|rest| rest.trim().chars().all(|c| c.is_ascii_digit()))
 }
 
-/// The preamp once this line's is added to the one `so_far`.
-fn read_preamp(value: &str, so_far: f64) -> Result<f64, SkipReason> {
+/// The preamp once this line's is added to the one `so_far`. In the bounds
+/// of one set by hand, unless it is the `automatic` one.
+fn read_preamp(value: &str, so_far: f64, automatic: Option<f64>) -> Result<f64, SkipReason> {
     let db = so_far + next_number(&mut value.split_whitespace())?;
-    if within(db, PREAMP_DB) {
+    if within(db, PREAMP_DB) || automatic == Some(db) {
         Ok(db)
     } else {
         Err(SkipReason::OutOfRange)

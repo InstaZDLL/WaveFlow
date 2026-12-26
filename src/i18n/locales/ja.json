@@ -2656,7 +2656,8 @@
           "scoped": "特定のチャンネル、出力、条件のみが対象",
           "outOfRange": "値が範囲外",
           "tooMany": "フィルターが多すぎます",
-          "unreadable": "解釈できない行"
+          "unreadable": "解釈できない行",
+          "partialPreamp": "プリアンプの残りの部分が使用できません"
         }
       }
     },

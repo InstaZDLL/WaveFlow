@@ -66,7 +66,12 @@ export interface EqResponse {
 }
 
 export type EqSkipReason =
-  "unsupported" | "scoped" | "out_of_range" | "too_many" | "unreadable";
+  | "unsupported"
+  | "scoped"
+  | "out_of_range"
+  | "too_many"
+  | "unreadable"
+  | "partial_preamp";
 
 /** What a text file holds. Reading it changes nothing. */
 export interface EqImport {

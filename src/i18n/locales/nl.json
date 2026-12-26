@@ -2757,7 +2757,8 @@
           "scoped": "alleen voor één kanaal, uitvoer of voorwaarde",
           "outOfRange": "waarde buiten bereik",
           "tooMany": "te veel filters",
-          "unreadable": "regel niet begrepen"
+          "unreadable": "regel niet begrepen",
+          "partialPreamp": "de rest van de voorversterking is onbruikbaar"
         }
       }
     },
