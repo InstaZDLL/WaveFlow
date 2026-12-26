@@ -368,3 +368,40 @@ async fn lyrics_two_files_share_are_copied_once() {
     }
     assert_eq!((summary.copied, summary.already_copied), (2, 0));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_kept_out_enters_once_a_copy_of_it_has() {
+    let library = Library::new().await;
+    library.min_seconds(30).await;
+    library.put("jingle.wav", &wav(5, 1));
+    library.put("other.wav", &wav(5, 2));
+    library.put("ring.wav", &wav(4, 3));
+    assert_eq!(library.scan().await.too_short, 3);
+
+    // A copy enters by another folder while the setting is off.
+    let elsewhere = library.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("copy.wav"), wav(5, 1)).unwrap();
+    sqlx::query(
+        "INSERT INTO library_folder (id, library_id, path, last_scanned_at, is_watched)
+         VALUES (2, 1, ?, 0, 0)",
+    )
+    .bind(elsewhere.to_string_lossy().to_string())
+    .execute(&library.pool)
+    .await
+    .unwrap();
+    library.min_seconds(0).await;
+    let artwork = library.dir.path().join("artwork");
+    let copied = scan_folder_inner(&library.pool, &artwork, 2, None, false)
+        .await
+        .expect("scan");
+    assert_eq!(copied.added, 1);
+    library.min_seconds(30).await;
+
+    // Only the file with its bytes enters, not the other of its size.
+    let after = library.scan().await;
+    assert_eq!((after.added, after.too_short, after.errors), (1, 2, 0));
+    assert_eq!(library.shown().await, ["copy.wav", "jingle.wav"]);
+    let again = library.scan().await;
+    assert_eq!((again.added, again.skipped, again.too_short), (0, 1, 2));
+}

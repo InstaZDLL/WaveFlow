@@ -700,8 +700,17 @@ async fn scan_folder_run(
     // above passed over it. Unchanged since, it is still that short, and is
     // counted without being read. After the moves are settled: one that is a
     // track of the library come back under another name is that track. A deep
-    // rescan reads it again like every other file.
+    // rescan reads it again like every other file, and so does any scan once a
+    // track has its size: a copy may have entered since, by another folder or
+    // while the setting was off, and only the bytes can tell.
     let min_duration = MinDuration::load(pool).await?;
+    // Read before the write lock is taken, and asked while a file is
+    // extracted: the answer can take reading the file whole.
+    let held = Arc::new(if min_duration.is_on() && !to_extract.is_empty() {
+        Held::load(pool).await?
+    } else {
+        Held::default()
+    });
     let known_short = if min_duration.is_on() {
         short_files::known(&short_files_db, folder_id)
     } else {
@@ -717,6 +726,7 @@ async fn scan_folder_run(
             if existing_probe.contains_key(path_str.as_ref())
                 || !min_duration.keeps_out(short.duration_ms)
                 || stamp_of(path) != Some((short.size, short.modified_ms))
+                || held.has_size(short.size)
             {
                 return true;
             }
@@ -753,13 +763,6 @@ async fn scan_folder_run(
     };
     const TX_BATCH: usize = 200;
 
-    // Read before the write lock is taken, and asked while a file is
-    // extracted: the answer can take reading the file whole.
-    let held = Arc::new(if min_duration.is_on() && !to_extract.is_empty() {
-        Held::load(pool).await?
-    } else {
-        Held::default()
-    });
     let extraction_stream = futures::stream::iter(to_extract)
         .map(|path: PathBuf| {
             let artwork_dir = artwork_dir.to_path_buf();

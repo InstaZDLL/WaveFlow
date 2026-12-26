@@ -4,9 +4,9 @@
 //! One rule for every way in, asked where the scan is about to insert a
 //! track, which is the only place one is inserted: a manual scan, the
 //! watcher, a share, a drop and an import all end there. It judges **new**
-//! files only. A short track already in the library stays: hiding it would take `is_available = 0`, which means the file
-//! is gone, and deleting its row would take its plays, its rating and its
-//! places in playlists with it. Nor does moving its file lose it: a new file
+//! files only. A short track already in the library stays: hiding it would take
+//! `is_available = 0`, which means the file is gone, and deleting its row would
+//! take its plays, its rating and its places in playlists with it. Nor does moving its file lose it: a new file
 //! with the bytes of a track enters ([`Held`]), whether or not the scan could
 //! tell which row it follows.
 
@@ -77,6 +77,12 @@ impl Held {
             held.entry(size).or_default().push(hash);
         }
         Ok(Self(held))
+    }
+
+    /// Does a track have this size? When none does, no file of that size holds
+    /// the bytes of one, and it need not be read.
+    pub(crate) fn has_size(&self, size: i64) -> bool {
+        self.0.contains_key(&size)
     }
 
     /// Does a track hold the bytes of the file at `path`? `scanned` is the
