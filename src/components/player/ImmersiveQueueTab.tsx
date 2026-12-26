@@ -93,11 +93,18 @@ function LocalQueue({ onAir }: { onAir: boolean }) {
   useLayoutEffect(() => {
     if (listRef.current) setListTop(listRef.current.offsetTop);
   }, [isRadio, hasNowPlaying, hasUpNext]);
+  // By place in the queue, not on screen: the focused row stays its track's
+  // when the queue moves on.
+  const getItemKey = useCallback(
+    (index: number) => currentIndex + 1 + index,
+    [currentIndex],
+  );
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: upNext.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
+    getItemKey,
     overscan: 8,
     scrollMargin: listTop,
   });

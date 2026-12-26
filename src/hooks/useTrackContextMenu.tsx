@@ -48,6 +48,10 @@ interface UseTrackContextMenuArgs {
   enableRating?: boolean;
 }
 
+/** Is this a library track widened from a slimmer row (`library_id: 0`, which
+ *  no library has), with its full row still to be read? */
+const isWidened = (track: Track) => track.library_id === 0 && track.id >= 0;
+
 /**
  * Bundles trigger + render for the Spotify-style track context menu.
  * Keeps every view's per-row code to a single `onContextMenu` handler
@@ -98,7 +102,7 @@ export function useTrackContextMenu({
    */
   const openAt = useCallback((point: ContextMenuPoint, track: Track) => {
     setState({ point, track });
-    if (track.library_id !== 0 || track.id < 0) return;
+    if (!isWidened(track)) return;
     getTrack(track.id)
       .then((full) => {
         if (!full) return;
@@ -213,8 +217,20 @@ export function useTrackContextMenu({
     [],
   );
 
+  // The editor saves every field it shows: opened on a widened row before the
+  // full one was read, it would erase the track and disc numbers it lacks.
   const handleShowProperties = useCallback((track: Track) => {
-    setPropertiesTrack(track);
+    if (!isWidened(track)) {
+      setPropertiesTrack(track);
+      return;
+    }
+    getTrack(track.id)
+      .then((full) => {
+        if (full) setPropertiesTrack(full);
+      })
+      .catch((err) =>
+        console.error("[trackContextMenu] read track failed", err),
+      );
   }, []);
 
   const [replaceTrack, setReplaceTrack] = useState<Track | null>(null);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Timer } from "lucide-react";
 
@@ -37,8 +37,13 @@ export function ShortTracksCard() {
       void setValue(lastSeconds);
     }
   };
-  // Empty or nonsense puts back what was shown, which `key` cannot do since
-  // the value has not changed.
+  // Uncontrolled while it is typed in, and not remounted (`key`) when the
+  // length changes: the Enter that changes it would lose the focus.
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (inputRef.current) inputRef.current.value = String(seconds);
+  }, [seconds]);
+  // Empty or nonsense puts back what was shown.
   const commit = (input: HTMLInputElement) => {
     const next = Number(input.value);
     if (
@@ -108,7 +113,7 @@ export function ShortTracksCard() {
           ))}
           <label className="flex items-center gap-2">
             <input
-              key={seconds}
+              ref={inputRef}
               type="number"
               min={1}
               max={MAX_MIN_TRACK_DURATION_S}

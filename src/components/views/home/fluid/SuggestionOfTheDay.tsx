@@ -11,10 +11,10 @@ import { blurSourceUrl } from "./format";
 
 interface SuggestionOfTheDayProps {
   onNavigateToArtist: (artistId: number) => void;
-  /** The page's stagger index (`--i`), applied here since the band may
-   *  render nothing. */
   /** The page's track menu, opened on the suggested track. */
   trackMenu: HomeTrackMenu;
+  /** The page's stagger index (`--i`), applied here since the band may
+   *  render nothing. */
   style?: CSSProperties;
 }
 
