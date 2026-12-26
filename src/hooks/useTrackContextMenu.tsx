@@ -49,9 +49,9 @@ interface UseTrackContextMenuArgs {
   enableRating?: boolean;
 }
 
-/** Is this a library track widened from a slimmer row (`library_id: 0`, which
- *  no library has), with its full row still to be read? */
-const isWidened = (track: Track) => track.library_id === 0 && track.id >= 0;
+/** Does this row lack fields its library track has (`Track.partial`)? A
+ *  stream has no row to read, and keeps what it came with. */
+const isPartial = (track: Track) => track.partial === true && track.id >= 0;
 
 /**
  * Bundles trigger + render for the Spotify-style track context menu.
@@ -97,13 +97,13 @@ export function useTrackContextMenu({
    * Opens the menu on a row. A surface that lists something other than
    * library rows (a play, a queue entry) hands over a `Track` widened from
    * a slimmer one, with no rating, codec or size, and says so with
-   * `library_id: 0`, which no library has. The full row is read behind the
-   * menu, so its rating submenu and the Properties it opens are the
-   * track's own rather than blanks.
+   * `partial`. The full row is read behind the menu: its rating submenu
+   * waits for it, disabled, and the Properties it opens are the track's
+   * own rather than blanks.
    */
   const openAt = useCallback((point: ContextMenuPoint, track: Track) => {
     setState({ point, track });
-    if (!isWidened(track)) return;
+    if (!isPartial(track)) return;
     getTrack(track.id)
       .then((full) => {
         if (!full) return;
@@ -223,11 +223,11 @@ export function useTrackContextMenu({
   // track in place of the one being edited, or open over another dialog.
   const dialogRequestRef = useRef(0);
 
-  // The editor saves every field it shows: opened on a widened row before the
+  // The editor saves every field it shows: opened on a partial row before the
   // full one was read, it would erase the track and disc numbers it lacks.
   const handleShowProperties = useCallback((track: Track) => {
     const request = ++dialogRequestRef.current;
-    if (!isWidened(track)) {
+    if (!isPartial(track)) {
       setPropertiesTrack(track);
       return;
     }
@@ -249,7 +249,10 @@ export function useTrackContextMenu({
   }, []);
   const closeReplace = useCallback(() => setReplaceTrack(null), []);
 
-  const closeProperties = useCallback(() => setPropertiesTrack(null), []);
+  const closeProperties = useCallback(() => {
+    dialogRequestRef.current += 1;
+    setPropertiesTrack(null);
+  }, []);
 
   const handleCreatePlaylist = useCallback(
     (trackId: number) => {
@@ -284,6 +287,7 @@ export function useTrackContextMenu({
             onCreatePlaylist={handleCreatePlaylist}
             onToggleLike={handleToggleLike}
             onSetRating={enableRating ? handleSetRating : undefined}
+            ratingUnread={isPartial(state.track)}
             onRemoveFromPlaylist={onRemoveFromPlaylist}
             onNavigateToAlbum={onNavigateToAlbum}
             onNavigateToArtist={onNavigateToArtist}

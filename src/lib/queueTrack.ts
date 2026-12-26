@@ -5,8 +5,8 @@ import type { QueueTrackPayload } from "./tauri/player";
  * Widen a lock-free `QueueTrackPayload` (the slim shape the engine ships
  * for queue rows + the current-track event) into a full `Track`. Fields
  * the queue payload doesn't carry — `rating`, `track_number`,
- * `library_id`, `added_at`, … — default to `null`/`0`, and the track
- * context menu omits the actions that need them.
+ * `library_id`, `added_at`, … — default to `null`/`0`, and `partial` says
+ * so to the track context menu, which reads the full row for them.
  *
  * `album_id` IS carried, and must be: the now-playing surfaces key the
  * album's manual motion cover by it. Defaulted to `null`, every playing
@@ -40,5 +40,6 @@ export function queuePayloadToTrack(payload: QueueTrackPayload): Track {
     artwork_path_1x: payload.artwork_path_1x,
     artwork_path_2x: payload.artwork_path_2x,
     rating: null,
+    partial: true,
   };
 }

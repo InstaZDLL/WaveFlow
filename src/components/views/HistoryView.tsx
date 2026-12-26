@@ -76,6 +76,7 @@ function rowToTrack(row: PlayHistoryRow): Track {
     artwork_path_1x: row.artwork_path_1x,
     artwork_path_2x: row.artwork_path_2x,
     rating: null,
+    partial: true,
   };
 }
 
