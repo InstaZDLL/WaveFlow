@@ -18,6 +18,7 @@ import {
   type ParametricEq,
 } from "../../../lib/tauri/eq";
 import { useKeptSetting } from "../../../hooks/useKeptSetting";
+import { useProfile } from "../../../hooks/useProfile";
 import { EQUALIZER } from "../../../lib/settingSources";
 import { scrollMovesElement } from "../../../lib/anchorScroll";
 import { leftAligned } from "../../../lib/direction";
@@ -49,6 +50,7 @@ export function EqualizerCard() {
   // Also changed from the player bar's popup: the `player:eq` broadcast
   // brings it here (#166).
   const { value: eq, change } = useKeptSetting(EQUALIZER);
+  const profileId = useProfile().activeProfile?.id ?? null;
   const enabled = eq?.enabled ?? null;
   const {
     bands_db: bands,
@@ -249,6 +251,8 @@ export function EqualizerCard() {
       >
         {advanced ? (
           <ParametricEqEditor
+            // What it can undo belongs to the profile it was done in.
+            key={profileId}
             setting={parametric}
             profiles={profiles}
             limits={limits}

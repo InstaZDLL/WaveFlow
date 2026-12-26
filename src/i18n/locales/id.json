@@ -5111,6 +5111,7 @@
     "unsupported_video": "Video ini bukan berkas MP4.",
     "file_too_large": "Berkas ini terlalu besar (maksimum {{max}}).",
     "eq_file_no_filter": "Tidak ada filter yang dapat digunakan di berkas ini.",
+    "eq_profile_name_taken": "Sudah ada setelan lain bernama “{{name}}”. Tidak ada yang diganti.",
     "network_track_not_cached": "Lagu ini ada di folder berbagi jaringan dan belum tersimpan di cache komputer ini.",
     "generated_playlist_cover": "Daftar putar ini dibuat oleh WaveFlow dan memakai sampulnya sendiri.",
     "wavesync_offline": "Mode offline aktif: WaveSync nonaktif.",

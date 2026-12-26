@@ -278,6 +278,8 @@ pub(crate) enum VolumeRestore {
 }
 
 pub(crate) async fn restore_profile_audio_settings(
+    slot: &RwLock<Option<ActiveProfile>>,
+    profile_id: i64,
     pool: &sqlx::SqlitePool,
     engine: &AudioEngine,
     restore: VolumeRestore,
@@ -496,45 +498,9 @@ pub(crate) async fn restore_profile_audio_settings(
             .pitch_semitones
             .store(semitones, std::sync::atomic::Ordering::Release);
     }
-    // Equalizer settings. Both halves are restored
-    // unconditionally: a profile with no curve of its own must
-    // hear a flat one, not the curve the previous profile left
-    // in the filters.
-    {
-        let eq_enabled = read_bool_setting(pool, "audio.eq_enabled", false).await;
-        engine.shared().eq.set_enabled(eq_enabled);
-
-        // `set_all_bands_db` only writes the bands the slice
-        // covers, so a short (or missing, or malformed) row is
-        // padded to a full flat curve first — otherwise the
-        // bands it doesn't reach keep their previous values.
-        let mut bands = [0.0_f32; crate::audio::eq::BAND_COUNT];
-        if let Some(stored) = read_setting(pool, "audio.eq_bands")
-            .await
-            .and_then(|v| serde_json::from_str::<Vec<f32>>(&v).ok())
-        {
-            for (slot, g) in bands.iter_mut().zip(stored) {
-                *slot = g;
-            }
-        }
-        engine.shared().eq.set_all_bands_db(&bands);
-
-        // The advanced equalizer, for the same reason. The setting before
-        // the switch, so that the filters of the previous profile never
-        // play under this one's.
-        let parametric = read_setting(pool, KEY_PARAMETRIC)
-            .await
-            .and_then(|v| serde_json::from_str(&v).ok())
-            .unwrap_or_default();
-        engine.shared().eq.set_parametric(parametric);
-        let profiles = read_setting(pool, KEY_PROFILES).await;
-        engine
-            .shared()
-            .eq
-            .set_profiles(stored_profiles(profiles.as_deref().unwrap_or("[]")));
-        let advanced = read_bool_setting(pool, KEY_ADVANCED, false).await;
-        engine.shared().eq.set_advanced(advanced);
-    }
+    // The equalizer, in its own turn: a change of it cannot fall between
+    // the read and the store.
+    restore_eq(slot, profile_id, pool, &engine.shared().eq).await;
     // The crossfade refinements default OFF.
     let smart_crossfade = read_bool_setting(pool, "audio.smart_crossfade", false).await;
     engine

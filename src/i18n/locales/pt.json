@@ -5272,6 +5272,7 @@
     "unsupported_video": "Este vídeo não está no formato MP4.",
     "file_too_large": "Este ficheiro é demasiado grande (máximo {{max}}).",
     "eq_file_no_filter": "Nenhum filtro utilizável neste ficheiro.",
+    "eq_profile_name_taken": "Já existe outra definição com o nome «{{name}}». Nada foi substituído.",
     "network_track_not_cached": "Esta faixa está numa partilha de rede e ainda não está em cache neste computador.",
     "generated_playlist_cover": "Esta lista de reprodução é gerada pelo WaveFlow e mantém a sua própria capa.",
     "wavesync_offline": "O modo offline está ativo: o WaveSync está desligado.",

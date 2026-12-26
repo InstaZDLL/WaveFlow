@@ -288,6 +288,8 @@ pub async fn switch_profile(
     // land after the second one's, which is the very leak this fixes.
     if let Ok(pool) = state.require_profile_pool_for(Some(profile_id)).await {
         crate::commands::player::restore_profile_audio_settings(
+            &state.profile,
+            profile_id,
             &pool,
             &engine,
             crate::commands::player::VolumeRestore::Activate,

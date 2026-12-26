@@ -2,12 +2,20 @@
 //! nowhere (issue #996). Driven through AutoMix's command body, on a
 //! profile slot of the test's own: an `AppState` cannot be built here.
 
+use std::{
+    future::{poll_fn, Future},
+    pin::pin,
+    task::Poll,
+    time::Duration,
+};
+
 use sqlx::SqlitePool;
 use tokio::sync::RwLock;
+use waveflow_core::parametric_eq::{EqProfile, ParametricEq};
 
 use super::*;
 use crate::{
-    audio::state::SharedPlayback,
+    audio::{eq::EqShared, state::SharedPlayback},
     error::AppError,
     state::{while_profile_is, ActiveProfile},
 };
@@ -133,11 +141,204 @@ async fn the_engine_step_runs_only_for_the_active_profile() {
     assert_eq!(while_profile_is(&slot, None, || ()).await, None);
 }
 
-#[tokio::test]
-async fn a_named_equalizer_setting_outlives_a_restore_that_read_before_it() {
-    use crate::audio::eq::EqShared;
-    use waveflow_core::parametric_eq::EqProfile;
+/// Everything the engine holds of the equalizer.
+fn held(eq: &EqShared) -> (bool, [f32; 6], bool, ParametricEq, Vec<EqProfile>) {
+    (
+        eq.is_enabled(),
+        eq.read_bands_db(),
+        eq.is_advanced(),
+        (*eq.parametric()).clone(),
+        eq.profiles().to_vec(),
+    )
+}
 
+/// What the rows of profile `id` put back into an engine that knows nothing.
+async fn kept(
+    slot: &RwLock<Option<ActiveProfile>>,
+    id: i64,
+    pool: &SqlitePool,
+) -> (bool, [f32; 6], bool, ParametricEq, Vec<EqProfile>) {
+    let eq = EqShared::new();
+    restore_eq(slot, id, pool, &eq).await;
+    held(&eq)
+}
+
+/// Run `first` up to its `stop`th wait, then `second` to its end, or as far
+/// as it goes while `first` stands still, then the rest. False when `first`
+/// has no such wait: every place there is for `second` to fall in was tried.
+async fn falling_in(first: impl Future, second: impl Future, stop: usize) -> bool {
+    let (mut first, mut second) = (pin!(first), pin!(second));
+    for _ in 0..stop {
+        if poll_fn(|cx| Poll::Ready(first.as_mut().poll(cx).is_ready())).await {
+            return false;
+        }
+        // The database answers from a thread of its own.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let done = tokio::time::timeout(Duration::from_millis(200), second.as_mut()).await;
+    first.await;
+    if done.is_err() {
+        second.await;
+    }
+    true
+}
+
+fn preamp(db: f64) -> ParametricEq {
+    let mut setting = ParametricEq::default();
+    setting.preamp.db = db;
+    setting
+}
+
+async fn save_parametric(slot: &RwLock<Option<ActiveProfile>>, eq: &EqShared, db: f64) {
+    let row = serde_json::to_string(&preamp(db)).unwrap();
+    save_eq(
+        slot,
+        Some(1),
+        ("audio.eq_parametric", row, SettingType::Json),
+        || eq.set_parametric(preamp(db)),
+    )
+    .await
+    .unwrap();
+}
+
+async fn save_advanced(slot: &RwLock<Option<ActiveProfile>>, eq: &EqShared, on: bool) {
+    save_eq(slot, Some(1), bool_row("audio.eq_advanced", on), || {
+        eq.set_advanced(on)
+    })
+    .await
+    .unwrap();
+}
+
+async fn save_band(slot: &RwLock<Option<ActiveProfile>>, eq: &EqShared, db: f32) {
+    change_bands(slot, eq, |eq| eq.set_band_db(0, db))
+        .await
+        .unwrap();
+}
+
+/// Two changes at once: what plays is what was saved, wherever the second
+/// falls in the first.
+#[tokio::test]
+async fn the_equalizer_change_saved_last_is_the_one_that_plays() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = profile_db(dir.path(), "a.db").await;
+    let slot = RwLock::new(Some(ActiveProfile::for_test(1, a.clone())));
+    let eq = EqShared::new();
+    let (mut tried, mut stop) = (0, 1);
+    loop {
+        let more = [
+            falling_in(
+                save_parametric(&slot, &eq, -1.0),
+                save_parametric(&slot, &eq, -2.0),
+                stop,
+            )
+            .await,
+            falling_in(
+                save_advanced(&slot, &eq, true),
+                save_advanced(&slot, &eq, false),
+                stop,
+            )
+            .await,
+            falling_in(save_band(&slot, &eq, 3.0), save_band(&slot, &eq, 6.0), stop).await,
+        ];
+        assert_eq!(held(&eq), kept(&slot, 1, &a).await, "stopped at {stop}");
+        if more == [false; 3] {
+            break;
+        }
+        tried += 1;
+        stop += 1;
+    }
+    assert!(tried > 1, "nothing was ever waited for");
+}
+
+/// `player_get_state` restores the settings every time a page asks for the
+/// player's state, a change of them being made or not.
+#[tokio::test]
+async fn a_restore_does_not_put_back_what_a_change_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = profile_db(dir.path(), "a.db").await;
+    let slot = RwLock::new(Some(ActiveProfile::for_test(1, a.clone())));
+    let mut stop = 1;
+    loop {
+        let eq = EqShared::new();
+        save_parametric(&slot, &eq, -1.0).await;
+        save_advanced(&slot, &eq, false).await;
+        save_band(&slot, &eq, 3.0).await;
+        let changes = async {
+            save_parametric(&slot, &eq, -2.0).await;
+            save_advanced(&slot, &eq, true).await;
+            save_band(&slot, &eq, 6.0).await;
+        };
+        let more = falling_in(restore_eq(&slot, 1, &a, &eq), changes, stop).await;
+        if !more {
+            break;
+        }
+        let (_, bands, advanced, parametric, _) = held(&eq);
+        assert_eq!(
+            (bands[0], advanced, parametric),
+            (6.0, true, preamp(-2.0)),
+            "stopped at {stop}"
+        );
+        assert_eq!(held(&eq), kept(&slot, 1, &a).await);
+        stop += 1;
+    }
+    assert!(stop > 2, "nothing was ever waited for");
+}
+
+/// A restore that read the profile being left, once the next one is there.
+#[tokio::test]
+async fn a_restore_of_a_profile_since_left_puts_nothing_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = profile_db(dir.path(), "a.db").await;
+    let b = profile_db(dir.path(), "b.db").await;
+    let mut stop = 1;
+    loop {
+        let slot = RwLock::new(Some(ActiveProfile::for_test(1, a.clone())));
+        let eq = EqShared::new();
+        save_parametric(&slot, &eq, -1.0).await;
+        save_advanced(&slot, &eq, true).await;
+        save_band(&slot, &eq, 3.0).await;
+        let switch = async {
+            *slot.write().await = Some(ActiveProfile::for_test(2, b.clone()));
+            restore_eq(&slot, 2, &b, &eq).await;
+        };
+        let more = falling_in(restore_eq(&slot, 1, &a, &eq), switch, stop).await;
+        if !more {
+            break;
+        }
+        assert_eq!(held(&eq), held(&EqShared::new()), "stopped at {stop}");
+        // And one that only starts then.
+        restore_eq(&slot, 1, &a, &eq).await;
+        assert_eq!(held(&eq), held(&EqShared::new()));
+        stop += 1;
+    }
+    assert!(stop > 2, "nothing was ever waited for");
+}
+
+/// A change of the six bands the database refuses is not kept by the engine
+/// either.
+#[tokio::test]
+async fn a_band_that_cannot_be_saved_goes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = profile_db(dir.path(), "a.db").await;
+    let slot = RwLock::new(Some(ActiveProfile::for_test(1, a.clone())));
+    let eq = EqShared::new();
+    save_band(&slot, &eq, 3.0).await;
+    sqlx::query("DROP TABLE profile_setting")
+        .execute(&a)
+        .await
+        .unwrap();
+    let refused = change_bands(&slot, &eq, |eq| {
+        eq.set_band_db(0, 6.0);
+        eq.set_enabled(true);
+    })
+    .await;
+    assert!(refused.is_err());
+    assert_eq!(eq.read_bands_db()[0], 3.0);
+    assert!(!eq.is_enabled());
+}
+
+#[tokio::test]
+async fn a_named_equalizer_setting_is_added_to_the_ones_kept() {
     let dir = tempfile::tempdir().unwrap();
     let a = profile_db(dir.path(), "a.db").await;
     let slot = RwLock::new(Some(ActiveProfile::for_test(1, a.clone())));
@@ -156,7 +357,7 @@ async fn a_named_equalizer_setting_outlives_a_restore_that_read_before_it() {
     edit_profiles(&slot, &eq, Some(1), add("one"))
         .await
         .unwrap();
-    // The restore puts back the empty list it read before that.
+    // Whatever the engine holds.
     eq.set_profiles(Vec::new());
     edit_profiles(&slot, &eq, None, add("two")).await.unwrap();
 

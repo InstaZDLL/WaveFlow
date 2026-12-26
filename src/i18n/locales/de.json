@@ -5117,6 +5117,7 @@
     "unsupported_video": "Dieses Video ist keine MP4-Datei.",
     "file_too_large": "Diese Datei ist zu groß (höchstens {{max}}).",
     "eq_file_no_filter": "Kein verwendbarer Filter in dieser Datei.",
+    "eq_profile_name_taken": "Eine andere Einstellung heißt bereits „{{name}}“. Es wurde nichts ersetzt.",
     "network_track_not_cached": "Dieser Titel liegt auf einer Netzwerkfreigabe und ist auf diesem Computer noch nicht zwischengespeichert.",
     "generated_playlist_cover": "Diese Playlist wird von WaveFlow erstellt und behält ihr eigenes Cover.",
     "wavesync_offline": "Der Offline-Modus ist an: WaveSync ist aus.",

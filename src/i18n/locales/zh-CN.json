@@ -5111,6 +5111,7 @@
     "unsupported_video": "此视频不是 MP4 格式。",
     "file_too_large": "文件过大（最大 {{max}}）。",
     "eq_file_no_filter": "此文件中没有可用的滤波器。",
+    "eq_profile_name_taken": "已有另一个名为“{{name}}”的设置。未替换任何内容。",
     "network_track_not_cached": "此曲目位于网络共享上，尚未缓存到这台电脑。",
     "generated_playlist_cover": "此播放列表由 WaveFlow 生成，使用其自带的封面。",
     "wavesync_offline": "离线模式已开启：WaveSync 已关闭。",

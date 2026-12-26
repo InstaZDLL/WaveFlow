@@ -5117,6 +5117,7 @@
     "unsupported_video": "Deze video is geen MP4-bestand.",
     "file_too_large": "Dit bestand is te groot (maximaal {{max}}).",
     "eq_file_no_filter": "Geen bruikbaar filter in dit bestand.",
+    "eq_profile_name_taken": "Een andere instelling heet al '{{name}}'. Er is niets vervangen.",
     "network_track_not_cached": "Dit nummer staat op een netwerkshare en is nog niet in de cache van deze computer opgeslagen.",
     "generated_playlist_cover": "Deze afspeellijst wordt door WaveFlow gemaakt en houdt haar eigen hoes.",
     "wavesync_offline": "De offlinemodus staat aan: WaveSync staat uit.",

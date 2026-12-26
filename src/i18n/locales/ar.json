@@ -5685,6 +5685,7 @@
     "unsupported_video": "هذا الفيديو ليس بصيغة MP4.",
     "file_too_large": "هذا الملف كبير جدًا (الحد الأقصى {{max}}).",
     "eq_file_no_filter": "لا يوجد مرشح صالح للاستخدام في هذا الملف.",
+    "eq_profile_name_taken": "يوجد إعداد آخر باسم «{{name}}». لم يُستبدل أي شيء.",
     "network_track_not_cached": "هذا المقطع موجود على مجلد شبكة مشترك ولم يُخزَّن مؤقتًا على هذا الحاسوب بعد.",
     "generated_playlist_cover": "تُنشئ WaveFlow قائمة التشغيل هذه، وتحتفظ بغلافها الخاص.",
     "wavesync_offline": "وضع عدم الاتصال مفعّل: WaveSync متوقف.",

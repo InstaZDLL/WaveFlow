@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import {
+  eqProfileName,
+  identicalParametricEq,
   playerDeleteEqProfile,
   playerEqResponse,
   playerReadEqFile,
@@ -63,7 +65,8 @@ type Notice =
   | { kind: "replaced"; name: string; before: ParametricEq }
   | { kind: "cleared"; before: ParametricEq }
   | { kind: "deleted"; profile: EqProfile }
-  | { kind: "error"; text: string };
+  // `deleted` when it is what could not be put back: Undo is still there.
+  | { kind: "error"; text: string; deleted?: EqProfile };
 
 interface ParametricEqEditorProps {
   setting: ParametricEq;
@@ -105,11 +108,12 @@ export function ParametricEqEditor({
     latest.current = setting;
   }, [setting]);
   const fail = useCallback(
-    (err: unknown) => {
+    (err: unknown, deleted?: EqProfile) => {
       console.error("[ParametricEqEditor]", err);
       setNotice({
         kind: "error",
         text: backendErrorText(err, t, t("settings.equalizer.advanced.failed")),
+        deleted,
       });
     },
     [t],
@@ -199,11 +203,13 @@ export function ParametricEqEditor({
     }
   };
 
+  // As it will be kept, so that the button says what the save will do.
+  const name = eqProfileName(naming ?? "");
+  const nameTaken = profiles.some((p) => p.name === name);
   const saveProfile = async () => {
-    const name = naming?.trim();
     if (!name) return;
     try {
-      await playerSaveEqProfile(name, latest.current, profileId);
+      await playerSaveEqProfile(name, latest.current, nameTaken, profileId);
       setNaming(null);
     } catch (err) {
       fail(err);
@@ -219,21 +225,27 @@ export function ParametricEqEditor({
   };
 
   const undo = async () => {
-    if (!notice || notice.kind === "error") return;
+    if (!notice) return;
     setNotice(null);
-    if (notice.kind !== "deleted") {
+    if ("before" in notice) {
       commit(notice.before);
       return;
     }
-    const { name, setting: kept } = notice.profile;
+    const deleted = notice.kind === "deleted" ? notice.profile : notice.deleted;
+    if (!deleted) return;
     try {
-      await playerSaveEqProfile(name, kept, profileId);
+      // Its name may be another setting's by now, which stays.
+      await playerSaveEqProfile(
+        deleted.name,
+        deleted.setting,
+        false,
+        profileId,
+      );
     } catch (err) {
-      fail(err);
+      fail(err, deleted);
     }
   };
 
-  const nameTaken = profiles.some((p) => p.name === naming?.trim());
   const full = profiles.length >= limits.profiles;
   const over = response && !preamp.auto ? response.over_db : 0;
 
@@ -270,7 +282,7 @@ export function ParametricEqEditor({
         <button
           type="button"
           className={`${BUTTON} ms-auto`}
-          disabled={sameParametricEq(setting, UNTOUCHED)}
+          disabled={identicalParametricEq(setting, UNTOUCHED)}
           onClick={() => {
             setNotice({ kind: "cleared", before: latest.current });
             commit(UNTOUCHED);
@@ -307,7 +319,7 @@ export function ParametricEqEditor({
           <button
             type="submit"
             className={BUTTON}
-            disabled={!naming.trim() || (full && !nameTaken)}
+            disabled={!name || (full && !nameTaken)}
           >
             {nameTaken
               ? t("settings.equalizer.advanced.replaceProfile")
@@ -600,7 +612,7 @@ function NoticeBox({
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-0 flex-1 basis-40 wrap-anywhere">{text}</span>
-        {notice.kind !== "error" && (
+        {(notice.kind !== "error" || notice.deleted) && (
           <button type="button" className={BUTTON} onClick={onUndo}>
             {t("settings.equalizer.advanced.undo")}
           </button>

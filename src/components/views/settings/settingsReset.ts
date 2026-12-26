@@ -80,7 +80,7 @@ import {
   playerSetEqAdvanced,
   playerSetEqPreset,
   playerSetParametricEq,
-  sameParametricEq,
+  identicalParametricEq,
   type EqSnapshot,
 } from "../../../lib/tauri/eq";
 import {
@@ -809,7 +809,7 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
       "audio.eq_parametric",
       async (reads) => (await reads.eq()).parametric,
       inProfile(playerSetParametricEq),
-      sameParametricEq,
+      identicalParametricEq,
     ),
     async (_ctx, reads) => (await reads.eq()).advanced,
   ),

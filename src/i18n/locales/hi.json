@@ -5117,6 +5117,7 @@
     "unsupported_video": "यह वीडियो MP4 फ़ाइल नहीं है।",
     "file_too_large": "यह फ़ाइल बहुत बड़ी है (अधिकतम {{max}})।",
     "eq_file_no_filter": "इस फ़ाइल में कोई उपयोगी फ़िल्टर नहीं है।",
+    "eq_profile_name_taken": "“{{name}}” नाम की एक और सेटिंग पहले से है। कुछ भी बदला नहीं गया।",
     "network_track_not_cached": "यह ट्रैक नेटवर्क शेयर पर है और अभी इस कंप्यूटर पर कैश नहीं हुआ है।",
     "generated_playlist_cover": "यह प्लेलिस्ट WaveFlow बनाता है और इसका अपना कवर बना रहता है।",
     "wavesync_offline": "ऑफ़लाइन मोड चालू है: WaveSync बंद है।",

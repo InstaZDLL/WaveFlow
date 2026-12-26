@@ -122,15 +122,28 @@ export function playerEqResponse(setting: ParametricEq): Promise<EqResponse> {
   return invoke<EqResponse>("player_eq_response", { setting });
 }
 
-/** Keep `setting` under `name`, in place of the one of that name. */
+/** `name` as the backend keeps it (`profile_name`): one line, at most 60
+ *  characters, a single space between words. Empty when nothing is left. */
+export function eqProfileName(name: string): string {
+  const line = name
+    .split(/[\p{White_Space}\p{Cc}]+/u)
+    .filter(Boolean)
+    .join(" ");
+  return [...line].slice(0, 60).join("").trimEnd();
+}
+
+/** Keep `setting` under `name`. Fails when another one has that name,
+ *  unless it is to be `replace`d. */
 export function playerSaveEqProfile(
   name: string,
   setting: ParametricEq,
+  replace: boolean,
   expectedProfileId: number | null = null,
 ): Promise<void> {
   return invoke<void>("player_save_eq_profile", {
     name,
     setting,
+    replace,
     expectedProfileId,
   });
 }
@@ -155,7 +168,7 @@ export function playerWriteEqFile(
   return invoke<void>("player_write_eq_file", { path, setting });
 }
 
-/** Whether two advanced settings are the same one. */
+/** Whether two advanced settings sound the same. */
 export function sameParametricEq(a: ParametricEq, b: ParametricEq): boolean {
   return (
     a.preamp.auto === b.preamp.auto &&
@@ -173,6 +186,15 @@ export function sameParametricEq(a: ParametricEq, b: ParametricEq): boolean {
       );
     })
   );
+}
+
+/** Whether two advanced settings are the same in everything they hold, the
+ *  preamp kept for later included. */
+export function identicalParametricEq(
+  a: ParametricEq,
+  b: ParametricEq,
+): boolean {
+  return a.preamp.db === b.preamp.db && sameParametricEq(a, b);
 }
 
 /**
