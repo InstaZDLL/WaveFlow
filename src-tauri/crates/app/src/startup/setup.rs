@@ -236,8 +236,10 @@ pub(crate) fn setup(
     // choice (#698). The same call runs on a profile switch.
     tauri::async_runtime::block_on(async {
         let state = app.state::<AppState>();
-        if let Ok(pool) = state.require_profile_pool().await {
+        if let Ok((pool, profile_id)) = state.require_profile_snapshot().await {
             commands::player::restore_profile_audio_settings(
+                &state.profile,
+                profile_id,
                 &pool,
                 &engine,
                 commands::player::VolumeRestore::Activate,
