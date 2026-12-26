@@ -782,7 +782,7 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
   "audio.eq_enabled": command(
     "audio.eq_enabled",
     async (reads) => (await reads.eq()).enabled,
-    playerSetEqEnabled,
+    inProfile(playerSetEqEnabled),
   ),
   "audio.eq_bands": {
     inspect: async (_ctx, reads) => {
@@ -795,7 +795,7 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
       );
     },
     // The card's Reset button: the backend's flat preset.
-    reset: () => playerSetEqPreset("flat"),
+    reset: (ctx) => playerSetEqPreset("flat", ctx.profileId),
   },
   "audio.eq_advanced": command(
     "audio.eq_advanced",

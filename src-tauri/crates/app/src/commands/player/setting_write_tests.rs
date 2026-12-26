@@ -4,7 +4,7 @@
 
 use std::{
     future::{poll_fn, Future},
-    pin::pin,
+    pin::{pin, Pin},
     task::Poll,
     time::Duration,
 };
@@ -16,7 +16,7 @@ use waveflow_core::parametric_eq::{EqProfile, ParametricEq};
 use super::*;
 use crate::{
     audio::{eq::EqShared, state::SharedPlayback},
-    error::AppError,
+    error::{AppError, AppResult},
     state::{while_profile_is, ActiveProfile},
 };
 
@@ -163,6 +163,14 @@ async fn kept(
     held(&eq)
 }
 
+/// Every setting saved in a profile database.
+async fn rows(pool: &SqlitePool) -> Vec<(String, String)> {
+    sqlx::query_as("SELECT key, value FROM profile_setting ORDER BY key")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
 /// Run `first` up to its `stop`th wait, then `second` to its end, or as far
 /// as it goes while `first` stands still, then the rest. False when `first`
 /// has no such wait: every place there is for `second` to fall in was tried.
@@ -210,7 +218,7 @@ async fn save_advanced(slot: &RwLock<Option<ActiveProfile>>, eq: &EqShared, on: 
 }
 
 async fn save_band(slot: &RwLock<Option<ActiveProfile>>, eq: &EqShared, db: f32) {
-    change_bands(slot, eq, |eq| eq.set_band_db(0, db))
+    change_bands(slot, eq, Some(1), |eq| eq.set_band_db(0, db))
         .await
         .unwrap();
 }
@@ -314,6 +322,77 @@ async fn a_restore_of_a_profile_since_left_puts_nothing_back() {
     assert!(stop > 2, "nothing was ever waited for");
 }
 
+/// Changes that wait for their turn while the profile changes, whether they
+/// name their profile or not: each is refused, and the profile that is there
+/// by then keeps its rows and what plays.
+#[tokio::test]
+async fn a_change_that_waited_through_a_profile_switch_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = profile_db(dir.path(), "a.db").await;
+    let b = profile_db(dir.path(), "b.db").await;
+    let slot = RwLock::new(Some(ActiveProfile::for_test(2, b.clone())));
+    let eq = EqShared::new();
+    change_bands(&slot, &eq, Some(2), |eq| eq.set_band_db(0, -4.0))
+        .await
+        .unwrap();
+    let (eq, slot) = (&eq, &slot);
+    let before = held(eq);
+    let left_with = rows(&a).await;
+
+    // What was active when they were asked for, and what they name.
+    for (active, expected) in [(Some(1), Some(1)), (Some(1), None), (None, None)] {
+        let changes: [Pin<Box<dyn Future<Output = AppResult<()>> + '_>>; 3] = [
+            Box::pin(change_bands(slot, eq, expected, |eq| {
+                eq.set_band_db(0, 6.0);
+                eq.set_enabled(true);
+            })),
+            Box::pin(save_eq(
+                slot,
+                expected,
+                bool_row("audio.eq_advanced", true),
+                || eq.set_advanced(true),
+            )),
+            Box::pin(edit_profiles(slot, eq, expected, |mut kept| {
+                kept.push(EqProfile {
+                    name: "one".into(),
+                    setting: Default::default(),
+                });
+                Ok(kept)
+            })),
+        ];
+        for (nth, mut change) in changes.into_iter().enumerate() {
+            let case = format!("change {nth}, {active:?} active, {expected:?} named");
+            *slot.write().await = active.map(|id| ActiveProfile::for_test(id, a.clone()));
+            let turn = EQ_TURN.lock().await;
+            let waits = poll_fn(|cx| Poll::Ready(change.as_mut().poll(cx).is_pending())).await;
+            assert!(waits, "{case}");
+            *slot.write().await = Some(ActiveProfile::for_test(2, b.clone()));
+            drop(turn);
+
+            let refused = change.await;
+            match active {
+                Some(_) => assert!(
+                    matches!(
+                        refused,
+                        Err(AppError::ProfileChanged {
+                            expected: 1,
+                            active: Some(2)
+                        })
+                    ),
+                    "{case}: {refused:?}"
+                ),
+                None => assert!(
+                    matches!(refused, Err(AppError::NoActiveProfile)),
+                    "{case}: {refused:?}"
+                ),
+            }
+            assert_eq!(held(eq), before, "{case}");
+            assert_eq!(kept(slot, 2, &b).await, before, "{case}");
+        }
+    }
+    assert_eq!(rows(&a).await, left_with);
+}
+
 /// A change of the six bands the database refuses is not kept by the engine
 /// either.
 #[tokio::test]
@@ -327,7 +406,7 @@ async fn a_band_that_cannot_be_saved_goes_back() {
         .execute(&a)
         .await
         .unwrap();
-    let refused = change_bands(&slot, &eq, |eq| {
+    let refused = change_bands(&slot, &eq, Some(1), |eq| {
         eq.set_band_db(0, 6.0);
         eq.set_enabled(true);
     })

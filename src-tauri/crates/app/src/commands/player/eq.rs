@@ -126,7 +126,46 @@ pub async fn player_get_eq(engine: tauri::State<'_, Arc<AudioEngine>>) -> AppRes
 /// Taken before the profile lock, which is only ever held under it for a
 /// moment. A profile switch takes the profile lock alone, then restores the
 /// next profile's settings in a turn of its own.
-static EQ_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static EQ_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Wait for the turn of a change to the profile `expected`, or to the one
+/// active as the change is asked for (`None` back: there was none). The
+/// change then goes to that profile or fails: another one may be active by
+/// the time the turn comes.
+///
+/// Its id only, never a lease over the wait: a switch waits for the leases
+/// of the profile it leaves.
+async fn turn_for(
+    slot: &RwLock<Option<ActiveProfile>>,
+    expected: Option<i64>,
+) -> (tokio::sync::MutexGuard<'static, ()>, Option<i64>) {
+    let profile_id = match expected {
+        Some(id) => Some(id),
+        None => lease_profile(slot, None).await.ok().map(|(_, id)| id),
+    };
+    (EQ_TURN.lock().await, profile_id)
+}
+
+/// [`save_then_apply`] for a change whose turn it is, `profile_id` as
+/// [`turn_for`] gave it: with no profile it is applied without being saved,
+/// unless one was opened in the meantime.
+async fn save_in_turn(
+    slot: &RwLock<Option<ActiveProfile>>,
+    profile_id: Option<i64>,
+    row: (&str, String, SettingType),
+    apply: impl FnOnce(),
+) -> AppResult<()> {
+    if profile_id.is_none() {
+        return while_profile_is(slot, None, apply)
+            .await
+            .ok_or(AppError::NoActiveProfile);
+    }
+    save_then_apply(slot, profile_id, &[row], || {
+        apply();
+        Ok(())
+    })
+    .await
+}
 
 #[tauri::command]
 pub async fn player_set_eq_enabled(
@@ -134,9 +173,15 @@ pub async fn player_set_eq_enabled(
     state: tauri::State<'_, AppState>,
     engine: tauri::State<'_, Arc<AudioEngine>>,
     enabled: bool,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
-    let eq = &engine.shared().eq;
-    let saved = change_bands(&state.profile, eq, |eq| eq.set_enabled(enabled)).await;
+    let saved = change_bands(
+        &state.profile,
+        &engine.shared().eq,
+        expected_profile_id,
+        |eq| eq.set_enabled(enabled),
+    )
+    .await;
     emit_eq(&app, &engine);
     saved
 }
@@ -148,9 +193,15 @@ pub async fn player_set_eq_band(
     engine: tauri::State<'_, Arc<AudioEngine>>,
     index: usize,
     gain_db: f32,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
-    let eq = &engine.shared().eq;
-    let saved = change_bands(&state.profile, eq, |eq| eq.set_band_db(index, gain_db)).await;
+    let saved = change_bands(
+        &state.profile,
+        &engine.shared().eq,
+        expected_profile_id,
+        |eq| eq.set_band_db(index, gain_db),
+    )
+    .await;
     emit_eq(&app, &engine);
     saved
 }
@@ -161,40 +212,52 @@ pub async fn player_set_eq_preset(
     state: tauri::State<'_, AppState>,
     engine: tauri::State<'_, Arc<AudioEngine>>,
     preset_key: String,
+    expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
     let Some(gains) = crate::audio::eq::preset_gains(&preset_key) else {
         return Err(AppError::Other(format!("unknown EQ preset: {preset_key}")));
     };
-    let eq = &engine.shared().eq;
-    let saved = change_bands(&state.profile, eq, |eq| eq.set_all_bands_db(&gains)).await;
+    let saved = change_bands(
+        &state.profile,
+        &engine.shared().eq,
+        expected_profile_id,
+        |eq| eq.set_all_bands_db(&gains),
+    )
+    .await;
     emit_eq(&app, &engine);
     saved
 }
 
 /// Make a change to the six bands or to the main switch, and save it into
-/// the active profile, if there is one.
+/// the profile it was made in, if there is one.
 ///
 /// The engine goes first here, unlike the other settings, because it is
 /// what turns a preset into its six gains; so a change the database refuses
 /// is undone in the engine instead, and the `player:eq` that follows brings
-/// the controls back to it along with the error. Nothing is changed for a
-/// profile left in the meantime.
+/// the controls back to it along with the error. For a profile left in the
+/// meantime nothing is changed, and that is an error too.
 pub(super) async fn change_bands(
     slot: &RwLock<Option<ActiveProfile>>,
     eq: &EqShared,
+    expected_profile_id: Option<i64>,
     change: impl FnOnce(&EqShared),
 ) -> AppResult<()> {
-    let _turn = EQ_TURN.lock().await;
-    let leased = lease_profile(slot, None).await.ok();
-    let profile_id = leased.as_ref().map(|(_, id)| *id);
+    let (_turn, profile_id) = turn_for(slot, expected_profile_id).await;
+    if profile_id.is_none() {
+        return while_profile_is(slot, None, || change(eq))
+            .await
+            .ok_or(AppError::NoActiveProfile);
+    }
+    let (pool, _) = lease_profile(slot, profile_id).await?;
     let previous = while_profile_is(slot, profile_id, || {
         let previous = (eq.is_enabled(), eq.read_bands_db());
         change(eq);
         previous
     })
     .await;
-    let (Some((enabled, bands)), Some((pool, _))) = (previous, leased) else {
-        return Ok(());
+    let Some((enabled, bands)) = previous else {
+        // Left since the lease: the same refusal, a moment later.
+        return lease_profile(slot, profile_id).await.map(drop);
     };
     let saved = persist_bands(&pool, eq).await;
     if saved.is_err() {
@@ -286,19 +349,15 @@ fn json<T: Serialize>(value: &T) -> AppResult<String> {
     serde_json::to_string(value).map_err(|err| AppError::Other(format!("eq json: {err}")))
 }
 
-/// [`save_then_apply`], in the equalizer's turn.
+/// Save one row of the equalizer, then apply it, in a turn of its own.
 pub(super) async fn save_eq(
     slot: &RwLock<Option<ActiveProfile>>,
     expected_profile_id: Option<i64>,
     row: (&str, String, SettingType),
     apply: impl FnOnce(),
 ) -> AppResult<()> {
-    let _turn = EQ_TURN.lock().await;
-    save_then_apply(slot, expected_profile_id, &[row], || {
-        apply();
-        Ok(())
-    })
-    .await
+    let (_turn, profile_id) = turn_for(slot, expected_profile_id).await;
+    save_in_turn(slot, profile_id, row, apply).await
 }
 
 /// Let the parametric filters take the place of the six bands, or give it
@@ -434,29 +493,26 @@ pub(super) async fn edit_profiles(
     expected_profile_id: Option<i64>,
     edit: impl FnOnce(Vec<EqProfile>) -> AppResult<Vec<EqProfile>>,
 ) -> AppResult<()> {
-    let _turn = EQ_TURN.lock().await;
-    let (kept, profile_id) = match lease_profile(slot, expected_profile_id).await {
-        Ok((pool, id)) => {
+    let (_turn, profile_id) = turn_for(slot, expected_profile_id).await;
+    let kept = match profile_id {
+        Some(_) => {
+            let (pool, _) = lease_profile(slot, profile_id).await?;
             // An error is one here, not an empty list: it would be saved.
             let row: Option<String> =
                 sqlx::query_scalar("SELECT value FROM profile_setting WHERE key = ?")
                     .bind(KEY_PROFILES)
                     .fetch_optional(&*pool)
                     .await?;
-            (stored_profiles(row.as_deref().unwrap_or("[]")), Some(id))
+            stored_profiles(row.as_deref().unwrap_or("[]"))
         }
-        Err(AppError::NoActiveProfile) => (eq.profiles().to_vec(), None),
-        Err(err) => return Err(err),
+        None => eq.profiles().to_vec(),
     };
     let profiles = edit(kept)?;
-    save_then_apply(
+    save_in_turn(
         slot,
         profile_id,
-        &[(KEY_PROFILES, json(&profiles)?, SettingType::Json)],
-        || {
-            eq.set_profiles(profiles);
-            Ok(())
-        },
+        (KEY_PROFILES, json(&profiles)?, SettingType::Json),
+        || eq.set_profiles(profiles),
     )
     .await
 }

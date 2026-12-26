@@ -86,16 +86,33 @@ export function playerGetEq(): Promise<EqSnapshot> {
   return invoke<EqSnapshot>("player_get_eq");
 }
 
-export function playerSetEqEnabled(enabled: boolean): Promise<void> {
-  return invoke<void>("player_set_eq_enabled", { enabled });
+export function playerSetEqEnabled(
+  enabled: boolean,
+  expectedProfileId: number | null = null,
+): Promise<void> {
+  return invoke<void>("player_set_eq_enabled", { enabled, expectedProfileId });
 }
 
-export function playerSetEqBand(index: number, gainDb: number): Promise<void> {
-  return invoke<void>("player_set_eq_band", { index, gainDb });
+export function playerSetEqBand(
+  index: number,
+  gainDb: number,
+  expectedProfileId: number | null = null,
+): Promise<void> {
+  return invoke<void>("player_set_eq_band", {
+    index,
+    gainDb,
+    expectedProfileId,
+  });
 }
 
-export function playerSetEqPreset(presetKey: string): Promise<void> {
-  return invoke<void>("player_set_eq_preset", { presetKey });
+export function playerSetEqPreset(
+  presetKey: string,
+  expectedProfileId: number | null = null,
+): Promise<void> {
+  return invoke<void>("player_set_eq_preset", {
+    presetKey,
+    expectedProfileId,
+  });
 }
 
 export function playerSetEqAdvanced(

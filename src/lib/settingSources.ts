@@ -268,12 +268,12 @@ export const EQUALIZER_CHANGES = {
   enabled: (next: boolean): KeptChange<EqSnapshot> => ({
     lane: "enabled",
     apply: (held) => ({ ...held, enabled: next }),
-    write: () => playerSetEqEnabled(next),
+    write: (_value, profileId) => playerSetEqEnabled(next, profileId),
   }),
   preset: ({ key, gains }: EqPresetEntry): KeptChange<EqSnapshot> => ({
     lane: "preset",
     apply: (held) => ({ ...held, bands_db: gains }),
-    write: () => playerSetEqPreset(key),
+    write: (_value, profileId) => playerSetEqPreset(key, profileId),
   }),
   parametric: (next: ParametricEq): KeptChange<EqSnapshot> => ({
     lane: "parametric",

@@ -180,7 +180,8 @@ export function EqualizerCard() {
           ...held,
           bands_db: held.bands_db.map((g, i) => (i === index ? clamped : g)),
         }),
-        write: () => playerSetEqBand(index, clamped),
+        write: (_value, profileId) =>
+          playerSetEqBand(index, clamped, profileId),
       });
     },
     [change],
