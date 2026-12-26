@@ -2511,6 +2511,11 @@
       "title": "Scansiona all'avvio",
       "subtitle": "Riscansiona automaticamente le librerie all'avvio"
     },
+    "shortTracks": {
+      "title": "Ignora i file brevi",
+      "subtitle": "Dalla prossima scansione, i nuovi file più brevi della durata scelta (suonerie, effetti sonori) non entrano nella libreria. I brani già presenti restano.",
+      "minimum": "Durata minima"
+    },
     "sortIgnoreArticles": {
       "title": "Ignora gli articoli nell'ordinamento",
       "subtitle": "Mette «The Beatles» sotto la B e «Il Volo» sotto la V, in artisti e album."
@@ -3162,6 +3167,10 @@
         "title": "Nascondi la colonna senza testo",
         "subtitle": "Chiude la colonna del testo quando il brano non ne ha, così la riproduzione in corso occupa tutta la larghezza. Solo con i testi a fianco."
       },
+      "queueColumn": {
+        "title": "Coda di riproduzione accanto al testo",
+        "subtitle": "Dà alla coda di riproduzione una colonna propria mentre il testo mantiene la sua, se la finestra è abbastanza larga; altrimenti torna a essere una scheda. Si imposta anche con il pulsante della coda nella vista. Solo con i testi a fianco."
+      },
       "nativeFullscreen": {
         "title": "Schermo intero nativo",
         "subtitle": "Riempie tutto lo schermo all'apertura e ripristina la finestra alla chiusura. Disattiva per mantenere un overlay nella finestra (utile con più monitor)."
@@ -3473,7 +3482,9 @@
       "reset": "Ripristina aspetto",
       "showNextLine": "Mostra la riga successiva",
       "showProgress": "Mostra barra di avanzamento",
-      "hideOnPause": "Nascondi in pausa"
+      "hideOnPause": "Nascondi in pausa",
+      "hideTitle": "Nascondi titolo e artista dopo qualche secondo senza testo sincronizzato",
+      "wrapLines": "Manda a capo le righe troppo lunghe invece di rimpicciolirle"
     },
     "testTone": {
       "title": "Prova l'uscita",
@@ -3821,7 +3832,10 @@
     "scanningIn": "Scansione di {{dir}}",
     "doneErrors_one": "Impossibile elaborare {{count}} file",
     "doneErrors_other": "Impossibile elaborare {{count}} file",
-    "doneErrors_many": "Impossibile elaborare {{count}} file"
+    "doneErrors_many": "Impossibile elaborare {{count}} file",
+    "tooShort_one": "{{count}} file troppo breve, escluso",
+    "tooShort_other": "{{count}} file troppo brevi, esclusi",
+    "tooShort_many": "{{count}} file troppo brevi, esclusi"
   },
   "system": {
     "tray": {
@@ -3916,6 +3930,7 @@
   },
   "immersive": {
     "togglePanel": "Mostra / nascondi pannello",
+    "toggleQueue": "Mostra / nascondi coda di riproduzione",
     "panelTabs": "Schede del pannello",
     "theater": "Modalità teatro",
     "tracklist": {
@@ -4215,6 +4230,7 @@
         "already_held": "Già nella tua libreria, collegati: {{count}}",
         "unknown_track": "Sconosciuti al catalogo: {{count}}",
         "unsupported_format": "Formato non supportato: {{count}}",
+        "too_short": "Più brevi della durata minima: {{count}}",
         "hash_mismatch": "Contenuto inatteso: {{count}}",
         "not_indexed": "Non indicizzati dopo la copia: {{count}}",
         "failed": "Non riusciti: {{count}}"
@@ -4467,6 +4483,7 @@
       "alreadyCopied": "Già copiati in precedenza: {{n}}",
       "inLibrary": "Già nella libreria, saltati: {{n}}",
       "refused": "Cartelle rifiutate perché contengono una cartella della libreria: {{n}}",
+      "tooShort": "Troppo brevi, lasciati dov'erano: {{n}}",
       "errors": "Copie non riuscite: {{n}}",
       "truncated": "Limite raggiunto: trascina i file rimanenti in più gruppi.",
       "cancelled": "Copia interrotta; ciò che era già stato copiato è stato aggiunto."

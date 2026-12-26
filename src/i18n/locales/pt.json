@@ -2521,6 +2521,11 @@
       "title": "Analisar no arranque",
       "subtitle": "Voltar a analisar automaticamente as bibliotecas ao iniciar"
     },
+    "shortTracks": {
+      "title": "Ignorar ficheiros curtos",
+      "subtitle": "A partir da próxima análise, os ficheiros novos mais curtos do que a duração escolhida (toques, efeitos sonoros) não entram na biblioteca. As faixas que já lá estão permanecem.",
+      "minimum": "Duração mínima"
+    },
     "sortIgnoreArticles": {
       "title": "Ignorar artigos ao ordenar",
       "subtitle": "Coloca “The Beatles” na letra B, em artistas e álbuns."
@@ -3160,6 +3165,10 @@
         "title": "Ocultar a coluna sem letra",
         "subtitle": "Fecha a coluna da letra quando a faixa não tem, para que a reprodução atual ocupe toda a largura. Apenas com as letras em coluna."
       },
+      "queueColumn": {
+        "title": "Fila de reprodução ao lado da letra",
+        "subtitle": "Dá à fila de reprodução uma coluna própria enquanto a letra mantém a sua, quando a janela é suficientemente larga; caso contrário, volta a ser um separador. Também se define com o botão da fila na própria vista. Apenas com as letras em coluna."
+      },
       "nativeFullscreen": {
         "title": "Ecrã inteiro nativo",
         "subtitle": "Preenche todo o ecrã ao abrir e restaura a janela ao fechar. Desativa para manter uma sobreposição na janela (útil em vários monitores)."
@@ -3471,7 +3480,9 @@
       "reset": "Repor aspeto",
       "showNextLine": "Mostrar a linha seguinte",
       "showProgress": "Mostrar barra de progresso",
-      "hideOnPause": "Ocultar em pausa"
+      "hideOnPause": "Ocultar em pausa",
+      "hideTitle": "Ocultar o título e o artista após alguns segundos sem letra sincronizada",
+      "wrapLines": "Quebrar as linhas demasiado longas em vez de as reduzir"
     },
     "testTone": {
       "title": "Testar a saída",
@@ -3819,7 +3830,10 @@
     "scanningIn": "A analisar {{dir}}",
     "doneErrors_one": "{{count}} ficheiro falhou",
     "doneErrors_other": "{{count}} ficheiros falharam",
-    "doneErrors_many": "{{count}} ficheiros falharam"
+    "doneErrors_many": "{{count}} ficheiros falharam",
+    "tooShort_one": "{{count}} ficheiro demasiado curto, excluído",
+    "tooShort_other": "{{count}} ficheiros demasiado curtos, excluídos",
+    "tooShort_many": "{{count}} ficheiros demasiado curtos, excluídos"
   },
   "system": {
     "tray": {
@@ -3914,6 +3928,7 @@
   },
   "immersive": {
     "togglePanel": "Mostrar / ocultar painel",
+    "toggleQueue": "Mostrar / ocultar fila de reprodução",
     "panelTabs": "Separadores do painel",
     "theater": "Modo teatro",
     "tracklist": {
@@ -4213,6 +4228,7 @@
         "already_held": "Já na tua biblioteca, ligadas: {{count}}",
         "unknown_track": "Desconhecidas do catálogo: {{count}}",
         "unsupported_format": "Formato não suportado: {{count}}",
+        "too_short": "Mais curtos do que a duração mínima: {{count}}",
         "hash_mismatch": "Conteúdo inesperado: {{count}}",
         "not_indexed": "Não indexadas após a cópia: {{count}}",
         "failed": "Falharam: {{count}}"
@@ -4465,6 +4481,7 @@
       "alreadyCopied": "Já copiados antes: {{n}}",
       "inLibrary": "Já na biblioteca, ignorados: {{n}}",
       "refused": "Pastas recusadas por conterem uma pasta da biblioteca: {{n}}",
+      "tooShort": "Demasiado curtos, deixados onde estavam: {{n}}",
       "errors": "Cópias falhadas: {{n}}",
       "truncated": "Limite atingido: larga o resto em várias vezes.",
       "cancelled": "Cópia interrompida; o que já tinha sido copiado foi adicionado."

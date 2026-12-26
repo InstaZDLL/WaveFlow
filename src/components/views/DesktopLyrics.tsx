@@ -79,6 +79,16 @@ const EDGE_CURSOR: Record<ResizeDirection, string> = {
  *  ellipsis instead: below this it stops being readable at a glance. */
 const MIN_FIT_SCALE = 0.6;
 
+/** The steps between full size and that floor a wrapped text is tried at. */
+const WRAP_FIT_STEP = 0.05;
+
+/** How long the title and artist stay up over a track without synced
+ *  lyrics, when they are asked to go (`hideTitle`), in ms. */
+const TITLE_SHOWN_MS = 5000;
+
+/** Space between the lyrics and the progress bar, in px. */
+const PROGRESS_GAP = 6.4;
+
 /**
  * Both lines share this: one line, cut with an ellipsis only past
  * {@link MIN_FIT_SCALE}.
@@ -91,6 +101,12 @@ const MIN_FIT_SCALE = 0.6;
  * `desktopLyricsLineStyle`.
  */
 const LINE_CLASS = "desktop-lyrics-line max-w-full truncate text-center";
+
+/** The same line when it may take several rows (`wrapLines`): nothing
+ *  clips it, a single word wider than the window breaks too, and the rows
+ *  share the text out rather than leave one word on the last. */
+const WRAPPED_LINE_CLASS =
+  "desktop-lyrics-line max-w-full wrap-anywhere text-balance text-center";
 
 /**
  * The floating desktop lyrics window (issue #582): the line being sung,
@@ -111,7 +127,8 @@ const LINE_CLASS = "desktop-lyrics-line max-w-full truncate text-center";
 export function DesktopLyrics() {
   const { t } = useTranslation();
   const { currentTrack, playbackState, durationMs } = usePlayer();
-  const { lrcLines, isSynced, activeIndex, activeWordIndex } = useTrackLyrics();
+  const { lrcLines, isSynced, isFetching, activeIndex, activeWordIndex } =
+    useTrackLyrics();
   const { style } = useDesktopLyricsStyle();
   const { status, setLocked } = useDesktopLyricsStatus();
   const [hovered, setHovered] = useState(false);
@@ -130,7 +147,12 @@ export function DesktopLyrics() {
   let second: string | null = null;
   let first: ReactNode;
   if (activeLine) {
-    first = renderLine(activeLine, activeWordIndex, wordFillRef);
+    first = renderLine(
+      activeLine,
+      activeWordIndex,
+      wordFillRef,
+      style.wrapLines,
+    );
     // The row under the line: its translation, or — unless that preview
     // is turned off (#735) — the next line. A line the LRC stamped with
     // this one (#821) is its translation as far as the file is concerned;
@@ -152,6 +174,17 @@ export function DesktopLyrics() {
     first = "WaveFlow";
   }
 
+  // The title and artist stand in for the whole of a track without synced
+  // lyrics; asked to go, they do after a few seconds. Counted from the end
+  // of the lookup, so lyrics found late still find the window up. A radio
+  // keeps one id from song to song, hence the title and artist in the key.
+  const titleGone = useElapsed(
+    style.hideTitle && currentTrack && !isSynced && !isFetching
+      ? `${currentTrack.id}:${currentTrack.artist_name ?? ""}:${currentTrack.title}`
+      : null,
+    TITLE_SHOWN_MS,
+  );
+
   // What changes a line's natural width besides its text, so it is
   // measured again.
   const fitStyle = `${style.outlineWidth}:${style.letterSpacing}:${style.fontWeight}`;
@@ -162,17 +195,37 @@ export function DesktopLyrics() {
   const background = showChrome
     ? Math.max(style.backgroundOpacity, 35)
     : style.backgroundOpacity;
-  // Faded out while nothing is being played, when the user asked for it
+  // Faded out while nothing is being played, or once the title has been
+  // up long enough, when the user asked for it
   // (#814). `loading` is the gap between two tracks, not a pause: the
   // window stays up through it. The frame brings it back under the
   // pointer, so an unlocked window the user cannot see can still be
   // found, moved and closed.
   const faded =
-    style.hideOnPause &&
     !showChrome &&
-    (playbackState === "paused" ||
-      playbackState === "idle" ||
-      playbackState === "ended");
+    (titleGone ||
+      (style.hideOnPause &&
+        (playbackState === "paused" ||
+          playbackState === "idle" ||
+          playbackState === "ended")));
+
+  const progressThickness =
+    style.showProgress && durationMs > 0
+      ? Math.max(3, Math.round(style.fontSize / 12))
+      : 0;
+  const firstKey = `${fitStyle}:${currentTrack?.id ?? ""}:${activeIndex}:${activeLine?.text ?? currentTrack?.title ?? ""}`;
+  const firstStyle: CSSProperties = {
+    fontWeight: style.fontWeight,
+    color:
+      activeLine && !activeLine.words?.length
+        ? "var(--dl-highlight)"
+        : "var(--dl-text)",
+  };
+  const secondStyle: CSSProperties = {
+    fontWeight: desktopLyricsSecondWeight(style.fontWeight),
+    color: "var(--dl-text)",
+    opacity: 0.85,
+  };
 
   const rootStyle: CSSProperties = {
     backgroundColor: `rgba(0, 0, 0, ${background / 100})`,
@@ -264,41 +317,48 @@ export function DesktopLyrics() {
           </div>
         )}
 
-        <FitLine
-          size={style.fontSize}
-          fitKey={`${fitStyle}:${currentTrack?.id ?? ""}:${activeIndex}:${activeLine?.text ?? currentTrack?.title ?? ""}`}
-          look={style}
-          className={LINE_CLASS}
-          style={{
-            fontWeight: style.fontWeight,
-            color: activeLine?.words?.length
-              ? "var(--dl-text)"
-              : activeLine
-                ? "var(--dl-highlight)"
-                : "var(--dl-text)",
-          }}
-        >
-          {first}
-        </FitLine>
-        {second && (
-          <FitLine
-            size={Math.round(style.fontSize * DESKTOP_LYRICS_SECOND_SCALE)}
-            fitKey={`${fitStyle}:${second}`}
+        {style.wrapLines ? (
+          <WrappedLines
+            size={style.fontSize}
+            firstKey={firstKey}
             look={style}
-            className={LINE_CLASS}
-            style={{
-              fontWeight: desktopLyricsSecondWeight(style.fontWeight),
-              color: "var(--dl-text)",
-              opacity: 0.85,
-            }}
+            firstStyle={firstStyle}
+            second={second}
+            secondStyle={secondStyle}
+            reserved={
+              progressThickness > 0 ? progressThickness + PROGRESS_GAP : 0
+            }
           >
-            {second}
-          </FitLine>
+            {first}
+          </WrappedLines>
+        ) : (
+          <>
+            <FitLine
+              size={style.fontSize}
+              fitKey={firstKey}
+              look={style}
+              className={LINE_CLASS}
+              style={firstStyle}
+            >
+              {first}
+            </FitLine>
+            {second && (
+              <FitLine
+                size={Math.round(style.fontSize * DESKTOP_LYRICS_SECOND_SCALE)}
+                fitKey={`${fitStyle}:${second}`}
+                look={style}
+                className={LINE_CLASS}
+                style={secondStyle}
+              >
+                {second}
+              </FitLine>
+            )}
+          </>
         )}
-        {style.showProgress && durationMs > 0 && (
+        {progressThickness > 0 && (
           <ProgressBar
             durationMs={durationMs}
-            thickness={Math.max(3, Math.round(style.fontSize / 12))}
+            thickness={progressThickness}
             outlined={style.outlineWidth > 0}
           />
         )}
@@ -327,13 +387,13 @@ function ProgressBar({
   return (
     <div
       aria-hidden="true"
-      className="mt-[0.4em] w-full shrink-0 overflow-hidden rounded-full"
+      className="w-full shrink-0 overflow-hidden rounded-full"
       style={{
+        marginTop: PROGRESS_GAP,
         height: thickness,
         // The track in the text colour, faint; a dark rim when the text
         // has an outline, so the bar stays visible on a light desktop too.
-        backgroundColor:
-          "color-mix(in srgb, var(--dl-text) 25%, transparent)",
+        backgroundColor: "color-mix(in srgb, var(--dl-text) 25%, transparent)",
         boxShadow: outlined ? "0 0 0 1px rgba(0,0,0,0.55)" : undefined,
       }}
     >
@@ -446,20 +506,195 @@ function FitLine({
   );
 }
 
+/** The font size of a wrapped row: its own, times the scale the two rows
+ *  share, which `WrappedLines` puts on the element that holds them. */
+function wrappedSize(size: number): string {
+  return `calc(${size}px * var(--dl-scale))`;
+}
+
+/**
+ * The two rows when a long line may wrap: drawn at the chosen size, on as
+ * many rows as the window's width asks for. The window keeps the height
+ * the user gave it, so what can run out is that: the two rows then shrink
+ * together, down to {@link MIN_FIT_SCALE}, and past that the row under the
+ * line (its translation, or the next line) goes, for the line itself to
+ * have the room. A window too low even for that shows the top of the line.
+ *
+ * Measured like {@link FitLine}: from the chosen size every time, never
+ * from the size last applied, so it cannot oscillate, and with what React
+ * set put back before it returns.
+ */
+function WrappedLines({
+  size,
+  firstKey,
+  look,
+  firstStyle,
+  second,
+  secondStyle,
+  reserved,
+  children,
+}: {
+  size: number;
+  /** Changes with the line and with what changes its width. */
+  firstKey: string;
+  look: DesktopLyricsStyle;
+  firstStyle: CSSProperties;
+  second: string | null;
+  secondStyle: CSSProperties;
+  /** Height the progress bar takes under the rows, in px. */
+  reserved: number;
+  children: ReactNode;
+}) {
+  const holderRef = useRef<HTMLDivElement>(null);
+  const firstRef = useRef<HTMLParagraphElement>(null);
+  const secondRef = useRef<HTMLParagraphElement>(null);
+  const [fit, setFit] = useState({ scale: 1, second: true });
+  const secondKey = `${firstKey}:${second}`;
+  const firstLook = useDesktopLyricsLineStyle(firstRef, look, firstKey);
+  const secondLook = useDesktopLyricsLineStyle(secondRef, look, secondKey);
+
+  useLayoutEffect(() => {
+    const holder = holderRef.current;
+    const row = firstRef.current;
+    const panel = holder?.parentElement;
+    if (!holder || !row || !panel) return;
+    const measure = () => {
+      const under = secondRef.current;
+      const applied = holder.style.getPropertyValue("--dl-scale");
+      const shown = under?.style.display ?? "";
+      const room = panel.clientHeight - reserved;
+      const fits = (scale: number, withSecond: boolean) => {
+        holder.style.setProperty("--dl-scale", String(scale));
+        const last = withSecond && under ? under : row;
+        // Box to box, not the holder's height: a tight line spacing takes
+        // it off the rows as a negative margin, and the glyphs are drawn
+        // in the padding that makes up for it.
+        return (
+          last.getBoundingClientRect().bottom -
+            row.getBoundingClientRect().top <=
+          room
+        );
+      };
+      const largest = (withSecond: boolean): number | null => {
+        if (under) under.style.display = withSecond ? "" : "none";
+        const steps = Math.round((1 - MIN_FIT_SCALE) / WRAP_FIT_STEP);
+        for (let i = 0; i <= steps; i++) {
+          const scale = Number((1 - i * WRAP_FIT_STEP).toFixed(2));
+          if (fits(scale, withSecond)) return scale;
+        }
+        return null;
+      };
+      const both = largest(true);
+      const next =
+        both != null
+          ? { scale: both, second: true }
+          : { scale: largest(false) ?? MIN_FIT_SCALE, second: false };
+      holder.style.setProperty("--dl-scale", applied);
+      if (under) under.style.display = shown;
+      setFit((prev) =>
+        prev.scale === next.scale && prev.second === next.second ? prev : next,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    let active = true;
+    const refit = () => {
+      if (active) measure();
+    };
+    void document.fonts.ready.then(refit);
+    document.fonts.addEventListener("loadingdone", refit);
+    return () => {
+      active = false;
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", refit);
+    };
+  }, [
+    size,
+    secondKey,
+    reserved,
+    look.lineHeight,
+    firstLook.paddingLeft,
+    firstLook.paddingRight,
+    secondLook.paddingLeft,
+    secondLook.paddingRight,
+  ]);
+
+  return (
+    <div
+      ref={holderRef}
+      className="flex min-h-0 w-full flex-col items-center"
+      style={{ "--dl-scale": fit.scale } as CSSProperties}
+    >
+      <p
+        ref={firstRef}
+        dir="auto"
+        className={`${WRAPPED_LINE_CLASS} shrink-0`}
+        style={{ ...firstLook, ...firstStyle, fontSize: wrappedSize(size) }}
+      >
+        {children}
+      </p>
+      {second && (
+        <p
+          ref={secondRef}
+          dir="auto"
+          className={`${WRAPPED_LINE_CLASS} shrink-0`}
+          style={{
+            ...secondLook,
+            ...secondStyle,
+            fontSize: wrappedSize(
+              Math.round(size * DESKTOP_LYRICS_SECOND_SCALE),
+            ),
+            display: fit.second ? undefined : "none",
+          }}
+        >
+          {second}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Whether `key` has been the same for `ms`. `null` never has; another key
+ *  starts over. */
+function useElapsed(key: string | null, ms: number): boolean {
+  const [elapsed, setElapsed] = useState<string | null>(null);
+  useEffect(() => {
+    if (key === null) return;
+    const timer = window.setTimeout(() => setElapsed(key), ms);
+    return () => {
+      window.clearTimeout(timer);
+      setElapsed(null);
+    };
+  }, [key, ms]);
+  return key !== null && elapsed === key;
+}
+
+/** Scripts written without spaces between their words, where a line may
+ *  break after any character. */
+const UNSPACED_SCRIPT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
 /**
  * The current line, word by word when it is word-timed: words already
  * sung take the highlight colour, the one being sung fills across, the
  * rest keep the text colour. Same two-layer technique as the immersive
  * column (`.karaoke-word` in `app.css`).
+ *
+ * `wraps`: the line may take several rows. Each timed part is a box of its
+ * own, and a row may break between any two boxes: a word sung in parts
+ * (`Hel` + `lo`) is held together in one more box, which only breaks when
+ * the word alone is wider than the window.
  */
 function renderLine(
   line: LyricsLine,
   activeWordIndex: number,
   wordFillRef: (el: HTMLElement | null) => void,
+  wraps: boolean,
 ) {
   if (!line.words || line.words.length === 0) return line.text || " ";
   const separators = wordSeparators(line.words);
-  return line.words.map((word, wi) => {
+  const parts = line.words.map((word, wi) => {
     const sung = wi < activeWordIndex;
     const active = wi === activeWordIndex;
     return (
@@ -479,10 +714,30 @@ function renderLine(
             </span>
           )}
         </span>
-        {separators[wi]}
+        {!wraps && separators[wi]}
       </Fragment>
     );
   });
+  if (!wraps) return parts;
+  const rows: ReactNode[] = [];
+  let from = 0;
+  separators.forEach((separator, wi) => {
+    if (separator === "" && wi < parts.length - 1) return;
+    const word = parts.slice(from, wi + 1);
+    const text = line.words?.slice(from, wi + 1).map((w) => w.text) ?? [];
+    rows.push(
+      <Fragment key={from}>
+        {word.length > 1 && !UNSPACED_SCRIPT.test(text.join("")) ? (
+          <span className="inline-block max-w-full">{word}</span>
+        ) : (
+          word
+        )}
+        {separator}
+      </Fragment>,
+    );
+    from = wi + 1;
+  });
+  return rows;
 }
 
 /**

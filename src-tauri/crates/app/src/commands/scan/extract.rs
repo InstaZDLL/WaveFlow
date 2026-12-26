@@ -508,6 +508,57 @@ pub(super) fn extract_network_file(
     ))
 }
 
+/// How long a file read by lofty plays, in milliseconds (0 when nothing says),
+/// and the decoder's own answer when it had to be asked: lofty answers 0 for
+/// the length of a WavPack file that does not state one, and for the channels
+/// of a multichannel one, and a duration of 0 is what the engine takes for a
+/// live stream.
+fn length_of(
+    path: &Path,
+    tagged: &lofty::file::TaggedFile,
+) -> (i64, Option<waveflow_core::scanner::extract::StreamInfo>) {
+    let props = tagged.properties();
+    let stream = (matches!(
+        tagged.file_type(),
+        lofty::file::FileType::WavPack | lofty::file::FileType::Ape
+    ) && (props.duration().is_zero() || props.channels() == Some(0)))
+    .then(|| waveflow_core::scanner::extract::probe_playable_stream(path))
+    .flatten();
+    let duration_ms = match &stream {
+        Some(stream) if props.duration().is_zero() => stream.duration_ms,
+        // The header's length, unless the file was cut short of it.
+        _ => waveflow_core::audio_format::held_duration_ms(path)
+            .unwrap_or(props.duration().as_millis() as i64),
+    };
+    (duration_ms, stream)
+}
+
+/// How long the local file at `path` plays, as a scan of it would store it,
+/// without hashing it or reading the rest: what a drop asks before copying.
+/// `None` when it cannot be read, which is the scan's to report.
+pub(crate) fn read_duration_ms(path: &Path) -> Option<i64> {
+    use waveflow_core::audio_format::dsd::parser::{parse_dff, parse_dsf};
+
+    let extension = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    if let Some(ext @ ("dsf" | "dff")) = extension.as_deref() {
+        let mut file = std::fs::File::open(path).ok()?;
+        let layout = if ext == "dsf" {
+            parse_dsf(&mut file).ok()?
+        } else {
+            parse_dff(&mut file).ok()?
+        };
+        return Some(layout.duration_ms() as i64);
+    }
+    if let Ok(tagged) = waveflow_core::scanner::extract::read_tagged_file(path) {
+        return Some(length_of(path, &tagged).0);
+    }
+    waveflow_core::tagio::chapter_nesting::check_file(path).ok()?;
+    waveflow_core::scanner::extract::probe_playable_stream(path).map(|stream| stream.duration_ms)
+}
+
 /// What the tags say, as an `ExtractedFile`. `stamp` is the file's size,
 /// modification time and hash; `decoder_channels` the count that wins over
 /// lofty's; the two closures read what lies outside the parsed tag, which a
@@ -524,21 +575,7 @@ fn from_tagged(
 ) -> ExtractedFile {
     let (size, modified_ms, hash) = stamp;
     let props = tagged.properties();
-    // lofty answers 0 for the length of a WavPack file that does not state one,
-    // and for the channels of a multichannel one. A duration of 0 is what the
-    // engine takes for a live stream, so the decoder is asked instead.
-    let stream = (matches!(
-        tagged.file_type(),
-        lofty::file::FileType::WavPack | lofty::file::FileType::Ape
-    ) && (props.duration().is_zero() || props.channels() == Some(0)))
-    .then(|| waveflow_core::scanner::extract::probe_playable_stream(path))
-    .flatten();
-    let duration_ms = match &stream {
-        Some(stream) if props.duration().is_zero() => stream.duration_ms,
-        // The header's length, unless the file was cut short of it.
-        _ => waveflow_core::audio_format::held_duration_ms(path)
-            .unwrap_or(props.duration().as_millis() as i64),
-    };
+    let (duration_ms, stream) = length_of(path, &tagged);
     let bitrate = props.audio_bitrate().map(|b| b as i64);
     let sample_rate = props.sample_rate().map(|s| s as i64);
     let channels = decoder_channels.or_else(|| match props.channels() {

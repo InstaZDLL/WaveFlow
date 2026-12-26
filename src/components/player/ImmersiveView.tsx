@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   X,
   Clapperboard,
+  ListMusic,
   PanelBottom,
   PanelRight,
   Mic2,
@@ -31,6 +32,7 @@ import {
   IMMERSIVE_PREFS_EVENT,
   useImmersivePrefs,
 } from "../../hooks/useImmersivePrefs";
+import { useProfile } from "../../hooks/useProfile";
 import { setProfileSetting } from "../../lib/tauri/profile";
 import { playerHoldDisplay } from "../../lib/tauri/player";
 import { useTrackCanvas } from "../../hooks/useTrackCanvas";
@@ -45,6 +47,7 @@ import { PrecomputedBlur } from "../common/PrecomputedBlur";
 import { resolveArtwork } from "../../lib/tauri/artwork";
 import { ImmersiveNowPlaying } from "./ImmersiveNowPlaying";
 import { ImmersiveSidePanel, type ImmersiveTab } from "./ImmersiveSidePanel";
+import { ImmersiveQueueTab } from "./ImmersiveQueueTab";
 import { ImmersiveLyricsColumn } from "./ImmersiveLyricsColumn";
 import { ImmersiveShareButton } from "./ImmersiveShareButton";
 import { shareableLyricLines } from "../../lib/lyricsCard";
@@ -70,6 +73,13 @@ const PORTRAIT_NARROW_BREAKPOINT = 600;
  *  room and push the transport out of a column that does not scroll; at
  *  1000 px the cover still keeps about 8rem. */
 const STACKED_MIN_HEIGHT = 1000;
+/** What the queue's own column asks for, in layout pixels. Three columns
+ *  leave now-playing about 530 px at this width, what the two leave it at
+ *  their own floor, and enough for the transport row. */
+const QUEUE_COLUMN_MIN_WIDTH = 1240;
+/** On a portrait window the queue shares the row below now-playing with
+ *  the lyrics, and only has to leave them a readable width. */
+const PORTRAIT_QUEUE_COLUMN_MIN_WIDTH = 800;
 
 /**
  * Theater mode lays the view out as if the window were this wide and
@@ -125,7 +135,10 @@ interface ImmersiveViewProps {
  *  - **merged** (pref ON + wide window): now-playing on the left + a
  *    tabbed control panel ([`ImmersiveSidePanel`] — Lyrics / Queue) on
  *    the right — below it on a portrait window (#1077); a `PanelRight`
- *    (`PanelBottom`) button hides/shows the panel.
+ *    (`PanelBottom`) button hides/shows the panel. The Queue button, in
+ *    the opposite corner, gives the play queue a column of its own there
+ *    while the lyrics keep theirs (`immersive.queue_column`, discussion
+ *    #1268), on a window with room for the three.
  *  - **classic** (pref OFF or narrow window): now-playing fullscreen with
  *    a Mic2 button flipping to a lyrics-only fullscreen — the pre-#328
  *    behaviour, deliberately left intact (no panel, no queue).
@@ -158,13 +171,22 @@ export function ImmersiveView({
     useNativeFullscreen,
     hideEmptyLyrics,
     theaterMode,
+    queueColumn,
     loaded: prefsLoaded,
   } = useImmersivePrefs();
-  // The view's own toggle answers at once; the stored pref catches up.
-  const [theaterOverride, setTheaterOverride] = useState<boolean | null>(
+  const {
+    value: theater,
+    overridden: theaterOverridden,
+    toggle: toggleTheater,
+  } = usePrefToggle(
+    IMMERSIVE_PREF_KEYS.theaterMode,
+    theaterMode,
     startsInTheater ? true : null,
   );
-  const theater = theaterOverride ?? theaterMode;
+  const { value: queueWanted, toggle: toggleQueuePref } = usePrefToggle(
+    IMMERSIVE_PREF_KEYS.queueColumn,
+    queueColumn,
+  );
   const openClip = useOpenClip();
   const clipShown = openClip !== null;
   // The track's music video, when one is open over it: whether its lyrics
@@ -310,6 +332,15 @@ export function ImmersiveView({
   // it on a portrait window. Theater mode follows the same rule — a TV
   // turned on its side wants its tracklist below the cover too.
   const panelBelow = dual && portrait;
+  // The queue in a column of its own, the lyrics staying in theirs: at the
+  // other end of a landscape window, beside the lyrics in the row below on
+  // a portrait one. Without the room, or in the classic view, the setting
+  // waits and the queue is a tab again.
+  const queueFits =
+    dual &&
+    viewportWidth / theaterZoom >=
+      (portrait ? PORTRAIT_QUEUE_COLUMN_MIN_WIDTH : QUEUE_COLUMN_MIN_WIDTH);
+  const queueBeside = queueWanted && queueFits && currentTrack !== null;
 
   // Static source for the blurred backdrop: a pre-resized variant or
   // nothing. Never a library track's `artwork_path`, which can be the
@@ -327,7 +358,10 @@ export function ImmersiveView({
     streamBackdrop;
 
   // Dual: which tab the control panel shows + whether it's open.
-  const [activeTab, setActiveTab] = useState<ImmersiveTab>("lyrics");
+  const [chosenTab, setActiveTab] = useState<ImmersiveTab>("lyrics");
+  // The queue has no tab while it has its column.
+  const activeTab: ImmersiveTab =
+    queueBeside && chosenTab === "queue" ? "lyrics" : chosenTab;
   const [panelOpen, setPanelOpen] = useState(true);
   // Classic: which of the two fullscreens is visible. Opening via the
   // lyrics button lands on lyrics.
@@ -388,39 +422,25 @@ export function ImmersiveView({
   const toggleClassicLyrics = () =>
     setClassicSide((s) => (s === "lyrics" ? "nowPlaying" : "lyrics"));
 
-  // ── Theater mode ─────────────────────────────────────────────────
-  // Writes go one after the other, so two quick toggles cannot store the
-  // first value last; only the latest one's failure undoes the toggle.
-  const theaterWritesRef = useRef<Promise<void>>(Promise.resolve());
-  const theaterWriteSeqRef = useRef(0);
-  const toggleTheater = () => {
-    const next = !theater;
-    const seq = ++theaterWriteSeqRef.current;
-    setTheaterOverride(next);
-    const write = theaterWritesRef.current.then(async () => {
-      await setProfileSetting(
-        IMMERSIVE_PREF_KEYS.theaterMode,
-        next ? "true" : "false",
-        "bool",
-      );
-      window.dispatchEvent(new CustomEvent(IMMERSIVE_PREFS_EVENT));
-    });
-    theaterWritesRef.current = write.catch(() => undefined);
-    write.catch((err) => {
-      console.error("[ImmersiveView] save theater mode failed", err);
-      // Back to what is stored, which the failed write did not change.
-      if (seq === theaterWriteSeqRef.current) setTheaterOverride(null);
-    });
+  // The queue beside the lyrics: turning it on brings them up in the panel
+  // rather than the tracklist, which lists what the queue column does.
+  const toggleQueue = () => {
+    if (!queueWanted) setActiveTab("lyrics");
+    toggleQueuePref();
   };
 
+  // ── Theater mode ─────────────────────────────────────────────────
   // Entering theater mode opens the panel on the tracklist — unless the
-  // view was opened for its lyrics and is only starting in theater mode.
+  // view was opened for its lyrics and is only starting in theater mode, or
+  // the queue has its column, which lists the same tracks. Decided once the
+  // prefs are known: a view that starts in theater mode would otherwise
+  // take the queue for having no column.
   const [theaterShown, setTheaterShown] = useState(false);
-  if (theater !== theaterShown) {
+  if (prefsLoaded && theater !== theaterShown) {
     setTheaterShown(theater);
     if (theater) {
       setPanelOpen(true);
-      if (theaterOverride !== null || initialTab !== "lyrics") {
+      if (!queueBeside && (theaterOverridden || initialTab !== "lyrics")) {
         setActiveTab("tracklist");
       }
     }
@@ -770,10 +790,40 @@ export function ImmersiveView({
             </button>
           </div>
 
+          {/* The queue's column opens under its button, in the corner the
+            bar leaves free: one more button in the bar would take room
+            from the panel's tabs, on every window. Only when there is
+            room for the column (never a dead control). After the bar, so
+            the view still opens with the focus on the panel's button. */}
+          {currentTrack && queueFits && (
+            <div
+              data-theater-chrome
+              className="absolute top-0 start-0 z-10 px-6 py-6 pointer-events-none *:pointer-events-auto"
+            >
+              <button
+                type="button"
+                onClick={toggleQueue}
+                aria-label={t("immersive.toggleQueue")}
+                aria-pressed={queueBeside}
+                title={t("immersive.toggleQueue")}
+                className={`p-2.5 rounded-full transition-colors ${
+                  queueBeside
+                    ? "bg-white/25 text-white"
+                    : "bg-white/10 hover:bg-white/20 text-white/80"
+                }`}
+              >
+                <ListMusic size={22} />
+              </button>
+            </div>
+          )}
+
           {/* Columns — or rows, with the panel below on a portrait window. */}
           <div
             className={`flex-1 flex min-h-0${panelBelow ? " flex-col" : ""}`}
           >
+            {queueBeside && !panelBelow && (
+              <QueueColumn className="w-1/5 min-w-68 shrink-0 border-e border-white/10" />
+            )}
             {showNowPlaying && (
               <div
                 // Stacked, the column is a size container: the cover is
@@ -804,24 +854,42 @@ export function ImmersiveView({
               below on a portrait window. Below, the floating buttons sit
               over now-playing, not over the panel, so the panel does not
               measure them: its tabs have the whole line. */}
-            {dual && panelShown && currentTrack && (
-              <div
-                className={
-                  panelBelow
-                    ? "min-h-0 h-[45%] shrink-0 border-t border-white/10"
-                    : "min-w-0 w-2/5 border-s border-white/10"
-                }
-              >
-                <ImmersiveSidePanel
-                  track={currentTrack}
-                  lyrics={shownLyrics}
-                  lyricsNotice={lyricsNotice}
-                  activeTab={activeTab}
-                  onTabChange={setActiveTab}
-                  buttonBarRef={panelBelow ? undefined : buttonBarRef}
-                />
-              </div>
-            )}
+            {((dual && panelShown) || (panelBelow && queueBeside)) &&
+              currentTrack && (
+                <div
+                  className={
+                    panelBelow
+                      ? "min-h-0 h-[45%] shrink-0 border-t border-white/10 flex"
+                      : `min-w-0 shrink-0 border-s border-white/10 ${
+                          queueBeside ? "w-[36%]" : "w-2/5"
+                        }`
+                  }
+                >
+                  {queueBeside && panelBelow && (
+                    <QueueColumn
+                      below
+                      className={
+                        panelShown
+                          ? "w-2/5 shrink-0 border-e border-white/10"
+                          : "flex-1 min-w-0"
+                      }
+                    />
+                  )}
+                  {panelShown && (
+                    <div className="h-full min-w-0 flex-1">
+                      <ImmersiveSidePanel
+                        track={currentTrack}
+                        lyrics={shownLyrics}
+                        lyricsNotice={lyricsNotice}
+                        activeTab={activeTab}
+                        onTabChange={setActiveTab}
+                        buttonBarRef={panelBelow ? undefined : buttonBarRef}
+                        queueBeside={queueBeside}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             {/* CLASSIC view → lyrics-only fullscreen (pre-#328 behaviour). */}
             {!dual && classicSide === "lyrics" && currentTrack && (
               <div className="min-w-0 flex-1">
@@ -888,6 +956,72 @@ export function ImmersiveView({
       )}
     </div>
   );
+}
+
+/** The play queue in a column of its own, beside the lyrics (discussion
+ *  #1268), titled on the line of the view's buttons: past the one that
+ *  opened it, which floats over the column's corner — or, `below`
+ *  now-playing on a portrait window, just under the border like the tabs
+ *  beside it. */
+function QueueColumn({
+  className,
+  below = false,
+}: {
+  className: string;
+  below?: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <section
+      aria-label={t("queue.title")}
+      className={`h-full min-h-0 flex flex-col text-white ${className}`}
+    >
+      <div
+        className={`shrink-0 pb-4 pe-6 ${below ? "ps-7 pt-4" : "ps-20 pt-6"}`}
+      >
+        <h2 className="min-h-10.5 flex items-center text-sm font-medium text-white/90">
+          {t("queue.title")}
+        </h2>
+      </div>
+      <ImmersiveQueueTab />
+    </section>
+  );
+}
+
+/**
+ * A pref of the view toggled from the view itself: it answers at once, the
+ * stored one catches up. `initial` stands in for it for this visit, without
+ * writing anything (`overridden`: so does a toggle made here).
+ *
+ * Writes go one after the other, so two quick toggles cannot store the
+ * first value last; only the latest one's failure undoes the toggle.
+ */
+function usePrefToggle(
+  key: string,
+  stored: boolean,
+  initial: boolean | null = null,
+) {
+  const profileId = useProfile().activeProfile?.id ?? null;
+  const [override, setOverride] = useState<boolean | null>(initial);
+  const value = override ?? stored;
+  const writesRef = useRef<Promise<void>>(Promise.resolve());
+  const seqRef = useRef(0);
+  const toggle = useCallback(() => {
+    const next = !value;
+    const seq = ++seqRef.current;
+    setOverride(next);
+    const write = writesRef.current.then(async () => {
+      await setProfileSetting(key, next ? "true" : "false", "bool", profileId);
+      window.dispatchEvent(new CustomEvent(IMMERSIVE_PREFS_EVENT));
+    });
+    writesRef.current = write.catch(() => undefined);
+    write.catch((err) => {
+      console.error(`[ImmersiveView] save ${key} failed`, err);
+      // Back to what is stored, which the failed write did not change.
+      if (seq === seqRef.current) setOverride(null);
+    });
+  }, [key, value, profileId]);
+  return { value, overridden: override !== null, toggle };
 }
 
 /**

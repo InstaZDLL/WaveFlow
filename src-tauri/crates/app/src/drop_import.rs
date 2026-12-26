@@ -24,10 +24,13 @@
 //! - **A file already copied is not copied again.** One at the target with
 //!   the same name and size is taken as this file; one with the same name
 //!   and another size gets a numbered name.
+//! - **A file too short for the profile is not copied**
+//!   ([`leave_short_out`]), nor what comes with it alone: the scan would
+//!   keep it out of the library.
 //! - A copy is written under a temporary name and renamed when complete,
 //!   so neither the watcher nor a scan ever indexes half a file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -35,7 +38,7 @@ use serde::Serialize;
 use waveflow_core::scanner::extract::FOLDER_COVER_EXTENSIONS;
 use waveflow_core::scanner::folders::{overlap, FolderRelation};
 
-use crate::commands::scan::ScanSummary;
+use crate::commands::scan::{read_duration_ms, Held, MinDuration, ScanSummary};
 
 /// The managed folder's name under the user's music folder.
 pub const MANAGED_FOLDER_NAME: &str = "WaveFlow";
@@ -68,6 +71,8 @@ pub struct DropImportSummary {
     pub in_library: u32,
     /// Dropped folders holding a library folder, refused.
     pub refused: u32,
+    /// Audio files under the profile's minimum length, left where they were.
+    pub too_short: u32,
     /// Entries that could not be read, files that could not be copied.
     pub errors: u32,
     /// The drop held more than [`MAX_FILES`] files; the rest were left.
@@ -250,6 +255,96 @@ fn plan_folder(
     true
 }
 
+/// Take out of `plan` the audio files `min_duration` keeps out of the library,
+/// with their lyrics, and the covers and loose lyrics of a folder that has no
+/// other audio left: copied, they would lie in the music folder with no view to
+/// show them. Says how many audio files that is. One the managed folder already
+/// has is left in, to be told as already copied, and so is one with the bytes
+/// of a track (`held`), which the scan takes: a file put back from a backup
+/// finds its row again. Blocking: reads the length of each file, asking
+/// `should_stop` as it goes.
+pub fn leave_short_out(
+    plan: &mut Plan,
+    managed: &Path,
+    min_duration: MinDuration,
+    held: &Held,
+    should_stop: &dyn Fn() -> bool,
+) -> u32 {
+    if !min_duration.is_on() {
+        return 0;
+    }
+    let mut short: HashSet<PathBuf> = HashSet::new();
+    for copy in plan.copies.iter().filter(|copy| is_audio(&copy.from)) {
+        if should_stop() {
+            plan.stopped = true;
+            return 0;
+        }
+        if !read_duration_ms(&copy.from).is_some_and(|ms| min_duration.keeps_out(ms)) {
+            continue;
+        }
+        // A file that cannot be asked stays in: its copy reports the error.
+        let kept = !matches!(landing(&copy.from, &copy.to), Ok(Copied::New(_)))
+            || std::fs::metadata(&copy.from)
+                .is_ok_and(|meta| held.has(&copy.from, meta.len() as i64, None));
+        if !kept {
+            short.insert(copy.from.clone());
+        }
+    }
+    if short.is_empty() {
+        return 0;
+    }
+    // The folders of the copy, up to the managed one, that hold audio to copy
+    // and those that hold audio left out, at any depth.
+    let folders = |to: &Path| -> Vec<PathBuf> {
+        to.ancestors()
+            .skip(1)
+            .take_while(|dir| *dir != managed)
+            .map(Path::to_path_buf)
+            .collect()
+    };
+    let mut kept: HashSet<PathBuf> = HashSet::new();
+    let mut emptied: HashSet<PathBuf> = HashSet::new();
+    for copy in plan.copies.iter().filter(|copy| is_audio(&copy.from)) {
+        if short.contains(&copy.from) {
+            emptied.extend(folders(&copy.to));
+        } else {
+            kept.extend(folders(&copy.to));
+        }
+    }
+    // The lyrics planned with a file left out may be another's of the same name
+    // (`song.flac` beside a short `song.wav`), which then takes them.
+    let mut lyrics: HashMap<(PathBuf, String), Vec<PathBuf>> = HashMap::new();
+    for copy in plan
+        .copies
+        .iter_mut()
+        .filter(|copy| short.contains(&copy.from))
+    {
+        if let Some(key) = stem_key(&copy.from) {
+            lyrics.entry(key).or_default().append(&mut copy.lyrics);
+        }
+    }
+    plan.copies.retain_mut(|copy| {
+        if is_audio(&copy.from) {
+            if short.contains(&copy.from) {
+                return false;
+            }
+            if let Some(theirs) = stem_key(&copy.from).and_then(|key| lyrics.remove(&key)) {
+                for path in theirs {
+                    // Files dropped one by one each have them already.
+                    if !copy.lyrics.contains(&path) {
+                        copy.lyrics.push(path);
+                    }
+                }
+            }
+            return true;
+        }
+        !folders(&copy.to)
+            .iter()
+            .any(|dir| emptied.contains(dir) && !kept.contains(dir))
+    });
+    short.len() as u32
+}
+
 /// A file's folder and lower-cased stem: the key that pairs lyrics with
 /// their audio file.
 fn stem_key(path: &Path) -> Option<(PathBuf, String)> {
@@ -325,6 +420,15 @@ pub enum Copied {
 /// Copy `from` to `to`, or to `to` numbered when another file holds that
 /// name, through a temporary name renamed when complete.
 pub fn copy_one(from: &Path, to: &Path) -> std::io::Result<Copied> {
+    let landing = landing(from, to)?;
+    if let Copied::New(target) = &landing {
+        write_through_part(from, target)?;
+    }
+    Ok(landing)
+}
+
+/// Where [`copy_one`] puts `from`, before anything is written.
+fn landing(from: &Path, to: &Path) -> std::io::Result<Copied> {
     let size = std::fs::metadata(from)?.len();
     let mut target = to.to_path_buf();
     let mut n = 1u32;
@@ -344,7 +448,6 @@ pub fn copy_one(from: &Path, to: &Path) -> std::io::Result<Copied> {
             Err(err) => return Err(err),
         }
     }
-    write_through_part(from, &target)?;
     Ok(Copied::New(target))
 }
 

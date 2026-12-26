@@ -10,13 +10,16 @@ mod folder;
 mod legacy_text;
 mod moved;
 mod progress;
+mod short_files;
 mod walk;
 
 pub use artist_images::*;
+pub(crate) use extract::read_duration_ms;
 pub(crate) use extract::read_file_rating;
 use extract::*;
 pub use folder::*;
 pub use progress::*;
+pub(crate) use short_files::{Held, MinDuration};
 use walk::*;
 
 #[cfg(test)]
@@ -36,3 +39,6 @@ mod lock_turn_tests;
 
 #[cfg(test)]
 mod smart_playlist_tests;
+
+#[cfg(test)]
+mod short_files_tests;

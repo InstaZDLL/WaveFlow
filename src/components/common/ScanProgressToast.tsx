@@ -10,6 +10,8 @@ interface ScanProgress {
   added: number;
   updated: number;
   skipped: number;
+  /** Files kept out for being shorter than the profile's minimum. */
+  too_short: number;
   errors: number;
   done: boolean;
   /** The user stopped it. The counts below are still what the run
@@ -82,8 +84,16 @@ export function ScanProgressToast() {
   // the place that depends on it.
   if (progress == null || dismissed || !progress.done) return null;
 
-  const { current, total, added, updated, skipped, errors, cancelled } =
-    progress;
+  const {
+    current,
+    total,
+    added,
+    updated,
+    skipped,
+    too_short: tooShort,
+    errors,
+    cancelled,
+  } = progress;
   // How far the walk got. Only meaningful for a scan that stopped:
   // a completed one is at 100% by definition, and says so in words.
   const percent =
@@ -160,6 +170,11 @@ export function ScanProgressToast() {
                 correct whether or not it reached the end. */}
             {t("scanProgress.doneSubtitle", { added, updated, skipped })}
           </div>
+          {tooShort > 0 && (
+            <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+              {t("scanProgress.tooShort", { count: tooShort })}
+            </div>
+          )}
           {cancelled && (
             <>
               {/* The one place the distance covered is worth a bar: a
