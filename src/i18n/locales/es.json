@@ -5386,6 +5386,12 @@
     "sortName": "Alfabético",
     "sortRecent": "Recientes",
     "noMatch": "No se encontró ninguna lista",
-    "holds": "Ya está en una lista de esta carpeta"
+    "holds": "Ya está en una lista de esta carpeta",
+    "unavailable": {
+      "radio": "Una radio no se puede añadir a una lista",
+      "podcast": "Un episodio no se puede añadir a una lista",
+      "file": "Importa este archivo para añadirlo a una lista",
+      "server": "Esta pista está en el servidor, no en tu biblioteca"
+    }
   }
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  ListPlus,
   MessageSquareQuote,
   MoreHorizontal,
   Users,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 
 import type { SleepTimerStatus } from "../../hooks/useSleepTimer";
+import { useAddPlayingToPlaylist } from "../../hooks/useAddPlayingToPlaylist";
 import { useDesktopLyricsStatus } from "../../hooks/useDesktopLyricsStatus";
 import { ToggleSwitch } from "../common/ToggleSwitch";
 import { usePlayer } from "../../hooks/usePlayer";
@@ -42,6 +44,9 @@ const PODCAST_BACK_MS = 15_000;
 const PODCAST_FORWARD_MS = 30_000;
 
 interface MoreActionsMenuProps {
+  /** When `true`, "Add to playlist" has its button in the bar, and is here
+   *  only in a window too narrow for that button. */
+  pinAddToPlaylist: boolean;
   /** When `true`, A-B loop is pinned as a primary button in the bar
    *  and the overflow menu doesn't duplicate it. */
   pinAbLoop: boolean;
@@ -60,7 +65,8 @@ interface MoreActionsMenuProps {
 }
 
 /**
- * Overflow popover for the player bar's secondary actions. Hosts
+ * Overflow popover for the player bar's secondary actions. Hosts "Add to
+ * playlist" when the bar does not show its button,
  * Sleep timer, A-B loop, playback speed, EQ presets, the desktop
  * lyrics window (#582) and, during a podcast episode, the jumps back and
  * forward, its chapters and its transcript. Sleep timer / A-B loop / EQ can be pinned to
@@ -68,6 +74,7 @@ interface MoreActionsMenuProps {
  * menu always has something in it.
  */
 export function MoreActionsMenu({
+  pinAddToPlaylist,
   pinAbLoop,
   pinSleepTimer,
   pinEqPreset,
@@ -105,6 +112,8 @@ export function MoreActionsMenu({
   const [isOpen, setIsOpen] = useState(false);
   const [customMinutes, setCustomMinutes] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const addPlaying = useAddPlayingToPlaylist();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -177,6 +186,7 @@ export function MoreActionsMenu({
   return (
     <div ref={containerRef} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setIsOpen((open) => !open)}
         data-tour="more"
@@ -221,6 +231,33 @@ export function MoreActionsMenu({
             style={{ transformOrigin: endCornerOrigin("bottom") }}
             className="absolute bottom-full end-0 mb-3 w-72 max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain p-1 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl z-50"
           >
+            {addPlaying && (
+              <div className={pinAddToPlaylist ? "min-[1100px]:hidden" : ""}>
+                <button
+                  type="button"
+                  aria-disabled={addPlaying.refused || undefined}
+                  onClick={() => {
+                    if (addPlaying.refused || !triggerRef.current) return;
+                    setIsOpen(false);
+                    addPlaying.toggle(triggerRef.current);
+                  }}
+                  className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-start text-sm transition-colors ${
+                    addPlaying.refused
+                      ? "text-zinc-400 dark:text-zinc-500 cursor-not-allowed"
+                      : "text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  }`}
+                >
+                  <ListPlus
+                    size={14}
+                    className="shrink-0 text-zinc-400"
+                    aria-hidden="true"
+                  />
+                  {addPlaying.label}
+                </button>
+                <div className="my-1 h-px bg-zinc-100 dark:bg-zinc-800" />
+              </div>
+            )}
+
             {/* Back to a paused station's live edge: only while behind
                 it, so the menu does not offer what would change nothing. */}
             {timeshift.isBehind && (

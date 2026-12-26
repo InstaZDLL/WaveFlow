@@ -172,6 +172,7 @@ export const SETTINGS_CATEGORIES = [
           "settings.hiResBadge.subtitle",
           "settings.scrollTitles.title",
           "settings.scrollTitles.subtitle",
+          "trackActions.addToPlaylist",
           "settings.playerBarLayout.buttons.abLoop",
           "settings.playerBarLayout.buttons.sleepTimer",
           "settings.playerBarLayout.buttons.eqPreset",

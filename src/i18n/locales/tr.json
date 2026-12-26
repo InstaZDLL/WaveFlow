@@ -5232,6 +5232,12 @@
     "sortName": "Alfabetik",
     "sortRecent": "Son kullanılanlar",
     "noMatch": "Çalma listesi bulunamadı",
-    "holds": "Bu klasördeki bir çalma listesinde zaten var"
+    "holds": "Bu klasördeki bir çalma listesinde zaten var",
+    "unavailable": {
+      "radio": "Radyo istasyonu çalma listesine eklenemez",
+      "podcast": "Bölüm çalma listesine eklenemez",
+      "file": "Çalma listesine eklemek için bu dosyayı içe aktarın",
+      "server": "Bu parça kitaplığınızda değil, sunucuda"
+    }
   }
 }

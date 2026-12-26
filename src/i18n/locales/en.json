@@ -5232,6 +5232,12 @@
     "sortName": "Alphabetical",
     "sortRecent": "Recent",
     "noMatch": "No playlist found",
-    "holds": "Already in a playlist of this folder"
+    "holds": "Already in a playlist of this folder",
+    "unavailable": {
+      "radio": "A radio station can’t go into a playlist",
+      "podcast": "An episode can’t go into a playlist",
+      "file": "Import this file to add it to a playlist",
+      "server": "This track is on the server, not in your library"
+    }
   }
 }

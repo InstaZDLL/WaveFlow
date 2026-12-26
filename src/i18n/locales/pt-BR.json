@@ -5399,6 +5399,12 @@
     "sortName": "Alfabética",
     "sortRecent": "Recentes",
     "noMatch": "Nenhuma playlist encontrada",
-    "holds": "Já está em uma playlist desta pasta"
+    "holds": "Já está em uma playlist desta pasta",
+    "unavailable": {
+      "radio": "Uma rádio não pode ir para uma playlist",
+      "podcast": "Um episódio não pode ir para uma playlist",
+      "file": "Importe este arquivo para adicioná-lo a uma playlist",
+      "server": "Esta faixa está no servidor, não na sua biblioteca"
+    }
   }
 }

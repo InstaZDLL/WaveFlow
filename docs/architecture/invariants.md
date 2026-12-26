@@ -500,7 +500,7 @@ A centred overlay (`left-1/2 -translate-x-1/2`) and a box stretched across (`lef
 
 ### Adding a new player-bar action
 
-Default it into the overflow ("⋯") menu via [`MoreActionsMenu`](../../src/components/player/MoreActionsMenu.tsx) first; promote to primary only when usage warrants it; add a Settings pin toggle if both modes make sense. See [UI § player-bar layout](../features/ui.md#player-bar-layout).
+Default it into the overflow ("⋯") menu via [`MoreActionsMenu`](../../src/components/player/MoreActionsMenu.tsx) first; promote to primary only when usage warrants it; add a Settings pin toggle if both modes make sense. A button promoted to the bar still needs its place in the menu, for a window too narrow to hold it: "Add to playlist" is in the bar from 1100 px up and in "⋯" below, never in both and never in neither. See [UI § player-bar layout](../features/ui.md#player-bar-layout).
 
 ---
 

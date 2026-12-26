@@ -5389,6 +5389,12 @@
     "sortName": "Alfabetico",
     "sortRecent": "Recenti",
     "noMatch": "Nessuna playlist trovata",
-    "holds": "Già in una playlist di questa cartella"
+    "holds": "Già in una playlist di questa cartella",
+    "unavailable": {
+      "radio": "Una radio non può andare in una playlist",
+      "podcast": "Un episodio non può andare in una playlist",
+      "file": "Importa questo file per aggiungerlo a una playlist",
+      "server": "Questo brano è sul server, non nella tua libreria"
+    }
   }
 }

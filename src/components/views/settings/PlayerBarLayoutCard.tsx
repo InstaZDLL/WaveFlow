@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
+  ListPlus,
   Maximize2,
   Menu,
   Mic2,
@@ -95,6 +96,12 @@ export function PlayerBarLayoutCard() {
     icon: LucideIcon;
     labelKey: string;
   }> = [
+    {
+      prop: "showAddToPlaylist",
+      settingKey: PLAYER_BAR_LAYOUT_KEYS.showAddToPlaylist,
+      icon: ListPlus,
+      labelKey: "trackActions.addToPlaylist",
+    },
     {
       prop: "showAbLoop",
       settingKey: PLAYER_BAR_LAYOUT_KEYS.showAbLoop,

@@ -5232,6 +5232,12 @@
     "sortName": "Alphabetisch",
     "sortRecent": "Zuletzt verwendet",
     "noMatch": "Keine Playlist gefunden",
-    "holds": "Bereits in einer Playlist dieses Ordners"
+    "holds": "Bereits in einer Playlist dieses Ordners",
+    "unavailable": {
+      "radio": "Ein Radiosender kann nicht in eine Playlist",
+      "podcast": "Eine Folge kann nicht in eine Playlist",
+      "file": "Importiere diese Datei, um sie einer Playlist hinzuzufügen",
+      "server": "Dieser Titel liegt auf dem Server, nicht in deiner Bibliothek"
+    }
   }
 }

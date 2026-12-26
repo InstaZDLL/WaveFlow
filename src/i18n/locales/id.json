@@ -5226,6 +5226,12 @@
     "sortName": "Sesuai abjad",
     "sortRecent": "Terbaru",
     "noMatch": "Daftar putar tidak ditemukan",
-    "holds": "Sudah ada di daftar putar dalam folder ini"
+    "holds": "Sudah ada di daftar putar dalam folder ini",
+    "unavailable": {
+      "radio": "Stasiun radio tidak bisa masuk ke daftar putar",
+      "podcast": "Episode tidak bisa masuk ke daftar putar",
+      "file": "Impor file ini untuk menambahkannya ke daftar putar",
+      "server": "Lagu ini ada di server, bukan di pustaka Anda"
+    }
   }
 }

@@ -915,6 +915,7 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
     valueType: "json",
     event: ACCENT_EVENT,
   }),
+  "ui.show_add_to_playlist": playerBarButton("ui.show_add_to_playlist"),
   "ui.show_lyrics": playerBarButton("ui.show_lyrics"),
   "ui.show_queue": playerBarButton("ui.show_queue"),
   "ui.show_device": playerBarButton("ui.show_device"),

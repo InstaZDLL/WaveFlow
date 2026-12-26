@@ -5232,6 +5232,12 @@
     "sortName": "Alfabetisch",
     "sortRecent": "Recent",
     "noMatch": "Geen afspeellijst gevonden",
-    "holds": "Staat al in een afspeellijst van deze map"
+    "holds": "Staat al in een afspeellijst van deze map",
+    "unavailable": {
+      "radio": "Een radiozender kan niet in een afspeellijst",
+      "podcast": "Een aflevering kan niet in een afspeellijst",
+      "file": "Importeer dit bestand om het aan een afspeellijst toe te voegen",
+      "server": "Dit nummer staat op de server, niet in je bibliotheek"
+    }
   }
 }

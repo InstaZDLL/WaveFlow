@@ -5387,6 +5387,12 @@
     "sortName": "Alfabética",
     "sortRecent": "Recentes",
     "noMatch": "Nenhuma lista de reprodução encontrada",
-    "holds": "Já está numa lista de reprodução desta pasta"
+    "holds": "Já está numa lista de reprodução desta pasta",
+    "unavailable": {
+      "radio": "Uma rádio não pode ir para uma lista de reprodução",
+      "podcast": "Um episódio não pode ir para uma lista de reprodução",
+      "file": "Importe este ficheiro para o adicionar a uma lista de reprodução",
+      "server": "Esta faixa está no servidor, não na sua biblioteca"
+    }
   }
 }

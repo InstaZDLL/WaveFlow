@@ -20,6 +20,7 @@ export type CoverAction = "none" | "now_playing" | "immersive";
  * existing users see zero change after the upgrade.
  */
 export interface PlayerBarLayout {
+  showAddToPlaylist: boolean;
   showLyrics: boolean;
   showQueue: boolean;
   showDevice: boolean;
@@ -41,6 +42,7 @@ type BoolKey = Exclude<keyof PlayerBarLayout, "coverAction">;
  * under its own non-`show_` key because it isn't a boolean.
  */
 export const PLAYER_BAR_LAYOUT_KEYS = {
+  showAddToPlaylist: "ui.show_add_to_playlist",
   showLyrics: "ui.show_lyrics",
   showQueue: "ui.show_queue",
   showDevice: "ui.show_device",
