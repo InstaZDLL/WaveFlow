@@ -374,11 +374,9 @@ export function ContextMenuSub({
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
-        className={`w-full flex items-center justify-between gap-3 px-3 py-2 text-start transition-colors ${
-          disabled
-            ? "text-zinc-300 dark:text-zinc-600 cursor-not-allowed"
-            : "text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-        }`}
+        // Dimmed by opacity: the skins set a menu item's colour themselves,
+        // and a grey asked for here would not show.
+        className="w-full flex items-center justify-between gap-3 px-3 py-2 text-start text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors disabled:pointer-events-none disabled:opacity-40"
       >
         <span className="flex items-center gap-3 min-w-0">
           {icon != null && (
