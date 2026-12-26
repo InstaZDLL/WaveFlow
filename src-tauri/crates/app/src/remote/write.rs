@@ -601,13 +601,16 @@ pub async fn delete_playlist_in_tx(
         .bind(playlist_id)
         .execute(&mut *conn)
         .await?;
-    playlist_folder::forget_remote(&mut *conn, playlist_id).await?;
 
     if mutation::is_placeholder(playlist_id) {
+        playlist_folder::forget_remote(&mut *conn, playlist_id).await?;
         mutation::discard_for_placeholder(&mut *conn, playlist_id).await?;
         return Ok(());
     }
 
+    // The folder it is filed in stays until the server says it is gone, by
+    // its deletion or by a snapshot without it: one it refuses to delete
+    // comes back, and to where it was.
     mutation::enqueue(
         conn,
         &Mutation::DeletePlaylist {

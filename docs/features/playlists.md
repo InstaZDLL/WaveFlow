@@ -18,7 +18,7 @@ User-curated playlists live in the per-profile `playlist` table alongside the au
 
 Playlists can be filed in folders, and folders in folders ([`playlist_folder.rs`](../../src-tauri/crates/core/src/repository/sqlite/playlist_folder.rs), commands in [`playlist_folders.rs`](../../src-tauri/crates/app/src/commands/playlist_folders.rs)). They are the profile's own: nothing about them is sent to a server.
 
-- **Every kind of playlist the sidebar lists can be filed**: the user's own, smart ones, the generated mixes and the server's. A generated mix is refreshed in place and keeps its folder; one whose slot disappears loses it, as it loses its pin. Pinned rows are shortcuts and are filed nowhere.
+- **Every kind of playlist the sidebar lists can be filed**: the user's own, smart ones, the generated mixes and the server's. A generated mix is refreshed in place and keeps its folder; one whose slot disappears loses it, as it loses its pin. One of the server's keeps its place until the server says it is gone, so a deletion the server refuses brings it back where it was. Pinned rows are shortcuts and are filed nowhere.
 - **Deleting a folder never deletes a playlist.** Its folders and playlists move up to its parent, and the confirmation says where.
 - **A folder cannot go into itself or into one it holds.** The backend refuses it; the drop and the "Move to" list do not offer it.
 - **Order**: folders first at each level, by name in the interface's language ([`playlistFolders.ts`](../../src/lib/playlistFolders.ts)), then the playlists in the order the list already had. A drop files, it never reorders.

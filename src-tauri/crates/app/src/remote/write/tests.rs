@@ -314,6 +314,57 @@ async fn deleting_a_playlist_the_server_knows_queues_the_delete() {
     );
 }
 
+/// The server can refuse to delete it, and nothing but this device knows
+/// where it was filed: the place goes once the server says the playlist is
+/// gone, not when it is asked to delete it.
+#[tokio::test]
+async fn a_playlist_the_server_kept_comes_back_to_its_folder() {
+    use crate::remote::projection::apply_snapshot;
+    use waveflow_core::repository::sqlite::playlist_folder::PlaylistRef;
+
+    let pool = pool().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let folder = playlist_folder::create(&mut conn, "Folder", None, 1)
+        .await
+        .unwrap();
+    let mut snapshot = serde_json::json!({
+        "cursor": 1,
+        "playlists": [{"id": "server-id", "name": "Mix", "public": false,
+                       "created_at": 1, "updated_at": 1, "songs": []}],
+        "favorites": [], "ratings": [], "history": [], "shares": []
+    });
+    let with_it = serde_json::from_value(snapshot.clone()).unwrap();
+    apply_snapshot(&mut conn, &with_it).await.unwrap();
+    playlist_folder::file_playlist(
+        &mut conn,
+        &PlaylistRef::Remote {
+            id: "server-id".into(),
+        },
+        Some(folder),
+    )
+    .await
+    .unwrap();
+
+    delete_playlist_in_tx(&mut conn, "server-id").await.unwrap();
+    let listed = crate::remote::read::playlists(&mut conn).await.unwrap();
+    assert!(listed.is_empty());
+
+    apply_snapshot(&mut conn, &with_it).await.unwrap();
+    let listed = crate::remote::read::playlists(&mut conn).await.unwrap();
+    assert_eq!(listed[0].folder_id, Some(folder));
+
+    // Deleted for good this time: the next snapshot takes the place with it.
+    delete_playlist_in_tx(&mut conn, "server-id").await.unwrap();
+    snapshot["playlists"] = serde_json::json!([]);
+    apply_snapshot(&mut conn, &serde_json::from_value(snapshot).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        count(&mut conn, "SELECT count(*) FROM remote_playlist_folder").await,
+        0
+    );
+}
+
 #[tokio::test]
 async fn a_failed_write_leaves_neither_half_behind() {
     // The transaction is what guarantees this. Rolling back after a
