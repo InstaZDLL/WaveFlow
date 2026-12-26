@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -8,13 +7,10 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { SlidersHorizontal, Check, ChevronDown } from "lucide-react";
-import {
-  playerGetEq,
-  playerOnEq,
-  playerSetEqEnabled,
-  playerSetEqPreset,
-  type EqPresetEntry,
-} from "../../lib/tauri/eq";
+import { sameParametricEq } from "../../lib/tauri/eq";
+import { EQUALIZER, EQUALIZER_CHANGES } from "../../lib/settingSources";
+import { openView } from "../../lib/discovery";
+import { useKeptSetting } from "../../hooks/useKeptSetting";
 
 /**
  * Compact preset picker for the player bar (and the "⋯" overflow
@@ -27,6 +23,10 @@ import {
  * a scrollable list of presets (20 built-ins) underneath. The same
  * `EqPresetPanel` body is rendered inline by the overflow menu when
  * the user hasn't pinned the EQ button to the bar.
+ *
+ * While the advanced equalizer plays, the six-band presets would change
+ * nothing that is heard: the list is that of the settings the user named
+ * there, and with none, a way to its page.
  */
 export function EqPresetButton() {
   const { t } = useTranslation();
@@ -114,9 +114,8 @@ interface EqPresetPanelProps {
  * Bare panel content — bypass toggle row + preset list. Shared
  * between the popover variant (`EqPresetButton` above) and the
  * inline-in-menu variant (rendered by `MoreActionsMenu` when the EQ
- * pin is OFF). Hydrates EQ state lazily on mount so closing then
- * re-opening always reflects the latest backend snapshot (e.g. user
- * changed preset from the full EqualizerCard in Settings).
+ * pin is OFF). Reads and changes the equalizer through the store the
+ * full EqualizerCard in Settings uses, so the two never disagree.
  *
  * Pass `collapsible` to hide the 20-row preset list behind a
  * dropdown trigger that shows the current preset name. The list
@@ -128,89 +127,54 @@ export function EqPresetPanel({
   collapsible = false,
 }: EqPresetPanelProps) {
   const { t } = useTranslation();
-  const [enabled, setEnabled] = useState(false);
-  const [presets, setPresets] = useState<EqPresetEntry[]>([]);
-  const [bands, setBands] = useState<number[]>([0, 0, 0, 0, 0, 0]);
+  // The Settings card's own copy: a change made there shows here, and one
+  // made here waits its turn behind it (#166).
+  const { value: eq, change } = useKeptSetting(EQUALIZER);
+  const enabled = eq?.enabled ?? null;
+  const advanced = eq?.advanced ?? false;
   // Only relevant when `collapsible` is true. The list stays hidden
   // until the user clicks the current-preset row to expand it.
   const [listExpanded, setListExpanded] = useState(false);
 
-  // Mount-time hydrate + live `player:eq` subscription so the popup
-  // stays in lockstep with the Settings EQ card (and the next time the
-  // popup re-opens, the toggle reflects whatever the user did in
-  // Settings while it was closed). See #166.
-  useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    playerGetEq()
-      .then((snap) => {
-        if (cancelled) return;
-        setEnabled(snap.enabled);
-        setPresets(snap.presets);
-        setBands(snap.bands_db);
-      })
-      .catch((err) => console.error("[EqPresetPanel] hydrate failed", err));
-    playerOnEq((snap) => {
-      if (cancelled) return;
-      setEnabled(snap.enabled);
-      setPresets(snap.presets);
-      setBands(snap.bands_db);
-    })
-      .then((un) => {
-        if (cancelled) {
-          un();
-          return;
-        }
-        unlisten = un;
-      })
-      .catch((err) => console.error("[EqPresetPanel] listen failed", err));
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, []);
-
-  // Active-preset detection mirrors EqualizerCard (exact-gain match
-  // within 0.01 dB). A user who nudged the full editor falls back to
+  // One list for both equalizers: what can be picked, and whether it is
+  // what plays. Active-preset detection mirrors EqualizerCard (exact-gain
+  // match within 0.01 dB). A user who nudged the full editor falls back to
   // `custom` and no row is highlighted.
-  const activeKey = useMemo(() => {
-    const match = presets.find((p) =>
-      p.gains.every((g, i) => Math.abs((bands[i] ?? 0) - g) < 0.01),
-    );
-    return match?.key ?? "custom";
-  }, [presets, bands]);
+  const choices = useMemo(() => {
+    if (!eq) return [];
+    if (eq.advanced) {
+      return eq.profiles.map(({ name, setting }) => ({
+        key: name,
+        label: name,
+        active: sameParametricEq(setting, eq.parametric),
+        picked: EQUALIZER_CHANGES.parametric(setting),
+      }));
+    }
+    return eq.presets.map((preset) => ({
+      key: preset.key,
+      label: t(`settings.equalizer.preset.${preset.key}`, {
+        defaultValue: preset.key,
+      }),
+      active: preset.gains.every(
+        (g, i) => Math.abs((eq.bands_db[i] ?? 0) - g) < 0.01,
+      ),
+      picked: EQUALIZER_CHANGES.preset(preset),
+    }));
+  }, [eq, t]);
 
-  const handleToggle = useCallback(() => {
-    const next = !enabled;
-    setEnabled(next);
-    playerSetEqEnabled(next).catch((err) => {
-      console.error("[EqPresetPanel] toggle failed", err);
-      setEnabled(!next);
-    });
-  }, [enabled]);
-
-  const handlePick = useCallback(
-    (key: string) => {
-      const preset = presets.find((p) => p.key === key);
-      if (!preset) return;
-      setBands(preset.gains);
-      playerSetEqPreset(key).catch((err) =>
-        console.error("[EqPresetPanel] preset failed", err),
-      );
-      // In compact mode the user picked from the expanded list — fold
-      // it back up so the menu returns to its tight default layout.
-      if (collapsible) setListExpanded(false);
-      onPick?.();
-    },
-    [presets, onPick, collapsible],
-  );
+  const handlePick = (choice: (typeof choices)[number]) => {
+    void change(choice.picked);
+    // In compact mode the user picked from the expanded list — fold
+    // it back up so the menu returns to its tight default layout.
+    if (collapsible) setListExpanded(false);
+    onPick?.();
+  };
 
   const activePresetLabel =
-    activeKey === "custom"
-      ? t("settings.equalizer.preset.custom", { defaultValue: "Custom" })
-      : t(`settings.equalizer.preset.${activeKey}`, {
-          defaultValue: activeKey,
-        });
+    choices.find((choice) => choice.active)?.label ??
+    (advanced
+      ? t("settings.equalizer.advanced.title")
+      : t("settings.equalizer.preset.custom", { defaultValue: "Custom" }));
 
   const bypassRow = (
     <div className="flex items-center justify-between px-3 py-2 border-b border-zinc-100 dark:border-zinc-800">
@@ -220,10 +184,12 @@ export function EqPresetPanel({
       <button
         type="button"
         role="switch"
-        aria-checked={enabled}
+        aria-checked={enabled ?? false}
+        aria-busy={enabled === null || undefined}
         aria-label={t("playerBar.eq.bypass")}
-        onClick={handleToggle}
-        className={`relative h-5 w-9 rounded-full transition-colors ${
+        disabled={enabled === null}
+        onClick={() => void change(EQUALIZER_CHANGES.enabled(!enabled))}
+        className={`relative h-5 w-9 rounded-full transition-colors disabled:opacity-40 ${
           enabled ? "bg-emerald-500" : "bg-zinc-300 dark:bg-zinc-700"
         }`}
       >
@@ -233,44 +199,66 @@ export function EqPresetPanel({
             in the OFF state on Windows. Mirrors the Settings
             ToggleSwitch pattern. The inset is the inline start, so the
             switch mirrors in a right-to-left language. */}
-        <span
-          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
-            enabled ? "start-[calc(100%-1.125rem)]" : "start-0.5"
-          }`}
-        />
+        {enabled !== null && (
+          <span
+            className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
+              enabled ? "start-[calc(100%-1.125rem)]" : "start-0.5"
+            }`}
+          />
+        )}
       </button>
     </div>
   );
 
   const presetList = (
     <ul className="max-h-64 overflow-y-auto py-1" role="listbox">
-      {presets.map((preset) => {
-        const isActive = preset.key === activeKey;
-        return (
-          <li key={preset.key}>
-            <button
-              type="button"
-              role="option"
-              aria-selected={isActive}
-              onClick={() => handlePick(preset.key)}
-              className={`w-full flex items-center justify-between px-3 py-1.5 text-sm text-start transition-colors ${
-                isActive
-                  ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/5"
-                  : "text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-              }`}
-            >
-              <span className="truncate">
-                {t(`settings.equalizer.preset.${preset.key}`, {
-                  defaultValue: preset.key,
-                })}
-              </span>
-              {isActive && <Check size={14} aria-hidden="true" />}
-            </button>
-          </li>
-        );
-      })}
+      {choices.map((choice) => (
+        <li key={choice.key}>
+          <button
+            type="button"
+            role="option"
+            aria-selected={choice.active}
+            onClick={() => handlePick(choice)}
+            className={`w-full flex items-center justify-between px-3 py-1.5 text-sm text-start transition-colors ${
+              choice.active
+                ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/5"
+                : "text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            }`}
+          >
+            <span className="truncate">{choice.label}</span>
+            {choice.active && <Check size={14} aria-hidden="true" />}
+          </button>
+        </li>
+      ))}
     </ul>
   );
+
+  if (advanced && choices.length === 0) {
+    return (
+      <>
+        {bypassRow}
+        <button
+          type="button"
+          onClick={() => {
+            onPick?.();
+            openView({
+              view: "settings",
+              settingsCategory: "playback",
+              settingsGroup: "equalizer",
+            });
+          }}
+          className="w-full px-3 py-2 text-start text-sm text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+        >
+          <span className="block">
+            {t("settings.equalizer.advanced.title")}
+          </span>
+          <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+            {t("settings.equalizer.advanced.openSettings")}
+          </span>
+        </button>
+      </>
+    );
+  }
 
   if (!collapsible) {
     return (

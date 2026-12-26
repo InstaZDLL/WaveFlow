@@ -294,6 +294,13 @@ error_kinds! {
     /// A file the user picked is over the size the app takes; `max` is
     /// that size, written for a person ("10.0 MB").
     FileTooLarge,
+    /// A text file picked for the advanced equalizer with no filter in it
+    /// that this equalizer can use.
+    EqFileNoFilter,
+    /// A setting of the advanced equalizer not kept under its name, which
+    /// is the one of another setting (a deletion undone after the name was
+    /// taken again); `name` is that name.
+    EqProfileNameTaken,
     /// A track on a network share whose bytes are not cached on this
     /// machine yet.
     NetworkTrackNotCached,

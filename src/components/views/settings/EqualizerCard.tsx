@@ -10,14 +10,16 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
 import {
+  playerSetEqAdvanced,
   playerSetEqBand,
-  playerSetEqEnabled,
-  playerSetEqPreset,
+  type ParametricEq,
 } from "../../../lib/tauri/eq";
 import { useKeptSetting } from "../../../hooks/useKeptSetting";
-import { EQUALIZER } from "../../../lib/settingSources";
+import { useProfile } from "../../../hooks/useProfile";
+import { EQUALIZER, EQUALIZER_CHANGES } from "../../../lib/settingSources";
 import { scrollMovesElement } from "../../../lib/anchorScroll";
 import { leftAligned } from "../../../lib/direction";
+import { ParametricEqEditor } from "./ParametricEqEditor";
 import { ToggleSwitch } from "./ToggleSwitch";
 
 // The empty plot drawn before the curve is known, so nothing moves when it
@@ -34,6 +36,10 @@ const REST = EQUALIZER.fallback;
  * debounce — the backend atomic store + lazy coefficient recompute makes
  * this cheap, and per-frame updates feel much more reactive than a
  * debounced "release-only" mode), one write at a time.
+ *
+ * The advanced switch puts the [`ParametricEqEditor`] in the place of the
+ * six bands. Each keeps its own setting: switching back finds the bands as
+ * they were left.
  */
 export function EqualizerCard() {
   const { t } = useTranslation();
@@ -41,12 +47,17 @@ export function EqualizerCard() {
   // Also changed from the player bar's popup: the `player:eq` broadcast
   // brings it here (#166).
   const { value: eq, change } = useKeptSetting(EQUALIZER);
+  const profileId = useProfile().activeProfile?.id ?? null;
   const enabled = eq?.enabled ?? null;
   const {
     bands_db: bands,
     band_freqs: freqs,
     max_gain_db: maxGain,
     presets,
+    advanced,
+    parametric,
+    profiles,
+    limits,
   } = eq ?? REST;
   const [presetOpen, setPresetOpen] = useState(false);
   // Viewport coords of the portaled preset menu (null until opened).
@@ -133,23 +144,29 @@ export function EqualizerCard() {
   }, [presetOpen]);
 
   const handleToggle = () => {
-    const next = !enabled;
+    void change(EQUALIZER_CHANGES.enabled(!enabled));
+  };
+
+  const handleToggleAdvanced = () => {
+    const next = !advanced;
+    setPresetOpen(false);
     void change({
-      lane: "enabled",
-      apply: (held) => ({ ...held, enabled: next }),
-      write: () => playerSetEqEnabled(next),
+      lane: "advanced",
+      apply: (held) => ({ ...held, advanced: next }),
+      write: (_value, profileId) => playerSetEqAdvanced(next, profileId),
     });
   };
+
+  const updateParametric = useCallback(
+    (next: ParametricEq) => change(EQUALIZER_CHANGES.parametric(next)),
+    [change],
+  );
 
   const handlePickPreset = (key: string) => {
     const preset = presets.find((p) => p.key === key);
     if (!preset) return;
     setPresetOpen(false);
-    void change({
-      lane: "preset",
-      apply: (held) => ({ ...held, bands_db: preset.gains }),
-      write: () => playerSetEqPreset(key),
-    });
+    void change(EQUALIZER_CHANGES.preset(preset));
   };
 
   const updateBand = useCallback(
@@ -163,7 +180,8 @@ export function EqualizerCard() {
           ...held,
           bands_db: held.bands_db.map((g, i) => (i === index ? clamped : g)),
         }),
-        write: () => playerSetEqBand(index, clamped),
+        write: (_value, profileId) =>
+          playerSetEqBand(index, clamped, profileId),
       });
     },
     [change],
@@ -178,13 +196,33 @@ export function EqualizerCard() {
             {t("settings.equalizer.title")}
           </div>
           <div className="text-xs mt-0.5 settings-description">
-            {t("settings.equalizer.subtitle")}
+            {t(
+              advanced
+                ? "settings.equalizer.advanced.cardSubtitle"
+                : "settings.equalizer.subtitle",
+            )}
           </div>
         </div>
         <ToggleSwitch
           enabled={enabled}
           onToggle={handleToggle}
           label={t("settings.equalizer.title")}
+        />
+      </div>
+
+      <div className="flex items-center justify-between gap-6 px-5 py-3 border-b border-zinc-100 dark:border-zinc-800">
+        <div className="min-w-0">
+          <div className="text-sm text-zinc-800 dark:text-zinc-200">
+            {t("settings.equalizer.advanced.title")}
+          </div>
+          <div className="text-xs mt-0.5 settings-description">
+            {t("settings.equalizer.advanced.subtitle")}
+          </div>
+        </div>
+        <ToggleSwitch
+          enabled={eq?.advanced ?? null}
+          onToggle={handleToggleAdvanced}
+          label={t("settings.equalizer.advanced.title")}
         />
       </div>
 
@@ -195,81 +233,96 @@ export function EqualizerCard() {
           enabled ? "opacity-100" : "opacity-40 pointer-events-none"
         }`}
       >
-        {/* Preset dropdown row */}
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-3 relative" ref={presetRef}>
-            <span className="text-xs uppercase tracking-widest text-zinc-500">
-              {t("settings.equalizer.presets")}
-            </span>
-            <button
-              ref={presetBtnRef}
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded={presetOpen}
-              aria-controls={presetOpen ? "eq-preset-menu" : undefined}
-              onClick={() => (presetOpen ? setPresetOpen(false) : openPreset())}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-zinc-300 dark:hover:border-zinc-600 text-sm text-zinc-800 dark:text-zinc-200 transition-colors"
-            >
-              <span className={eq === null ? "invisible" : undefined}>
-                {t(`settings.equalizer.preset.${activePresetKey}`, {
-                  defaultValue:
-                    activePresetKey === "custom"
-                      ? t("settings.equalizer.preset.custom")
-                      : activePresetKey,
-                })}
-              </span>
-              <ChevronDown size={14} className="text-zinc-400" />
-            </button>
-            {presetOpen &&
-              menuPos &&
-              createPortal(
-                <div
-                  ref={menuRef}
-                  id="eq-preset-menu"
-                  role="menu"
-                  style={{
-                    position: "fixed",
-                    top: menuPos.top,
-                    left: menuPos.left,
-                  }}
-                  className="z-100 w-44 max-h-72 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 shadow-lg"
+        {advanced ? (
+          <ParametricEqEditor
+            // What it can undo belongs to the profile it was done in.
+            key={profileId}
+            setting={parametric}
+            profiles={profiles}
+            limits={limits}
+            onChange={updateParametric}
+          />
+        ) : (
+          <>
+            {/* Preset dropdown row */}
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-3 relative" ref={presetRef}>
+                <span className="text-xs uppercase tracking-widest text-zinc-500">
+                  {t("settings.equalizer.presets")}
+                </span>
+                <button
+                  ref={presetBtnRef}
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={presetOpen}
+                  aria-controls={presetOpen ? "eq-preset-menu" : undefined}
+                  onClick={() =>
+                    presetOpen ? setPresetOpen(false) : openPreset()
+                  }
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:border-zinc-300 dark:hover:border-zinc-600 text-sm text-zinc-800 dark:text-zinc-200 transition-colors"
                 >
-                  {presets.map((p) => (
-                    <button
-                      key={p.key}
-                      type="button"
-                      role="menuitem"
-                      onClick={() => handlePickPreset(p.key)}
-                      className={`w-full text-start px-3 py-2 text-sm transition-colors ${
-                        p.key === activePresetKey
-                          ? "bg-emerald-500 text-white"
-                          : "hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200"
-                      }`}
+                  <span className={eq === null ? "invisible" : undefined}>
+                    {t(`settings.equalizer.preset.${activePresetKey}`, {
+                      defaultValue:
+                        activePresetKey === "custom"
+                          ? t("settings.equalizer.preset.custom")
+                          : activePresetKey,
+                    })}
+                  </span>
+                  <ChevronDown size={14} className="text-zinc-400" />
+                </button>
+                {presetOpen &&
+                  menuPos &&
+                  createPortal(
+                    <div
+                      ref={menuRef}
+                      id="eq-preset-menu"
+                      role="menu"
+                      style={{
+                        position: "fixed",
+                        top: menuPos.top,
+                        left: menuPos.left,
+                      }}
+                      className="z-100 w-44 max-h-72 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 shadow-lg"
                     >
-                      {t(`settings.equalizer.preset.${p.key}`, {
-                        defaultValue: p.key,
-                      })}
-                    </button>
-                  ))}
-                </div>,
-                document.body,
-              )}
-          </div>
-          <button
-            type="button"
-            onClick={() => handlePickPreset("flat")}
-            className="text-xs px-3 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-600 transition-colors"
-          >
-            {t("settings.equalizer.reset")}
-          </button>
-        </div>
+                      {presets.map((p) => (
+                        <button
+                          key={p.key}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handlePickPreset(p.key)}
+                          className={`w-full text-start px-3 py-2 text-sm transition-colors ${
+                            p.key === activePresetKey
+                              ? "bg-emerald-500 text-white"
+                              : "hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200"
+                          }`}
+                        >
+                          {t(`settings.equalizer.preset.${p.key}`, {
+                            defaultValue: p.key,
+                          })}
+                        </button>
+                      ))}
+                    </div>,
+                    document.body,
+                  )}
+              </div>
+              <button
+                type="button"
+                onClick={() => handlePickPreset("flat")}
+                className="text-xs px-3 py-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-600 transition-colors"
+              >
+                {t("settings.equalizer.reset")}
+              </button>
+            </div>
 
-        <EqCurve
-          bands={bands}
-          freqs={freqs}
-          maxGain={maxGain}
-          onUpdateBand={updateBand}
-        />
+            <EqCurve
+              bands={bands}
+              freqs={freqs}
+              maxGain={maxGain}
+              onUpdateBand={updateBand}
+            />
+          </>
+        )}
       </div>
     </div>
   );

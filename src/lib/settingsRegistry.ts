@@ -13,6 +13,7 @@ import { DEFAULT_SKIN_ID, type SkinId } from "./skins";
 import { DEFAULT_THEME_ID } from "./themes";
 import type { BioLanguage, BioSource } from "./tauri/integration";
 import type { LyricsDestination, LyricsProvider } from "./tauri/lyrics";
+import type { ParametricEq } from "./tauri/eq";
 import type { DsdPrecisionTaps, ReplayGainMode } from "./tauri/player";
 import type { ShortcutAction } from "./shortcuts";
 import type { GlobalShortcutAction } from "./tauri/globalShortcuts";
@@ -358,6 +359,23 @@ export const SETTINGS = {
     "json",
     [0, 0, 0, 0, 0, 0],
     "settings.equalizer.title",
+  ),
+  "audio.eq_advanced": setting(
+    "playback",
+    "profile",
+    "bool",
+    false,
+    "settings.equalizer.advanced.title",
+  ),
+  /** The advanced equalizer's preamp and filters. The settings the user
+   *  named (`audio.eq_profiles`) are theirs, not a preference, and no reset
+   *  touches them. */
+  "audio.eq_parametric": setting<ParametricEq>(
+    "playback",
+    "profile",
+    "json",
+    { preamp: { auto: true, db: 0 }, filters: [] },
+    "settings.equalizer.advanced.filters",
   ),
   "audio.exclusive_output": setting(
     "playback",

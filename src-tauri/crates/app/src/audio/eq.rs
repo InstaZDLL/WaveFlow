@@ -1,4 +1,15 @@
-//! 6-band peaking-EQ DSP.
+//! The equalizer: six fixed bands, or the user's own parametric filters.
+//!
+//! **Two equalizers, one at a time.** The six bands are the equalizer
+//! everyone gets. The advanced one
+//! ([`parametric_eq`](waveflow_core::parametric_eq)) takes their place
+//! while its switch is on. Each keeps its own setting and the two are
+//! never summed: [`EqProcessor`] runs one or the other, and only runs both
+//! for the length of a crossfade between them. As long as the advanced
+//! switch is off, the signal goes through the six bands exactly as if the
+//! rest were not there.
+//!
+//! # The six bands
 //!
 //! Six biquad peaking filters in series at fixed ISO-ish frequencies
 //! (60 / 150 / 400 / 1000 / 2400 / 15000 Hz). Gains are atomic so the
@@ -26,7 +37,10 @@
 //! untouched.
 
 use std::f32::consts::PI;
-use std::sync::atomic::{AtomicBool, AtomicI16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use waveflow_core::parametric_eq::{chain::Chain, EqProfile, ParametricEq};
 
 /// Centre frequencies for each band, the usual six-band consumer layout,
 /// so the sliders sit where users expect them.
@@ -170,11 +184,6 @@ impl BiquadState {
         self.z2 = c[2] * x - c[4] * y;
         y
     }
-
-    fn reset(&mut self) {
-        self.z1 = 0.0;
-        self.z2 = 0.0;
-    }
 }
 
 /// Atomic shared state — written by the Tauri commands when the user
@@ -190,6 +199,35 @@ pub struct EqShared {
     /// Set by any band/preset write so the next decoder iteration
     /// recomputes coefficients. Cleared with `swap(false)`.
     dirty: AtomicBool,
+    /// Whether the parametric filters play in place of the six bands. Off
+    /// by default.
+    advanced: AtomicBool,
+    /// The parametric setting. Its filters are too many, and too many
+    /// values each, for atomics to publish them as one; a setting is
+    /// replaced whole instead, never modified. The lock is only ever held
+    /// for the exchange of a pointer, and the decoder does not wait for it
+    /// ([`Self::parametric_since`]).
+    parametric: Mutex<Arc<ParametricEq>>,
+    /// Counts the settings published, written under the lock: what the
+    /// decoder reads once per buffer to know there is a new one.
+    parametric_version: AtomicU64,
+    /// The settings the user named. Nothing plays from here, picking one
+    /// publishes it as the parametric setting: they are kept beside it
+    /// because they change with the profile as it does.
+    profiles: Mutex<Arc<Vec<EqProfile>>>,
+}
+
+/// Lock what guards a pointer: whoever panicked holding it left a whole one.
+fn lock<T>(slot: &Mutex<Arc<T>>) -> MutexGuard<'_, Arc<T>> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Which equalizer a buffer goes through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Off,
+    Bands,
+    Parametric,
 }
 
 impl EqShared {
@@ -198,6 +236,65 @@ impl EqShared {
             bands_db_x10: Default::default(),
             enabled: AtomicBool::new(false),
             dirty: AtomicBool::new(false),
+            advanced: AtomicBool::new(false),
+            parametric: Mutex::default(),
+            parametric_version: AtomicU64::new(1),
+            profiles: Mutex::default(),
+        }
+    }
+
+    pub fn set_advanced(&self, on: bool) {
+        self.advanced.store(on, Ordering::Release);
+    }
+
+    pub fn is_advanced(&self) -> bool {
+        self.advanced.load(Ordering::Acquire)
+    }
+
+    /// Publish a parametric setting, brought into bounds.
+    pub fn set_parametric(&self, setting: ParametricEq) {
+        let setting = Arc::new(setting.sanitized());
+        let mut slot = lock(&self.parametric);
+        *slot = setting;
+        self.parametric_version.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn parametric(&self) -> Arc<ParametricEq> {
+        lock(&self.parametric).clone()
+    }
+
+    /// The parametric setting and its version, unless it is still the one
+    /// numbered `seen`. `None` too when it is being replaced at this very
+    /// moment: the next buffer asks again, and the decoder never waits for
+    /// a command.
+    fn parametric_since(&self, seen: u64) -> Option<(u64, Arc<ParametricEq>)> {
+        if self.parametric_version.load(Ordering::Acquire) == seen {
+            return None;
+        }
+        let slot = match self.parametric.try_lock() {
+            Ok(slot) => slot,
+            Err(std::sync::TryLockError::Poisoned(slot)) => slot.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        let version = self.parametric_version.load(Ordering::Acquire);
+        Some((version, slot.clone()))
+    }
+
+    pub fn set_profiles(&self, profiles: Vec<EqProfile>) {
+        *lock(&self.profiles) = Arc::new(profiles);
+    }
+
+    pub fn profiles(&self) -> Arc<Vec<EqProfile>> {
+        lock(&self.profiles).clone()
+    }
+
+    fn mode(&self) -> Mode {
+        if !self.is_enabled() {
+            Mode::Off
+        } else if self.is_advanced() {
+            Mode::Parametric
+        } else {
+            Mode::Bands
         }
     }
 
@@ -241,10 +338,10 @@ impl EqShared {
     }
 }
 
-/// Per-decoder-thread filter chain. Owns the per-channel biquad
+/// The six bands on a stream. Owns the per-channel biquad
 /// states and a cached coefficient array; coefficients are recomputed
 /// from `EqShared` only when the dirty flag is observed.
-pub struct EqProcessor {
+struct SixBands {
     /// 6 sets of 5 normalised coefficients.
     coeffs: [[f32; 5]; BAND_COUNT],
     /// Per-channel × per-band state. Channels grow lazily — DSF's 8-
@@ -267,24 +364,14 @@ pub struct EqProcessor {
     preamp_target: f32,
 }
 
-impl EqProcessor {
-    pub fn new() -> Self {
+impl SixBands {
+    fn new() -> Self {
         Self {
             coeffs: [[1.0, 0.0, 0.0, 0.0, 0.0]; BAND_COUNT],
             states: Vec::new(),
             cached_rate: 0.0,
             preamp: 1.0,
             preamp_target: 1.0,
-        }
-    }
-
-    /// Reset every per-channel state. Call after a seek, track switch,
-    /// or any other discontinuity to avoid clicks from leftover memory.
-    pub fn reset_states(&mut self) {
-        for chan in self.states.iter_mut() {
-            for st in chan.iter_mut() {
-                st.reset();
-            }
         }
     }
 
@@ -301,18 +388,7 @@ impl EqProcessor {
     }
 
     /// Apply the filter chain in-place to an interleaved f32 buffer.
-    /// No-op when the master bypass is off — single relaxed atomic
-    /// load per call.
-    pub fn process(
-        &mut self,
-        buf: &mut [f32],
-        channels: usize,
-        sample_rate: f32,
-        shared: &EqShared,
-    ) {
-        if !shared.is_enabled() || channels == 0 || buf.is_empty() {
-            return;
-        }
+    fn process(&mut self, buf: &mut [f32], channels: usize, sample_rate: f32, shared: &EqShared) {
         let dirty = shared.dirty.swap(false, Ordering::AcqRel);
         if dirty || self.cached_rate != sample_rate {
             self.recompute(shared, sample_rate);
@@ -335,6 +411,184 @@ impl EqProcessor {
                 }
                 buf[i] = x;
             }
+        }
+    }
+}
+
+/// How long one equalizer takes to give way to another, in seconds. Long
+/// enough that a tone does not click, short enough that a filter dragged
+/// across the screen is heard moving.
+const CROSSFADE_S: f32 = 0.02;
+
+/// What a buffer comes out of. [`Voice::Bands`] stands for the processor's
+/// one [`SixBands`].
+enum Voice {
+    Dry,
+    Bands,
+    Parametric(Chain),
+}
+
+/// A voice on its way out.
+struct Leaving {
+    voice: Voice,
+    /// Frames of the crossfade already played, and in all.
+    done: usize,
+    length: usize,
+}
+
+/// The equalizer of the decoder thread: whichever of the two is in force,
+/// and the crossfade from one setting to the next.
+///
+/// A parametric filter can be added, removed or thrown across the band in
+/// one step, and the two equalizers can take each other's place, so none of
+/// it is done by swapping coefficients under a signal: the new chain starts
+/// beside the old one, from what the old one remembers, and takes over
+/// within [`CROSSFADE_S`]. A change that arrives meanwhile waits for that to
+/// end, and only the last of several is taken.
+///
+/// The six bands are left out of that as long as the parametric filters are
+/// not concerned: their gains move, and their switch cuts, as they always
+/// have.
+pub struct EqProcessor {
+    bands: SixBands,
+    voice: Voice,
+    leaving: Option<Leaving>,
+    /// The parametric setting in force, and its version; version 0 before
+    /// the first.
+    setting: (u64, Arc<ParametricEq>),
+    /// Whether something was played: the first buffer of a stream has
+    /// nothing to fade from.
+    started: bool,
+    /// The leaving voice's copy of a buffer. Kept to allocate it once.
+    scratch: Vec<f32>,
+}
+
+impl EqProcessor {
+    pub fn new() -> Self {
+        Self {
+            bands: SixBands::new(),
+            voice: Voice::Dry,
+            leaving: None,
+            setting: Default::default(),
+            started: false,
+            scratch: Vec::new(),
+        }
+    }
+
+    /// Apply the equalizer in force to an interleaved buffer, in place.
+    /// Off, it costs two atomic loads.
+    pub fn process(
+        &mut self,
+        buf: &mut [f32],
+        channels: usize,
+        sample_rate: f32,
+        shared: &EqShared,
+    ) {
+        if channels == 0 || buf.is_empty() {
+            return;
+        }
+        let mode = shared.mode();
+        if mode == Mode::Parametric
+            || self.leaving.is_some()
+            || matches!(self.voice, Voice::Parametric(_))
+        {
+            if self.leaving.is_none() {
+                self.follow(mode, channels, sample_rate, shared);
+            }
+            self.run(buf, channels, sample_rate, shared);
+        } else if mode == Mode::Bands {
+            self.voice = Voice::Bands;
+            self.bands.process(buf, channels, sample_rate, shared);
+        } else {
+            self.voice = Voice::Dry;
+        }
+        self.started = true;
+    }
+
+    /// Take up what is asked now, starting a crossfade if it is not what
+    /// plays.
+    fn follow(&mut self, mode: Mode, channels: usize, sample_rate: f32, shared: &EqShared) {
+        let rate = f64::from(sample_rate);
+        let next = match mode {
+            Mode::Off => Voice::Dry,
+            Mode::Bands => {
+                // From silence: what it remembers is from before the
+                // parametric filters took its place.
+                self.bands = SixBands::new();
+                Voice::Bands
+            }
+            Mode::Parametric => {
+                let newer = shared.parametric_since(self.setting.0);
+                let playing = match &self.voice {
+                    Voice::Parametric(chain) if chain.fits(rate, channels) => Some(chain),
+                    _ => None,
+                };
+                if newer.is_none() && playing.is_some() {
+                    return;
+                }
+                if let Some(newer) = newer {
+                    self.setting = newer;
+                } else if self.setting.0 == 0 {
+                    // Being replaced as we ask, with none before it: the
+                    // next buffer has it.
+                    return;
+                }
+                let mut chain = Chain::new(&self.setting.1, rate, channels);
+                if let Some(playing) = playing {
+                    chain.take_over(playing);
+                }
+                Voice::Parametric(chain)
+            }
+        };
+        // A chain made for another stream cannot play this one, even to
+        // fade out.
+        let fades = self.started
+            && match &self.voice {
+                Voice::Parametric(chain) => chain.fits(rate, channels),
+                Voice::Dry | Voice::Bands => true,
+            };
+        let voice = std::mem::replace(&mut self.voice, next);
+        self.leaving = fades.then(|| Leaving {
+            voice,
+            done: 0,
+            length: ((sample_rate * CROSSFADE_S) as usize).max(1),
+        });
+    }
+
+    /// Run a buffer through the voice in force, and through the one leaving
+    /// for as long as there is one.
+    fn run(&mut self, buf: &mut [f32], channels: usize, sample_rate: f32, shared: &EqShared) {
+        let bands = &mut self.bands;
+        let mut play = |voice: &mut Voice, buf: &mut [f32]| match voice {
+            Voice::Dry => {}
+            Voice::Bands => bands.process(buf, channels, sample_rate, shared),
+            Voice::Parametric(chain) => chain.process(buf),
+        };
+        let Some(leaving) = &mut self.leaving else {
+            play(&mut self.voice, buf);
+            return;
+        };
+        let frames = (buf.len() / channels).min(leaving.length - leaving.done);
+        self.scratch.clear();
+        self.scratch.extend_from_slice(&buf[..frames * channels]);
+        play(&mut leaving.voice, &mut self.scratch);
+        play(&mut self.voice, buf);
+        for (i, (new, old)) in buf
+            .chunks_exact_mut(channels)
+            .zip(self.scratch.chunks_exact(channels))
+            .enumerate()
+        {
+            let x = (leaving.done + i + 1) as f32 / leaving.length as f32;
+            // Eased at both ends: a straight line would start and stop with
+            // a corner, itself a small click.
+            let weight = x * x * (3.0 - 2.0 * x);
+            for (new, old) in new.iter_mut().zip(old) {
+                *new = old + (*new - old) * weight;
+            }
+        }
+        leaving.done += frames;
+        if leaving.done >= leaving.length {
+            self.leaving = None;
         }
     }
 }

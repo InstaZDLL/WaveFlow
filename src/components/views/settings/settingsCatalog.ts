@@ -348,6 +348,11 @@ export const SETTINGS_CATEGORIES = [
           "settings.equalizer.presets",
           "settings.equalizer.preset.custom",
           "settings.equalizer.reset",
+          "settings.equalizer.advanced.title",
+          "settings.equalizer.advanced.subtitle",
+          "settings.equalizer.advanced.keywords",
+          "settings.equalizer.advanced.preamp",
+          "settings.equalizer.advanced.import",
         ],
       },
       {
