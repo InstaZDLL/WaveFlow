@@ -24,15 +24,43 @@ const SLACK_MAX_MS: f64 = 80.0;
 const JUMP_S: f64 = 0.030;
 const JUMP_PERIODS: u32 = 4;
 
-/// Callbacks, on each side, before a follower takes its first place. A
-/// shared-mode stream starts by filling its whole buffer, 150 ms of it on a
-/// virtual cable: taken for a period, that one callback put the follower
-/// that much further behind for as long as it played. One more than the
-/// sizes are judged over, so that it has left them by then.
+/// A follower that holds this much more than it needs, for
+/// [`CLOSER_AFTER_S`], takes a closer place: one fade out and in, one skip.
 ///
-/// The same wait follows a jump and a main output that stopped: a stream
-/// that was not called for a while fills its buffer again when it is.
+/// What it needs is worked out again at every period, from the recent
+/// periods of both sides. A stream that was not called for a while fills its
+/// buffer again when it is, and a place taken then is that much further
+/// behind than the periods that follow call for. Whatever made the margin
+/// too wide (the main output stopping for 50 ms or for a second, this
+/// output not being called, a history that was overwritten meanwhile), it
+/// shows as spare margin once that one period has left the recent ones, and
+/// is given back here rather than by a rule for each cause.
+///
+/// It only ever moves closer, by more than [`SPARE_S`] each time, and what
+/// moves a follower further away is never this rule: a jump, or a history
+/// that ran out. So it cannot swing by itself: a stream that keeps stopping
+/// costs two places a stop, the one its stop forces and the one that gives
+/// the margin back, and none in between. The sizes of an irregular driver
+/// move what is needed by a period or two, far under this, so it stays out
+/// of ordinary playback.
+const SPARE_S: f64 = 0.030;
+const CLOSER_AFTER_S: f64 = 1.0;
+
+/// Callbacks, on each side, before a follower takes its first place in a
+/// history. A shared-mode stream starts by filling its whole buffer, 150 ms
+/// of it on a virtual cable; placed at once, the follower would start that
+/// far behind and skip closer a second and a half later, just as it has
+/// begun to be listened to. One more than the sizes are judged over, so
+/// that the first fill has left them: 0.65 s of silence instead of a skip.
 const SETTLING: u32 = RECENT_PERIODS as u32 + 1;
+
+/// A main output whose last period is this much older than its recent ones
+/// has stopped for a moment: no margin would have covered it, so running out
+/// of history then says nothing of the margin. Under it, a late period is
+/// the kind of lateness the slack is for. Only known once it has lasted
+/// that long, which is after the history ran out: hence the judgement is
+/// made when the next place is taken.
+const MAIN_GAP_S: f64 = SLACK_MAX_MS * 1e-3;
 
 /// A main output that has written nothing for this long is not playing.
 const STALLED_NS: u64 = 200_000_000;
@@ -191,8 +219,20 @@ pub struct Follower {
     played_until: u64,
     drift: DriftControl,
     correction: f64,
-    /// The distance being held, in seconds.
+    /// The distance being held, in seconds: [`Self::margin`] and the delay
+    /// asked for.
     distance: f64,
+    /// What the place held allows for both sides' periods, the fade and the
+    /// slack, in seconds.
+    margin: f64,
+    /// How long the margin has been more than it needs, in seconds.
+    spare_for: f64,
+    /// The place was lost because the history ran out, and what that says
+    /// of the margin is still to be judged.
+    ran_short: bool,
+    /// The main output stopped for a moment ([`MAIN_GAP_S`]) since the last
+    /// place was taken.
+    main_stopped: bool,
     delay_ms: u32,
     slack_ms: f64,
     /// The size of the recent periods asked of this output, in frames.
@@ -200,13 +240,6 @@ pub struct Follower {
     sizes: RecentSizes,
     /// Periods asked of it so far.
     calls: u32,
-    /// No place is taken before it has been asked this many periods, nor
-    /// before the tap has been written that many ([`SETTLING`]).
-    place_after_calls: u32,
-    place_after_periods: u32,
-    /// The place being left was lost to a jump or a stop: whichever side
-    /// was not called fills its buffer next, and is waited out.
-    settle_again: bool,
     fade: u32,
     fade_frames: u32,
     /// Fade out, then take a new place.
@@ -230,14 +263,15 @@ impl Follower {
             drift: DriftControl::default(),
             correction: 0.0,
             distance: 0.0,
+            margin: 0.0,
+            spare_for: 0.0,
+            ran_short: false,
+            main_stopped: false,
             delay_ms: 0,
             slack_ms: SLACK_MS,
             period: 0,
             sizes: RecentSizes::default(),
             calls: 0,
-            place_after_calls: SETTLING,
-            place_after_periods: SETTLING,
-            settle_again: false,
             fade: 0,
             fade_frames: (sample_rate * FADE_MS / 1000).max(1),
             leaving: false,
@@ -266,9 +300,9 @@ impl Follower {
     pub fn source_changed(&mut self) {
         self.phase = Phase::Waiting;
         self.played_until = 0;
-        // Another tap, counted from its own first period.
-        self.place_after_periods = SETTLING;
-        self.settle_again = false;
+        self.spare_for = 0.0;
+        self.ran_short = false;
+        self.main_stopped = false;
         self.fade = 0;
         self.leaving = false;
         self.off_place = 0;
@@ -350,30 +384,28 @@ impl Follower {
         let stalled = age > STALLED_NS;
         // Where the main output is now. It cannot be more than a period past
         // its last stamp, or that would not be its last.
-        let ahead = (age as f64 * 1e-9 * rate).min(f64::from(source.tap.write_size()) * 1.5);
+        let write_size = f64::from(source.tap.write_size());
+        let ahead = (age as f64 * 1e-9 * rate).min(write_size * 1.5);
         let head = stamp.frames as f64 + ahead;
+        self.main_stopped |= age as f64 * 1e-9 > write_size / rate + MAIN_GAP_S;
 
         if self.phase == Phase::Waiting {
             self.leaving = false;
             self.off_place = 0;
-            if stalled {
-                // A main output that stopped fills its buffer again when it
-                // comes back: it is waited out from there.
-                self.place_after_periods = source.tap.periods().saturating_add(SETTLING);
+            if stalled || self.calls < SETTLING || source.tap.periods() < SETTLING {
                 return 0;
             }
-            if self.calls < self.place_after_calls
-                || source.tap.periods() < self.place_after_periods
-            {
-                return 0;
-            }
-            self.delay_ms = delay_ms;
-            self.distance = (f64::from(source.tap.write_size()) + half) / rate
-                + f64::from(self.period) / f64::from(self.sample_rate)
-                + f64::from(FADE_MS) * 1e-3
-                + self.slack_ms * 1e-3
-                + f64::from(delay_ms) * 1e-3;
-            let place = head - self.distance * rate;
+            // The history ran out while the main output was merely late:
+            // the slack was too little, and is doubled.
+            let widen = self.ran_short && !self.main_stopped;
+            let slack_ms = if widen {
+                (self.slack_ms * 2.0).min(SLACK_MAX_MS)
+            } else {
+                self.slack_ms
+            };
+            let margin = self.margin_needed(source, slack_ms);
+            let distance = margin + f64::from(delay_ms) * 1e-3;
+            let place = head - distance * rate;
             if place < half {
                 return 0;
             }
@@ -390,6 +422,13 @@ impl Follower {
             self.phase = Phase::Following {
                 at: half - 1.0 + (place - base),
             };
+            self.delay_ms = delay_ms;
+            self.margin = margin;
+            self.distance = distance;
+            self.slack_ms = slack_ms;
+            self.ran_short = false;
+            self.main_stopped = false;
+            self.spare_for = 0.0;
             self.drift.restart();
             self.placements = self.placements.wrapping_add(1);
         }
@@ -407,11 +446,20 @@ impl Follower {
             };
             if self.off_place >= JUMP_PERIODS || delay_ms != self.delay_ms {
                 self.leaving = true;
-                self.settle_again |= self.off_place >= JUMP_PERIODS;
             } else {
                 let period = frames as f64 / f64::from(self.sample_rate);
                 // A late callback is not a drift to answer in full.
                 self.correction = self.drift.update(error.clamp(-JUMP_S, JUMP_S), period);
+                // More margin than is needed, for long enough: closer.
+                let spare = self.margin - self.margin_needed(source, self.slack_ms);
+                self.spare_for = if spare > SPARE_S {
+                    self.spare_for + period
+                } else {
+                    0.0
+                };
+                if self.spare_for > CLOSER_AFTER_S {
+                    self.leaving = true;
+                }
             }
         }
         let playable = self.available(source, frames);
@@ -420,13 +468,19 @@ impl Follower {
         let reserve = self.fade_frames as usize;
         if !self.leaving && self.available(source, frames + reserve) < frames + reserve {
             self.leaving = true;
-            if stalled {
-                self.settle_again = true;
-            } else {
-                self.slack_ms = (self.slack_ms * 2.0).min(SLACK_MAX_MS);
-            }
+            self.ran_short = true;
         }
         playable
+    }
+
+    /// The margin the two streams call for now: a period of each, as their
+    /// recent ones go, the filter's reach, the fade and `slack_ms`.
+    fn margin_needed(&self, source: &FollowerSource, slack_ms: f64) -> f64 {
+        let rate = f64::from(source.tap.sample_rate());
+        (f64::from(source.tap.write_size()) + source.table.half() as f64) / rate
+            + f64::from(self.period) / f64::from(self.sample_rate)
+            + f64::from(FADE_MS) * 1e-3
+            + slack_ms * 1e-3
     }
 
     /// How many of `frames` output frames the tap already holds everything
@@ -504,10 +558,6 @@ impl Follower {
     fn fall_silent(&mut self, source: &FollowerSource) {
         if let Phase::Following { at } = self.phase {
             self.played_until = self.next - source.held as u64 + at as u64;
-        }
-        if std::mem::take(&mut self.settle_again) {
-            self.place_after_calls = self.calls.saturating_add(SETTLING);
-            self.place_after_periods = source.tap.periods().saturating_add(SETTLING);
         }
         self.phase = Phase::Waiting;
     }

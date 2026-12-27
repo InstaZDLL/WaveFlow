@@ -530,9 +530,8 @@ fn a_main_output_that_stops_leaves_silence_and_comes_back_faded() {
     }
     assert!(steps.largest < own_step(97.0, 8_000), "{}", steps.largest);
     // The 65 periods before its first place, then two holes of a second,
-    // each followed by 65 periods for the main output to settle again, in
-    // periods of 10 ms, and nothing played twice to fill them.
-    assert!((375..=400).contains(&silent), "{silent} silent periods");
+    // in periods of 10 ms, and nothing played twice to fill them.
+    assert!((260..=280).contains(&silent), "{silent} silent periods");
     assert_eq!(last.placements, 3);
     assert!(last.following);
 }
@@ -548,14 +547,14 @@ fn a_follower_left_behind_takes_its_place_again() {
     let after = distances(&mut pair, 4.0);
     let (back_at, back) = after[after.len() - 1];
     assert!((back - nominal).abs() < 0.5, "{back} ms for {nominal}");
-    // Back within a second of its return, most of it waiting for its stream
-    // to settle again, not after half a minute of bent pitch.
+    // Back within a quarter of a second of its return, not after half a
+    // minute of bent pitch.
     let returned = after
         .iter()
         .find(|(at, distance)| *at > 2.3 && (distance - nominal).abs() < 0.5)
         .map(|(at, _)| *at);
     assert!(
-        returned.is_some_and(|at| at < 3.3),
+        returned.is_some_and(|at| at < 2.6),
         "{returned:?} of {back_at}"
     );
 }
@@ -1126,44 +1125,146 @@ fn a_stream_that_starts_by_filling_its_buffer_is_not_followed_from_that_far() {
         (filled, quick, "the main output's"),
     ] {
         let mut pair = Pair::mono(main, other);
-        let mut held = 0.0;
-        pair.run(3.0, |_, _| 0.1, |_, _, heard| held = heard.distance_s);
+        let mut last = Heard::default();
+        pair.run(3.0, |_, _| 0.1, |_, _, heard| last = heard);
         assert!(
-            (0.02..0.045).contains(&held),
-            "{what} first fill: a distance of {held} s"
+            (0.02..0.045).contains(&last.distance_s),
+            "{what} first fill: a distance of {} s",
+            last.distance_s
+        );
+        // And from its first place: without the wait it would start that far
+        // behind and skip closer a second and a half later.
+        assert_eq!(last.placements, 1, "{what} first fill");
+    }
+}
+
+/// The distance a follower holds and the places it has taken by the time
+/// the clock reads `until_s`.
+fn watch(pair: &mut Pair, until_s: f64) -> (f64, u32) {
+    let mut last = Heard::default();
+    pair.run(until_s, |_, _| 0.1, |_, _, heard| last = heard);
+    (last.distance_s, last.placements)
+}
+
+/// Two shared-mode streams with a device buffer of 150 ms: after a while
+/// without a callback, the next one asks for what the clock played, up to
+/// the whole buffer, and the rest is lost.
+fn buffered() -> Device {
+    Device {
+        buffer: 1_200,
+        ..Device::at(8_000, 0.0).irregular(10)
+    }
+}
+
+#[test]
+fn a_stop_of_either_side_costs_no_distance_once_it_is_over() {
+    // Under the distance held, between it and what counts as stopped, past
+    // that, past the device buffer, and past the whole history.
+    for stop_ms in [50, 120, 180, 300, 2_900] {
+        for stopped in ["the follower", "the main output"] {
+            let mut pair = Pair::mono(buffered(), buffered());
+            let (before, _) = watch(&mut pair, 3.0);
+            let stop = stop_ms * 1_000_000;
+            if stopped == "the follower" {
+                pair.other_held_until = pair.other_at + stop;
+            } else {
+                pair.main_held_until = pair.main_at + stop;
+            }
+            // Back at what it needs within a few seconds, and there to stay.
+            let (held, places) = watch(&mut pair, 11.0);
+            let (later, places_later) = watch(&mut pair, 20.0);
+            assert!(
+                (held - before).abs() < 0.012,
+                "{stopped} stopped {stop_ms} ms: {before} s before, {held} s after"
+            );
+            assert_eq!(
+                (later, places_later),
+                (held, places),
+                "{stopped} stopped {stop_ms} ms: it went on moving"
+            );
+            assert!(
+                places <= 3,
+                "{stopped} stopped {stop_ms} ms: {places} places"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_side_that_keeps_stopping_does_not_make_it_swing() {
+    // Every 5 s, twelve times over: this output not called for 300 ms, the
+    // main output stopped for 300 ms, and the main output 60 ms late, which
+    // is lateness and not a stop.
+    for (stopped, stop_ms) in [
+        ("the follower", 300),
+        ("the main output", 300),
+        ("the main output", 60),
+    ] {
+        let mut pair = Pair::mono(buffered(), buffered());
+        let (before, _) = watch(&mut pair, 3.0);
+        let (mut places, mut held) = (Vec::new(), 0.0);
+        for round in 0..12 {
+            let stop = stop_ms * 1_000_000;
+            if stopped == "the follower" {
+                pair.other_held_until = pair.other_at + stop;
+            } else {
+                pair.main_held_until = pair.main_at + stop;
+            }
+            let (distance, taken) = watch(&mut pair, 8.0 + 5.0 * f64::from(round));
+            places.push(taken);
+            held = distance;
+        }
+        let last_six = places[11] - places[5];
+        println!("{stopped}, {stop_ms} ms every 5 s: places {places:?}, {before} s then {held} s");
+        if stop_ms == 60 {
+            // The slack is widened until it covers them, and from there
+            // they cost nothing: no place, and the margin they call for.
+            assert_eq!(last_six, 0, "{stopped}, {stop_ms} ms: {places:?}");
+            assert!(held > before + 0.03 && held < before + 0.09, "{held}");
+        } else {
+            // A stop is answered once and given back once, and leaves
+            // nothing behind: neither a third place nor a wider margin.
+            assert!(last_six <= 12, "{stopped}, {stop_ms} ms: {places:?}");
+            assert!(
+                (held - before).abs() < 0.012,
+                "{stopped}, {stop_ms} ms: {before} s before, {held} s after twelve"
+            );
+        }
+    }
+}
+
+#[test]
+fn ordinary_playback_never_takes_a_closer_place() {
+    // Irregular drivers, drifting clocks, a delay: the sizes move what is
+    // needed by a period or two, never by enough to come closer.
+    for (ppm, late_ms, delay_ms) in [(0.0, 10, 0), (120.0, 25, 0), (-80.0, 25, 300)] {
+        let main = Device::at(8_000, 0.0).irregular(late_ms);
+        let other = Device::at(8_000, ppm).irregular(late_ms);
+        let mut pair = Pair::mono(main, other);
+        pair.cue.delay_ms = delay_ms;
+        let (first, places) = watch(&mut pair, 20.0);
+        let (held, places_later) = watch(&mut pair, 300.0);
+        assert_eq!(
+            (held, places_later),
+            (first, places),
+            "{ppm} ppm, {late_ms} ms late, a delay of {delay_ms} ms"
         );
     }
 }
 
 #[test]
-fn a_stream_that_was_not_called_fills_its_buffer_again_and_is_waited_out() {
-    // Callbacks that ask for what the clock played, up to a buffer of
-    // 150 ms: after 300 ms without one, the next asks for the whole buffer,
-    // as the first one did, and the rest is lost.
-    for stopped in ["the follower", "the main output"] {
-        let device = Device {
-            buffer: 1_200,
-            ..Device::at(8_000, 0.0).irregular(10)
-        };
-        let mut pair = Pair::mono(device, device);
-        // The distance it holds and the places it took, by the time the
-        // clock reads `until_s`.
-        let watch = |pair: &mut Pair, until_s: f64| {
-            let mut last = Heard::default();
-            pair.run(until_s, |_, _| 0.1, |_, _, heard| last = heard);
-            (last.distance_s, last.placements)
-        };
-        let (before, _) = watch(&mut pair, 3.0);
-        if stopped == "the follower" {
-            pair.other_held_until = pair.other_at + 300_000_000;
-        } else {
-            pair.main_held_until = pair.main_at + 300_000_000;
-        }
-        let (held, placements) = watch(&mut pair, 6.0);
-        assert_eq!(placements, 2, "{stopped} stopped");
+fn a_delay_that_changes_moves_it_once() {
+    let mut pair = Pair::mono(buffered(), buffered());
+    let (before, places) = watch(&mut pair, 5.0);
+    for (delay_ms, until_s) in [(400, 12.0), (20, 19.0), (0, 26.0)] {
+        pair.cue.delay_ms = delay_ms;
+        let (held, _) = watch(&mut pair, until_s);
+        let asked = f64::from(delay_ms) * 1e-3;
         assert!(
-            (held - before).abs() < 0.012,
-            "{stopped} stopped: {before} s before, {held} s after"
+            (held - before - asked).abs() < 0.012,
+            "a delay of {delay_ms} ms: {held} s held, {before} s without"
         );
     }
+    let (_, places_after) = watch(&mut pair, 40.0);
+    assert_eq!(places_after, places + 3);
 }
