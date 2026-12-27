@@ -1036,6 +1036,12 @@ async fn signing_back_in_at_the_address_the_server_moved_to_loses_nothing() {
             "https://nas:4533/m",
             "https://nas:4533/m",
         ),
+        // The same, at a server that has moved elsewhere since.
+        (
+            "http://nas/music",
+            "https://nas/music",
+            "https://music.example",
+        ),
         // Typed as before, once the profile is bound in https.
         ("https://nas", "http://nas", "https://nas"),
     ] {
