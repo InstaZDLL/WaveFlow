@@ -468,6 +468,16 @@ impl ChannelMixer {
         self.src == *src
     }
 
+    /// Whether anything of the source goes to output channel `dst`. A
+    /// channel nothing reaches is silence, which a stage after the mixer
+    /// can spare itself.
+    pub fn reaches(&self, dst: usize) -> bool {
+        match &self.routes {
+            None => dst < self.dst_channels,
+            Some(routes) => routes.iter().any(|route| route.dst == dst),
+        }
+    }
+
     /// Mix interleaved `src`-wide samples onto the end of `out`, interleaved
     /// `dst`-wide.
     pub fn convert(&self, input: &[f32], out: &mut Vec<f32>) {

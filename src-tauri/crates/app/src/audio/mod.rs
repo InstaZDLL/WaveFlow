@@ -39,6 +39,8 @@ pub mod dop_pack;
 pub mod engine;
 pub mod eq;
 pub mod events;
+// Simultaneous audio outputs: the main output's audio on other devices too.
+pub mod extra_outputs;
 pub mod http_source;
 pub mod live;
 // The next track handed to the decoder, sent again when the queue changes.

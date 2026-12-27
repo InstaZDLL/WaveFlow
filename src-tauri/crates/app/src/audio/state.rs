@@ -365,6 +365,11 @@ pub struct SharedPlayback {
     /// timed equal-power mix. When `crossfade_ms > 0` crossfade wins
     /// (the fade implicitly subsumes the gap, no point in both).
     pub gapless_enabled: AtomicBool,
+    /// Simultaneous audio outputs: which other devices play what this
+    /// output plays, and the link between its callback and theirs. Behind
+    /// an `Arc` because the thread that opens and closes those devices holds
+    /// it too.
+    pub extra_outputs: std::sync::Arc<super::extra_outputs::ExtraOutputs>,
     /// 6-band peaking equaliser. Bands and bypass are atomics on the
     /// shared struct (so the UI can mutate them without bouncing
     /// through a command queue); the per-channel filter state lives
@@ -609,6 +614,7 @@ impl SharedPlayback {
             shuffle_mode_bits: AtomicU8::new(crate::queue::ShuffleMode::Off.as_bits()),
             album_ordered_queue: AtomicBool::new(false),
             gapless_enabled: AtomicBool::new(true),
+            extra_outputs: super::extra_outputs::ExtraOutputs::new(),
             eq: super::eq::EqShared::new(),
             stereo: super::stereo::StereoShared::new(),
             pause_after_current_track: AtomicBool::new(false),

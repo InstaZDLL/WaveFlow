@@ -17,6 +17,7 @@ import {
 } from "../../lib/deviceCapabilities";
 import { isHiRes } from "../../lib/hiRes";
 import { endCornerOrigin } from "../../lib/direction";
+import { ExtraOutputsPanel } from "../player/ExtraOutputsPanel";
 import type { Translator } from "../../lib/translator";
 
 /** Which question the answer came from, in words (#593). */
@@ -388,6 +389,10 @@ export function DeviceMenu() {
               </div>
             );
           })}
+
+          <div className="mt-2 px-4 pt-3 pb-2 border-t border-zinc-200 dark:border-zinc-700">
+            <ExtraOutputsPanel />
+          </div>
         </motion.div>
       )}
     </AnimatePresence>

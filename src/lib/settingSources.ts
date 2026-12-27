@@ -57,10 +57,13 @@ import { getOfflineMode, setOfflineMode } from "./tauri/offline";
 import {
   playerGetAudioSettings,
   playerGetExclusiveOutputState,
+  playerGetExtraOutputs,
   playerSetBalance,
   playerSetCrossfade,
   playerSetDsdDop,
   playerSetDsdPrecision,
+  playerSetExtraOutput,
+  playerSetExtraOutputsEnabled,
   playerSetGapless,
   playerSetKeepAwake,
   playerSetMatchSourceRate,
@@ -74,6 +77,9 @@ import {
   type AudioSettingsSnapshot,
   type DsdPrecisionTaps,
   type ExclusiveOutputState,
+  type ExtraOutput,
+  type ExtraOutputChange,
+  type ExtraOutputsSnapshot,
   type ReplayGainMode,
 } from "./tauri/player";
 import {
@@ -232,6 +238,122 @@ export const EXCLUSIVE_OUTPUT: KeptSource<ExclusiveOutputState> = {
     refusal: null,
   },
   events: ["player:audio-mode-changed"],
+};
+
+/**
+ * The simultaneous audio outputs: the switch, what blocks them, and each
+ * device with what it is doing. Shown by the device menu, the Settings
+ * card and the player bar's marker, and told of every change by the
+ * engine, which opens and loses devices on its own.
+ *
+ * No fallback: a switch drawn "off" before it is known could be flipped
+ * into sending music to another device.
+ */
+export const EXTRA_OUTPUTS: KeptSource<ExtraOutputsSnapshot> = {
+  name: "extra outputs",
+  scope: "profile",
+  read: playerGetExtraOutputs,
+  events: ["player:extra-outputs"],
+};
+
+/** A slider or a number field fires on every step: one write per pause. */
+const EXTRA_OUTPUT_DELAY_MS = 150;
+
+type ExtraOutputsChange = KeptChange<ExtraOutputsSnapshot>;
+
+/** What `change` makes of the device `id`, as the backend will answer. */
+function withExtraOutput(
+  snapshot: ExtraOutputsSnapshot,
+  device: Pick<ExtraOutput, "id" | "name">,
+  change: ExtraOutputChange,
+): ExtraOutputsSnapshot {
+  const known = snapshot.outputs.find((output) => output.id === device.id);
+  const before: ExtraOutput = known ?? {
+    id: device.id,
+    name: device.name,
+    selected: false,
+    volume: 100,
+    delay_ms: 0,
+    state: "off",
+  };
+  const after: ExtraOutput = {
+    ...before,
+    name: device.name || before.name,
+    selected: change.selected ?? before.selected,
+    volume: change.volume ?? before.volume,
+    delay_ms: change.delayMs ?? before.delay_ms,
+  };
+  const outputs = known
+    ? snapshot.outputs.map((output) =>
+        output.id === device.id ? after : output,
+      )
+    : [...snapshot.outputs, after];
+  // Deselecting the last device turns the outputs off: the backend's rule,
+  // shown before it answers. Selecting one never turns them on.
+  const enabled = snapshot.enabled && outputs.some((output) => output.selected);
+  return { ...snapshot, outputs, enabled };
+}
+
+/**
+ * Turn the simultaneous outputs off now, around the store, before the
+ * same change is handed to it. The store sends one write at a time, so an
+ * "off" given to it alone would wait behind a write still on its way (a
+ * volume being saved while a scan keeps the database busy, a turn-on still
+ * reading its devices), and the music would go on reaching the other
+ * device meanwhile. The backend takes this one without waiting for
+ * anything; what it refuses, the store's own write reports.
+ */
+export function extraOutputsOffNow(profileId: number | null): void {
+  void playerSetExtraOutputsEnabled(false, profileId).catch(() => {});
+}
+
+/** The changes of [`EXTRA_OUTPUTS`]. Each command answers with where
+ *  things stand, which is what the store then holds. */
+export const extraOutputsChange = {
+  enabled: (on: boolean): ExtraOutputsChange => ({
+    lane: "switch",
+    apply: (s) => ({ ...s, enabled: on }),
+    write: (_s, profileId) => playerSetExtraOutputsEnabled(on, profileId),
+  }),
+  /** Tick or untick one device. A lane of its own, sent as it was asked
+   *  and in the order it was asked: a volume moved afterwards must not
+   *  carry the tick past a switch turned off in between. */
+  select: (
+    device: Pick<ExtraOutput, "id" | "name">,
+    selected: boolean,
+  ): ExtraOutputsChange => ({
+    lane: `select ${device.id}`,
+    apply: (s) => withExtraOutput(s, device, { selected }),
+    write: (_s, profileId) =>
+      playerSetExtraOutput(
+        device.id,
+        device.name || null,
+        { selected },
+        profileId,
+      ),
+  }),
+  /** One device's volume or delay, which come from a drag and wait for a
+   *  pause. */
+  adjust: (
+    device: Pick<ExtraOutput, "id" | "name">,
+    change: Pick<ExtraOutputChange, "volume" | "delayMs">,
+  ): ExtraOutputsChange => ({
+    lane: `adjust ${device.id}`,
+    part: Object.keys(change).sort().join(),
+    delayMs: EXTRA_OUTPUT_DELAY_MS,
+    apply: (s) => withExtraOutput(s, device, change),
+    // From the value as it stands: a volume and a delay moved within the
+    // same pause go in one command. Never the tick.
+    write: (s, profileId) => {
+      const output = s.outputs.find((o) => o.id === device.id);
+      return playerSetExtraOutput(
+        device.id,
+        device.name || null,
+        output ? { volume: output.volume, delayMs: output.delay_ms } : change,
+        profileId,
+      );
+    },
+  }),
 };
 
 /** The equaliser, also changed from the player bar's popup. Its fallback

@@ -386,6 +386,9 @@ pub(crate) async fn restore_profile_audio_settings(
         },
     )
     .await;
+    // The simultaneous outputs, in their own turn: this profile's devices,
+    // and the switch off when it is not the profile that was active.
+    super::extra_outputs::restore(slot, profile_id, pool, &engine.shared().extra_outputs).await;
 }
 
 /// [`restore_profile_audio_settings`] on the shared playback state rather

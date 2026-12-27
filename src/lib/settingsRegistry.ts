@@ -3,6 +3,7 @@ import type { CoverAction } from "../hooks/usePlayerBarLayout";
 import type { DesktopLyricsStyle } from "../hooks/useDesktopLyricsStyle";
 import type { LyricsHighlightId } from "../hooks/useLyricsHighlightColor";
 import type { RemoteTranscodeFormat } from "../hooks/useRemoteTranscode";
+import type { ExtraOutput } from "./tauri/player";
 import type { PlaybackPreference } from "./tauri/remoteServer";
 import type { StatsKpiId } from "../hooks/useHiddenKpis";
 import type { WrappedBannerMode } from "../hooks/useWrappedBannerVisibility";
@@ -377,6 +378,12 @@ export const SETTINGS = {
     { preamp: { auto: true, db: 0 }, filters: [] },
     "settings.equalizer.advanced.filters",
   ),
+  // The devices of the simultaneous outputs, with their volume and delay.
+  // The switch that turns them on is not a setting: it is off at every
+  // launch.
+  "audio.extra_outputs": setting<
+    Pick<ExtraOutput, "id" | "name" | "selected" | "volume" | "delay_ms">[]
+  >("playback", "profile", "json", [], "extraOutputs.title"),
   "audio.exclusive_output": setting(
     "playback",
     "profile",

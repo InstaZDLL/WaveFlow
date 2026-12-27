@@ -1202,6 +1202,36 @@
       }
     }
   },
+  "extraOutputs": {
+    "title": "Keluaran audio serentak",
+    "subtitle": "Memutar musik yang sama di perangkat lain, bersamaan dengan keluaran utama",
+    "unsupported": "Belum tersedia di sistem ini.",
+    "noDevice": "Tidak ada perangkat keluaran lain yang terhubung.",
+    "volume": "Volume",
+    "delay": "Jeda",
+    "limit": "Batas tercapai ({{count}})",
+    "state": {
+      "starting": "Membuka…",
+      "playing": "Memutar",
+      "missing": "Tidak terhubung, dicoba lagi secara otomatis",
+      "sameAsMain": "Sudah menjadi keluaran utama"
+    },
+    "blocked": {
+      "exclusive": "Tidak tersedia dengan keluaran eksklusif: perangkat dicadangkan, dan tidak ada yang lain yang boleh membaca apa yang diputarnya. Keluaran ini berlanjut begitu mode bersama kembali.",
+      "dop": "Tidak tersedia selama lagu DSD asli (DoP): aliran itu bukan suara yang bisa disalin. Keluaran ini berlanjut pada lagu berikutnya."
+    },
+    "help": {
+      "launch": "Selalu mati saat aplikasi dibuka dan setelah berganti profil. Pilihan Anda disimpan: sakelar menyalakannya kembali.",
+      "volume": "Setiap keluaran tambahan punya volumenya sendiri, yang tidak diubah oleh volume utama. Membisukan pemutar membisukan semuanya.",
+      "delay": "Jeda menunda keluaran tambahan. Karena itu keluaran yang paling lambat, sering kali headphone Bluetooth, harus menjadi keluaran utama.",
+      "clips": "Suara video klip hanya keluar dari keluaran utama."
+    },
+    "indicator": {
+      "playing": "Juga diputar di: {{names}}",
+      "waiting": "Keluaran serentak menunggu: {{names}}",
+      "turnOff": "klik untuk mematikan semuanya"
+    }
+  },
   "profiles": {
     "select": {
       "title": "Siapa yang mendengarkan?",

@@ -263,6 +263,8 @@ impl AudioEngine {
         let pinned = device_name.clone();
         let (cmd_tx, cmd_rx) = unbounded::<AudioCmd>();
         let shared = Arc::new(SharedPlayback::new());
+        // Before the first output opens: its thread reports to them.
+        shared.extra_outputs.attach(app.clone());
 
         // Analytics channel: decoder pushes `AnalyticsMsg`s at EOF, the
         // tokio `analytics_task` consumes them to write `play_event`

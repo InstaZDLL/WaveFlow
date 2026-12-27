@@ -54,7 +54,7 @@ pub(super) fn device_display_name(device: &cpal::Device) -> Option<String> {
 /// the default every time, and the menu reported the pin unavailable;
 /// the OS default was never marked either. Elsewhere the listing keys on
 /// the display name, so that is the key.
-pub(super) fn device_key(device: &cpal::Device) -> Option<String> {
+pub(in crate::audio) fn device_key(device: &cpal::Device) -> Option<String> {
     #[cfg(target_os = "linux")]
     {
         let desc = device.description().ok()?;

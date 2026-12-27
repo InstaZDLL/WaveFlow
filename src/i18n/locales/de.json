@@ -1204,6 +1204,36 @@
       }
     }
   },
+  "extraOutputs": {
+    "title": "Gleichzeitige Audioausgaben",
+    "subtitle": "Spielt dieselbe Musik auf weiteren Geräten, zeitgleich mit der Hauptausgabe",
+    "unsupported": "Auf diesem System noch nicht verfügbar.",
+    "noDevice": "Kein weiteres Ausgabegerät ist angeschlossen.",
+    "volume": "Lautstärke",
+    "delay": "Verzögerung",
+    "limit": "Limit erreicht ({{count}})",
+    "state": {
+      "starting": "Wird geöffnet…",
+      "playing": "Spielt",
+      "missing": "Nicht verbunden, wird automatisch erneut versucht",
+      "sameAsMain": "Ist bereits die Hauptausgabe"
+    },
+    "blocked": {
+      "exclusive": "Bei exklusiver Ausgabe nicht verfügbar: Das Gerät ist reserviert, und nichts anderes darf mitlesen, was es spielt. Sie laufen weiter, sobald wieder der geteilte Modus aktiv ist.",
+      "dop": "Während eines Titels in nativem DSD (DoP) nicht verfügbar: Dieser Datenstrom ist kein Ton, der sich kopieren lässt. Sie laufen beim nächsten Titel weiter."
+    },
+    "help": {
+      "launch": "Beim Start und nach einem Profilwechsel immer aus. Deine Auswahl bleibt erhalten: Der Schalter schaltet sie wieder ein.",
+      "volume": "Jede zusätzliche Ausgabe hat ihre eigene Lautstärke, die die Hauptlautstärke nicht verändert. Das Stummschalten des Players schaltet alle stumm.",
+      "delay": "Die Verzögerung hält eine zusätzliche Ausgabe zurück. Die langsamste Ausgabe, oft ein Bluetooth-Kopfhörer, sollte deshalb die Hauptausgabe sein.",
+      "clips": "Der Ton von Musikvideos kommt nur aus der Hauptausgabe."
+    },
+    "indicator": {
+      "playing": "Spielt auch auf: {{names}}",
+      "waiting": "Gleichzeitige Ausgaben warten: {{names}}",
+      "turnOff": "klicken, um alle auszuschalten"
+    }
+  },
   "profiles": {
     "select": {
       "title": "Wer hört?",

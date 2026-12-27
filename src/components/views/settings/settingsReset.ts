@@ -52,6 +52,8 @@ import {
 import {
   playerGetAudioSettings,
   playerGetExclusiveOutputState,
+  playerGetExtraOutputs,
+  playerResetExtraOutputs,
   playerSetCrossfade,
   playerSetDsdDop,
   playerSetDsdPrecision,
@@ -825,6 +827,22 @@ const ACCESSORS: Record<SettingKey, SettingAccessor> = {
     ),
     async (_ctx, reads) => (await reads.eq()).advanced,
   ),
+  // A device counts once it is selected or adjusted; one only remembered
+  // at its defaults does not. The reset forgets them all and turns the
+  // outputs off.
+  "audio.extra_outputs": {
+    inspect: async () =>
+      labelIf(
+        (await playerGetExtraOutputs()).outputs.some(
+          (output) =>
+            output.selected || output.volume !== 100 || output.delay_ms !== 0,
+        ),
+        "audio.extra_outputs",
+      ),
+    reset: async (ctx) => {
+      await playerResetExtraOutputs(ctx.profileId);
+    },
+  },
   "audio.exclusive_output": command(
     "audio.exclusive_output",
     async () => (await playerGetExclusiveOutputState()).requested,
@@ -1427,7 +1445,11 @@ const WINDOW_EVENTS = [SETTING_WRITTEN_EVENT, UI_ZOOM_CHANGED_EVENT];
 /** Backend events that may: every `set_profile_setting` (from any
  *  window), and the equalizer, which the player bar's preset menu can
  *  change while Settings is open. */
-const BACKEND_EVENTS = ["profile-setting:changed", "player:eq"];
+const BACKEND_EVENTS = [
+  "profile-setting:changed",
+  "player:eq",
+  "player:extra-outputs",
+];
 
 /**
  * Which settings of `category` differ from their default, kept current

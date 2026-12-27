@@ -25,6 +25,7 @@ import { PlaybackControls } from "./PlaybackControls";
 import { ProgressBar } from "./ProgressBar";
 import { SleepTimerMenu } from "./SleepTimerMenu";
 import { AbLoopButton } from "./AbLoopButton";
+import { ExtraOutputsIndicator } from "./ExtraOutputsIndicator";
 import { VolumeControl } from "./VolumeControl";
 import { EqPresetButton } from "./EqPresetButton";
 import { MoreActionsMenu } from "./MoreActionsMenu";
@@ -313,6 +314,10 @@ export function PlayerBar({
                 <Menu size={20} />
               </button>
             )}
+
+            {/* Not one of the optional buttons: while music also goes
+              to other devices, the bar says so whatever its layout. */}
+            <ExtraOutputsIndicator />
 
             {layout.showDevice && (
               <div className="relative">

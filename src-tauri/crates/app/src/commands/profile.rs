@@ -213,6 +213,9 @@ pub async fn switch_profile(
         .shared()
         .current_track_id
         .store(0, std::sync::atomic::Ordering::Release);
+    // The simultaneous outputs are the profile's being left: silent now and
+    // closed, before the next profile is there to play anything on them.
+    engine.shared().extra_outputs.profile_left();
 
     // Stop the previous profile's watchers before swapping pools so
     // their next scan can't race a stale pool reference.
@@ -230,6 +233,9 @@ pub async fn switch_profile(
     let on_swap = || {
         engine.drop_held_seek();
         volume_writes.store(*crate::player_actions::volume_writes(), Ordering::Release);
+        // Off once more, now that no order can turn them on for the
+        // profile being left.
+        crate::commands::player::extra_outputs_left_in_swap(&engine.shared().extra_outputs);
     };
     if let Err(err) = state.activate_profile_with(profile_id, on_swap).await {
         // Nothing was swapped: the profile being left is still the

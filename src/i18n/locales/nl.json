@@ -1204,6 +1204,36 @@
       }
     }
   },
+  "extraOutputs": {
+    "title": "Gelijktijdige audio-uitvoer",
+    "subtitle": "Speelt dezelfde muziek op andere apparaten, tegelijk met de hoofduitvoer",
+    "unsupported": "Nog niet beschikbaar op dit systeem.",
+    "noDevice": "Er is geen ander uitvoerapparaat aangesloten.",
+    "volume": "Volume",
+    "delay": "Vertraging",
+    "limit": "Limiet bereikt ({{count}})",
+    "state": {
+      "starting": "Openen…",
+      "playing": "Speelt",
+      "missing": "Niet verbonden, wordt automatisch opnieuw geprobeerd",
+      "sameAsMain": "Is al de hoofduitvoer"
+    },
+    "blocked": {
+      "exclusive": "Niet beschikbaar bij exclusieve uitvoer: het apparaat is gereserveerd en niets anders mag meelezen wat het afspeelt. Ze gaan verder zodra de gedeelde modus terug is.",
+      "dop": "Niet beschikbaar tijdens een nummer in native DSD (DoP): die stroom is geen geluid dat gekopieerd kan worden. Ze gaan verder bij het volgende nummer."
+    },
+    "help": {
+      "launch": "Altijd uit bij het starten en na een profielwissel. Je keuzes blijven bewaard: de schakelaar zet ze weer aan.",
+      "volume": "Elke toegevoegde uitvoer heeft een eigen volume, dat het hoofdvolume niet verandert. De speler dempen dempt ze allemaal.",
+      "delay": "De vertraging houdt een toegevoegde uitvoer tegen. De traagste uitvoer, vaak een bluetooth-koptelefoon, moet daarom de hoofduitvoer zijn.",
+      "clips": "Het geluid van videoclips komt alleen uit de hoofduitvoer."
+    },
+    "indicator": {
+      "playing": "Speelt ook op: {{names}}",
+      "waiting": "Gelijktijdige uitvoer wacht: {{names}}",
+      "turnOff": "klik om alles uit te zetten"
+    }
+  },
   "profiles": {
     "select": {
       "title": "Wie luistert er?",

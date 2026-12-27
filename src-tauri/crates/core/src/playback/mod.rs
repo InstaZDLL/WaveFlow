@@ -9,6 +9,7 @@
 //! never plays audio (the server) does not compile the resampler.
 
 pub mod channels;
+pub mod fan_out;
 pub mod hls;
 pub mod read_ahead;
 pub mod replay_gain;

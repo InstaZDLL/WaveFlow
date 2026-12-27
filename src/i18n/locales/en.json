@@ -1204,6 +1204,36 @@
       }
     }
   },
+  "extraOutputs": {
+    "title": "Simultaneous audio outputs",
+    "subtitle": "Plays the same music on other devices, at the same time as the main output",
+    "unsupported": "Not available on this system yet.",
+    "noDevice": "No other output device is connected.",
+    "volume": "Volume",
+    "delay": "Delay",
+    "limit": "Limit reached ({{count}})",
+    "state": {
+      "starting": "Opening…",
+      "playing": "Playing",
+      "missing": "Not connected, trying again automatically",
+      "sameAsMain": "Already the main output"
+    },
+    "blocked": {
+      "exclusive": "Unavailable with exclusive output: the device is reserved, and nothing else may read what it plays. They resume as soon as shared mode is back.",
+      "dop": "Unavailable during a native DSD (DoP) track: that stream is not sound that can be copied. They resume on the next track."
+    },
+    "help": {
+      "launch": "Always off at launch and after a profile switch. Your choices are kept: the switch turns them back on.",
+      "volume": "Each added output has its own volume, which the main volume does not change. Muting the player mutes them all.",
+      "delay": "The delay holds an added output back. The slowest output, often Bluetooth headphones, should therefore be the main one.",
+      "clips": "The sound of music videos only comes out of the main output."
+    },
+    "indicator": {
+      "playing": "Also playing on: {{names}}",
+      "waiting": "Simultaneous outputs waiting: {{names}}",
+      "turnOff": "click to turn them all off"
+    }
+  },
   "profiles": {
     "select": {
       "title": "Who's listening?",

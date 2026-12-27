@@ -9,6 +9,7 @@ import type { KeptSetting } from "../../../../hooks/useKeptSetting";
 import { audioChange, type AudioSwitch } from "../../../../lib/settingSources";
 import { EqualizerCard } from "../EqualizerCard";
 import { ExclusiveModeCard } from "../ExclusiveModeCard";
+import { ExtraOutputsCard } from "../ExtraOutputsCard";
 import { SettingsCategoryHeader } from "../SettingsCategoryHeader";
 import { SettingsChoiceCards } from "../SettingsChoiceCards";
 import { SettingsGroup } from "../SettingsGroup";
@@ -179,6 +180,7 @@ export function AudioSection({
           />
         </div>
         <TestToneCard />
+        <ExtraOutputsCard />
       </SettingsGroup>
       <SettingsGroup id="transitions" reveal={targetGroup === "transitions"}>
         <div className="settings-row flex items-center justify-between">
