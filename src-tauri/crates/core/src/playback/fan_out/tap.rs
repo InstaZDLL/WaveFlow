@@ -140,12 +140,18 @@ impl Tap {
         if start + frames > self.written() {
             return Err(Miss::NotYet);
         }
-        let mask = self.capacity - 1;
-        for (i, frame) in out.chunks_exact_mut(self.channels).enumerate() {
-            let slot = ((start + i as u64) & mask) as usize * self.channels;
-            for (sample, held) in frame.iter_mut().zip(&self.slots[slot..]) {
-                *sample = f32::from_bits(held.load(Ordering::Relaxed));
+        // Indexed, like the follower's other loops: see `sinc::dot`. The
+        // history wraps at a whole frame, so a run of samples is read
+        // straight through to the wrap.
+        let mut slot = ((start & (self.capacity - 1)) as usize) * self.channels;
+        let mut at = 0;
+        while at < out.len() {
+            if slot == self.slots.len() {
+                slot = 0;
             }
+            out[at] = f32::from_bits(self.slots[slot].load(Ordering::Relaxed));
+            slot += 1;
+            at += 1;
         }
         // Whatever the writer had started on when a slot was read is seen
         // here: the two fences pair up.

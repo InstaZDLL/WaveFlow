@@ -34,8 +34,15 @@ interface Row {
  * selected device that is not connected stays listed, so it can be
  * deselected, and one that is not selected and not connected is not shown
  * (its volume and delay are kept for when it comes back).
+ *
+ * `settings` is for the Settings card: the row's icon and spacing of the
+ * rows around it, and what there is to know underneath.
  */
-export function ExtraOutputsPanel({ help = false }: { help?: boolean }) {
+export function ExtraOutputsPanel({
+  settings = false,
+}: {
+  settings?: boolean;
+}) {
   const { t } = useTranslation();
   const { outputDevices } = usePlayer();
   const { value: snapshot, change } = useKeptSetting(EXTRA_OUTPUTS);
@@ -73,11 +80,21 @@ export function ExtraOutputsPanel({ help = false }: { help?: boolean }) {
   return (
     <div className="extra-outputs">
       <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center space-x-3 min-w-0">
-          <RadioTower size={16} className="shrink-0 opacity-70" aria-hidden />
+        <div
+          className={`flex items-center min-w-0 ${settings ? "space-x-4" : "space-x-3"}`}
+        >
+          <RadioTower
+            size={16}
+            className={settings ? "settings-row-icon" : "shrink-0 opacity-70"}
+            aria-hidden="true"
+          />
           <div className="min-w-0">
             <p className="text-sm font-medium">{title}</p>
-            <p className="text-xs opacity-70">{t("extraOutputs.subtitle")}</p>
+            <p
+              className={`text-xs ${settings ? "settings-description" : "opacity-70"}`}
+            >
+              {t("extraOutputs.subtitle")}
+            </p>
           </div>
         </div>
         <ToggleSwitch
@@ -141,7 +158,7 @@ export function ExtraOutputsPanel({ help = false }: { help?: boolean }) {
         </>
       )}
 
-      {help && (
+      {settings && (
         <ul className="mt-3 space-y-1 text-xs settings-description list-disc ps-5">
           <li>{t("extraOutputs.help.launch")}</li>
           <li>{t("extraOutputs.help.volume")}</li>

@@ -39,6 +39,10 @@ pub struct FollowerSource {
     mixer: ChannelMixer,
     table: SincTable,
     channels: usize,
+    /// The output channels something of the tap reaches. The others are
+    /// silence, and not worked out: a stereo output followed on a 7.1
+    /// device costs two channels, not eight.
+    fed: Vec<bool>,
     /// Tap frames per output frame, before any correction.
     step: f64,
     /// One stretch of tap frames per output channel, the filter's reach
@@ -63,8 +67,12 @@ impl FollowerSource {
         // the rounding at each end.
         let block = (BLOCK as f64 * step * 1.01).ceil() as usize + 2;
         let room = table.taps() + block;
+        let mixer = ChannelMixer::new(tap.layout(), output);
         Self {
-            mixer: ChannelMixer::new(tap.layout(), output),
+            fed: (0..channels)
+                .map(|channel| mixer.reaches(channel))
+                .collect(),
+            mixer,
             channels,
             step,
             history: vec![0.0; room * channels],
@@ -88,13 +96,18 @@ impl FollowerSource {
         }
         self.mixed.clear();
         self.mixer.convert(raw, &mut self.mixed);
-        for (channel, stretch) in self.history.chunks_exact_mut(self.room).enumerate() {
-            for (slot, frame) in stretch[self.held..]
-                .iter_mut()
-                .zip(self.mixed.chunks_exact(self.channels))
-            {
-                *slot = frame[channel];
+        // Indexed loops: see `sinc::dot`.
+        let mut channel = 0;
+        while channel < self.channels {
+            if self.fed[channel] {
+                let stretch = &mut self.history[channel * self.room + self.held..][..frames];
+                let mut frame = 0;
+                while frame < frames {
+                    stretch[frame] = self.mixed[frame * self.channels + channel];
+                    frame += 1;
+                }
             }
+            channel += 1;
         }
         self.held += frames;
         true
@@ -102,8 +115,10 @@ impl FollowerSource {
 
     /// Forget the oldest `frames` of the history.
     fn drop_front(&mut self, frames: usize) {
-        for stretch in self.history.chunks_exact_mut(self.room) {
-            stretch.copy_within(frames..self.held, 0);
+        for (stretch, fed) in self.history.chunks_exact_mut(self.room).zip(&self.fed) {
+            if *fed {
+                stretch.copy_within(frames..self.held, 0);
+            }
         }
         self.held -= frames;
     }
@@ -429,6 +444,10 @@ impl Follower {
             source.table.at(at - base as f64, &mut source.coefficients);
             let first = base + 1 - half;
             for (channel, slot) in frame.iter_mut().enumerate() {
+                if !source.fed[channel] {
+                    put(slot, 0.0);
+                    continue;
+                }
                 let from = channel * source.room + first;
                 let reach = &source.history[from..from + source.table.taps()];
                 put(slot, dot(reach, &source.coefficients) * level);

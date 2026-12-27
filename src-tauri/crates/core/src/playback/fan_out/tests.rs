@@ -15,6 +15,10 @@ struct Device {
     ppm: f64,
     period: usize,
     jitter_ns: u64,
+    /// Asks, each time it is called, for what its clock has played since
+    /// the last time, as a shared-mode stream does: a late callback is a
+    /// long one, and two in a row make a short one.
+    by_the_clock: bool,
 }
 
 impl Device {
@@ -25,7 +29,23 @@ impl Device {
             ppm,
             period: rate as usize / 100,
             jitter_ns: 0,
+            by_the_clock: false,
         }
+    }
+
+    /// A shared-mode stream on a driver that wakes when it can: callbacks up
+    /// to `late_ms` late, each asking for what was played meanwhile.
+    fn irregular(self, late_ms: u64) -> Self {
+        Self {
+            jitter_ns: late_ms * 1_000_000,
+            by_the_clock: true,
+            ..self
+        }
+    }
+
+    /// The frames its clock has played by `at_ns`.
+    fn played(&self, at_ns: u64) -> u64 {
+        ((at_ns - START_NS) as f64 * 1e-9 * f64::from(self.rate) * (1.0 + self.ppm * 1e-6)) as u64
     }
 
     fn jittery(self, jitter_ms: u64) -> Self {
@@ -79,6 +99,8 @@ struct Pair {
     main_held_until: u64,
     /// Nor the follower before this.
     other_held_until: u64,
+    /// Frames the follower has been asked for.
+    other_frames: u64,
     source_frame: u64,
     cue: FollowCue,
 }
@@ -100,6 +122,7 @@ impl Pair {
             other_at: START_NS + OFFSET_NS,
             main_held_until: 0,
             other_held_until: 0,
+            other_frames: 0,
             source_frame: 0,
             cue: FollowCue {
                 gain: 1.0,
@@ -123,12 +146,20 @@ impl Pair {
         mut heard: impl FnMut(u64, &[f32], Heard),
     ) {
         let until = START_NS + (until_s * 1e9) as u64;
-        let mut out = vec![0.0_f32; self.other.period * self.follower.channels()];
+        let channels = self.follower.channels();
+        let mut out = vec![0.0_f32; self.other.rate as usize * channels];
         while self.main_at.min(self.other_at) < until {
             if self.main_at <= self.other_at {
-                if self.main_at >= self.main_held_until {
-                    let mut period = self.writer.period(self.main.period, self.main_at);
-                    for _ in 0..self.main.period {
+                let frames = if self.main.by_the_clock {
+                    (self.main.played(self.main_at)
+                        - self.source_frame.min(self.main.played(self.main_at)))
+                        as usize
+                } else {
+                    self.main.period
+                };
+                if self.main_at >= self.main_held_until && frames > 0 {
+                    let mut period = self.writer.period(frames, self.main_at);
+                    for _ in 0..frames {
                         for channel in 0..self.channels {
                             period.push(play(self.source_frame, channel));
                         }
@@ -140,15 +171,24 @@ impl Pair {
                     + self.main.due(self.main_n) as u64
                     + self.noise.below(self.main.jitter_ns);
             } else {
-                if self.other_at >= self.other_held_until {
+                let frames = if self.other.by_the_clock {
+                    let played = self.other.played(self.other_at);
+                    ((played - self.other_frames.min(played)) as usize)
+                        .min(self.other.rate as usize)
+                } else {
+                    self.other.period
+                };
+                if self.other_at >= self.other_held_until && frames > 0 {
+                    self.other_frames += frames as u64;
+                    let out = &mut out[..frames * channels];
                     let did = self.follower.render(
                         self.source.as_mut(),
-                        &mut out,
+                        out,
                         self.other_at,
                         self.cue,
                         |slot, v| *slot = v,
                     );
-                    heard(self.other_at, &out, did);
+                    heard(self.other_at, out, did);
                 }
                 self.other_n += 1;
                 self.other_at = START_NS
@@ -252,6 +292,8 @@ fn a_follower_plays_the_same_sound_at_another_rate() {
 
 #[test]
 fn channels_are_fitted_to_the_followers_layout() {
+    // Stereo on a 7.1 device is the case where six channels are fed nothing
+    // and are not worked out: they must still be silence.
     for (from, to) in [(6, 2), (2, 8), (1, 2), (8, 6)] {
         let (layout, output) = (
             ChannelLayout::from_count(from),
@@ -980,6 +1022,45 @@ fn the_cost_of_a_follower() {
             share(follow),
             worst * 1e6,
             share(copy)
+        );
+    }
+}
+
+#[test]
+fn irregular_callbacks_are_followed_from_one_place() {
+    // What two shared-mode streams on virtual drivers were measured to do:
+    // callbacks up to 20 ms apart, sometimes two at once, each asking for
+    // what its clock played meanwhile.
+    for (ppm, late_ms) in [(0.0, 10), (80.0, 25), (-150.0, 25)] {
+        let main = Device::at(8_000, 0.0).irregular(late_ms);
+        let other = Device::at(8_000, ppm).irregular(late_ms);
+        let mut pair = Pair::mono(main, other);
+        let (mut steps, mut last, mut settled) = (Steps::default(), Heard::default(), 0);
+        let (mut silent, mut worst) = (0u32, 0.0_f64);
+        pair.run(180.0, sine(97.0, 8_000), |at, out, heard| {
+            steps.take(out, 1);
+            if at < START_NS + 20_000_000_000 {
+                settled = heard.placements;
+            } else {
+                silent += u32::from(out.contains(&0.0));
+                worst = worst.max(heard.correction_ppm.abs());
+            }
+            last = heard;
+        });
+        println!(
+            "{ppm} ppm, up to {late_ms} ms late: {} placements ({settled} in 20 s), {silent} periods with a hole after that, correction {:.0} ppm (worst {worst:.0})",
+            last.placements, last.correction_ppm
+        );
+        assert!(settled <= 6, "{ppm} ppm: {settled} placements to settle");
+        assert_eq!(
+            last.placements, settled,
+            "{ppm} ppm: it went on losing its place"
+        );
+        assert_eq!(silent, 0, "{ppm} ppm: holes once settled");
+        assert!(steps.largest < own_step(97.0, 8_000), "{}", steps.largest);
+        assert!(
+            (last.correction_ppm + ppm).abs() < 300.0,
+            "{ppm} ppm: {last:?}"
         );
     }
 }

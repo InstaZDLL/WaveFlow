@@ -80,31 +80,49 @@ impl SincTable {
         let place = frac.clamp(0.0, 1.0) * PHASES as f64;
         let phase = (place as usize).min(PHASES - 1);
         let blend = (place - phase as f64) as f32;
-        let below = &self.rows[phase * self.taps..(phase + 1) * self.taps];
-        let above = &self.rows[(phase + 1) * self.taps..(phase + 2) * self.taps];
-        for ((c, lo), hi) in out.iter_mut().zip(below).zip(above) {
-            *c = lo + (hi - lo) * blend;
+        let taps = self.taps.min(out.len());
+        let below = &self.rows[phase * self.taps..][..taps];
+        let above = &self.rows[(phase + 1) * self.taps..][..taps];
+        let out = &mut out[..taps];
+        let mut tap = 0;
+        while tap < taps {
+            out[tap] = below[tap] + (above[tap] - below[tap]) * blend;
+            tap += 1;
         }
     }
 }
 
-/// Sum of products, in lanes the compiler can vectorise.
+/// Sum of products.
+///
+/// Written as plain indexed loops, here and in [`SincTable::at`], on
+/// purpose: this runs for every sample of every added output, in its audio
+/// callback, and a debug build has to keep up too. Chained iterators cost
+/// that build ten times more, which was heard as an output that kept
+/// falling behind. Eight sums side by side are what an optimised build
+/// turns into vector instructions.
 pub fn dot(a: &[f32], b: &[f32]) -> f32 {
-    const LANES: usize = 8;
-    let mut lanes = [0.0_f32; LANES];
-    let (a_chunks, b_chunks) = (a.chunks_exact(LANES), b.chunks_exact(LANES));
-    let tail: f32 = a_chunks
-        .remainder()
-        .iter()
-        .zip(b_chunks.remainder())
-        .map(|(x, y)| x * y)
-        .sum();
-    for (x, y) in a_chunks.zip(b_chunks) {
-        for ((lane, x), y) in lanes.iter_mut().zip(x).zip(y) {
-            *lane += x * y;
-        }
+    let len = a.len().min(b.len());
+    let (a, b) = (&a[..len], &b[..len]);
+    let mut sums = [0.0_f32; 8];
+    let mut at = 0;
+    while at + 8 <= len {
+        let (x, y) = (&a[at..at + 8], &b[at..at + 8]);
+        sums[0] += x[0] * y[0];
+        sums[1] += x[1] * y[1];
+        sums[2] += x[2] * y[2];
+        sums[3] += x[3] * y[3];
+        sums[4] += x[4] * y[4];
+        sums[5] += x[5] * y[5];
+        sums[6] += x[6] * y[6];
+        sums[7] += x[7] * y[7];
+        at += 8;
     }
-    lanes.iter().sum::<f32>() + tail
+    let mut tail = 0.0_f32;
+    while at < len {
+        tail += a[at] * b[at];
+        at += 1;
+    }
+    ((sums[0] + sums[1]) + (sums[2] + sums[3])) + ((sums[4] + sums[5]) + (sums[6] + sums[7])) + tail
 }
 
 fn bessel_i0(x: f64) -> f64 {

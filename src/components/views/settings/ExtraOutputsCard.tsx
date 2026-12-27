@@ -18,7 +18,7 @@ export function ExtraOutputsCard() {
 
   return (
     <div className="settings-block text-zinc-800 dark:text-zinc-200">
-      <ExtraOutputsPanel help />
+      <ExtraOutputsPanel settings />
     </div>
   );
 }
