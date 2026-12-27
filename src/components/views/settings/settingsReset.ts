@@ -1445,7 +1445,11 @@ const WINDOW_EVENTS = [SETTING_WRITTEN_EVENT, UI_ZOOM_CHANGED_EVENT];
 /** Backend events that may: every `set_profile_setting` (from any
  *  window), and the equalizer, which the player bar's preset menu can
  *  change while Settings is open. */
-const BACKEND_EVENTS = ["profile-setting:changed", "player:eq"];
+const BACKEND_EVENTS = [
+  "profile-setting:changed",
+  "player:eq",
+  "player:extra-outputs",
+];
 
 /**
  * Which settings of `category` differ from their default, kept current

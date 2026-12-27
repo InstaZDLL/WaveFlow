@@ -12,15 +12,20 @@ import { EXTRA_OUTPUTS, extraOutputsChange } from "../../lib/settingSources";
  *
  * Shown while they are on even when none of them plays yet (a device that
  * is away, an exclusive track): they start again by themselves, which is
- * exactly what must not go unseen. It is fainter then.
+ * exactly what must not go unseen. It is fainter then. And shown until the
+ * engine has answered that they are off: a click turns the switch off on
+ * screen at once, while a device still reads as playing until then.
  */
 export function ExtraOutputsIndicator() {
   const { t } = useTranslation();
   const { value: snapshot, change } = useKeptSetting(EXTRA_OUTPUTS);
-  if (!snapshot?.enabled) return null;
+  if (!snapshot) return null;
+  const playing = snapshot.outputs.filter(
+    (output) => output.state === "playing",
+  );
+  if (!snapshot.enabled && playing.length === 0) return null;
 
   const selected = snapshot.outputs.filter((output) => output.selected);
-  const playing = selected.filter((output) => output.state === "playing");
   const named = (playing.length > 0 ? playing : selected)
     .map((output) => output.name || output.id)
     .join(", ");

@@ -1062,8 +1062,9 @@ export function playerSetExtraOutputsEnabled(
 
 /**
  * Select or deselect one device, or change its volume or delay. Selecting
- * a device turns the outputs on; deselecting the last one turns them off.
- * `name` is what the device is called now, kept for when it is away.
+ * a device does not turn the outputs on, which only the switch does;
+ * deselecting the last one turns them off. `name` is what the device is
+ * called now, kept for when it is away.
  */
 export function playerSetExtraOutput(
   deviceId: string,

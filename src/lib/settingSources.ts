@@ -288,12 +288,9 @@ function withExtraOutput(
         output.id === device.id ? after : output,
       )
     : [...snapshot.outputs, after];
-  // Selecting a device turns the outputs on, deselecting the last one
-  // turns them off: the backend's rule, shown before it answers.
-  const enabled =
-    after.selected && !before.selected
-      ? snapshot.supported
-      : snapshot.enabled && outputs.some((output) => output.selected);
+  // Deselecting the last device turns the outputs off: the backend's rule,
+  // shown before it answers. Selecting one never turns them on.
+  const enabled = snapshot.enabled && outputs.some((output) => output.selected);
   return { ...snapshot, outputs, enabled };
 }
 
@@ -305,31 +302,41 @@ export const extraOutputsChange = {
     apply: (s) => ({ ...s, enabled: on }),
     write: (_s, profileId) => playerSetExtraOutputsEnabled(on, profileId),
   }),
-  /** One device: selected or not, its volume, its delay. A change that
-   *  comes from a drag waits for a pause (`now` false). */
-  output: (
+  /** Tick or untick one device. A lane of its own, sent as it was asked
+   *  and in the order it was asked: a volume moved afterwards must not
+   *  carry the tick past a switch turned off in between. */
+  select: (
     device: Pick<ExtraOutput, "id" | "name">,
-    change: ExtraOutputChange,
-    now = true,
+    selected: boolean,
   ): ExtraOutputsChange => ({
-    lane: `output ${device.id}`,
+    lane: `select ${device.id}`,
+    apply: (s) => withExtraOutput(s, device, { selected }),
+    write: (_s, profileId) =>
+      playerSetExtraOutput(
+        device.id,
+        device.name || null,
+        { selected },
+        profileId,
+      ),
+  }),
+  /** One device's volume or delay, which come from a drag and wait for a
+   *  pause. */
+  adjust: (
+    device: Pick<ExtraOutput, "id" | "name">,
+    change: Pick<ExtraOutputChange, "volume" | "delayMs">,
+  ): ExtraOutputsChange => ({
+    lane: `adjust ${device.id}`,
     part: Object.keys(change).sort().join(),
-    delayMs: now ? undefined : EXTRA_OUTPUT_DELAY_MS,
+    delayMs: EXTRA_OUTPUT_DELAY_MS,
     apply: (s) => withExtraOutput(s, device, change),
     // From the value as it stands: a volume and a delay moved within the
-    // same pause go in one command.
+    // same pause go in one command. Never the tick.
     write: (s, profileId) => {
       const output = s.outputs.find((o) => o.id === device.id);
       return playerSetExtraOutput(
         device.id,
         device.name || null,
-        output
-          ? {
-              selected: output.selected,
-              volume: output.volume,
-              delayMs: output.delay_ms,
-            }
-          : change,
+        output ? { volume: output.volume, delayMs: output.delay_ms } : change,
         profileId,
       );
     },

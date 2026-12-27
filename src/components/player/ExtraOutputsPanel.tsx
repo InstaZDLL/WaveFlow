@@ -124,8 +124,11 @@ export function ExtraOutputsPanel({ help = false }: { help?: boolean }) {
                 }
                 maxDelayMs={snapshot?.max_delay_ms ?? 0}
                 t={t}
-                onChange={(next, now) =>
-                  void change(extraOutputsChange.output(row, next, now))
+                onSelect={(selected) =>
+                  void change(extraOutputsChange.select(row, selected))
+                }
+                onAdjust={(next) =>
+                  void change(extraOutputsChange.adjust(row, next))
                 }
               />
             ))}
@@ -158,10 +161,8 @@ interface OutputRowProps {
   lockedTitle: string | undefined;
   maxDelayMs: number;
   t: Translator;
-  onChange: (
-    change: { selected?: boolean; volume?: number; delayMs?: number },
-    now: boolean,
-  ) => void;
+  onSelect: (selected: boolean) => void;
+  onAdjust: (change: { volume?: number; delayMs?: number }) => void;
 }
 
 function OutputRow({
@@ -171,7 +172,8 @@ function OutputRow({
   lockedTitle,
   maxDelayMs,
   t,
-  onChange,
+  onSelect,
+  onAdjust,
 }: OutputRowProps) {
   const output = row.output;
   const selected = output?.selected === true;
@@ -189,7 +191,7 @@ function OutputRow({
         aria-checked={selected}
         disabled={locked}
         title={locked ? lockedTitle : undefined}
-        onClick={() => onChange({ selected: !selected }, true)}
+        onClick={() => onSelect(!selected)}
         className="w-full flex items-center gap-3 text-start text-sm rounded-md disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
       >
         <span
@@ -229,9 +231,7 @@ function OutputRow({
               step={1}
               value={volume}
               aria-valuetext={`${volume} %`}
-              onChange={(e) =>
-                onChange({ volume: Number(e.target.value) }, false)
-              }
+              onChange={(e) => onAdjust({ volume: Number(e.target.value) })}
               className="w-28 h-1.5 rounded-full appearance-none bg-zinc-200 dark:bg-zinc-700 accent-emerald-500 cursor-pointer"
             />
             <span className="w-10 text-end tabular-nums" aria-hidden="true">
@@ -252,10 +252,9 @@ function OutputRow({
               onChange={(e) => {
                 const asked = Math.round(Number(e.target.value));
                 if (!Number.isFinite(asked)) return;
-                onChange(
-                  { delayMs: Math.min(Math.max(asked, 0), maxDelayMs) },
-                  false,
-                );
+                onAdjust({
+                  delayMs: Math.min(Math.max(asked, 0), maxDelayMs),
+                });
               }}
               className="w-16 px-1.5 py-0.5 rounded border bg-transparent text-end tabular-nums border-zinc-300 dark:border-zinc-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             />
