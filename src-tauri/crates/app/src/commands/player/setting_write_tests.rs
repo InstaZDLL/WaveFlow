@@ -23,7 +23,7 @@ use crate::{
         state::SharedPlayback,
     },
     error::{AppError, AppResult},
-    player_actions::{save_volume, volume_writes},
+    player_actions::{hear_volume, save_volume, volume_writes},
     state::{while_profile_is, ActiveProfile},
 };
 
@@ -731,7 +731,9 @@ async fn an_activated_profile_brings_its_volume_but_not_over_a_newer_one() {
 }
 
 /// Changes of the profile being left that the decoder, busy opening a
-/// track, only takes once the next profile's settings are there.
+/// track, only takes once the next profile's settings are there. It takes
+/// them as the idle loop does ([`apply_setting`]), which is where the stop
+/// of a switch leaves it.
 #[tokio::test]
 async fn a_change_still_queued_does_not_reach_the_next_profile() {
     let dir = tempfile::tempdir().unwrap();
@@ -804,6 +806,49 @@ async fn the_volume_heard_last_is_the_one_kept() {
     save_volume(&a, 1, 0.5, write + 4).await.unwrap();
     assert_eq!(stored_volume(&a).await, "50");
     assert_eq!(stored_volume(&b).await, "40");
+    // Nor a reason to forget it: an older one that comes after both is late
+    // in its own profile still.
+    save_volume(&b, 2, 0.7, write + 6).await.unwrap();
+    save_volume(&a, 1, 0.2, write + 3).await.unwrap();
+    assert_eq!(stored_volume(&a).await, "50");
+    assert_eq!(stored_volume(&b).await, "70");
+}
+
+/// A volume belongs to the profile it was heard in, a switch right after it
+/// included.
+#[tokio::test]
+async fn a_volume_is_saved_into_the_profile_it_was_heard_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = profile_db(dir.path(), "a.db").await;
+    let b = profile_db(dir.path(), "b.db").await;
+    // Ids no other test saves a volume under: the newest write of each is kept
+    // for the whole process.
+    let slot = RwLock::new(Some(ActiveProfile::for_test(71, a.clone())));
+    let _counting = VOLUME_COUNT.lock().await;
+    let before = *volume_writes();
+
+    let (write, profile) = hear_volume(&slot, || {
+        assert!(slot.try_write().is_err(), "a switch could fall in here");
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(write, before + 1);
+    *slot.write().await = Some(ActiveProfile::for_test(72, b.clone()));
+    let (pool, profile_id) = profile.unwrap();
+    save_volume(&pool, profile_id, 0.3, write).await.unwrap();
+
+    assert_eq!(profile_id, 71);
+    assert_eq!(stored_volume(&a).await, "30");
+    assert_eq!(stored_volume(&b).await, "80");
+
+    // Heard with no profile there, and one the engine refuses is not counted.
+    *slot.write().await = None;
+    let (write, profile) = hear_volume(&slot, || Ok(())).await.unwrap();
+    assert!(profile.is_none());
+    let refused = hear_volume(&slot, || Err(AppError::Other("gone".into()))).await;
+    assert!(refused.is_err());
+    assert_eq!(*volume_writes(), write);
 }
 
 /// A change of the six bands the database refuses is not kept by the engine
