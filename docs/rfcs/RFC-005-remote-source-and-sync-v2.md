@@ -145,6 +145,12 @@ browser with `client_id`, `redirect_uri`, `code_challenge` (S256), `state` and
 attached and follows the redirect the server computes. The loopback listener
 then exchanges `code` + `code_verifier` at `/api/v2/oauth/token`.
 
+_Since amended:_ the response also carries `iss`, the origin of the server that
+issued it, from a server that announces it, and the desktop checks the issuer of
+the authorization response (RFC 9207) before it reads the code. The address is
+settled first, following the server's redirects, never from `https` to `http`:
+see [the invariant](../architecture/invariants.md#a-sign-in-response-names-its-issuer).
+
 The loopback listener and the random generator already exist for another
 provider; only the protocol changes.
 

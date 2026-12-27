@@ -238,6 +238,26 @@ error_kinds! {
     /// one above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     OfflineServer,
+    /// The server did not say, or not legibly, whether its authorization
+    /// responses name their issuer, so the browser was not opened; `host` is
+    /// the server.
+    /// `sync_v2` only, like the one above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ServerSignInUnanswered,
+    /// The server, `host`, redirects from `https` to `http`, which is not
+    /// followed. `sync_v2` only, like the one above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ServerRedirectsToHttp,
+    /// The authorization response does not name `host`, the server the
+    /// browser was opened on, as its issuer. `sync_v2` only, like the one
+    /// above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ServerIssuerMismatch,
+    /// The same, for a server whose address is in `http`: the browser may
+    /// have moved to `https` by itself, and the sentence says so.
+    /// `sync_v2` only, like the one above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ServerIssuerMismatchHttp,
     /// A bulk copy across the local/server links is already running.
     /// `sync_v2` only, like the two above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]

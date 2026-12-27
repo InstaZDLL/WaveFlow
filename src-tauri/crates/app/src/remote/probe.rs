@@ -37,14 +37,23 @@
 //! today. A client probing capabilities that way would conclude the
 //! server offers nothing, while it in fact offers the entire v2 API. The
 //! discriminant is `type`, not the extension list.
+//!
+//! ## The address a redirect leads to
+//!
+//! A proxy often sends everybody from `http` to `https`, or to another name.
+//! The browser follows it at sign-in, and the response then names the origin
+//! it ended on. So what is asked here says which address answered
+//! ([`Answered::address`]), and the sign-in takes it as the server's before it
+//! opens anything. A redirect from `https` to `http` is never followed.
 
 use std::time::Duration;
 
 use serde::Deserialize;
+use url::Url;
 use waveflow_core::error::describe_http_error;
 
 use crate::{
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, ShownKind},
     offline,
 };
 
@@ -58,6 +67,12 @@ const PROTOCOL_VERSION: &str = "1.16.1";
 /// Short on purpose: this runs while the user waits on a settings
 /// screen, and a wrong URL should say so quickly rather than hang.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+const PING_PATH: &str = "/rest/ping";
+const AUTH_METHODS_PATH: &str = "/api/v2/web/auth/methods";
+
+/// As many redirects as `reqwest` follows by itself.
+const MAX_REDIRECTS: usize = 10;
 
 /// What we found at the other end.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +119,39 @@ struct PingResponse {
     server_version: Option<String>,
 }
 
+/// An answer, and the address of the server that gave it.
+#[derive(Debug)]
+pub struct Answered<T> {
+    pub value: T,
+    /// The address asked, as it was given, unless a redirect led to another
+    /// origin: then that origin, and the path the server is under there.
+    pub address: String,
+}
+
+/// Why a redirect was not followed: it left `https` for `http`.
+#[derive(Debug, thiserror::Error)]
+#[error("refused a redirect from https to http")]
+struct Downgrade;
+
+/// A client that follows redirects, but never from `https` to `http`.
+pub(super) fn http() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .timeout(PROBE_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let from_https = attempt
+                .previous()
+                .last()
+                .is_some_and(|url| url.scheme() == "https");
+            if from_https && attempt.url().scheme() != "https" {
+                attempt.error(Downgrade)
+            } else if attempt.previous().len() > MAX_REDIRECTS {
+                attempt.error("too many redirects")
+            } else {
+                attempt.follow()
+            }
+        }))
+}
+
 /// Identify the server behind `base_url`.
 ///
 /// Errors only when we could not reach anything that looks like a music
@@ -111,15 +159,26 @@ struct PingResponse {
 /// Subsonic envelope. A *failed* ping from a real server is a success
 /// here: it still identifies itself.
 pub async fn detect(base_url: &str) -> AppResult<ServerFlavour> {
+    let http = http()
+        .build()
+        .map_err(|err| AppError::Other(format!("http client init: {err}")))?;
+    Ok(identify(&http, base_url).await?.value)
+}
+
+/// [`detect`], with the address that answered.
+pub(super) async fn identify(
+    http: &reqwest::Client,
+    base_url: &str,
+) -> AppResult<Answered<ServerFlavour>> {
     if offline::is_offline() {
         return Err(AppError::shown(
-            crate::error::ShownKind::OfflineServer,
+            ShownKind::OfflineServer,
             "offline mode is on; turn it off to reach a server",
         ));
     }
 
     let url = format!(
-        "{}/rest/ping?{}",
+        "{}{PING_PATH}?{}",
         base_url.trim_end_matches('/'),
         url::form_urlencoded::Serializer::new(String::new())
             .append_pair("v", PROTOCOL_VERSION)
@@ -128,17 +187,15 @@ pub async fn detect(base_url: &str) -> AppResult<ServerFlavour> {
             .finish(),
     );
 
-    let http = reqwest::Client::builder()
-        .timeout(PROBE_TIMEOUT)
-        .build()
-        .map_err(|err| AppError::Other(format!("http client init: {err}")))?;
-
     let response = http.get(url).send().await.map_err(|err| {
-        AppError::Other(format!(
-            "could not reach the server: {}",
-            describe_http_error(&err)
-        ))
+        refused_downgrade(&err, base_url).unwrap_or_else(|| {
+            AppError::Other(format!(
+                "could not reach the server: {}",
+                describe_http_error(&err)
+            ))
+        })
     })?;
+    let address = address_reached(base_url, PING_PATH, response.url());
 
     // Deliberately not checking the status — see the module docs. An
     // unauthenticated ping answers 400 or 401 and still identifies the
@@ -150,7 +207,125 @@ pub async fn detect(base_url: &str) -> AppResult<ServerFlavour> {
         ))
     })?;
 
-    classify_ping_body(&body)
+    Ok(Answered {
+        value: classify_ping_body(&body)?,
+        address,
+    })
+}
+
+/// What `GET /api/v2/web/auth/methods` says that the sign-in needs. The rest
+/// of the answer describes the sign-in page, which is the browser's.
+#[derive(Debug, Deserialize)]
+struct AuthMethods {
+    /// Absent from a server older than the parameter it announces.
+    #[serde(default)]
+    authorization_response_iss_parameter_supported: bool,
+}
+
+/// Whether the server at `base_url` announces that its authorization
+/// responses name their issuer (RFC 9207).
+///
+/// A server older than the field, or than the route (`404`), announces
+/// nothing. Any other answer that does not say is an error, as is none at
+/// all: taken for "not announced", it would let through a response without
+/// an issuer from a server that always names one. The server answered the
+/// ping a moment before, so asking again is what the person can do, and the
+/// browser has not been opened yet.
+pub(super) async fn announces_issuer(
+    http: &reqwest::Client,
+    base_url: &str,
+) -> AppResult<Answered<bool>> {
+    if offline::is_offline() {
+        return Err(AppError::shown(
+            ShownKind::OfflineServerSignIn,
+            "offline mode is on; turn it off to sign in",
+        ));
+    }
+    let unanswered = |why: String| {
+        AppError::shown(
+            ShownKind::ServerSignInUnanswered,
+            format!("the server did not say how to sign in: {why}"),
+        )
+        .with_param("host", host_of(base_url))
+    };
+
+    let response = http
+        .get(format!(
+            "{}{AUTH_METHODS_PATH}",
+            base_url.trim_end_matches('/')
+        ))
+        .send()
+        .await
+        .map_err(|err| {
+            refused_downgrade(&err, base_url)
+                .unwrap_or_else(|| unanswered(describe_http_error(&err)))
+        })?;
+    let address = address_reached(base_url, AUTH_METHODS_PATH, response.url());
+
+    let status = response.status();
+    let value = if status == reqwest::StatusCode::NOT_FOUND {
+        false
+    } else if status.is_success() {
+        response
+            .json::<AuthMethods>()
+            .await
+            .map_err(|err| unanswered(describe_http_error(&err)))?
+            .authorization_response_iss_parameter_supported
+    } else {
+        return Err(unanswered(format!("status {status}")));
+    };
+    Ok(Answered { value, address })
+}
+
+/// The address of the server that answered at `reached` when `asked` was asked
+/// for `path`: `asked` itself, character for character, while the origin is
+/// the same.
+///
+/// On another origin, the path is what precedes `path` there, so a server
+/// under a sub-path keeps it, and one that moved to a name of its own loses
+/// it. A redirect that ends anywhere else says nothing of it, and the one
+/// asked is kept.
+pub(super) fn address_reached(asked: &str, path: &str, reached: &Url) -> String {
+    let Ok(asked_url) = Url::parse(asked) else {
+        return asked.to_owned();
+    };
+    if asked_url.origin() == reached.origin() {
+        return asked.to_owned();
+    }
+    let base = reached
+        .path()
+        .strip_suffix(path)
+        .unwrap_or(asked_url.path())
+        .trim_end_matches('/');
+    format!("{}{base}", reached.origin().ascii_serialization())
+}
+
+/// The host of `address`, with its port when it is not the scheme's own, to
+/// name the server to the person.
+pub(super) fn host_of(address: &str) -> String {
+    let Ok(url) = Url::parse(address) else {
+        return String::new();
+    };
+    let host = url.host_str().unwrap_or_default();
+    match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    }
+}
+
+/// The error to show when `err` is a redirect refused as a [`Downgrade`].
+fn refused_downgrade(err: &reqwest::Error, asked: &str) -> Option<AppError> {
+    let mut cause = std::error::Error::source(err);
+    while let Some(inner) = cause {
+        if inner.is::<Downgrade>() {
+            return Some(
+                AppError::shown(ShownKind::ServerRedirectsToHttp, Downgrade.to_string())
+                    .with_param("host", host_of(asked)),
+            );
+        }
+        cause = inner.source();
+    }
+    None
 }
 
 /// Parse a ping body into a flavour. Split out from the request so the
