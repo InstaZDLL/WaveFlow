@@ -91,7 +91,7 @@
   </tr>
 </table>
 
-<p align="center"><sub>Also inside: podcasts · smart playlists and Daily Mix · WebDAV and SMB shares · DLNA and MPD servers · statistics and Wrapped · 17 languages · a library per profile</sub></p>
+<p align="center"><sub>Also inside: listening together with WaveSync · podcasts · smart playlists and Daily Mix · WebDAV and SMB shares · DLNA and MPD servers · statistics and Wrapped · 17 languages · a library per profile</sub></p>
 
 ## Music you can see
 
@@ -139,6 +139,7 @@ The essentials of each area; every heading links to its full description.
 - Synced lyrics from LRCLIB and other providers, from a [plugin](#extend-waveflow), or from a `.lrc` / `.ttml` file next to the track
 - Word-by-word timing, estimated when a source only has lines
 - Romanization for Japanese, Korean and Chinese, and translations beside the original
+- A floating desktop line whose weight, letter spacing and line spacing you set
 
 ### 📚 [Library](docs/features/library.md)
 
@@ -154,6 +155,7 @@ The essentials of each area; every heading links to its full description.
 ### 🎶 [Playlists](docs/features/playlists.md)
 
 - [Smart playlists](docs/features/smart-playlists.md) built from rules, with a live count
+- **Folders**, one inside another, and one window to add a track to several playlists
 - **Daily Mix** and **On Repeat** made from what you play, and **Release Radar** for your artists' new releases
 - Import from M3U, CSV, JSON or a public Deezer link — the tracks you do not have yet keep their place
 
@@ -172,6 +174,7 @@ The essentials of each area; every heading links to its full description.
 
 - Last.fm scrobbling, Discord Rich Presence, artwork and biographies fetched once and cached
 - Optional [DLNA / UPnP](docs/features/dlna.md) and [MPD](docs/features/mpd.md) servers for the clients you already use
+- **[WaveSync](docs/features/wavesync.md)**: several computers on your local network hear the same music together, without a server — one hosts, the others join with a code
 - Your own [WaveFlow Server](#the-waveflow-family) as a second source, synced across devices
 - An offline switch that cuts all network access
 
@@ -259,6 +262,14 @@ Plugins are small WebAssembly modules that run in a sandbox, with only the permi
   <tr>
     <td align="center"><sub><b>Tag workshop</b> · every change previewed, every change undoable</sub></td>
     <td align="center"><sub><b>Immersive view</b> · the cover and a live spectrum</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/screenshots/simultaneous-outputs.png" alt="The simultaneous outputs card: the devices that follow the main output, each with its own volume and delay" /></td>
+    <td width="50%" align="center"><img src="docs/screenshots/advanced-equaliser.png" height="380" alt="The advanced equalizer: a response curve with its filters placed on it, above the list of filters" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Simultaneous outputs</b> · the same music, several devices</sub></td>
+    <td align="center"><sub><b>Advanced equalizer</b> · up to 32 filters on the curve</sub></td>
   </tr>
 </table>
 
@@ -353,7 +364,7 @@ On Linux, the AppImage that `bun run tauri build` leaves under `src-tauri/target
 
 Every feature in detail, the architecture and the storage layout live under [`docs/`](docs/README.md):
 
-- **Features** — [playback](docs/features/playback.md) · [library](docs/features/library.md) · [enrichment](docs/features/enrichment.md) · [tag workshop](docs/features/tag-workshop.md) · [playlists](docs/features/playlists.md) · [smart playlists](docs/features/smart-playlists.md) · [podcasts](docs/features/podcasts.md) · [integrations](docs/features/integrations.md) · [plugins](docs/features/plugins.md) · [DLNA / UPnP](docs/features/dlna.md) · [MPD](docs/features/mpd.md) · [UI & UX](docs/features/ui.md)
+- **Features** — [playback](docs/features/playback.md) · [library](docs/features/library.md) · [enrichment](docs/features/enrichment.md) · [tag workshop](docs/features/tag-workshop.md) · [playlists](docs/features/playlists.md) · [smart playlists](docs/features/smart-playlists.md) · [podcasts](docs/features/podcasts.md) · [integrations](docs/features/integrations.md) · [WaveSync](docs/features/wavesync.md) · [plugins](docs/features/plugins.md) · [DLNA / UPnP](docs/features/dlna.md) · [MPD](docs/features/mpd.md) · [UI & UX](docs/features/ui.md)
 - **Design** — [Fluid Editorial](docs/design/fluid-editorial.md) · [Liquid](docs/design/liquid-aurora-glass.md) · [Pulse](docs/design/pulse-neon-deck.md) · [Editorial](docs/design/editorial-broadsheet.md) · [Lounge](docs/design/lounge-listening-room.md) · [Studio](docs/design/studio-refined.md)
 - **Architecture** — [cross-cutting invariants](docs/architecture/invariants.md) · [crate layout](docs/architecture/crates.md) · [audio engine](docs/architecture/audio.md) · [database & paths](docs/architecture/storage.md)
 - **Contributing** — [CONTRIBUTING.md](CONTRIBUTING.md) · [ACCESSIBILITY.md](ACCESSIBILITY.md) · [developer guide](docs/CONTRIBUTING.md) · [RELEASING.md](docs/RELEASING.md)
