@@ -4953,6 +4953,36 @@
       "podcastsWarning": "Le bouton ouvre d'abord un avertissement : rien ne s'active sans votre accord."
     },
     "pages": {
+      "extraOutputs": {
+        "title": "La même musique sur plusieurs sorties",
+        "body": "Ajoutez jusqu'à trois appareils à côté de la sortie principale : un casque et un câble virtuel, ou deux paires d'enceintes. Chacun a son volume et son délai. Ces sorties sont éteintes à chaque lancement, et seul l'interrupteur les allume. Pas encore disponible sous Linux.",
+        "keywords": "Casque|Enceintes|Câble virtuel|Volume séparé|Délai"
+      },
+      "advancedEqualizer": {
+        "title": "Un égaliseur avancé",
+        "body": "Jusqu'à 32 filtres à placer sur une courbe, à la place des six bandes, qui sont gardées. Importez un fichier Equalizer APO ou AutoEQ, ou enregistrez vos propres réglages sous un nom. Désactivé par défaut.",
+        "keywords": "Paramétrique|Fréquence|Gain|Facteur Q|AutoEQ|Equalizer APO"
+      },
+      "playlistFolders": {
+        "title": "Des dossiers pour vos playlists",
+        "body": "Rangez vos playlists dans des dossiers, et des dossiers dans d'autres : glissez-les, ou choisissez « Déplacer vers » dans leur menu. Supprimer un dossier ne supprime jamais une playlist.",
+        "keywords": "Dossiers|Sous-dossiers|Glisser-déposer|Rangement|Playlists"
+      },
+      "addToPlaylists": {
+        "title": "Un titre dans plusieurs playlists d'un coup",
+        "body": "Une seule fenêtre pour ranger un titre : cherchez une playlist, voyez lesquelles le contiennent déjà, ajoutez-le à plusieurs à la suite. Elle s'ouvre depuis le menu d'un titre, et pour le morceau en cours depuis la barre de lecture.",
+        "keywords": "Recherche|Plusieurs playlists|Déjà ajouté|Barre de lecture"
+      },
+      "queueColumn": {
+        "title": "La file d'attente à côté des paroles",
+        "body": "Dans la vue immersive, la file d'attente peut avoir sa propre colonne pendant que les paroles gardent la leur, quand la fenêtre est assez large. Désactivé par défaut.",
+        "keywords": "Vue immersive|File d'attente|Paroles|Deux colonnes"
+      },
+      "desktopLyricsStyle": {
+        "title": "Des paroles sur le bureau à votre goût",
+        "body": "Réglez la graisse, l'espacement des lettres et l'interligne. Les lignes trop longues peuvent passer à la ligne, et le titre peut s'effacer quand un morceau n'a pas de paroles synchronisées.",
+        "keywords": "Graisse|Espacement|Interligne|Retour à la ligne|Bureau"
+      },
       "fluidInterface": {
         "title": "Une nouvelle interface, cinq matières",
         "body": "Une navigation en rail, un accueil repensé, la lumière de la pochette derrière la musique. Fluid, Liquid, Pulse, Éditorial et Lounge en sont cinq matières, et Studio garde la disposition que vous connaissez.",

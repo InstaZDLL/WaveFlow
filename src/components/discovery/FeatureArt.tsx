@@ -37,7 +37,12 @@ export type FeatureArtKind =
   | "theater"
   | "releaseRadar"
   | "playlistImport"
-  | "podcasts";
+  | "podcasts"
+  | "extraOutputs"
+  | "advancedEqualizer"
+  | "playlistFolders"
+  | "addToPlaylists"
+  | "queueColumn";
 
 /** A row that rises in on a loop, to its own resting opacity. */
 function rowStyle(delay: number, opacity: number): CSSProperties {
@@ -929,6 +934,199 @@ const SCENES: Record<FeatureArtKind, ReactNode> = {
         rx="4.5"
         fill="var(--disc-accent)"
       />
+    </>
+  ),
+  // One source, and the same sound leaving for each speaker beside it.
+  extraOutputs: (
+    <>
+      <circle cx="34" cy="45" r="17" fill="currentColor" opacity="0.2" />
+      <circle className="fa-pulse" cx="34" cy="45" r="8" fill="currentColor" />
+      {[0, 1, 2].map((i) => (
+        <g key={i}>
+          <circle
+            className="fa-feed"
+            style={{ animationDelay: `${i * 0.3}s` }}
+            cx="64"
+            cy={20 + i * 25}
+            r="3.5"
+            fill="var(--disc-accent)"
+          />
+          <rect
+            x="112"
+            y={10 + i * 25}
+            width="26"
+            height="20"
+            rx="5"
+            fill="currentColor"
+            opacity="0.28"
+          />
+          <circle
+            className="fa-pulse"
+            style={{ animationDelay: `${i * 0.3}s` }}
+            cx="125"
+            cy={20 + i * 25}
+            r="5"
+            fill="var(--disc-accent)"
+          />
+        </g>
+      ))}
+    </>
+  ),
+  // A response curve held by its points, one of them being moved.
+  advancedEqualizer: (
+    <>
+      <line
+        x1="16"
+        x2="144"
+        y1="48"
+        y2="48"
+        stroke="currentColor"
+        strokeDasharray="3 4"
+        opacity="0.35"
+      />
+      <path
+        d="M16 48 C 30 48, 32 28, 46 28 S 64 62, 80 62 S 98 34, 114 34 S 132 48, 144 48"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        opacity="0.55"
+      />
+      {[
+        [46, 28],
+        [80, 62],
+      ].map(([cx, cy]) => (
+        <circle
+          key={cx}
+          cx={cx}
+          cy={cy}
+          r="4.5"
+          fill="currentColor"
+          opacity="0.7"
+        />
+      ))}
+      <circle
+        className="fa-float"
+        cx="114"
+        cy="34"
+        r="6.5"
+        fill="var(--disc-accent)"
+      />
+    </>
+  ),
+  // A folder, and the lists it holds rising out of it.
+  playlistFolders: (
+    <>
+      <path
+        d="M18 28a6 6 0 0 1 6-6h13l7 7h24a6 6 0 0 1 6 6v29a6 6 0 0 1-6 6H24a6 6 0 0 1-6-6z"
+        fill="var(--disc-accent)"
+      />
+      {[0, 1, 2].map((i) => (
+        <g key={i} className="fa-row" style={rowStyle(i * 0.3, 1)}>
+          <rect
+            x="88"
+            y={20 + i * 19}
+            width="12"
+            height="12"
+            rx="3"
+            fill="currentColor"
+            opacity="0.5"
+          />
+          <rect
+            x="106"
+            y={23 + i * 19}
+            width={i === 1 ? 26 : 36}
+            height="6"
+            rx="3"
+            fill="currentColor"
+            opacity="0.4"
+          />
+        </g>
+      ))}
+    </>
+  ),
+  // One track, ticked into one list after the other.
+  addToPlaylists: (
+    <>
+      <rect
+        x="18"
+        y="27"
+        width="36"
+        height="36"
+        rx="7"
+        fill="currentColor"
+        opacity="0.25"
+      />
+      <circle cx="36" cy="45" r="8" fill="var(--disc-accent)" />
+      {[0, 1, 2].map((i) => (
+        <g key={i}>
+          <rect
+            x="72"
+            y={16 + i * 21}
+            width="70"
+            height="15"
+            rx="5"
+            fill="currentColor"
+            opacity="0.16"
+          />
+          <g className="fa-row" style={rowStyle(i * 0.45, 1)}>
+            <circle
+              cx="82"
+              cy={23.5 + i * 21}
+              r="4.5"
+              fill="var(--disc-accent)"
+            />
+          </g>
+          <rect
+            x="92"
+            y={21 + i * 21}
+            width={i === 1 ? 30 : 40}
+            height="5"
+            rx="2.5"
+            fill="currentColor"
+            opacity="0.45"
+          />
+        </g>
+      ))}
+    </>
+  ),
+  // A cover, its lyrics, and the queue in a column of its own.
+  queueColumn: (
+    <>
+      <rect
+        x="16"
+        y="26"
+        width="38"
+        height="38"
+        rx="6"
+        fill="currentColor"
+        opacity="0.3"
+      />
+      {[0, 1, 2, 3].map((i) => (
+        <rect
+          key={`l${i}`}
+          x="64"
+          y={20 + i * 14}
+          width={i % 2 ? 24 : 32}
+          height="6"
+          rx="3"
+          fill="currentColor"
+          opacity={i === 1 ? 0.75 : 0.3}
+        />
+      ))}
+      {[0, 1, 2].map((i) => (
+        <rect
+          key={`q${i}`}
+          className="fa-row"
+          style={rowStyle(i * 0.3, 1)}
+          x="108"
+          y={19 + i * 19}
+          width="36"
+          height="13"
+          rx="4"
+          fill="var(--disc-accent)"
+        />
+      ))}
     </>
   ),
 };

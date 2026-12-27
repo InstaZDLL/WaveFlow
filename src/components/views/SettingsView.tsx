@@ -23,6 +23,7 @@ import {
 import {
   SETTINGS_CATEGORIES,
   type SettingsCategory,
+  type SettingsCardId,
   type SettingsGroupId,
 } from "./settings/settingsCatalog";
 import "./settings/settings.css";
@@ -119,6 +120,8 @@ interface SettingsViewProps {
   initialCategory?: SettingsCategory;
   /** With it, the group of that page to scroll to. */
   initialGroup?: SettingsGroupId;
+  /** With a group: the card of it to scroll to, instead of its top. */
+  initialCard?: SettingsCardId;
   /** Changes per request, so asking for the same group twice scrolls twice. */
   revealToken?: number;
 }
@@ -140,8 +143,8 @@ function RevealOnMount({
   request,
   onReveal,
 }: {
-  request: { group: string | null; seq: number } | null;
-  onReveal: (group: string | null) => void;
+  request: { group: string | null; card?: SettingsCardId; seq: number } | null;
+  onReveal: (group: string | null, card?: SettingsCardId) => void;
 }) {
   // The latest callback, without making a new render re-run a reveal
   // that already happened: only a new request does.
@@ -151,7 +154,9 @@ function RevealOnMount({
   });
   useEffect(() => {
     if (request == null) return;
-    requestAnimationFrame(() => onRevealRef.current(request.group));
+    requestAnimationFrame(() =>
+      onRevealRef.current(request.group, request.card),
+    );
   }, [request]);
   return null;
 }
@@ -243,6 +248,7 @@ function SettingsViewContent({
   onNavigate,
   initialCategory,
   initialGroup,
+  initialCard,
   revealToken,
 }: SettingsViewProps) {
   const { t, i18n } = useTranslation();
@@ -260,6 +266,7 @@ function SettingsViewContent({
   // request, so asking for the same group twice still scrolls to it.
   const [revealRequest, setRevealRequest] = useState<{
     group: string | null;
+    card?: SettingsCardId;
     seq: number;
   } | null>(null);
   // The banner that sends people here is visible *on* this page too, so
@@ -291,9 +298,10 @@ function SettingsViewContent({
     setTargetGroup(initialGroup);
     setRevealRequest((prev) => ({
       group: initialGroup,
+      card: initialCard,
       seq: (prev?.seq ?? 0) + 1,
     }));
-  }, [initialGroup, revealToken]);
+  }, [initialGroup, initialCard, revealToken]);
   const panelRef = useRef<HTMLDivElement>(null);
   const pageScroll = usePageScroll();
   const handleCategoryChange = useCallback((next: SettingsCategory) => {
@@ -1182,11 +1190,13 @@ function SettingsViewContent({
 
   // Bring the page or group a navigation asked for into view, once it is
   // on screen.
-  const revealTarget = (group: string | null) => {
-    const target = group
+  const revealTarget = (group: string | null, card?: SettingsCardId) => {
+    const block = group
       ? (document.getElementById(`settings-group-${group}`) ?? panelRef.current)
       : panelRef.current;
-    if (target instanceof HTMLDetailsElement) target.open = true;
+    if (block instanceof HTMLDetailsElement) block.open = true;
+    const target =
+      (card && document.getElementById(`settings-card-${card}`)) || block;
     // A category goes back to the top of the page itself, not
     // to `.settings-view` with its scroll margin: under a skin
     // whose page padding exceeds that margin (Studio's 2rem

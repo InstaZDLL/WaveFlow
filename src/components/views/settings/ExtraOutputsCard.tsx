@@ -17,7 +17,11 @@ export function ExtraOutputsCard() {
   }, [refreshOutputDevices]);
 
   return (
-    <div className="settings-block text-zinc-800 dark:text-zinc-200">
+    <div
+      id="settings-card-extraOutputs"
+      tabIndex={-1}
+      className="settings-block scroll-mt-6 text-zinc-800 focus-visible:outline-emerald-500 dark:text-zinc-200"
+    >
       <ExtraOutputsPanel settings />
     </div>
   );

@@ -4801,6 +4801,36 @@
       "podcastsWarning": "De knop opent eerst een waarschuwing: zonder jouw akkoord gaat er niets aan."
     },
     "pages": {
+      "extraOutputs": {
+        "title": "Dezelfde muziek op meerdere uitvoeren",
+        "body": "Voeg tot drie apparaten toe naast de hoofduitvoer: een koptelefoon en een virtuele kabel, of twee paar luidsprekers. Elk heeft een eigen volume en vertraging. Deze uitvoeren staan bij elke start uit, en alleen de schakelaar zet ze aan. Nog niet beschikbaar op Linux.",
+        "keywords": "Koptelefoon|Luidsprekers|Virtuele kabel|Eigen volume|Vertraging"
+      },
+      "advancedEqualizer": {
+        "title": "Een geavanceerde equalizer",
+        "body": "Tot 32 filters die je op een curve plaatst, in plaats van de zes banden, die bewaard blijven. Importeer een bestand van Equalizer APO of AutoEQ, of bewaar je eigen instellingen onder een naam. Standaard uit.",
+        "keywords": "Parametrisch|Frequentie|Versterking|Q-factor|AutoEQ|Equalizer APO"
+      },
+      "playlistFolders": {
+        "title": "Mappen voor je afspeellijsten",
+        "body": "Berg je afspeellijsten op in mappen, en mappen in andere mappen: sleep ze, of kies ‘Verplaatsen naar’ in hun menu. Een map verwijderen verwijdert nooit een afspeellijst.",
+        "keywords": "Mappen|Submappen|Slepen en neerzetten|Orde|Afspeellijsten"
+      },
+      "addToPlaylists": {
+        "title": "Eén nummer in meerdere afspeellijsten",
+        "body": "Eén venster om een nummer op te bergen: zoek een afspeellijst, zie welke het al bevatten en voeg het achter elkaar aan meerdere toe. Het opent vanuit het menu van een nummer, en voor het spelende nummer vanuit de afspeelbalk.",
+        "keywords": "Zoeken|Meerdere lijsten|Al toegevoegd|Afspeelbalk"
+      },
+      "queueColumn": {
+        "title": "De wachtrij naast de songtekst",
+        "body": "In de meeslepende weergave kan de afspeelwachtrij een eigen kolom krijgen terwijl de songtekst de zijne houdt, als het venster breed genoeg is. Standaard uit.",
+        "keywords": "Meeslepende weergave|Wachtrij|Songtekst|Twee kolommen"
+      },
+      "desktopLyricsStyle": {
+        "title": "Songtekst op het bureaublad naar jouw smaak",
+        "body": "Stel de tekstdikte, letterafstand en regelafstand in. Te lange regels kunnen worden afgebroken, en de titel kan verdwijnen als een nummer geen gesynchroniseerde songtekst heeft.",
+        "keywords": "Tekstdikte|Letterafstand|Regelafstand|Regelafbreking|Bureaublad"
+      },
       "fluidInterface": {
         "title": "Een nieuwe interface in vijf materialen",
         "body": "Navigatie op een rail, een herdachte startpagina en het licht van de hoes achter de muziek. Fluid, Liquid, Pulse, Editorial en Lounge zijn de vijf materialen, en Studio houdt de indeling die je kent.",

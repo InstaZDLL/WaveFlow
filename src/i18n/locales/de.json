@@ -4801,6 +4801,36 @@
       "podcastsWarning": "Die Schaltfläche öffnet zuerst einen Hinweis: Ohne deine Zustimmung wird nichts eingeschaltet."
     },
     "pages": {
+      "extraOutputs": {
+        "title": "Dieselbe Musik auf mehreren Ausgaben",
+        "body": "Füge bis zu drei Geräte neben der Hauptausgabe hinzu: Kopfhörer und ein virtuelles Kabel oder zwei Paar Lautsprecher. Jedes hat eine eigene Lautstärke und Verzögerung. Diese Ausgaben sind bei jedem Start aus, und nur der Schalter schaltet sie ein. Unter Linux noch nicht verfügbar.",
+        "keywords": "Kopfhörer|Lautsprecher|Virtuelles Kabel|Eigene Lautstärke|Verzögerung"
+      },
+      "advancedEqualizer": {
+        "title": "Ein erweiterter Equalizer",
+        "body": "Bis zu 32 Filter, die du auf einer Kurve platzierst, anstelle der sechs Bänder, die erhalten bleiben. Importiere eine Datei von Equalizer APO oder AutoEQ oder speichere eigene Einstellungen unter einem Namen. Standardmäßig aus.",
+        "keywords": "Parametrisch|Frequenz|Verstärkung|Q-Faktor|AutoEQ|Equalizer APO"
+      },
+      "playlistFolders": {
+        "title": "Ordner für deine Playlists",
+        "body": "Lege deine Playlists in Ordnern ab, und Ordner in anderen Ordnern: Zieh sie dorthin oder wähle „Verschieben nach“ in ihrem Menü. Wird ein Ordner gelöscht, bleiben die Playlists immer erhalten.",
+        "keywords": "Ordner|Unterordner|Ziehen und Ablegen|Ordnung|Playlists"
+      },
+      "addToPlaylists": {
+        "title": "Ein Titel, mehrere Playlists auf einmal",
+        "body": "Ein einziges Fenster, um einen Titel einzuordnen: Playlist suchen, sehen, welche ihn schon enthalten, und ihn nacheinander zu mehreren hinzufügen. Es öffnet sich über das Menü eines Titels und für den laufenden Titel über die Wiedergabeleiste.",
+        "keywords": "Suche|Mehrere Playlists|Schon enthalten|Wiedergabeleiste"
+      },
+      "queueColumn": {
+        "title": "Die Warteschlange neben dem Songtext",
+        "body": "In der immersiven Ansicht kann die Warteschlange eine eigene Spalte bekommen, während der Songtext seine behält, sofern das Fenster breit genug ist. Standardmäßig aus.",
+        "keywords": "Immersive Ansicht|Warteschlange|Songtext|Zwei Spalten"
+      },
+      "desktopLyricsStyle": {
+        "title": "Desktop-Songtext nach deinem Geschmack",
+        "body": "Stelle Schriftstärke, Zeichenabstand und Zeilenabstand ein. Zu lange Zeilen können umbrochen werden, und der Titel kann verschwinden, wenn es keinen synchronisierten Songtext gibt.",
+        "keywords": "Schriftstärke|Zeichenabstand|Zeilenabstand|Umbruch|Desktop"
+      },
       "fluidInterface": {
         "title": "Eine neue Oberfläche in fünf Materialien",
         "body": "Navigation in einer Leiste, eine neu gedachte Startseite und das Licht des Covers hinter der Musik. Fluid, Liquid, Pulse, Editorial und Lounge sind ihre fünf Materialien, und Studio behält das Layout, das du kennst.",

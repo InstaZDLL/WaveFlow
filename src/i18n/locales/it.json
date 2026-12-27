@@ -4956,6 +4956,36 @@
       "podcastsWarning": "Il pulsante apre prima un avviso: nulla si attiva senza il tuo consenso."
     },
     "pages": {
+      "extraOutputs": {
+        "title": "La stessa musica su più uscite",
+        "body": "Aggiungi fino a tre dispositivi accanto all'uscita principale: cuffie e un cavo virtuale, o due coppie di casse. Ognuno ha il suo volume e il suo ritardo. Queste uscite sono spente a ogni avvio e solo l'interruttore le accende. Non ancora disponibile su Linux.",
+        "keywords": "Cuffie|Casse|Cavo virtuale|Volume separato|Ritardo"
+      },
+      "advancedEqualizer": {
+        "title": "Un equalizzatore avanzato",
+        "body": "Fino a 32 filtri da posizionare su una curva, al posto delle sei bande, che vengono conservate. Importa un file di Equalizer APO o AutoEQ, o salva le tue impostazioni con un nome. Disattivato per impostazione predefinita.",
+        "keywords": "Parametrico|Frequenza|Guadagno|Fattore Q|AutoEQ|Equalizer APO"
+      },
+      "playlistFolders": {
+        "title": "Cartelle per le tue playlist",
+        "body": "Riponi le playlist in cartelle, e le cartelle in altre cartelle: trascinale o scegli «Sposta in» nel loro menu. Eliminare una cartella non elimina mai una playlist.",
+        "keywords": "Cartelle|Sottocartelle|Trascinamento|Ordine|Playlist"
+      },
+      "addToPlaylists": {
+        "title": "Un brano in più playlist in una volta",
+        "body": "Un'unica finestra per riporre un brano: cerca una playlist, guarda quali lo contengono già e aggiungilo a più d'una di seguito. Si apre dal menu di un brano e, per quello in riproduzione, dalla barra di riproduzione.",
+        "keywords": "Ricerca|Più playlist|Già aggiunto|Barra di riproduzione"
+      },
+      "queueColumn": {
+        "title": "La coda accanto al testo",
+        "body": "Nella vista immersiva, la coda di riproduzione può avere una colonna propria mentre il testo mantiene la sua, se la finestra è abbastanza larga. Disattivato per impostazione predefinita.",
+        "keywords": "Vista immersiva|Coda di riproduzione|Testo|Due colonne"
+      },
+      "desktopLyricsStyle": {
+        "title": "Testi sul desktop come vuoi tu",
+        "body": "Regola lo spessore del testo, la spaziatura tra le lettere e l'interlinea. Le righe troppo lunghe possono andare a capo, e il titolo può sparire quando un brano non ha un testo sincronizzato.",
+        "keywords": "Spessore|Spaziatura|Interlinea|A capo|Desktop"
+      },
       "fluidInterface": {
         "title": "Una nuova interfaccia in cinque materiali",
         "body": "Navigazione su una barra laterale, una Home ripensata e la luce della copertina dietro la musica. Fluid, Liquid, Pulse, Editorial e Lounge sono i suoi cinque materiali, e Studio mantiene la disposizione che conosci.",
