@@ -264,6 +264,18 @@ struct AuthMethods {
     authorization_response_iss_parameter_supported: bool,
 }
 
+impl AuthMethods {
+    /// Only out of an object: serde also reads a struct from an array, where
+    /// a value that is not there takes its default, so `[]` would announce
+    /// nothing instead of being unreadable.
+    fn read(body: &[u8]) -> Result<Self, String> {
+        if !body.trim_ascii_start().starts_with(b"{") {
+            return Err("the answer is not a JSON object".into());
+        }
+        serde_json::from_slice(body).map_err(|err| err.to_string())
+    }
+}
+
 /// Whether the server at `base_url` announces that its authorization
 /// responses name their issuer (RFC 9207).
 ///
@@ -306,10 +318,12 @@ pub(super) async fn announces_issuer(asker: &Asker, base_url: &str) -> AppResult
     let value = if status == reqwest::StatusCode::NOT_FOUND {
         false
     } else if status.is_success() {
-        response
-            .json::<AuthMethods>()
+        let body = response
+            .bytes()
             .await
-            .map_err(|err| unanswered(describe_http_error(&err)))?
+            .map_err(|err| unanswered(describe_http_error(&err)))?;
+        AuthMethods::read(&body)
+            .map_err(unanswered)?
             .authorization_response_iss_parameter_supported
     } else {
         return Err(unanswered(format!("status {status}")));

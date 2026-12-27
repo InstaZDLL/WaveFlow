@@ -634,29 +634,38 @@ pub(super) async fn persist_session(
 /// just signed in to at `settled`, by way of the addresses `passed`.
 ///
 /// It is when any of them is the bound one: what answers there now is what
-/// redirected. The bound address in `https` instead of `http`, the same host,
-/// port and path otherwise, counts as the bound one, since that is what typing
-/// `https` by hand gives. The other way round is another server.
+/// redirected. The bound address in `https` instead of `http` ([`is_secured`])
+/// counts as the bound one, since that is what typing `https` by hand gives.
+/// The other way round is another server.
 fn is_same_server(bound: &str, passed: &[String], settled: &str) -> bool {
     let same = |one: &str, other: &str| match (address_parts(one), address_parts(other)) {
         (Some(one), Some(other)) => one == other,
         _ => one.trim_end_matches('/') == other.trim_end_matches('/'),
     };
-    let secured = url::Url::parse(bound).ok().and_then(|mut bound| {
-        // Keeps a port that was written, and an unwritten one goes from the
-        // default of `http` to the one of `https`.
-        (bound.scheme() == "http" && bound.set_scheme("https").is_ok()).then(|| bound.to_string())
-    });
     passed
         .iter()
         .map(String::as_str)
         .chain([settled])
-        .any(|address| {
-            same(bound, address)
-                || secured
-                    .as_deref()
-                    .is_some_and(|secured| same(secured, address))
-        })
+        .any(|address| same(bound, address) || is_secured(bound, address))
+}
+
+/// Whether `address` is `bound` in `https` instead of `http`: the same host and
+/// path, and the same port or each scheme's own.
+///
+/// Both, because a bound `http://nas:80` parses as `http://nas`: the server may
+/// have kept its port (`https://nas:80`) or taken the usual one
+/// (`https://nas`), and the address does not say which.
+fn is_secured(bound: &str, address: &str) -> bool {
+    let (Ok(bound), Ok(address)) = (url::Url::parse(bound), url::Url::parse(address)) else {
+        return false;
+    };
+    let path = |url: &url::Url| url.path().trim_end_matches('/').to_owned();
+    bound.scheme() == "http"
+        && address.scheme() == "https"
+        && bound.host() == address.host()
+        && path(&bound) == path(&address)
+        && (bound.port_or_known_default() == address.port_or_known_default()
+            || (bound.port().is_none() && address.port().is_none()))
 }
 
 /// What tells one server's address from another's: its origin, and the path

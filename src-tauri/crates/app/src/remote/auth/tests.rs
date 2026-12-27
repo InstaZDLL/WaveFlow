@@ -115,8 +115,11 @@ async fn offline_since_the_browser_opened_the_code_is_not_redeemed() {
 // callback the way the consent page's redirect would.
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::sync::{mpsc, Arc, Mutex};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc, Mutex,
+};
 
 use crate::remote::{
     drain::tests::{Bench, First, PROFILE},
@@ -144,8 +147,10 @@ enum Answer {
     Nothing,
 }
 
-/// A server that writes down the paths it is asked for.
+/// A server that writes down the paths it is asked for, until it is dropped.
 struct Fake {
+    address: SocketAddr,
+    stopped: Arc<AtomicBool>,
     origin: String,
     seen: Arc<Mutex<Vec<String>>>,
 }
@@ -178,11 +183,19 @@ impl Fake {
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let scheme = if tls.is_some() { "https" } else { "http" };
-        let origin = format!("{scheme}://{}", listener.local_addr().unwrap());
+        let address = listener.local_addr().unwrap();
+        let origin = format!("{scheme}://{address}");
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&stopped);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let written = Arc::clone(&seen);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                // A connection that asks nothing does not hold the thread.
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 match &tls {
                     None => serve(stream, &written, &answer),
                     Some(config) => {
@@ -192,7 +205,12 @@ impl Fake {
                 }
             }
         });
-        Self { origin, seen }
+        Self {
+            address,
+            stopped,
+            origin,
+            seen,
+        }
     }
 
     /// A native server under `prefix`, whose `methods` answers `methods`.
@@ -207,6 +225,14 @@ impl Fake {
     fn asked_for_tokens(&self) -> usize {
         let asked = self.seen();
         asked.iter().filter(|path| path.ends_with(TOKEN)).count()
+    }
+}
+
+impl Drop for Fake {
+    /// Wakes the thread up so that it ends, without waiting for it.
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect_timeout(&self.address, Duration::from_secs(1));
     }
 }
 
@@ -447,6 +473,16 @@ async fn an_announcement_that_cannot_be_read_opens_no_browser() {
             200,
             r#"{"authorization_response_iss_parameter_supported":"yes"}"#,
         ),
+        Answer::Json(
+            200,
+            r#"{"authorization_response_iss_parameter_supported":null}"#,
+        ),
+        // JSON, but not the object that would say.
+        Answer::Json(200, "[]"),
+        Answer::Json(200, " [false]"),
+        Answer::Json(200, "null"),
+        Answer::Json(200, r#""x""#),
+        Answer::Json(200, ""),
     ] {
         let server = Fake::waveflow("", methods);
         let browser = Browser::default();
@@ -1036,6 +1072,13 @@ async fn signing_back_in_at_the_address_the_server_moved_to_loses_nothing() {
             "https://nas:4533/m",
             "https://nas:4533/m",
         ),
+        // `:80` written, which the parser drops: the port kept, or not.
+        ("http://nas:80", "https://nas:80", "https://nas:80"),
+        ("http://nas:80", "https://nas", "https://nas"),
+        ("http://[::1]:80", "https://[::1]:80", "https://[::1]:80"),
+        ("http://[::1]:80", "https://[::1]", "https://[::1]"),
+        ("HTTP://nas:80", "HTTPS://nas:80", "HTTPS://nas:80"),
+        ("HTTP://nas:80", "HTTPS://nas", "HTTPS://nas"),
         // The same, at a server that has moved elsewhere since.
         (
             "http://nas/music",
@@ -1062,6 +1105,20 @@ async fn another_account_or_server_still_drops_everything() {
         ("http://nas", "http://nas", "https://nas", "account-b"),
         ("http://nas", "https://other", "https://other", "account-a"),
         ("https://nas", "http://nas", "http://nas", "account-a"),
+        (
+            "https://nas:80",
+            "http://nas:80",
+            "http://nas:80",
+            "account-a",
+        ),
+        // Another port is another server.
+        ("http://nas:4533", "https://nas", "https://nas", "account-a"),
+        (
+            "http://nas:80",
+            "https://nas:8443",
+            "https://nas:8443",
+            "account-a",
+        ),
         (
             "http://nas/one",
             "https://nas/two",
