@@ -1266,12 +1266,12 @@
     },
     "blocked": {
       "exclusive": "Non disponibile con l'uscita esclusiva: il dispositivo è riservato e nient'altro può leggere ciò che riproduce. Riprendono appena si torna alla modalità condivisa.",
-      "dop": "Non disponibile durante un brano in DSD nativo (DoP): quel flusso non è suono che si possa copiare. Riprendono al brano successivo."
+      "dop": "Funzione non disponibile durante la riproduzione di un brano in DSD nativo (DoP): non è possibile copiare il flusso sulle uscite aggiuntive. Queste si riattivano al brano successivo."
     },
     "help": {
       "launch": "Sempre spente all'avvio e dopo un cambio di profilo. Le tue scelte restano: l'interruttore le riaccende.",
       "volume": "Ogni uscita aggiunta ha il proprio volume, che il volume principale non modifica. Silenziare il lettore le silenzia tutte.",
-      "delay": "Il ritardo ritarda un'uscita aggiunta. L'uscita più lenta, spesso delle cuffie Bluetooth, deve quindi essere quella principale.",
+      "delay": "Il ritardo fa sì che l'audio arrivi più tardi a un'uscita aggiuntiva. Per questo l'uscita più lenta, spesso un paio di cuffie Bluetooth, deve essere quella principale.",
       "clips": "L'audio dei videoclip esce solo dall'uscita principale."
     },
     "indicator": {
@@ -2829,7 +2829,7 @@
         "skipped": "Righe tralasciate: {{lines}}.",
         "replaced": "«{{name}}» sostituisce i filtri precedenti.",
         "cleared": "I filtri sono stati cancellati.",
-        "deleted": "«{{name}}» è stato eliminato.",
+        "deleted": "La regolazione «{{name}}» è stata eliminata.",
         "undo": "Annulla",
         "failed": "Operazione non riuscita. Riprova.",
         "preamp": "Preamplificatore",
@@ -3199,7 +3199,7 @@
       },
       "queueColumn": {
         "title": "Coda di riproduzione accanto al testo",
-        "subtitle": "Dà alla coda di riproduzione una colonna propria mentre il testo mantiene la sua, se la finestra è abbastanza larga; altrimenti torna a essere una scheda. Si imposta anche con il pulsante della coda nella vista. Solo con i testi a fianco."
+        "subtitle": "Se la finestra è abbastanza larga, la coda di riproduzione ha una colonna propria e il testo mantiene la sua. Altrimenti la coda torna a essere una scheda. Puoi anche usare il pulsante della coda nella vista. Solo con i testi a fianco."
       },
       "nativeFullscreen": {
         "title": "Schermo intero nativo",
@@ -4963,7 +4963,7 @@
       },
       "advancedEqualizer": {
         "title": "Un equalizzatore avanzato",
-        "body": "Fino a 32 filtri da posizionare su una curva, al posto delle sei bande, che vengono conservate. Importa un file di Equalizer APO o AutoEQ, o salva le tue impostazioni con un nome. Disattivato per impostazione predefinita.",
+        "body": "Fino a 32 filtri da posizionare su una curva, al posto delle sei bande, che vengono conservate. Importa un file di Equalizer APO o AutoEQ, o salva le tue regolazioni con un nome. Disattivato per impostazione predefinita.",
         "keywords": "Parametrico|Frequenza|Guadagno|Fattore Q|AutoEQ|Equalizer APO"
       },
       "playlistFolders": {
@@ -4972,8 +4972,8 @@
         "keywords": "Cartelle|Sottocartelle|Trascinamento|Ordine|Playlist"
       },
       "addToPlaylists": {
-        "title": "Un brano in più playlist in una volta",
-        "body": "Un'unica finestra per riporre un brano: cerca una playlist, guarda quali lo contengono già e aggiungilo a più d'una di seguito. Si apre dal menu di un brano e, per quello in riproduzione, dalla barra di riproduzione.",
+        "title": "Aggiungi un brano a più playlist da un'unica finestra",
+        "body": "Un'unica finestra per aggiungere un brano alle playlist: cerca una playlist, verifica quali contengono già il brano e aggiungilo a più playlist in successione. Si apre dal menu di un brano e, per quello in riproduzione, dalla barra di riproduzione.",
         "keywords": "Ricerca|Più playlist|Già aggiunto|Barra di riproduzione"
       },
       "queueColumn": {
@@ -5525,8 +5525,8 @@
     "noMatch": "Nessuna playlist trovata",
     "holds": "Già in una playlist di questa cartella",
     "unavailable": {
-      "radio": "Una radio non può andare in una playlist",
-      "podcast": "Un episodio non può andare in una playlist",
+      "radio": "Non puoi aggiungere una stazione radio a una playlist",
+      "podcast": "Non puoi aggiungere un episodio a una playlist",
       "file": "Importa questo file per aggiungerlo a una playlist",
       "server": "Questo brano è sul server, non nella tua libreria"
     },

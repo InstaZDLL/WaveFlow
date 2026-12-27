@@ -1266,8 +1266,8 @@
       "sameAsMain": "Já é a saída principal"
     },
     "blocked": {
-      "exclusive": "Indisponível com a saída exclusiva: o dispositivo está reservado e nada mais pode ler o que ele reproduz. Retomam assim que o modo partilhado voltar.",
-      "dop": "Indisponível durante uma faixa em DSD nativo (DoP): esse fluxo não é som que se possa copiar. Retomam na faixa seguinte."
+      "exclusive": "Indisponível com a saída exclusiva: o dispositivo está reservado e nada mais pode ler o que reproduz. As saídas adicionais voltam a funcionar assim que o modo partilhado for reativado.",
+      "dop": "Indisponível durante a reprodução de uma faixa em DSD nativo (DoP): não é possível copiar o fluxo para as saídas adicionais. Estas voltam a funcionar na faixa seguinte."
     },
     "help": {
       "launch": "Sempre desligadas ao iniciar e após mudar de perfil. As suas escolhas são mantidas: o interruptor volta a ligá-las.",
@@ -2827,7 +2827,7 @@
         "skipped": "Linhas ignoradas: {{lines}}.",
         "replaced": "«{{name}}» substitui os filtros anteriores.",
         "cleared": "Os filtros foram apagados.",
-        "deleted": "«{{name}}» foi eliminado.",
+        "deleted": "A definição «{{name}}» foi eliminada.",
         "undo": "Anular",
         "failed": "Não resultou. Tente novamente.",
         "preamp": "Pré-amplificador",
@@ -2835,7 +2835,7 @@
         "preampManual": "Manual",
         "preampAutoHint": "Baixa o nível apenas o suficiente para os filtros não saturarem.",
         "preampManualHint": "O nível aplicado antes dos filtros é o que definir.",
-        "clipping": "O som pode saturar: os filtros ultrapassam a escala máxima até {{over}} dB. Baixe o pré-amplificador nessa medida ou mude para automático.",
+        "clipping": "O som pode saturar: os filtros ultrapassam a escala máxima em até {{over}} dB. Reduza o ganho do pré-amplificador nesse valor ou mude para o modo automático.",
         "filters": "Filtros",
         "filter": "Filtro {{n}}",
         "addFilter": "Adicionar um filtro",
@@ -4071,8 +4071,8 @@
       "copyFavoriteServerToLocal": "Favorito servidor → local",
       "copyRatingLocalToServer": "Classificação local → servidor",
       "copyRatingServerToLocal": "Classificação servidor → local",
-      "linkLocalChanged": "O ficheiro local mudou desde a ligação (por uma classificação ou uma etiqueta, por exemplo), ou a ligação não foi verificada desde a última vez que iniciou sessão: «Encontrar correspondências» trata disso. Os favoritos, as classificações e as playlists são copiados em ambos os casos; cada lado reproduz o seu próprio ficheiro.",
-      "linkServerChanged": "O ficheiro do servidor mudou desde a ligação: já nada pode ser copiado por ela. Desvincule-a e depois execute «Encontrar correspondências».",
+      "linkLocalChanged": "O ficheiro local mudou desde a ligação (por uma classificação ou uma etiqueta, por exemplo), ou a ligação não foi verificada desde a última vez que iniciou sessão: «Encontrar correspondências» trata disso. Os favoritos, as classificações e as listas de reprodução são copiados em ambos os casos; cada lado reproduz o seu próprio ficheiro.",
+      "linkServerChanged": "O ficheiro do servidor mudou desde que a ligação foi criada: já não é possível copiar nada através desta ligação. Desvincule o ficheiro e execute «Encontrar correspondências».",
       "linkServerAbsent": "Esta faixa não está na cópia do catálogo do servidor: foi eliminada lá, ou a cópia não está atualizada. Copie o catálogo de novo; se continuar em falta, desvincule-a.",
       "linkFileMissing": "Falta o ficheiro local: nada é copiado até que volte.",
       "localFirst": "Local primeiro",
@@ -4088,8 +4088,8 @@
       "conversionNoPlaylists": "Sem listas",
       "conversionPreview": "Pré-visualização",
       "conversionConfirm": "Confirmar cópia",
-      "conversionBlockedHint": "Nada é copiado enquanto uma faixa bloquear a cópia. Se não estiver ligada, execute «Encontrar correspondências» ou envie-a para o servidor; se não estiver na cópia do catálogo, copie o catálogo de novo; se o ficheiro do servidor mudou, desvincule primeiro a faixa. Caso contrário, retire-a da playlist.",
-      "conversionBlockedHintLocal": "Nada é copiado enquanto uma faixa bloquear a cópia. Importe para a biblioteca uma faixa que não tenha; se já a tiver, execute «Encontrar correspondências»; se não estiver na cópia do catálogo, copie o catálogo de novo; se o ficheiro do servidor mudou, desvincule primeiro a faixa. Caso contrário, retire-a da playlist.",
+      "conversionBlockedHint": "Nada é copiado enquanto uma faixa bloquear a cópia. Se não estiver ligada, execute «Encontrar correspondências» ou envie-a para o servidor; se não estiver na cópia do catálogo, copie o catálogo de novo; se o ficheiro do servidor mudou, desvincule primeiro a faixa. Caso contrário, retire-a da lista de reprodução.",
+      "conversionBlockedHintLocal": "Nada é copiado enquanto uma faixa bloquear a cópia. Importe para a biblioteca uma faixa que não tenha; se já a tiver, execute «Encontrar correspondências»; se não estiver na cópia do catálogo, copie o catálogo de novo; se o ficheiro do servidor mudou, desvincule primeiro a faixa. Caso contrário, retire-a da lista de reprodução.",
       "itemStatusConfirmed": "confirmado",
       "itemStatusLocalChanged": "o ficheiro local mudou desde a ligação (por uma classificação ou uma etiqueta, por exemplo): copiado mesmo assim",
       "itemStatusFileUnreadable": "não é possível ler o ficheiro local: copiado mesmo assim",
@@ -4301,7 +4301,7 @@
       "failedHelp": "A causa das falhas está no registo do WaveFlow.",
       "nothingSent": "Nada foi enviado",
       "interrupted": "O envio foi interrompido",
-      "unlisted": "Enviadas, mas ainda não estão na cópia do catálogo: {{count}}. Clica em «Copiar» em «Catálogo do servidor», logo acima."
+      "unlisted": "Enviadas, mas ainda não estão na cópia do catálogo: {{count}}. Clique em «Copiar» em «Catálogo do servidor», logo acima."
     },
     "tags": {
       "action": "Corrigir os metadados",
@@ -4457,7 +4457,7 @@
   "writeFailed": {
     "like": "Os favoritos não foram atualizados. Tente novamente daqui a pouco.",
     "playlist": "As faixas não foram adicionadas à playlist. Tente novamente daqui a pouco.",
-    "playlistRemoval": "As faixas não foram removidas da playlist. Tente novamente daqui a pouco.",
+    "playlistRemoval": "As faixas não foram removidas da lista de reprodução. Tente novamente daqui a pouco.",
     "playlistFolder": "Pastas de listas de reprodução não alteradas. Tente de novo dentro de momentos."
   },
   "moodCuration": {
@@ -4956,7 +4956,7 @@
     "pages": {
       "extraOutputs": {
         "title": "A mesma música em várias saídas",
-        "body": "Adiciona até três dispositivos ao lado da saída principal: auscultadores e um cabo virtual, ou dois pares de colunas. Cada um tem o seu volume e o seu atraso. Estas saídas estão desligadas em cada arranque, e só o interruptor as liga. Ainda não disponível no Linux.",
+        "body": "Adiciona até três dispositivos além da saída principal: auscultadores e um cabo virtual, ou dois pares de colunas. Cada um tem o seu volume e o seu atraso. Estas saídas estão desligadas em cada arranque, e só o interruptor as liga. Ainda não disponível no Linux.",
         "keywords": "Auscultadores|Colunas|Cabo virtual|Volume próprio|Atraso"
       },
       "advancedEqualizer": {
@@ -4965,13 +4965,13 @@
         "keywords": "Paramétrico|Frequência|Ganho|Fator Q|AutoEQ|Equalizer APO"
       },
       "playlistFolders": {
-        "title": "Pastas para as tuas listas",
+        "title": "Pastas para as tuas listas de reprodução",
         "body": "Arruma as tuas listas de reprodução em pastas, e pastas dentro de outras: arrasta-as ou escolhe «Mover para» no menu. Eliminar uma pasta nunca elimina uma lista de reprodução.",
         "keywords": "Pastas|Subpastas|Arrastar e largar|Arrumação|Listas"
       },
       "addToPlaylists": {
-        "title": "Uma faixa em várias listas de uma vez",
-        "body": "Uma só janela para arrumar uma faixa: procura uma lista, vê quais já a contêm e adiciona-a a várias de seguida. Abre-se a partir do menu de uma faixa e, para a que está a tocar, a partir da barra do leitor.",
+        "title": "Adiciona uma faixa a várias listas de reprodução numa só janela",
+        "body": "Uma só janela para arrumar uma faixa: procura uma lista de reprodução, vê quais já contêm a faixa e adiciona-a a várias de seguida. Abre-se a partir do menu de uma faixa e, para a que está a tocar, a partir da barra do leitor.",
         "keywords": "Procura|Várias listas|Já adicionada|Barra do leitor"
       },
       "queueColumn": {
@@ -5386,7 +5386,7 @@
     "reconciliation_link_profile_changed": "Outro perfil ficou ativo: nada foi alterado.",
     "remote_account_changed": "Entretanto, iniciou sessão outra conta do servidor: a operação parou.",
     "upload_running": "Já está em curso uma análise ou um envio para o servidor.",
-    "playlist_changed": "A playlist mudou entretanto: nada foi escrito. Tente novamente.",
+    "playlist_changed": "A lista de reprodução mudou entretanto: nada foi escrito. Tente novamente.",
     "playlist_preview_changed": "O que a pré-visualização mostrava mudou: nada foi copiado. Peça uma nova pré-visualização.",
     "reconciliation_link_broken": "Nada foi copiado: a faixa do servidor mudou ou já não está na cópia do catálogo, ou falta o ficheiro local. A frase por baixo desta ligação, na lista, diz o que fazer."
   },
@@ -5483,18 +5483,18 @@
     }
   },
   "serverPlaylist": {
-    "sent": "Playlist criada no servidor",
-    "waiting": "A playlist seguirá para o servidor assim que ele responder",
-    "refused": "O servidor recusou a playlist",
-    "partial": "O servidor só aceitou uma parte da playlist",
-    "added": "Faixas colocadas na playlist do servidor: {{n}}",
+    "sent": "Lista de reprodução criada no servidor",
+    "waiting": "A lista de reprodução será enviada para o servidor assim que ele responder",
+    "refused": "O servidor recusou a lista de reprodução",
+    "partial": "O servidor só aceitou uma parte da lista de reprodução",
+    "added": "Faixas colocadas na lista de reprodução do servidor: {{n}}",
     "missing": "Faixas sem ligação ao servidor: {{n}}",
-    "missingHelp": "Por isso faltam na playlist dele. Para as ligar ou enviar: Definições → Ligações.",
+    "missingHelp": "Por isso faltam na lista de reprodução do servidor. Para as ligar ou enviar: Definições → Ligações.",
     "refusedHelp": "Aqui foi criada na mesma. A recusa aparece em Definições → Ligações.",
-    "failed": "A playlist não foi criada no servidor",
+    "failed": "A lista de reprodução não foi criada no servidor",
     "failedHelp": "Aqui foi criada na mesma. A causa está no registo do WaveFlow.",
     "noAccount": "Aqui foi criada na mesma, mas não há nenhuma conta do servidor com sessão iniciada.",
-    "notFilled": "Não foi possível adicionar as faixas à playlist daqui."
+    "notFilled": "Não foi possível adicionar as faixas à lista de reprodução local."
   },
   "playlistFolders": {
     "new": "Nova pasta",
@@ -5523,8 +5523,8 @@
     "noMatch": "Nenhuma lista de reprodução encontrada",
     "holds": "Já está numa lista de reprodução desta pasta",
     "unavailable": {
-      "radio": "Uma rádio não pode ir para uma lista de reprodução",
-      "podcast": "Um episódio não pode ir para uma lista de reprodução",
+      "radio": "Não é possível adicionar uma estação de rádio a uma lista de reprodução",
+      "podcast": "Não é possível adicionar um episódio a uma lista de reprodução",
       "file": "Importe este ficheiro para o adicionar a uma lista de reprodução",
       "server": "Esta faixa está no servidor, não na sua biblioteca"
     },

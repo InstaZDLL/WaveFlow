@@ -1266,7 +1266,7 @@
     },
     "blocked": {
       "exclusive": "No disponible con la salida exclusiva: el dispositivo está reservado y nada más puede leer lo que reproduce. Se reanudan al volver al modo compartido.",
-      "dop": "No disponible durante una pista en DSD nativo (DoP): ese flujo no es sonido que se pueda copiar. Se reanudan en la pista siguiente."
+      "dop": "No disponible durante la reproducción de una pista en DSD nativo (DoP): el flujo no se puede copiar a las salidas adicionales. Estas vuelven a funcionar en la pista siguiente."
     },
     "help": {
       "launch": "Siempre apagadas al iniciar y tras cambiar de perfil. Tus elecciones se conservan: el interruptor las vuelve a encender.",
@@ -2834,7 +2834,7 @@
         "preampManual": "Manual",
         "preampAutoHint": "Baja el nivel lo justo para que los filtros no saturen.",
         "preampManualHint": "El nivel aplicado antes de los filtros es el que tú fijas.",
-        "clipping": "El sonido puede saturar: los filtros superan la escala completa hasta en {{over}} dB. Baja el preamplificador esa cantidad o pasa a automático.",
+        "clipping": "El sonido puede saturarse: los filtros superan la escala completa hasta en {{over}} dB. Reduce la ganancia del preamplificador en esa cantidad o cambia al modo automático.",
         "filters": "Filtros",
         "filter": "Filtro {{n}}",
         "addFilter": "Añadir un filtro",
@@ -2845,12 +2845,12 @@
         "gain": "Ganancia",
         "q": "Factor Q (estrechez del filtro)",
         "curve": "Curva de respuesta de los filtros",
-        "fullScale": "Escala completa: por encima de esta línea, el sonido puede saturar",
-        "openSettings": "Ajustar los filtros en los ajustes",
+        "fullScale": "Escala completa: por encima de esta línea, el sonido puede saturarse",
+        "openSettings": "Ajustar los filtros en Configuración",
         "kind": {
           "peaking": "Campana",
-          "low_shelf": "Estante de graves",
-          "high_shelf": "Estante de agudos"
+          "low_shelf": "Graves (low shelf)",
+          "high_shelf": "Agudos (high shelf)"
         },
         "skip": {
           "unsupported": "no compatible",
@@ -4291,7 +4291,7 @@
         "failed": "Fallidas: {{count}}"
       },
       "statDuplicates": "Copias de un archivo ya vinculado",
-      "sending": "Canciones subidas: {{done}} de {{total}}",
+      "sending": "Pistas subidas: {{done}} de {{total}}",
       "asking": "Esperando la respuesta del servidor…",
       "notSent": "Sin subir: {{count}}",
       "closed": "La biblioteca «{{library}}» no acepta subidas.",
@@ -4456,7 +4456,7 @@
   "writeFailed": {
     "like": "No se ha actualizado Me gusta. Inténtalo de nuevo en un momento.",
     "playlist": "No se han añadido las canciones a la playlist. Inténtalo de nuevo en un momento.",
-    "playlistRemoval": "No se han quitado las canciones de la playlist. Inténtalo de nuevo en un momento.",
+    "playlistRemoval": "No se han quitado las pistas de la lista. Inténtalo de nuevo en un momento.",
     "playlistFolder": "Las carpetas de listas no se han modificado. Inténtalo de nuevo en un momento."
   },
   "moodCuration": {
@@ -4969,8 +4969,8 @@
         "keywords": "Carpetas|Subcarpetas|Arrastrar y soltar|Orden|Listas"
       },
       "addToPlaylists": {
-        "title": "Una pista en varias listas a la vez",
-        "body": "Una sola ventana para guardar una pista: busca una lista, mira cuáles ya la contienen y añádela a varias seguidas. Se abre desde el menú de una pista y, para la que está sonando, desde la barra de reproducción.",
+        "title": "Añade una pista a varias listas desde una sola ventana",
+        "body": "Añade una pista a varias listas desde una sola ventana. Busca listas, comprueba cuáles ya contienen la pista y añádela a varias de forma consecutiva. Abre la ventana desde el menú de la pista o, para la que está sonando, desde la barra de reproducción.",
         "keywords": "Búsqueda|Varias listas|Ya añadida|Barra de reproducción"
       },
       "queueColumn": {
@@ -5486,14 +5486,14 @@
     "waiting": "La lista se enviará al servidor en cuanto responda",
     "refused": "El servidor ha rechazado la lista",
     "partial": "El servidor solo ha aceptado una parte de la lista",
-    "added": "Canciones incluidas en la lista del servidor: {{n}}",
-    "missing": "Canciones sin vínculo con el servidor: {{n}}",
+    "added": "Pistas añadidas a la lista del servidor: {{n}}",
+    "missing": "Pistas sin vínculo con el servidor: {{n}}",
     "missingHelp": "Por eso faltan en su lista. Para vincularlas o subirlas: Configuración → Conexiones.",
     "refusedHelp": "Aquí sí se ha creado. El rechazo se muestra en Configuración → Conexiones.",
     "failed": "La lista no se ha creado en el servidor",
     "failedHelp": "Aquí sí se ha creado. La causa está en el registro de WaveFlow.",
     "noAccount": "Aquí sí se ha creado, pero no hay ninguna cuenta del servidor conectada.",
-    "notFilled": "No se han podido añadir las canciones a la lista de aquí."
+    "notFilled": "No se han podido añadir las pistas a la lista local."
   },
   "playlistFolders": {
     "new": "Nueva carpeta",
@@ -5506,8 +5506,8 @@
     "delete": "Eliminar carpeta",
     "deleteEllipsis": "Eliminar carpeta…",
     "deleteTitle": "¿Eliminar la carpeta «{{name}}»?",
-    "deleteKeeps": "No se elimina ninguna lista: todo su contenido pasa al primer nivel.",
-    "deleteKeepsIn": "No se elimina ninguna lista: todo su contenido pasa a «{{name}}».",
+    "deleteKeeps": "No se elimina ninguna lista: todo el contenido de la carpeta pasa al primer nivel.",
+    "deleteKeepsIn": "No se elimina ninguna lista: todo el contenido de la carpeta pasa a «{{name}}».",
     "moveTo": "Mover a",
     "topLevel": "Primer nivel",
     "trail": "Carpeta abierta",
@@ -5522,7 +5522,7 @@
     "noMatch": "No se encontró ninguna lista",
     "holds": "Ya está en una lista de esta carpeta",
     "unavailable": {
-      "radio": "Una radio no se puede añadir a una lista",
+      "radio": "No se puede añadir una emisora de radio a una lista",
       "podcast": "Un episodio no se puede añadir a una lista",
       "file": "Importa este archivo para añadirlo a una lista",
       "server": "Esta pista está en el servidor, no en tu biblioteca"

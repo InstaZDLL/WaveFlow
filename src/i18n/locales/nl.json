@@ -1215,22 +1215,22 @@
     "state": {
       "starting": "Openen…",
       "playing": "Speelt",
-      "missing": "Niet verbonden, wordt automatisch opnieuw geprobeerd",
+      "missing": "Niet verbonden. Er volgt automatisch een nieuwe poging.",
       "sameAsMain": "Is al de hoofduitvoer"
     },
     "blocked": {
-      "exclusive": "Niet beschikbaar bij exclusieve uitvoer: het apparaat is gereserveerd en niets anders mag meelezen wat het afspeelt. Ze gaan verder zodra de gedeelde modus terug is.",
-      "dop": "Niet beschikbaar tijdens een nummer in native DSD (DoP): die stroom is geen geluid dat gekopieerd kan worden. Ze gaan verder bij het volgende nummer."
+      "exclusive": "Bij exclusieve uitvoer is het apparaat gereserveerd en kan de speler het geluid niet opvangen. De extra uitgangen zijn weer beschikbaar zodra je terugschakelt naar de gedeelde modus.",
+      "dop": "Tijdens het afspelen van een nummer in native DSD (DoP) kan de speler de audiostream niet naar de extra uitgangen kopiëren. Bij het volgende nummer werken die uitgangen weer."
     },
     "help": {
       "launch": "Altijd uit bij het starten en na een profielwissel. Je keuzes blijven bewaard: de schakelaar zet ze weer aan.",
-      "volume": "Elke toegevoegde uitvoer heeft een eigen volume, dat het hoofdvolume niet verandert. De speler dempen dempt ze allemaal.",
-      "delay": "De vertraging houdt een toegevoegde uitvoer tegen. De traagste uitvoer, vaak een bluetooth-koptelefoon, moet daarom de hoofduitvoer zijn.",
+      "volume": "Elke extra uitgang heeft een eigen volume dat onafhankelijk is van het hoofdvolume. Als je de speler dempt, demp je alle uitgangen.",
+      "delay": "Met deze instelling laat je het geluid van een extra uitgang later afspelen. Kies daarom het traagste apparaat, vaak een bluetooth-koptelefoon, als hoofduitvoer.",
       "clips": "Het geluid van videoclips komt alleen uit de hoofduitvoer."
     },
     "indicator": {
       "playing": "Speelt ook op: {{names}}",
-      "waiting": "Gelijktijdige uitvoer wacht: {{names}}",
+      "waiting": "Extra uitgangen in afwachting: {{names}}",
       "turnOff": "klik om alles uit te zetten"
     }
   },
@@ -2767,7 +2767,7 @@
         "preampManual": "Handmatig",
         "preampAutoHint": "Verlaagt het niveau net genoeg om te voorkomen dat de filters oversturen.",
         "preampManualHint": "Het niveau vóór de filters is wat jij instelt.",
-        "clipping": "Het geluid kan oversturen: de filters gaan tot {{over}} dB over de volle schaal. Verlaag de voorversterking met evenveel of kies automatisch.",
+        "clipping": "Het geluid kan oversturen. Na filtering kan het signaal de volle schaal met maximaal {{over}} dB overschrijden. Verlaag de voorversterking met die waarde of kies de automatische stand.",
         "filters": "Filters",
         "filter": "Filter {{n}}",
         "addFilter": "Filter toevoegen",
@@ -2782,8 +2782,8 @@
         "openSettings": "Filters aanpassen in de instellingen",
         "kind": {
           "peaking": "Piek",
-          "low_shelf": "Laag plateau",
-          "high_shelf": "Hoog plateau"
+          "low_shelf": "Lage tonen (low shelf)",
+          "high_shelf": "Hoge tonen (high shelf)"
         },
         "skip": {
           "unsupported": "niet ondersteund",
@@ -3125,7 +3125,7 @@
       },
       "queueColumn": {
         "title": "Afspeelwachtrij naast de songtekst",
-        "subtitle": "Geeft de afspeelwachtrij een eigen kolom terwijl de songtekst de zijne houdt, als het venster breed genoeg is; anders wordt ze weer een tabblad. Ook in te stellen met de wachtrijknop in de weergave zelf. Alleen met songtekst naast de hoes."
+        "subtitle": "Als het venster breed genoeg is, krijgen de afspeelwachtrij en de songtekst elk een eigen kolom. Anders wordt de wachtrij weer een tabblad. Je kunt dit ook instellen met de wachtrijknop in de weergave zelf. Alleen met songtekst naast de hoes."
       },
       "nativeFullscreen": {
         "title": "Native volledig scherm",
@@ -3439,7 +3439,7 @@
       "showNextLine": "Volgende regel tonen",
       "showProgress": "Voortgangsbalk tonen",
       "hideOnPause": "Verbergen bij pauze",
-      "hideTitle": "Titel en artiest verbergen na enkele seconden zonder gesynchroniseerde songtekst",
+      "hideTitle": "Titel en artiest na enkele seconden verbergen als het nummer geen gesynchroniseerde songtekst heeft",
       "wrapLines": "Te lange regels afbreken in plaats van verkleinen"
     },
     "testTone": {
@@ -3962,7 +3962,7 @@
       "keptOffline_other": "{{count}} offline beschikbaar",
       "keptOffline_zero": "niets offline beschikbaar",
       "refused": {
-        "creation": "geweigerd door de server: hij bestaat alleen hier",
+        "creation": "geweigerd door de server: de afspeellijst bestaat alleen lokaal",
         "change": "de server heeft een van de wijzigingen geweigerd"
       }
     },
@@ -4036,7 +4036,7 @@
       "conversionSuccessLocal_one": "{{count}} nummer naar de lokale bibliotheek gekopieerd.",
       "conversionSuccessLocal_other": "{{count}} nummers naar de lokale bibliotheek gekopieerd.",
       "bulkTitle": "Acties voor alle koppelingen",
-      "bulkHint": "Gebruikt de koppelingen zoals de laatste ‘Overeenkomsten zoeken’ ze achterliet: er wordt geen bestand opnieuw gelezen. De kopieën slaan koppelingen over waarvan het bestand op de server is gewijzigd of verdwenen. Elke actie toont eerst wat ze verandert.",
+      "bulkHint": "De koppelingen worden gebruikt zoals ze waren toen je voor het laatst ‘Overeenkomsten zoeken’ uitvoerde. Er worden geen bestanden opnieuw gelezen. Bij het kopiëren worden koppelingen overgeslagen als het bestand op de server gewijzigd of verdwenen is. Je ziet vooraf wat elke actie verandert.",
       "favoritesLabel": "Favorieten",
       "ratingsLabel": "Beoordelingen",
       "playbackLabel": "Afspelen",
@@ -4179,7 +4179,7 @@
       "asking": "Wachten op antwoord van de server…",
       "notSent": "Niet geüpload: {{count}}",
       "closed": "De bibliotheek ‘{{library}}’ accepteert geen uploads.",
-      "closedHelp": "Openzetten doe je op de website van de server: Settings → Admin → ‘Name, folder and deletion’ → ‘Accept uploads’.",
+      "closedHelp": "Ga op de website van de server naar Settings → Admin → ‘Name, folder and deletion’ → ‘Accept uploads’ om uploads toe te staan.",
       "closedDocker": "Draait de server in Docker, dan moet ook de muziekmap beschrijfbaar zijn (zonder :ro).",
       "failedHelp": "De oorzaak van de fouten staat in het logboek van WaveFlow.",
       "nothingSent": "Er is niets geüpload",
@@ -4329,7 +4329,7 @@
   "writeFailed": {
     "like": "Favorieten niet bijgewerkt. Probeer het zo meteen opnieuw.",
     "playlist": "Nummers niet aan de playlist toegevoegd. Probeer het zo meteen opnieuw.",
-    "playlistRemoval": "Nummers niet uit de playlist verwijderd. Probeer het zo meteen opnieuw.",
+    "playlistRemoval": "Nummers niet uit de afspeellijst verwijderd. Probeer het zo opnieuw.",
     "playlistFolder": "Mappen met afspeellijsten niet gewijzigd. Probeer het zo opnieuw."
   },
   "moodCuration": {
@@ -4385,7 +4385,7 @@
       "alreadyCopied": "Eerder al gekopieerd: {{n}}",
       "inLibrary": "Al in de bibliotheek, overgeslagen: {{n}}",
       "refused": "Mappen geweigerd omdat ze een bibliotheekmap bevatten: {{n}}",
-      "tooShort": "Te kort, gelaten waar ze stonden: {{n}}",
+      "tooShort": "Te kort en daarom op de oorspronkelijke locatie gelaten: {{n}}",
       "errors": "Mislukte kopieën: {{n}}",
       "truncated": "Limiet bereikt: sleep de rest in meerdere delen naar het venster.",
       "cancelled": "Kopiëren gestopt; wat al gekopieerd was, is toegevoegd."
@@ -4802,8 +4802,8 @@
     },
     "pages": {
       "extraOutputs": {
-        "title": "Dezelfde muziek op meerdere uitvoeren",
-        "body": "Voeg tot drie apparaten toe naast de hoofduitvoer: een koptelefoon en een virtuele kabel, of twee paar luidsprekers. Elk heeft een eigen volume en vertraging. Deze uitvoeren staan bij elke start uit, en alleen de schakelaar zet ze aan. Nog niet beschikbaar op Linux.",
+        "title": "Dezelfde muziek via meerdere audio-uitgangen",
+        "body": "Voeg naast de hoofduitvoer maximaal drie apparaten toe, bijvoorbeeld een koptelefoon en een virtuele kabel of twee paar luidsprekers. Elk apparaat heeft een eigen volume en vertraging. Deze extra uitgangen staan bij elke start uit. Je kunt ze alleen met de schakelaar aanzetten. Nog niet beschikbaar op Linux.",
         "keywords": "Koptelefoon|Luidsprekers|Virtuele kabel|Eigen volume|Vertraging"
       },
       "advancedEqualizer": {
@@ -4817,13 +4817,13 @@
         "keywords": "Mappen|Submappen|Slepen en neerzetten|Orde|Afspeellijsten"
       },
       "addToPlaylists": {
-        "title": "Eén nummer in meerdere afspeellijsten",
-        "body": "Eén venster om een nummer op te bergen: zoek een afspeellijst, zie welke het al bevatten en voeg het achter elkaar aan meerdere toe. Het opent vanuit het menu van een nummer, en voor het spelende nummer vanuit de afspeelbalk.",
+        "title": "Eén nummer aan meerdere afspeellijsten toevoegen vanuit één venster",
+        "body": "Zoek in één venster naar afspeellijsten, bekijk welke het nummer al bevatten en voeg het aan meerdere afspeellijsten na elkaar toe. Open het venster via het menu van een nummer of, voor het huidige nummer, via de afspeelbalk.",
         "keywords": "Zoeken|Meerdere lijsten|Al toegevoegd|Afspeelbalk"
       },
       "queueColumn": {
         "title": "De wachtrij naast de songtekst",
-        "body": "In de meeslepende weergave kan de afspeelwachtrij een eigen kolom krijgen terwijl de songtekst de zijne houdt, als het venster breed genoeg is. Standaard uit.",
+        "body": "Als het venster breed genoeg is, kunnen de afspeelwachtrij en de songtekst in de meeslepende weergave elk een eigen kolom krijgen. Standaard uitgeschakeld.",
         "keywords": "Meeslepende weergave|Wachtrij|Songtekst|Twee kolommen"
       },
       "desktopLyricsStyle": {
@@ -5331,19 +5331,19 @@
     "waiting": "De afspeellijst gaat naar de server zodra die antwoordt",
     "refused": "De server heeft de afspeellijst geweigerd",
     "partial": "De server heeft maar een deel van de afspeellijst overgenomen",
-    "added": "Nummers in de afspeellijst van de server: {{n}}",
+    "added": "Nummers toegevoegd aan de afspeellijst op de server: {{n}}",
     "missing": "Nummers zonder koppeling met de server: {{n}}",
     "missingHelp": "Ze ontbreken dus in die afspeellijst. Koppelen of uploaden: Instellingen → Verbindingen.",
-    "refusedHelp": "Hier is hij wel aangemaakt. De weigering staat in Instellingen → Verbindingen.",
+    "refusedHelp": "De afspeellijst is wel lokaal aangemaakt. De weigering staat onder Instellingen → Verbindingen.",
     "failed": "De afspeellijst is niet aangemaakt op de server",
-    "failedHelp": "Hier is hij wel aangemaakt. De oorzaak staat in het logboek van WaveFlow.",
-    "noAccount": "Hier is hij wel aangemaakt, maar er is geen serveraccount aangemeld.",
-    "notFilled": "De nummers konden niet aan de afspeellijst hier worden toegevoegd."
+    "failedHelp": "De afspeellijst is wel lokaal aangemaakt. De oorzaak van de fout staat in het logboek van WaveFlow.",
+    "noAccount": "De afspeellijst is wel lokaal aangemaakt, maar je bent niet aangemeld bij een serveraccount.",
+    "notFilled": "De nummers konden niet aan de lokale afspeellijst worden toegevoegd."
   },
   "playlistFolders": {
     "new": "Nieuwe map",
     "newEllipsis": "Nieuwe map…",
-    "newInside": "Nieuwe map hierin…",
+    "newInside": "Nieuwe submap…",
     "create": "Aanmaken",
     "rename": "Naam wijzigen…",
     "renameTitle": "Naam van map wijzigen",
