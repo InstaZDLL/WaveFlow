@@ -586,15 +586,30 @@ async fn offline_the_announcement_is_not_asked_for() {
 #[test]
 fn the_state_is_judged_before_anything_else() {
     let expected = expecting(MUSIC, true);
-    for query in [
-        "code=c&state=another&iss=https%3A%2F%2Fmusic.example.com",
-        "error=access_denied&state=another&iss=https%3A%2F%2Fmusic.example.com",
-        "error=access_denied&iss=https%3A%2F%2Fmusic.example.com",
-        "error=access_denied&state=another&iss=https%3A%2F%2Felsewhere.example",
-        "code=c&state=the-state&state=the-state&iss=https%3A%2F%2Fmusic.example.com",
+    for (case, query) in [
+        (
+            "another state",
+            "code=c&state=another&iss=https%3A%2F%2Fmusic.example.com",
+        ),
+        (
+            "a refusal of another state",
+            "error=access_denied&state=another&iss=https%3A%2F%2Fmusic.example.com",
+        ),
+        (
+            "a refusal without a state",
+            "error=access_denied&iss=https%3A%2F%2Fmusic.example.com",
+        ),
+        (
+            "neither the state nor the issuer",
+            "error=access_denied&state=another&iss=https%3A%2F%2Felsewhere.example",
+        ),
+        (
+            "the state twice",
+            "code=c&state=the-state&state=the-state&iss=https%3A%2F%2Fmusic.example.com",
+        ),
     ] {
         let err = refusal(query, &expected);
-        assert_eq!(kind(&err), Some(ShownKind::ServerReplyMismatch), "{query}");
+        assert_eq!(kind(&err), Some(ShownKind::ServerReplyMismatch), "{case}");
     }
 }
 
@@ -603,10 +618,14 @@ fn the_state_is_judged_before_anything_else() {
 #[test]
 fn the_issuer_is_judged_before_the_code_and_the_error() {
     let expected = expecting(MUSIC, true);
-    for said in ["code=c", "error=access_denied", "code=c&code=d"] {
+    for (case, said) in [
+        ("a consent", "code=c"),
+        ("a refusal", "error=access_denied"),
+        ("two consents", "code=c&code=d"),
+    ] {
         let elsewhere = format!("{said}&state=the-state&iss=https%3A%2F%2Felsewhere.example");
         let err = refusal(&elsewhere, &expected);
-        assert_eq!(kind(&err), Some(ShownKind::ServerIssuerMismatch), "{said}");
+        assert_eq!(kind(&err), Some(ShownKind::ServerIssuerMismatch), "{case}");
     }
     let declined = "error=access_denied&state=the-state&iss=https%3A%2F%2Fmusic.example.com";
     assert_eq!(
@@ -620,9 +639,12 @@ fn the_issuer_is_judged_before_the_code_and_the_error() {
 #[test]
 fn a_repeated_code_is_refused() {
     let own = "state=the-state&iss=https%3A%2F%2Fmusic.example.com";
-    for said in ["code=c&code=c", "error=a&error=a"] {
+    for (case, said) in [
+        ("a consent", "code=c&code=c"),
+        ("a refusal", "error=a&error=a"),
+    ] {
         let err = refusal(&format!("{said}&{own}"), &expecting(MUSIC, true));
-        assert_eq!(kind(&err), Some(ShownKind::ServerReplyMismatch), "{said}");
+        assert_eq!(kind(&err), Some(ShownKind::ServerReplyMismatch), "{case}");
     }
 }
 
@@ -1023,12 +1045,12 @@ fn a_refusal_names_the_expected_host_and_repeats_nothing() {
         visitor.join().unwrap();
         assert_eq!(kind(&err), Some(expected));
         let shown = crossing(&err);
-        assert!(shown.contains(&format!(r#""host":"{host}""#)), "{shown}");
+        assert!(shown.contains(&format!(r#""host":"{host}""#)), "for {host}");
         let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
         assert!(log.contains("the log is read"));
         for secret in ["elsewhere", "the-code", "the-state"] {
-            assert!(!shown.contains(secret), "{shown}");
-            assert!(!log.contains(secret), "{log}");
+            assert!(!shown.contains(secret), "quoted in the error, for {host}");
+            assert!(!log.contains(secret), "quoted in the log, for {host}");
         }
     }
 }
@@ -1188,11 +1210,17 @@ async fn a_new_address_forgets_the_tickets_of_the_old_one() {
     let copy = copies.join("copy");
     let bound = bound_now(&bench).await;
     let moved = bound.replace("http://", "https://");
-    for (address, account, tickets, copied) in [
-        (bound.clone(), "account-a", true, true),
-        (format!("{bound}/"), "account-a", true, true),
-        (moved.clone(), "account-a", false, true),
-        (moved, "account-b", false, false),
+    for (case, address, account, tickets, copied) in [
+        ("same address", bound.clone(), "account-a", true, true),
+        (
+            "trailing slash",
+            format!("{bound}/"),
+            "account-a",
+            true,
+            true,
+        ),
+        ("moved to https", moved.clone(), "account-a", false, true),
+        ("another account", moved, "account-b", false, false),
     ] {
         std::fs::write(&copy, b"bytes").unwrap();
         server_source::tests::remember(OWN);
@@ -1209,9 +1237,9 @@ async fn a_new_address_forgets_the_tickets_of_the_old_one() {
         assert_eq!(
             server_source::tests::remembered(OWN),
             (tickets, tickets),
-            "{address} {account}"
+            "{case}"
         );
-        assert_eq!(copy.exists(), copied, "{address} {account}");
+        assert_eq!(copy.exists(), copied, "{case}");
     }
 }
 
