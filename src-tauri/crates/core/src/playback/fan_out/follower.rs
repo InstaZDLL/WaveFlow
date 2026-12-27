@@ -51,7 +51,8 @@ const CLOSER_AFTER_S: f64 = 1.0;
 /// of it on a virtual cable; placed at once, the follower would start that
 /// far behind and skip closer a second and a half later, just as it has
 /// begun to be listened to. One more than the sizes are judged over, so
-/// that the first fill has left them: 0.65 s of silence instead of a skip.
+/// that the first fill has left them: 0.65 s of silence with periods of
+/// 10 ms, instead of a skip.
 const SETTLING: u32 = RECENT_PERIODS as u32 + 1;
 
 /// A main output whose last period is this much older than its recent ones
