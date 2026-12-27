@@ -487,3 +487,50 @@ fn an_off_that_took_its_turn_does_not_undo_a_later_turn_on() {
     outputs.apply_for(1, devices(&["cable"]), Some(true), asked_at);
     assert!(outputs.snapshot().enabled);
 }
+
+#[test]
+fn a_device_that_is_away_stays_missing_while_it_is_tried_again() {
+    let outputs = outputs();
+    outputs.load_profile(1, devices(&["cable"]));
+    apply(&outputs, None, Some(true));
+    open_main(&outputs, "headphones");
+    let mut worker = Worker::new();
+    let announced = || outputs.announced.load(std::sync::atomic::Ordering::Relaxed);
+
+    // Never tried: starting. It fails, and the pass that follows says so.
+    let (opened, _) = worker.pass(&outputs, |_| Err("device not connected".into()));
+    assert_eq!(opened, ["cable"]);
+    assert_eq!(
+        state_of(&outputs.snapshot(), "cable"),
+        OutputState::Starting
+    );
+    worker.pass(&outputs, |_| Ok(()));
+    assert_eq!(state_of(&outputs.snapshot(), "cable"), OutputState::Missing);
+
+    // Its wait is over and it is tried again, twice, and fails each time:
+    // missing all along, the pass that opens it included, and the windows
+    // are told of nothing.
+    let told = announced();
+    for _ in 0..2 {
+        worker.not_before[0].1 = std::time::Instant::now();
+        let mut shown = None;
+        let (opened, _) = worker.pass(&outputs, |_| {
+            shown = Some(state_of(&outputs.snapshot(), "cable"));
+            Err("device not connected".into())
+        });
+        assert_eq!(opened, ["cable"]);
+        assert_eq!(shown, Some(OutputState::Missing));
+        let (opened, _) = worker.pass(&outputs, |_| Ok(()));
+        assert!(opened.is_empty());
+        assert_eq!(state_of(&outputs.snapshot(), "cable"), OutputState::Missing);
+    }
+    assert_eq!(announced(), told);
+
+    // It comes back: playing, and told once.
+    worker.not_before[0].1 = std::time::Instant::now();
+    worker.pass(&outputs, |_| Ok(()));
+    worker.pass(&outputs, |_| Ok(()));
+    assert_eq!(state_of(&outputs.snapshot(), "cable"), OutputState::Playing);
+    assert_eq!(announced(), told + 1);
+    worker.close();
+}

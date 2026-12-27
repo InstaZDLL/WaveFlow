@@ -210,6 +210,9 @@ pub struct ExtraOutputs {
     /// Orders the events: of two changes at once, the snapshot sent last is
     /// the one taken last.
     emit: Mutex<()>,
+    /// How many times the windows were told of a change.
+    #[cfg(test)]
+    announced: AtomicUsize,
 }
 
 /// The history the worker gave a main output to write.
@@ -253,6 +256,8 @@ impl ExtraOutputs {
             opens_devices,
             app: OnceLock::new(),
             emit: Mutex::new(()),
+            #[cfg(test)]
+            announced: AtomicUsize::new(0),
         })
     }
 
@@ -351,6 +356,8 @@ impl ExtraOutputs {
 
     /// Tell every window where things stand.
     pub fn announce(&self) {
+        #[cfg(test)]
+        self.announced.fetch_add(1, Ordering::Relaxed);
         let Some(app) = self.app.get() else {
             return;
         };
@@ -692,16 +699,23 @@ impl ExtraOutputs {
                 Wanted::Open if open.iter().any(|stream| stream.id == choice.id) => {
                     OutputState::Playing
                 }
-                Wanted::Open
-                    if not_before
-                        .iter()
-                        .any(|(id, until)| *id == choice.id && now < *until) =>
-                {
-                    OutputState::Missing
-                }
                 Wanted::Open => {
-                    to_try.push(choice);
-                    OutputState::Starting
+                    let failed = not_before
+                        .iter()
+                        .find(|(id, _)| *id == choice.id)
+                        .map(|(_, until)| *until);
+                    if !failed.is_some_and(|until| now < until) {
+                        to_try.push(choice);
+                    }
+                    // Missing for as long as it has failed and not opened
+                    // since, the pass that tries it again included: shown
+                    // as starting each time, a device that is away would
+                    // go from one word to the other every few seconds.
+                    if failed.is_some() {
+                        OutputState::Missing
+                    } else {
+                        OutputState::Starting
+                    }
                 }
             };
             states.push((choice.id.clone(), state));
