@@ -173,13 +173,18 @@ impl Asker {
         Ok(Self { http, passed })
     }
 
-    /// Trusts any certificate, for servers that make their own.
+    /// Trusts the certificate the fake TLS servers of the tests show, for
+    /// `127.0.0.1`, and no other: the check itself still runs.
     #[cfg(test)]
     pub(super) fn trusting() -> Self {
         Self::with(
             reqwest::Client::builder()
                 .no_proxy()
-                .danger_accept_invalid_certs(true),
+                .tls_built_in_root_certs(false)
+                .add_root_certificate(
+                    reqwest::Certificate::from_der(include_bytes!("testdata/loopback-cert.der"))
+                        .unwrap(),
+                ),
         )
         .unwrap()
     }
@@ -280,11 +285,12 @@ impl AuthMethods {
 /// responses name their issuer (RFC 9207).
 ///
 /// A server older than the field, or than the route (`404`), announces
-/// nothing. Any other answer that does not say is an error, as is none at
-/// all: taken for "not announced", it would let through a response without
-/// an issuer from a server that always names one. The server answered the
-/// ping a moment before, so asking again is what the person can do, and the
-/// browser has not been opened yet.
+/// nothing. Any other answer that does not say is an error, as is one a
+/// redirect fetched from another route, its `404` included, or none at all:
+/// taken for "not announced", it would let through a response without an
+/// issuer from a server that always names one. The server answered the ping a
+/// moment before, so asking again is what the person can do, and the browser
+/// has not been opened yet.
 pub(super) async fn announces_issuer(asker: &Asker, base_url: &str) -> AppResult<Answered<bool>> {
     if offline::is_offline() {
         return Err(AppError::shown(
@@ -312,6 +318,9 @@ pub(super) async fn announces_issuer(asker: &Asker, base_url: &str) -> AppResult
             refused_downgrade(&err, base_url)
                 .unwrap_or_else(|| unanswered(describe_http_error(&err)))
         })?;
+    if base_path(response.url(), AUTH_METHODS_PATH).is_none() {
+        return Err(unanswered("another route answered".into()));
+    }
     let address = address_reached(base_url, AUTH_METHODS_PATH, response.url());
 
     let status = response.status();

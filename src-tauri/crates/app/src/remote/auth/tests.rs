@@ -124,6 +124,7 @@ use std::sync::{
 use crate::remote::{
     drain::tests::{Bench, First, PROFILE},
     mutation::{self, Mutation},
+    server_source,
 };
 
 const PING: &str = "/rest/ping";
@@ -143,6 +144,8 @@ enum Answer {
     Json(u16, &'static str),
     /// To the same path and query, under this address.
     Redirect(String),
+    /// To this very address.
+    To(String),
     /// Closes the connection without a word.
     Nothing,
 }
@@ -160,9 +163,8 @@ impl Fake {
         Self::listen(None, answer)
     }
 
-    /// The same over TLS, with a certificate of its own making.
+    /// The same over TLS, with a certificate only [`asking`] trusts.
     fn start_tls(answer: impl Fn(&str) -> Answer + Send + 'static) -> Self {
-        let identity = waveflow_core::lan::cert::Identity::generate().unwrap();
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::aws_lc_rs::default_provider(),
         ))
@@ -170,8 +172,13 @@ impl Fake {
         .unwrap()
         .with_no_client_auth()
         .with_single_cert(
-            vec![identity.cert_der().to_vec().into()],
-            rustls::pki_types::PrivatePkcs8KeyDer::from(identity.key_der().to_vec()).into(),
+            vec![include_bytes!("../testdata/loopback-cert.der")
+                .to_vec()
+                .into()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(
+                include_bytes!("../testdata/loopback-key.der").to_vec(),
+            )
+            .into(),
         )
         .unwrap();
         Self::listen(Some(Arc::new(config)), answer)
@@ -285,13 +292,18 @@ fn serve(
              content-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
         ),
-        Answer::Redirect(origin) => format!(
-            "HTTP/1.1 308 Any\r\nlocation: {origin}{target}\r\n\
-             content-length: 0\r\nconnection: close\r\n\r\n"
-        ),
+        Answer::Redirect(origin) => redirected(&format!("{origin}{target}")),
+        Answer::To(location) => redirected(&location),
     };
     let _ = stream.write_all(reply.as_bytes());
     let _ = stream.flush();
+}
+
+fn redirected(location: &str) -> String {
+    format!(
+        "HTTP/1.1 308 Any\r\nlocation: {location}\r\n\
+         content-length: 0\r\nconnection: close\r\n\r\n"
+    )
 }
 
 /// What the browser was opened on.
@@ -354,7 +366,7 @@ fn visit(port: u16, target: &str) -> u16 {
         .unwrap_or(0)
 }
 
-/// Trusts the certificates [`Fake::start_tls`] makes.
+/// Trusts the certificate of [`Fake::start_tls`].
 fn asking() -> probe::Asker {
     probe::Asker::trusting()
 }
@@ -480,6 +492,7 @@ async fn an_announcement_that_cannot_be_read_opens_no_browser() {
         // JSON, but not the object that would say.
         Answer::Json(200, "[]"),
         Answer::Json(200, " [false]"),
+        Answer::Json(200, "[true]"),
         Answer::Json(200, "null"),
         Answer::Json(200, r#""x""#),
         Answer::Json(200, ""),
@@ -494,6 +507,66 @@ async fn an_announcement_that_cannot_be_read_opens_no_browser() {
         assert!(browser.page().is_none());
         assert_eq!(server.asked_for_tokens(), 0);
     }
+}
+
+/// Rule 1: what another route answers says nothing of this one, whether that
+/// is a `404` or the very field asked for.
+#[tokio::test]
+async fn an_announcement_from_another_route_opens_no_browser() {
+    let bench = Bench::new(First::Accept, &[]).await;
+    let elsewhere = Fake::start(|path| match path {
+        "/said" => Answer::Json(200, ANNOUNCED),
+        _ => Answer::Json(404, "{}"),
+    });
+    for landing in ["/gone", "/said", "/api/v2/web/auth/methods/more"] {
+        let server = Fake::waveflow("", Answer::To(format!("{}{landing}", elsewhere.origin)));
+        let browser = Browser::default();
+        let open = browser.answering(|state| format!("code=c&state={state}"));
+        let err = sign_in(bench.state, &server.origin, &asking(), open)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            kind(&err),
+            Some(ShownKind::ServerSignInUnanswered),
+            "{landing}"
+        );
+        assert!(browser.page().is_none());
+        assert_eq!(server.asked_for_tokens(), 0);
+    }
+}
+
+/// Rule 1: the same route, where a redirect leads to an older server, is
+/// still one that announces nothing.
+#[tokio::test]
+async fn an_older_server_that_moved_announces_nothing() {
+    let older = Fake::waveflow("/music", Answer::Json(404, "{}"));
+    let to = format!("{}/music", older.origin);
+    // The ping is answered here, so the announcement is what is redirected.
+    let front = Fake::start(move |path| match path {
+        PING => Answer::Json(400, WAVEFLOW),
+        _ => Answer::Redirect(to.clone()),
+    });
+    let opened = settle(&asking(), &front.origin).await.unwrap();
+    assert_eq!(opened.address, format!("{}/music", older.origin));
+    assert!(!opened.announces_issuer);
+    assert_eq!(front.seen(), [PING, METHODS]);
+}
+
+/// A certificate nobody vouches for stops the sign-in before the browser.
+#[tokio::test]
+async fn a_certificate_that_is_not_trusted_opens_no_browser() {
+    let bench = Bench::new(First::Accept, &[]).await;
+    let server = Fake::start_tls(native("", Answer::Json(200, ANNOUNCED)));
+    let browser = Browser::default();
+    let open = browser.answering(|state| format!("code=c&state={state}"));
+    let ordinary = probe::Asker::new().unwrap();
+    assert!(sign_in(bench.state, &server.origin, &ordinary, open)
+        .await
+        .is_err());
+    assert!(browser.page().is_none());
+    assert!(server.seen().is_empty());
+    // The certificate is all that was wrong.
+    assert!(settle(&asking(), &server.origin).await.is_ok());
 }
 
 #[tokio::test]
@@ -1095,6 +1168,50 @@ async fn signing_back_in_at_the_address_the_server_moved_to_loses_nothing() {
         assert_eq!(binding.identity.cursor(), Some(42));
         assert_eq!(binding.active_library_id.as_deref(), Some("library-1"));
         assert_eq!(binding.bootstrapped_at, Some(1_000));
+    }
+}
+
+/// The same account at another address: the tickets that name the old one go,
+/// with the word that it was out of reach, and the copies stay. At the same
+/// address nothing goes, and with another account everything does.
+#[tokio::test]
+async fn a_new_address_forgets_the_tickets_of_the_old_one() {
+    // The tickets are the process's, so a profile no other test signs in on.
+    const OWN: i64 = 9201;
+    let bench = Bench::new(First::Accept, &[]).await;
+    *bench.state.profile.write().await = Some(crate::state::ActiveProfile::for_test(
+        OWN,
+        bench.pool.clone(),
+    ));
+    let copies = bench.state.paths.profile_remote_stream_dir(OWN);
+    std::fs::create_dir_all(&copies).unwrap();
+    let copy = copies.join("copy");
+    let bound = bound_now(&bench).await;
+    let moved = bound.replace("http://", "https://");
+    for (address, account, tickets, copied) in [
+        (bound.clone(), "account-a", true, true),
+        (format!("{bound}/"), "account-a", true, true),
+        (moved.clone(), "account-a", false, true),
+        (moved, "account-b", false, false),
+    ] {
+        std::fs::write(&copy, b"bytes").unwrap();
+        server_source::tests::remember(OWN);
+        let mut tokens: AuthTokensResponse = serde_json::from_str(TOKENS).unwrap();
+        tokens.user.id = account.into();
+        persist_session(
+            bench.state,
+            &address,
+            std::slice::from_ref(&address),
+            tokens,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            server_source::tests::remembered(OWN),
+            (tickets, tickets),
+            "{address} {account}"
+        );
+        assert_eq!(copy.exists(), copied, "{address} {account}");
     }
 }
 

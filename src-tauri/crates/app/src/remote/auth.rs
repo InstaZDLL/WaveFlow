@@ -559,6 +559,7 @@ async fn exchange_code(
 /// resumes and offline writes survive. That holds when the server's address
 /// changed with it: `server_url` is the one to keep, `passed` those that led
 /// there, and [`is_same_server`] tells whether the profile was bound to it.
+/// Only what was kept in memory for the address left then goes.
 pub(super) async fn persist_session(
     state: &AppState,
     server_url: &str,
@@ -624,8 +625,13 @@ pub(super) async fn persist_session(
     .await?;
 
     tx.commit().await?;
+    let moved = previous.is_some_and(|b| !is_same_address(&b.server_url, server_url));
     if !same_account {
         account_left(state, profile_id).await;
+    } else if moved {
+        // The tickets name the address left, and a server out of reach was
+        // out of reach there. The copies stay: they are the same account's.
+        crate::remote::server_source::account_left(profile_id);
     }
     Ok(binding)
 }
@@ -638,15 +644,11 @@ pub(super) async fn persist_session(
 /// counts as the bound one, since that is what typing `https` by hand gives.
 /// The other way round is another server.
 fn is_same_server(bound: &str, passed: &[String], settled: &str) -> bool {
-    let same = |one: &str, other: &str| match (address_parts(one), address_parts(other)) {
-        (Some(one), Some(other)) => one == other,
-        _ => one.trim_end_matches('/') == other.trim_end_matches('/'),
-    };
     passed
         .iter()
         .map(String::as_str)
         .chain([settled])
-        .any(|address| same(bound, address) || is_secured(bound, address))
+        .any(|address| is_same_address(bound, address) || is_secured(bound, address))
 }
 
 /// Whether `address` is `bound` in `https` instead of `http`: the same host and
@@ -666,6 +668,14 @@ fn is_secured(bound: &str, address: &str) -> bool {
         && path(&bound) == path(&address)
         && (bound.port_or_known_default() == address.port_or_known_default()
             || (bound.port().is_none() && address.port().is_none()))
+}
+
+/// Whether two addresses are one, however each was written.
+fn is_same_address(one: &str, other: &str) -> bool {
+    match (address_parts(one), address_parts(other)) {
+        (Some(one), Some(other)) => one == other,
+        _ => one.trim_end_matches('/') == other.trim_end_matches('/'),
+    }
 }
 
 /// What tells one server's address from another's: its origin, and the path

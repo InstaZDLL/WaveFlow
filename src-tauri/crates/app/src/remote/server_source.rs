@@ -691,8 +691,8 @@ pub fn profile_changed(profile_id: Option<i64>) {
     }
 }
 
-/// `profile_id`'s server was forgotten, or another account signed in: its
-/// tickets go, with any fetch and any mint on its way, so a locator already
+/// `profile_id`'s server was forgotten or left for another address, or another
+/// account signed in: its tickets go, with any fetch and any mint on its way, so a locator already
 /// handed to the decoder (an output rebuild's) opens the library file it
 /// stands for ([`open_failed`]) and nothing asks the server left again.
 pub fn account_left(profile_id: i64) {
@@ -1310,4 +1310,4 @@ impl<S: MediaSource> MediaSource for Fallback<S> {
 mod releasable;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
