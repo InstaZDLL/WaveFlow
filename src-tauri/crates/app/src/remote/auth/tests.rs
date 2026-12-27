@@ -138,7 +138,7 @@ const TOKENS: &str = r#"{"access_token":"wfa_new","refresh_token":"wfr_new","exp
 #[derive(Clone)]
 enum Answer {
     Json(u16, &'static str),
-    /// To the same path and query, on this origin.
+    /// To the same path and query, under this address.
     Redirect(String),
     /// Closes the connection without a word.
     Nothing,
@@ -329,12 +329,8 @@ fn visit(port: u16, target: &str) -> u16 {
 }
 
 /// Trusts the certificates [`Fake::start_tls`] makes.
-fn asking() -> reqwest::Client {
-    probe::http()
-        .no_proxy()
-        .danger_accept_invalid_certs(true)
-        .build()
-        .unwrap()
+fn asking() -> probe::Asker {
+    probe::Asker::trusting()
 }
 
 fn kind(err: &AppError) -> Option<ShownKind> {
@@ -359,6 +355,7 @@ fn expecting(address: &str, announces_issuer: bool) -> Expected {
         opened: Opened {
             address: address.into(),
             announces_issuer,
+            passed: Vec::new(),
         },
     }
 }
@@ -488,7 +485,7 @@ fn the_state_is_judged_before_anything_else() {
         "code=c&state=the-state&state=the-state&iss=https%3A%2F%2Fmusic.example.com",
     ] {
         let err = refusal(query, &expected);
-        assert!(err.to_string().contains("state mismatch"), "{query}: {err}");
+        assert_eq!(kind(&err), Some(ShownKind::ServerReplyMismatch), "{query}");
     }
 }
 
@@ -507,6 +504,17 @@ fn the_issuer_is_judged_before_the_code_and_the_error() {
         refusal(declined, &expected).to_string(),
         "sign-in was declined"
     );
+}
+
+/// A response of ours that says two things, or the same one twice, is not
+/// guessed at.
+#[test]
+fn a_repeated_code_is_refused() {
+    let own = "state=the-state&iss=https%3A%2F%2Fmusic.example.com";
+    for said in ["code=c&code=c", "error=a&error=a"] {
+        let err = refusal(&format!("{said}&{own}"), &expecting(MUSIC, true));
+        assert_eq!(kind(&err), Some(ShownKind::ServerReplyMismatch), "{said}");
+    }
 }
 
 /// Rule 3: a repeated `iss` ends the attempt at once, equal values included,
@@ -680,6 +688,82 @@ async fn a_redirect_is_followed_before_the_browser_opens_and_kept() {
     assert_eq!(front.seen(), ["/music/rest/ping"]);
 }
 
+/// Rule 7: the server moved under another path of the same origin. The code
+/// goes there too, since the exchange follows no redirect.
+#[tokio::test]
+async fn a_server_that_moved_under_another_path_is_signed_in_to_there() {
+    let bench = Bench::new(First::Accept, &[]).await;
+    let answer = native("/new", Answer::Json(200, ANNOUNCED));
+    let own = Arc::new(Mutex::new(String::new()));
+    let origin = Arc::clone(&own);
+    let server = Fake::start(move |path| {
+        if path.starts_with("/new/") {
+            answer(path)
+        } else {
+            Answer::Redirect(format!("{}/new", origin.lock().unwrap()))
+        }
+    });
+    own.lock().unwrap().clone_from(&server.origin);
+    let browser = Browser::default();
+    let issuer = encoded(&server.origin);
+    let open = browser.answering(move |state| format!("code=c&state={state}&iss={issuer}"));
+    let bound = sign_in(bench.state, &server.origin, &asking(), open)
+        .await
+        .unwrap();
+    assert_eq!(bound.server_url, format!("{}/new", server.origin));
+    assert_eq!(browser.address(), Some(bound.server_url));
+}
+
+/// Rule 7: a server that sends each address to the other is given up on.
+#[tokio::test]
+async fn addresses_that_redirect_to_each_other_end_the_sign_in() {
+    let other = Arc::new(Mutex::new(String::new()));
+    let second = Arc::clone(&other);
+    let first = Fake::start(move |path| match path {
+        PING => Answer::Json(400, WAVEFLOW),
+        _ => Answer::Redirect(second.lock().unwrap().clone()),
+    });
+    let back = first.origin.clone();
+    let server = Fake::start(move |path| match path {
+        PING => Answer::Redirect(back.clone()),
+        _ => Answer::Json(200, ANNOUNCED),
+    });
+    other.lock().unwrap().clone_from(&server.origin);
+    let err = settle(&asking(), &first.origin).await.unwrap_err();
+    assert_eq!(kind(&err), Some(ShownKind::ServerSignInUnanswered));
+}
+
+/// Rule 7, across two redirects: a profile bound to the address in the middle
+/// is bound to this server, and keeps what waits to be sent.
+#[tokio::test]
+async fn a_binding_to_an_address_passed_on_the_way_is_kept() {
+    let bench = Bench::new(First::Accept, &["a-track"]).await;
+    let last = Fake::waveflow("", Answer::Json(200, ANNOUNCED));
+    let to_last = last.origin.clone();
+    let middle = Fake::start(move |_| Answer::Redirect(to_last.clone()));
+    let to_middle = middle.origin.clone();
+    let first = Fake::start(move |_| Answer::Redirect(to_middle.clone()));
+    {
+        let mut conn = bench.pool.acquire().await.unwrap();
+        let mut bound = binding::read(&mut conn).await.unwrap().unwrap();
+        bound.server_url.clone_from(&middle.origin);
+        binding::write(&mut conn, &bound).await.unwrap();
+    }
+    let issuer = encoded(&last.origin);
+    let browser = Browser::default();
+    let open = browser.answering(move |state| format!("code=c&state={state}&iss={issuer}"));
+    sign_in(bench.state, &first.origin, &asking(), open)
+        .await
+        .unwrap();
+    assert_eq!(bound_now(&bench).await, last.origin);
+    let mut conn = bench.pool.acquire().await.unwrap();
+    let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM remote_mutation")
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
+}
+
 /// Rule 7, with TLS at the other end.
 #[tokio::test]
 async fn http_that_redirects_to_https_is_opened_in_https() {
@@ -753,6 +837,12 @@ fn a_moved_server_keeps_the_path_it_is_under() {
             "http://Nas:80/music/",
         ),
         (
+            "http://nas/old",
+            "http://nas/new/rest/ping",
+            "http://nas/new",
+        ),
+        ("http://nas/music", "http://nas/login", "http://nas/music"),
+        (
             "http://nas/music",
             "https://nas/music/rest/ping?v=1",
             "https://nas/music",
@@ -797,6 +887,9 @@ fn a_refusal_names_the_expected_host_and_repeats_nothing() {
         .with_max_level(tracing::Level::TRACE)
         .with_writer(move || writer.clone())
         .finish();
+    // A second dispatcher, unused: with a single one, a line first reached by
+    // another test's thread, which has none, is turned off for every thread.
+    let _second = tracing::Dispatch::new(tracing_subscriber::registry());
     let _logging = tracing::subscriber::set_default(subscriber);
     tracing::info!("the log is read");
 
@@ -807,6 +900,8 @@ fn a_refusal_names_the_expected_host_and_repeats_nothing() {
             ShownKind::ServerIssuerMismatch,
         ),
         ("http://nas", "nas", ShownKind::ServerIssuerMismatchHttp),
+        // Typed in capitals, `https` is still `https`.
+        ("HTTPS://nas", "nas", ShownKind::ServerIssuerMismatch),
     ] {
         let server = Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
@@ -841,10 +936,11 @@ fn requests_that_are_not_the_response_are_ignored() {
             "/?code=stray&state=the-state",
             CALLBACK_PATH,
             &format!("{CALLBACK_PATH}?state=the-state&iss=https%3A%2F%2Felsewhere.example"),
+            &format!("{CALLBACK_PATH}?iss=https%3A%2F%2Fa.example&iss=https%3A%2F%2Fa.example"),
             &response,
         ],
     );
-    assert_eq!(statuses, [404, 404, 404, 404, 200]);
+    assert_eq!(statuses, [404, 404, 404, 404, 404, 200]);
     assert_eq!(outcome.unwrap(), "c");
 }
 
@@ -901,7 +997,7 @@ async fn left_after(
     }
     let mut tokens: AuthTokensResponse = serde_json::from_str(TOKENS).unwrap();
     tokens.user.id = account.into();
-    persist_session(bench.state, settled, typed, tokens)
+    persist_session(bench.state, settled, &[typed.to_owned()], tokens)
         .await
         .unwrap();
 

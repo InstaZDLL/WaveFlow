@@ -5344,6 +5344,7 @@
     "offline_server": "Le mode hors ligne est activé : désactivez-le pour joindre le serveur.",
     "server_sign_in_unanswered": "{{host}} n'a pas dit comment s'y connecter : le navigateur n'a pas été ouvert. Réessayez dans un instant.",
     "server_redirects_to_http": "{{host}} renvoie vers une adresse en http, qui n'est pas chiffrée : connexion arrêtée.",
+    "server_reply_mismatch": "La réponse reçue ne correspond pas à cette demande : connexion arrêtée. Recommencez.",
     "server_issuer_mismatch": "Rien ne confirme que la réponse vient de {{host}} : connexion arrêtée. Vérifiez l'adresse du serveur, puis recommencez.",
     "server_issuer_mismatch_http": "Rien ne confirme que la réponse vient de {{host}} : connexion arrêtée. Si ce serveur est en https, saisissez son adresse avec https://, puis recommencez.",
     "listenbrainz_token_empty": "Saisissez votre jeton ListenBrainz.",

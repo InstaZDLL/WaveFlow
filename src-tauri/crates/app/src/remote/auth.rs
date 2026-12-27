@@ -123,6 +123,9 @@ struct Opened {
     address: String,
     /// Whether it announced that its responses carry `iss`.
     announces_issuer: bool,
+    /// Every address the server answered or redirected from to get there:
+    /// the one typed, then each one a redirect led to.
+    passed: Vec<String>,
 }
 
 /// What the response must match.
@@ -163,10 +166,8 @@ fn random_token() -> String {
 /// previous binding untouched: nothing is written until the exchange has
 /// succeeded.
 pub async fn begin_login(state: &AppState, server_url: &str) -> AppResult<RemoteBinding> {
-    let http = probe::http()
-        .build()
-        .map_err(|err| AppError::Other(format!("http client init: {err}")))?;
-    sign_in(state, server_url, &http, crate::external_open::open_url).await
+    let asker = probe::Asker::new()?;
+    sign_in(state, server_url, &asker, crate::external_open::open_url).await
 }
 
 /// [`begin_login`], with the client that asks the server who it is and what
@@ -174,7 +175,7 @@ pub async fn begin_login(state: &AppState, server_url: &str) -> AppResult<Remote
 async fn sign_in(
     state: &AppState,
     server_url: &str,
-    http: &reqwest::Client,
+    asker: &probe::Asker,
     open_browser: impl FnOnce(&str) -> AppResult<()>,
 ) -> AppResult<RemoteBinding> {
     if offline::is_offline() {
@@ -191,8 +192,9 @@ async fn sign_in(
         return Err(AppError::Other("server URL must use http or https".into()));
     }
 
-    let opened = settle(http, typed).await?;
+    let opened = settle(asker, typed).await?;
     let server_url = opened.address.clone();
+    let passed = opened.passed.clone();
 
     // Bind before opening the browser: the redirect URI has to carry the port
     // we actually got, and binding first also removes the race where a
@@ -239,7 +241,7 @@ async fn sign_in(
 
     let tokens = exchange_code(&server_url, &code, &verifier, &redirect_uri).await?;
 
-    persist_session(state, &server_url, typed, tokens).await
+    persist_session(state, &server_url, &passed, tokens).await
 }
 
 /// Find the address to open the browser on, and what the server there
@@ -247,13 +249,13 @@ async fn sign_in(
 ///
 /// Refuses early anything that is not a native server, rather than after
 /// sending the person to a consent screen that does not exist. A redirect to
-/// another origin makes that origin the server's address, once the server
-/// there has identified itself too: a proxy may redirect one route and not
-/// the other, so both must be answered by the same address.
-async fn settle(http: &reqwest::Client, typed: &str) -> AppResult<Opened> {
+/// another address makes it the server's, once the server there has identified
+/// itself too: a proxy may redirect one route and not the other, so both must
+/// be answered by the same address.
+async fn settle(asker: &probe::Asker, typed: &str) -> AppResult<Opened> {
     let mut address = typed.to_owned();
     for _ in 0..=MAX_MOVES {
-        let found = probe::identify(http, &address).await?;
+        let found = probe::identify(asker, &address).await?;
         if let ServerFlavour::Subsonic { server_type, .. } = found.value {
             let name = server_type.unwrap_or_else(|| "this server".into());
             return Err(AppError::Other(format!(
@@ -261,11 +263,14 @@ async fn settle(http: &reqwest::Client, typed: &str) -> AppResult<Opened> {
                  and password rather than through the browser"
             )));
         }
-        let announced = probe::announces_issuer(http, &found.address).await?;
+        let announced = probe::announces_issuer(asker, &found.address).await?;
         if announced.address == found.address {
             return Ok(Opened {
                 address: found.address,
                 announces_issuer: announced.value,
+                passed: std::iter::once(typed.to_owned())
+                    .chain(asker.passed())
+                    .collect(),
             });
         }
         address = announced.address;
@@ -394,7 +399,10 @@ fn read_reply(query: &str, expected: &Expected) -> Reply {
     if !matches!(reply.state.as_slice(), [state] if *state == expected.state) {
         return Reply::Failed(
             MISMATCH_PAGE,
-            AppError::Other("sign-in reply did not match this request (state mismatch)".into()),
+            AppError::shown(
+                ShownKind::ServerReplyMismatch,
+                "sign-in reply did not match this request (state mismatch)",
+            ),
         );
     }
 
@@ -418,7 +426,10 @@ fn read_reply(query: &str, expected: &Expected) -> Reply {
         ),
         _ => Reply::Failed(
             MISMATCH_PAGE,
-            AppError::Other("sign-in reply repeats a parameter".into()),
+            AppError::shown(
+                ShownKind::ServerReplyMismatch,
+                "sign-in reply repeats a parameter",
+            ),
         ),
     }
 }
@@ -466,7 +477,8 @@ fn issuer_mismatch(address: &str) -> AppError {
     let host = probe::host_of(address);
     // A browser can go to `https` by itself (a setting, or a site it
     // remembers as `https` only), which no request made here would show.
-    let kind = if address.starts_with("https:") {
+    let https = url::Url::parse(address).is_ok_and(|url| url.scheme() == "https");
+    let kind = if https {
         ShownKind::ServerIssuerMismatch
     } else {
         ShownKind::ServerIssuerMismatchHttp
@@ -545,12 +557,12 @@ async fn exchange_code(
 /// Signing back into the **same** account keeps both, which is what
 /// makes a re-authentication after an expired session cheap: the cursor
 /// resumes and offline writes survive. That holds when the server's address
-/// changed with it: `server_url` is the one to keep, `typed` the one that led
+/// changed with it: `server_url` is the one to keep, `passed` those that led
 /// there, and [`is_same_server`] tells whether the profile was bound to it.
 pub(super) async fn persist_session(
     state: &AppState,
     server_url: &str,
-    typed: &str,
+    passed: &[String],
     tokens: AuthTokensResponse,
 ) -> AppResult<RemoteBinding> {
     let profile_id = state.require_profile_id().await?;
@@ -562,7 +574,7 @@ pub(super) async fn persist_session(
     // another account.
     let same_server = previous
         .as_ref()
-        .is_some_and(|b| is_same_server(&b.server_url, typed, server_url));
+        .is_some_and(|b| is_same_server(&b.server_url, passed, server_url));
     let same_account = same_server
         && matches!(
             previous.as_ref().map(|b| &b.identity),
@@ -619,13 +631,13 @@ pub(super) async fn persist_session(
 }
 
 /// Whether the server the profile is bound to, at `bound`, is the one that was
-/// just signed in to at `settled`, reached from `typed`.
+/// just signed in to at `settled`, by way of the addresses `passed`.
 ///
-/// It is when either address is the bound one: the server that answered there
-/// is the one that redirected. It also is when the bound address only went
-/// from `http` to `https`, the same host, port and path otherwise, which is
-/// what typing `https` by hand gives. The other way round is another server.
-fn is_same_server(bound: &str, typed: &str, settled: &str) -> bool {
+/// It is when any of them is the bound one: what answers there now is what
+/// redirected. It also is when the bound address only went from `http` to
+/// `https`, the same host, port and path otherwise, which is what typing
+/// `https` by hand gives. The other way round is another server.
+fn is_same_server(bound: &str, passed: &[String], settled: &str) -> bool {
     let same = |one: &str, other: &str| match (address_parts(one), address_parts(other)) {
         (Some(one), Some(other)) => one == other,
         _ => one.trim_end_matches('/') == other.trim_end_matches('/'),
@@ -637,7 +649,7 @@ fn is_same_server(bound: &str, typed: &str, settled: &str) -> bool {
         (bound.scheme() == "http" && bound.set_scheme("https").is_ok()).then(|| bound.to_string())
     };
     same(bound, settled)
-        || same(bound, typed)
+        || passed.iter().any(|address| same(bound, address))
         || secured().is_some_and(|secured| same(&secured, settled))
 }
 

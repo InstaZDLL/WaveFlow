@@ -5345,6 +5345,7 @@
     "offline_server": "O modo offline está ativado: desative-o para contactar o servidor.",
     "server_sign_in_unanswered": "{{host}} não indicou como iniciar sessão: o navegador não foi aberto. Tente novamente dentro de momentos.",
     "server_redirects_to_http": "{{host}} redireciona para um endereço http, que não é encriptado: o início de sessão parou.",
+    "server_reply_mismatch": "A resposta não corresponde a este pedido: o início de sessão parou. Recomece.",
     "server_issuer_mismatch": "Nada confirma que a resposta vem de {{host}}: o início de sessão parou. Verifique o endereço do servidor e recomece.",
     "server_issuer_mismatch_http": "Nada confirma que a resposta vem de {{host}}: o início de sessão parou. Se este servidor usa https, escreva o endereço com https:// e recomece.",
     "listenbrainz_token_empty": "Introduza o seu token do ListenBrainz.",

@@ -5183,6 +5183,7 @@
     "offline_server": "Mode luring aktif: matikan untuk menjangkau server.",
     "server_sign_in_unanswered": "{{host}} tidak memberi tahu cara masuk: peramban tidak dibuka. Coba lagi sebentar lagi.",
     "server_redirects_to_http": "{{host}} mengalihkan ke alamat http yang tidak terenkripsi: proses masuk dihentikan.",
+    "server_reply_mismatch": "Jawaban tidak cocok dengan permintaan ini: proses masuk dihentikan. Mulai lagi.",
     "server_issuer_mismatch": "Tidak ada yang memastikan bahwa jawaban berasal dari {{host}}: proses masuk dihentikan. Periksa alamat server, lalu mulai lagi.",
     "server_issuer_mismatch_http": "Tidak ada yang memastikan bahwa jawaban berasal dari {{host}}: proses masuk dihentikan. Jika server ini memakai https, ketik alamatnya dengan https://, lalu mulai lagi.",
     "listenbrainz_token_empty": "Masukkan token ListenBrainz Anda.",

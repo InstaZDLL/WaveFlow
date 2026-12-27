@@ -5189,6 +5189,7 @@
     "offline_server": "Çevrimdışı mod açık: sunucuya ulaşmak için kapatın.",
     "server_sign_in_unanswered": "{{host}} nasıl giriş yapılacağını bildirmedi: tarayıcı açılmadı. Birazdan yeniden deneyin.",
     "server_redirects_to_http": "{{host}} şifrelenmemiş bir http adresine yönlendiriyor: giriş durduruldu.",
+    "server_reply_mismatch": "Yanıt bu istekle eşleşmiyor: giriş durduruldu. Yeniden başlayın.",
     "server_issuer_mismatch": "Yanıtın {{host}} adresinden geldiğini doğrulayan bir şey yok: giriş durduruldu. Sunucunun adresini kontrol edip yeniden başlayın.",
     "server_issuer_mismatch_http": "Yanıtın {{host}} adresinden geldiğini doğrulayan bir şey yok: giriş durduruldu. Bu sunucu https kullanıyorsa adresini https:// ile yazıp yeniden başlayın.",
     "listenbrainz_token_empty": "ListenBrainz belirtecinizi girin.",

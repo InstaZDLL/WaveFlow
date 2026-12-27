@@ -5189,6 +5189,7 @@
     "offline_server": "Der Offline-Modus ist aktiviert: Deaktiviere ihn, um den Server zu erreichen.",
     "server_sign_in_unanswered": "{{host}} hat nicht mitgeteilt, wie die Anmeldung funktioniert: Der Browser wurde nicht geöffnet. Versuche es gleich noch einmal.",
     "server_redirects_to_http": "{{host}} leitet auf eine http-Adresse um, die nicht verschlüsselt ist: Die Anmeldung wurde angehalten.",
+    "server_reply_mismatch": "Die Antwort passt nicht zu dieser Anfrage: Die Anmeldung wurde angehalten. Beginne von vorn.",
     "server_issuer_mismatch": "Nichts bestätigt, dass die Antwort von {{host}} kommt: Die Anmeldung wurde angehalten. Prüfe die Adresse des Servers und beginne von vorn.",
     "server_issuer_mismatch_http": "Nichts bestätigt, dass die Antwort von {{host}} kommt: Die Anmeldung wurde angehalten. Wenn dieser Server https verwendet, gib seine Adresse mit https:// ein und beginne von vorn.",
     "listenbrainz_token_empty": "Gib dein ListenBrainz-Token ein.",

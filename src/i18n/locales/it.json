@@ -5347,6 +5347,7 @@
     "offline_server": "La modalità offline è attiva: disattivala per raggiungere il server.",
     "server_sign_in_unanswered": "{{host}} non ha indicato come accedere: il browser non è stato aperto. Riprova tra un momento.",
     "server_redirects_to_http": "{{host}} reindirizza a un indirizzo http, che non è cifrato: accesso interrotto.",
+    "server_reply_mismatch": "La risposta non corrisponde a questa richiesta: accesso interrotto. Ricomincia.",
     "server_issuer_mismatch": "Nulla conferma che la risposta provenga da {{host}}: accesso interrotto. Controlla l'indirizzo del server, poi ricomincia.",
     "server_issuer_mismatch_http": "Nulla conferma che la risposta provenga da {{host}}: accesso interrotto. Se questo server usa https, scrivi il suo indirizzo con https://, poi ricomincia.",
     "listenbrainz_token_empty": "Inserisci il tuo token di ListenBrainz.",

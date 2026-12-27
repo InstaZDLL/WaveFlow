@@ -248,6 +248,10 @@ error_kinds! {
     /// followed. `sync_v2` only, like the one above.
     #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
     ServerRedirectsToHttp,
+    /// The authorization response is not the one that was asked for, or
+    /// cannot be read. `sync_v2` only, like the one above.
+    #[cfg_attr(not(feature = "sync_v2"), allow(dead_code))]
+    ServerReplyMismatch,
     /// The authorization response does not name `host`, the server the
     /// browser was opened on, as its issuer. `sync_v2` only, like the one
     /// above.

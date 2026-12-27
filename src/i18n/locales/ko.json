@@ -5183,6 +5183,7 @@
     "offline_server": "오프라인 모드가 켜져 있습니다. 서버에 연결하려면 오프라인 모드를 끄세요.",
     "server_sign_in_unanswered": "{{host}}에서 로그인 방법을 알려 주지 않아 브라우저를 열지 않았습니다. 잠시 후 다시 시도하세요.",
     "server_redirects_to_http": "{{host}}에서 암호화되지 않은 http 주소로 리디렉션하여 로그인을 중지했습니다.",
+    "server_reply_mismatch": "응답이 이 요청과 일치하지 않아 로그인을 중지했습니다. 다시 시작하세요.",
     "server_issuer_mismatch": "응답이 {{host}}에서 온 것인지 확인할 수 없어 로그인을 중지했습니다. 서버 주소를 확인한 후 다시 시작하세요.",
     "server_issuer_mismatch_http": "응답이 {{host}}에서 온 것인지 확인할 수 없어 로그인을 중지했습니다. 이 서버가 https를 사용한다면 https://를 붙여 주소를 입력한 후 다시 시작하세요.",
     "listenbrainz_token_empty": "ListenBrainz 토큰을 입력하세요.",

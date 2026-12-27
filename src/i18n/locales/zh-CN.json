@@ -5183,6 +5183,7 @@
     "offline_server": "离线模式已开启，请关闭后再连接服务器。",
     "server_sign_in_unanswered": "{{host}} 没有说明如何登录，因此未打开浏览器。请稍后重试。",
     "server_redirects_to_http": "{{host}} 重定向到未加密的 http 地址：登录已停止。",
+    "server_reply_mismatch": "回复与此请求不符：登录已停止。请重新开始。",
     "server_issuer_mismatch": "无法确认回复来自 {{host}}：登录已停止。请检查服务器地址，然后重新开始。",
     "server_issuer_mismatch_http": "无法确认回复来自 {{host}}：登录已停止。如果该服务器使用 https，请输入以 https:// 开头的地址，然后重新开始。",
     "listenbrainz_token_empty": "请输入 ListenBrainz 令牌。",

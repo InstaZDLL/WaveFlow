@@ -46,6 +46,7 @@
 //! ([`Answered::address`]), and the sign-in takes it as the server's before it
 //! opens anything. A redirect from `https` to `http` is never followed.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -123,8 +124,8 @@ struct PingResponse {
 #[derive(Debug)]
 pub struct Answered<T> {
     pub value: T,
-    /// The address asked, as it was given, unless a redirect led to another
-    /// origin: then that origin, and the path the server is under there.
+    /// The address asked, as it was given, unless a redirect led elsewhere:
+    /// then the origin reached, and the path the server is under there.
     pub address: String,
 }
 
@@ -133,23 +134,70 @@ pub struct Answered<T> {
 #[error("refused a redirect from https to http")]
 struct Downgrade;
 
-/// A client that follows redirects, but never from `https` to `http`.
-pub(super) fn http() -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
-        .timeout(PROBE_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            let from_https = attempt
-                .previous()
-                .last()
-                .is_some_and(|url| url.scheme() == "https");
-            if from_https && attempt.url().scheme() != "https" {
-                attempt.error(Downgrade)
-            } else if attempt.previous().len() > MAX_REDIRECTS {
-                attempt.error("too many redirects")
-            } else {
-                attempt.follow()
-            }
-        }))
+/// A client that follows redirects, but never from `https` to `http`, and
+/// remembers where they led.
+pub(super) struct Asker {
+    http: reqwest::Client,
+    /// Every address a redirect was followed to, in order.
+    passed: Arc<Mutex<Vec<Url>>>,
+}
+
+impl Asker {
+    pub(super) fn new() -> AppResult<Self> {
+        Self::with(reqwest::Client::builder())
+    }
+
+    fn with(builder: reqwest::ClientBuilder) -> AppResult<Self> {
+        let passed = Arc::new(Mutex::new(Vec::new()));
+        let followed = Arc::clone(&passed);
+        let http = builder
+            .timeout(PROBE_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                let from_https = attempt
+                    .previous()
+                    .last()
+                    .is_some_and(|url| url.scheme() == "https");
+                if from_https && attempt.url().scheme() != "https" {
+                    attempt.error(Downgrade)
+                } else if attempt.previous().len() > MAX_REDIRECTS {
+                    attempt.error("too many redirects")
+                } else {
+                    if let Ok(mut followed) = followed.lock() {
+                        followed.push(attempt.url().clone());
+                    }
+                    attempt.follow()
+                }
+            }))
+            .build()
+            .map_err(|err| AppError::Other(format!("http client init: {err}")))?;
+        Ok(Self { http, passed })
+    }
+
+    /// Trusts any certificate, for servers that make their own.
+    #[cfg(test)]
+    pub(super) fn trusting() -> Self {
+        Self::with(
+            reqwest::Client::builder()
+                .no_proxy()
+                .danger_accept_invalid_certs(true),
+        )
+        .unwrap()
+    }
+
+    /// The addresses of the servers that redirects led to so far.
+    pub(super) fn passed(&self) -> Vec<String> {
+        let Ok(passed) = self.passed.lock() else {
+            return Vec::new();
+        };
+        let paths = [PING_PATH, AUTH_METHODS_PATH];
+        passed
+            .iter()
+            .filter_map(|url| {
+                let base = paths.iter().find_map(|path| base_path(url, path))?;
+                Some(address_of(url, base))
+            })
+            .collect()
+    }
 }
 
 /// Identify the server behind `base_url`.
@@ -159,17 +207,11 @@ pub(super) fn http() -> reqwest::ClientBuilder {
 /// Subsonic envelope. A *failed* ping from a real server is a success
 /// here: it still identifies itself.
 pub async fn detect(base_url: &str) -> AppResult<ServerFlavour> {
-    let http = http()
-        .build()
-        .map_err(|err| AppError::Other(format!("http client init: {err}")))?;
-    Ok(identify(&http, base_url).await?.value)
+    Ok(identify(&Asker::new()?, base_url).await?.value)
 }
 
 /// [`detect`], with the address that answered.
-pub(super) async fn identify(
-    http: &reqwest::Client,
-    base_url: &str,
-) -> AppResult<Answered<ServerFlavour>> {
+pub(super) async fn identify(asker: &Asker, base_url: &str) -> AppResult<Answered<ServerFlavour>> {
     if offline::is_offline() {
         return Err(AppError::shown(
             ShownKind::OfflineServer,
@@ -187,7 +229,7 @@ pub(super) async fn identify(
             .finish(),
     );
 
-    let response = http.get(url).send().await.map_err(|err| {
+    let response = asker.http.get(url).send().await.map_err(|err| {
         refused_downgrade(&err, base_url).unwrap_or_else(|| {
             AppError::Other(format!(
                 "could not reach the server: {}",
@@ -231,10 +273,7 @@ struct AuthMethods {
 /// an issuer from a server that always names one. The server answered the
 /// ping a moment before, so asking again is what the person can do, and the
 /// browser has not been opened yet.
-pub(super) async fn announces_issuer(
-    http: &reqwest::Client,
-    base_url: &str,
-) -> AppResult<Answered<bool>> {
+pub(super) async fn announces_issuer(asker: &Asker, base_url: &str) -> AppResult<Answered<bool>> {
     if offline::is_offline() {
         return Err(AppError::shown(
             ShownKind::OfflineServerSignIn,
@@ -249,7 +288,8 @@ pub(super) async fn announces_issuer(
         .with_param("host", host_of(base_url))
     };
 
-    let response = http
+    let response = asker
+        .http
         .get(format!(
             "{}{AUTH_METHODS_PATH}",
             base_url.trim_end_matches('/')
@@ -278,26 +318,33 @@ pub(super) async fn announces_issuer(
 }
 
 /// The address of the server that answered at `reached` when `asked` was asked
-/// for `path`: `asked` itself, character for character, while the origin is
-/// the same.
+/// for `path`: `asked` itself, character for character, while neither the
+/// origin nor the path the server is under changed.
 ///
-/// On another origin, the path is what precedes `path` there, so a server
-/// under a sub-path keeps it, and one that moved to a name of its own loses
-/// it. A redirect that ends anywhere else says nothing of it, and the one
-/// asked is kept.
+/// That path is what precedes `path` at `reached`, so a server under a
+/// sub-path keeps it, and one that moved to a name of its own loses it. A
+/// redirect that ends anywhere else says nothing of it, and the one asked is
+/// kept.
 pub(super) fn address_reached(asked: &str, path: &str, reached: &Url) -> String {
     let Ok(asked_url) = Url::parse(asked) else {
         return asked.to_owned();
     };
-    if asked_url.origin() == reached.origin() {
+    let asked_base = asked_url.path().trim_end_matches('/');
+    let base = base_path(reached, path).unwrap_or(asked_base);
+    if asked_url.origin() == reached.origin() && asked_base == base {
         return asked.to_owned();
     }
-    let base = reached
-        .path()
-        .strip_suffix(path)
-        .unwrap_or(asked_url.path())
-        .trim_end_matches('/');
-    format!("{}{base}", reached.origin().ascii_serialization())
+    address_of(reached, base)
+}
+
+/// The path a server is under, when `url` is its `path`.
+fn base_path<'a>(url: &'a Url, path: &str) -> Option<&'a str> {
+    let base = url.path().strip_suffix(path)?;
+    Some(base.trim_end_matches('/'))
+}
+
+fn address_of(url: &Url, base: &str) -> String {
+    format!("{}{base}", url.origin().ascii_serialization())
 }
 
 /// The host of `address`, with its port when it is not the scheme's own, to

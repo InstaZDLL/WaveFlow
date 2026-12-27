@@ -5183,6 +5183,7 @@
     "offline_server": "オフラインモードが有効です。サーバーに接続するにはオフにしてください。",
     "server_sign_in_unanswered": "{{host}} からログイン方法の応答が得られなかったため、ブラウザーを開きませんでした。しばらくしてからもう一度お試しください。",
     "server_redirects_to_http": "{{host}} が暗号化されていない http のアドレスに転送するため、ログインを中止しました。",
+    "server_reply_mismatch": "応答がこのリクエストに対するものではないため、ログインを中止しました。最初からやり直してください。",
     "server_issuer_mismatch": "応答が {{host}} からのものだと確認できないため、ログインを中止しました。サーバーのアドレスを確認して、最初からやり直してください。",
     "server_issuer_mismatch_http": "応答が {{host}} からのものだと確認できないため、ログインを中止しました。このサーバーが https を使っている場合は、https:// を付けてアドレスを入力し、最初からやり直してください。",
     "listenbrainz_token_empty": "ListenBrainz のトークンを入力してください。",

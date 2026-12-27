@@ -5344,6 +5344,7 @@
     "offline_server": "El modo sin conexión está activado: desactívalo para conectar con el servidor.",
     "server_sign_in_unanswered": "{{host}} no ha indicado cómo iniciar sesión: no se ha abierto el navegador. Vuelve a intentarlo en un momento.",
     "server_redirects_to_http": "{{host}} redirige a una dirección http, que no está cifrada: se ha detenido el inicio de sesión.",
+    "server_reply_mismatch": "La respuesta no corresponde a esta solicitud: se ha detenido el inicio de sesión. Vuelve a empezar.",
     "server_issuer_mismatch": "Nada confirma que la respuesta venga de {{host}}: se ha detenido el inicio de sesión. Comprueba la dirección del servidor y vuelve a empezar.",
     "server_issuer_mismatch_http": "Nada confirma que la respuesta venga de {{host}}: se ha detenido el inicio de sesión. Si este servidor usa https, escribe su dirección con https:// y vuelve a empezar.",
     "listenbrainz_token_empty": "Introduce tu token de ListenBrainz.",

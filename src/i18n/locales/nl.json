@@ -5189,6 +5189,7 @@
     "offline_server": "De offlinemodus staat aan: zet hem uit om de server te bereiken.",
     "server_sign_in_unanswered": "{{host}} heeft niet laten weten hoe je inlogt: de browser is niet geopend. Probeer het zo meteen opnieuw.",
     "server_redirects_to_http": "{{host}} verwijst door naar een http-adres, dat niet versleuteld is: het inloggen is gestopt.",
+    "server_reply_mismatch": "Het antwoord hoort niet bij dit verzoek: het inloggen is gestopt. Begin opnieuw.",
     "server_issuer_mismatch": "Niets bevestigt dat het antwoord van {{host}} komt: het inloggen is gestopt. Controleer het adres van de server en begin opnieuw.",
     "server_issuer_mismatch_http": "Niets bevestigt dat het antwoord van {{host}} komt: het inloggen is gestopt. Gebruikt deze server https, typ het adres dan met https:// en begin opnieuw.",
     "listenbrainz_token_empty": "Voer je ListenBrainz-token in.",

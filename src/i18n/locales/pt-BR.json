@@ -5357,6 +5357,7 @@
     "offline_server": "O modo offline está ativado: desative-o para acessar o servidor.",
     "server_sign_in_unanswered": "{{host}} não informou como entrar: o navegador não foi aberto. Tente novamente em instantes.",
     "server_redirects_to_http": "{{host}} redireciona para um endereço http, que não é criptografado: a entrada foi interrompida.",
+    "server_reply_mismatch": "A resposta não corresponde a esta solicitação: a entrada foi interrompida. Comece de novo.",
     "server_issuer_mismatch": "Nada confirma que a resposta vem de {{host}}: a entrada foi interrompida. Verifique o endereço do servidor e comece de novo.",
     "server_issuer_mismatch_http": "Nada confirma que a resposta vem de {{host}}: a entrada foi interrompida. Se este servidor usa https, digite o endereço com https:// e comece de novo.",
     "listenbrainz_token_empty": "Digite seu token do ListenBrainz.",

@@ -5183,6 +5183,7 @@
     "offline_server": "離線模式已開啟，請關閉後再連線至伺服器。",
     "server_sign_in_unanswered": "{{host}} 沒有說明如何登入，因此未開啟瀏覽器。請稍後再試。",
     "server_redirects_to_http": "{{host}} 重新導向至未加密的 http 位址：登入已停止。",
+    "server_reply_mismatch": "回覆與此要求不符：登入已停止。請重新開始。",
     "server_issuer_mismatch": "無法確認回覆來自 {{host}}：登入已停止。請檢查伺服器位址，然後重新開始。",
     "server_issuer_mismatch_http": "無法確認回覆來自 {{host}}：登入已停止。如果該伺服器使用 https，請輸入以 https:// 開頭的位址，然後重新開始。",
     "listenbrainz_token_empty": "請輸入 ListenBrainz 權杖。",
