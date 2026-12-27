@@ -1252,7 +1252,7 @@
   },
   "extraOutputs": {
     "title": "Sorties audio simultanées",
-    "subtitle": "Joue la même musique sur d'autres périphériques, en même temps que la sortie principale",
+    "subtitle": "Diffuse la même musique simultanément sur la sortie principale et sur d'autres périphériques",
     "unsupported": "Pas encore disponible sur ce système.",
     "noDevice": "Aucun autre périphérique de sortie n'est connecté.",
     "volume": "Volume",
@@ -1265,19 +1265,19 @@
       "sameAsMain": "Déjà la sortie principale"
     },
     "blocked": {
-      "exclusive": "Indisponible en sortie exclusive : le périphérique est réservé, et rien d'autre ne peut lire ce qu'il joue. Elles reprennent dès le retour en mode partagé.",
-      "dop": "Indisponible pendant un titre en DSD natif (DoP) : ce flux n'est pas du son que l'on peut copier. Elles reprennent au titre suivant."
+      "exclusive": "En mode exclusif, le périphérique est réservé et le lecteur ne peut pas récupérer le son pour le diffuser sur les autres sorties. Les sorties simultanées reprennent dès le retour en mode partagé.",
+      "dop": "Pendant la lecture d'un titre en DSD natif (DoP), le lecteur ne peut pas copier le flux audio vers les autres sorties. Les sorties simultanées reprennent au titre suivant."
     },
     "help": {
-      "launch": "Toujours éteintes au lancement et après un changement de profil. Vos choix sont gardés : l'interrupteur les rallume.",
-      "volume": "Chaque sortie ajoutée a son propre volume, que le volume principal ne change pas. Couper le son du lecteur les coupe toutes.",
-      "delay": "Le délai retarde une sortie ajoutée. La sortie la plus lente, souvent un casque Bluetooth, doit donc être la sortie principale.",
+      "launch": "Les sorties supplémentaires sont désactivées au lancement et après un changement de profil. Vos choix sont conservés. Utilisez l'interrupteur pour réactiver ces sorties.",
+      "volume": "Chaque sortie supplémentaire a son propre volume, indépendant du volume principal. Couper le son du lecteur coupe le son de toutes les sorties.",
+      "delay": "Le délai permet de retarder le son d'une sortie supplémentaire. Choisissez donc la sortie la plus lente, souvent un casque Bluetooth, comme sortie principale.",
       "clips": "Le son des clips vidéo ne sort que sur la sortie principale."
     },
     "indicator": {
-      "playing": "Joue aussi sur : {{names}}",
-      "waiting": "Sorties simultanées en attente : {{names}}",
-      "turnOff": "cliquer pour tout éteindre"
+      "playing": "Lecture également sur : {{names}}",
+      "waiting": "Sorties simultanées en attente : {{names}}",
+      "turnOff": "cliquer pour désactiver toutes les sorties supplémentaires"
     }
   },
   "profiles": {
@@ -1412,7 +1412,7 @@
     "export": {
       "dialogTitle": "Exporter la playlist en M3U"
     },
-    "order": "Ordre : {{order}}",
+    "order": "Ordre : {{order}}",
     "emptyTitle": "Cette playlist est vide",
     "emptyDescription": "Ajoutez des titres depuis vos bibliothèques via le bouton + de chaque ligne.",
     "noneTitle": "Aucune playlist sélectionnée",
@@ -1451,7 +1451,7 @@
     "moodAddTo": "Ajouter à",
     "moodRemoveFrom": "Retirer de",
     "replaceFile": "Remplacer le fichier…",
-    "locateCurrent": "Retrouver le morceau en cours"
+    "locateCurrent": "Retrouver le titre en cours"
   },
   "batchTagEdit": {
     "title": "Modifier les tags en lot",
@@ -2618,7 +2618,7 @@
     },
     "shortTracks": {
       "title": "Ignorer les fichiers courts",
-      "subtitle": "À partir du prochain scan, les nouveaux fichiers plus courts que la durée choisie (sonneries, bruitages) n'entrent pas dans la bibliothèque. Les titres qui y sont déjà restent.",
+      "subtitle": "À partir du prochain scan, les nouveaux fichiers plus courts que la durée choisie (sonneries, bruitages) ne seront pas ajoutés à la bibliothèque. Les titres déjà présents y resteront.",
       "minimum": "Durée minimale"
     },
     "sortIgnoreArticles": {
@@ -2943,7 +2943,7 @@
       },
       "advanced": {
         "title": "Égaliseur avancé",
-        "subtitle": "Des filtres réglables un par un, à la place des six bandes. Vos six bandes sont gardées.",
+        "subtitle": "Utilisez des filtres réglables individuellement à la place des six bandes. Vos réglages des six bandes sont conservés.",
         "cardSubtitle": "Filtres paramétriques. Glissez les points ou remplissez les champs.",
         "keywords": "paramétrique, filtre, Q, AutoEQ, Equalizer APO, casque, correction",
         "import": "Importer un fichier",
@@ -2953,20 +2953,20 @@
         "profileName": "Nom du réglage",
         "profiles": "Réglages enregistrés",
         "profilesFull": "La liste est pleine ({{max}} réglages). Supprimez-en un d'abord.",
-        "deleteProfile": "Supprimer « {{name}} »",
-        "imported": "Filtres lus dans le fichier : {{filters}}.",
-        "skipped": "Lignes laissées de côté : {{lines}}.",
-        "replaced": "« {{name}} » remplace les filtres précédents.",
+        "deleteProfile": "Supprimer « {{name}} »",
+        "imported": "Filtres lus dans le fichier : {{filters}}.",
+        "skipped": "Lignes laissées de côté : {{lines}}.",
+        "replaced": "« {{name}} » remplace les filtres précédents.",
         "cleared": "Les filtres ont été effacés.",
-        "deleted": "« {{name}} » a été supprimé.",
+        "deleted": "« {{name}} » a été supprimé.",
         "undo": "Annuler",
         "failed": "L'opération n'a pas abouti. Réessayez.",
         "preamp": "Préampli",
         "preampAuto": "Automatique",
         "preampManual": "Manuel",
-        "preampAutoHint": "Baisse le niveau juste assez pour que les filtres ne saturent pas.",
+        "preampAutoHint": "Réduit le niveau juste assez pour éviter la saturation du signal après filtrage.",
         "preampManualHint": "Le niveau appliqué avant les filtres est celui que vous fixez.",
-        "clipping": "Le son peut saturer : les filtres dépassent la pleine échelle de {{over}} dB au plus. Baissez le préampli d'autant ou passez en automatique.",
+        "clipping": "Risque de saturation : après filtrage, le signal peut dépasser la pleine échelle de {{over}} dB au maximum. Réduisez le gain du préampli d'autant ou passez en mode automatique.",
         "filters": "Filtres",
         "filter": "Filtre {{n}}",
         "addFilter": "Ajouter un filtre",
@@ -2977,12 +2977,12 @@
         "gain": "Gain",
         "q": "Facteur Q (finesse du filtre)",
         "curve": "Courbe de réponse des filtres",
-        "fullScale": "Pleine échelle : au-dessus de cette ligne, le son peut saturer",
+        "fullScale": "Pleine échelle : au-dessus de cette ligne, le son peut saturer",
         "openSettings": "Régler les filtres dans les paramètres",
         "kind": {
           "peaking": "Cloche",
-          "low_shelf": "Plateau grave",
-          "high_shelf": "Plateau aigu"
+          "low_shelf": "Plateau de graves",
+          "high_shelf": "Plateau d'aigus"
         },
         "skip": {
           "unsupported": "non pris en charge",
@@ -3196,7 +3196,7 @@
       },
       "queueColumn": {
         "title": "File d'attente à côté des paroles",
-        "subtitle": "Donne à la file d'attente sa propre colonne pendant que les paroles restent dans la leur, quand la fenêtre est assez large ; sinon, elle redevient un onglet. Se règle aussi avec le bouton File d'attente de la vue. Uniquement avec les paroles en colonne."
+        "subtitle": "Si la fenêtre est assez large, la file d'attente et les paroles s'affichent dans deux colonnes distinctes. Sinon, la file d'attente redevient un onglet. Le bouton « File d'attente » de la vue immersive permet aussi de régler cette option. Disponible uniquement lorsque les paroles sont affichées en colonne."
       },
       "nativeFullscreen": {
         "title": "Plein écran natif",
@@ -3510,8 +3510,8 @@
       "showNextLine": "Afficher la ligne suivante",
       "showProgress": "Afficher la progression",
       "hideOnPause": "Masquer pendant la pause",
-      "hideTitle": "Masquer le titre et l'artiste après quelques secondes sans paroles synchronisées",
-      "wrapLines": "Passer à la ligne au lieu de réduire les lignes trop longues"
+      "hideTitle": "En l'absence de paroles synchronisées, masquer le titre et l'artiste après quelques secondes",
+      "wrapLines": "Renvoyer le texte à la ligne au lieu de réduire sa taille quand une ligne est trop longue"
     },
     "testTone": {
       "title": "Tester la sortie",
@@ -4052,7 +4052,7 @@
       "keptOffline_many": "{{count}} titres disponibles hors ligne",
       "keptOffline_zero": "aucun titre hors ligne",
       "refused": {
-        "creation": "refusée par le serveur : elle n'existe qu'ici",
+        "creation": "refusée par le serveur : elle n'existe qu'ici",
         "change": "le serveur a refusé une de ses modifications"
       }
     },
@@ -4070,10 +4070,10 @@
       "copyFavoriteServerToLocal": "Coup de cœur serveur → local",
       "copyRatingLocalToServer": "Note local → serveur",
       "copyRatingServerToLocal": "Note serveur → local",
-      "linkLocalChanged": "Le fichier local a changé depuis le lien (une note ou un tag, par exemple), ou le lien n'a pas été revérifié depuis votre dernière connexion : « Trouver les correspondances » s'en charge. Favoris, notes et playlists se copient dans tous les cas ; chaque côté lit son propre fichier.",
-      "linkServerChanged": "Le fichier du serveur a changé depuis le lien : plus rien ne se copie par ce lien. Déliez-le, puis lancez « Trouver les correspondances ».",
-      "linkServerAbsent": "Ce titre n'est pas dans la copie du catalogue du serveur : il y a été supprimé, ou la copie n'est pas à jour. Copiez le catalogue de nouveau ; s'il manque toujours, déliez-le.",
-      "linkFileMissing": "Le fichier local est introuvable : rien n'est copié tant qu'il n'est pas revenu.",
+      "linkLocalChanged": "Le fichier local a changé depuis la création du lien (une note ou un tag, par exemple), ou le lien n'a pas été revérifié depuis votre dernière connexion. Lancez « Trouver les correspondances » pour le vérifier. Les favoris, les notes et les playlists sont copiés dans les deux cas. Chaque côté lit son propre fichier.",
+      "linkServerChanged": "Le fichier du serveur a changé depuis la création du lien. Plus rien n'est copié via ce lien. Déliez le titre, puis lancez « Trouver les correspondances ».",
+      "linkServerAbsent": "Ce titre n'est pas dans la copie du catalogue du serveur : il y a été supprimé, ou la copie n'est pas à jour. Copiez le catalogue de nouveau ; s'il manque toujours, déliez-le.",
+      "linkFileMissing": "Le fichier local est introuvable : rien n'est copié tant qu'il n'est pas revenu.",
       "localFirst": "Local d'abord",
       "serverFirst": "Serveur d'abord",
       "playbackPreference": "Préférence de lecture pour {{title}}",
@@ -4087,14 +4087,14 @@
       "conversionNoPlaylists": "Aucune playlist",
       "conversionPreview": "Aperçu",
       "conversionConfirm": "Confirmer la copie",
-      "conversionBlockedHint": "Rien n'est copié tant qu'un titre bloque. Pour un titre non lié, lancez « Trouver les correspondances » ou envoyez-le au serveur ; s'il est absent de la copie du catalogue, copiez le catalogue de nouveau ; si le fichier du serveur a changé, déliez le titre d'abord. Sinon, retirez-le de la playlist.",
-      "conversionBlockedHintLocal": "Rien n'est copié tant qu'un titre bloque. Importez dans la bibliothèque un titre que vous n'avez pas ; si vous l'avez déjà, lancez « Trouver les correspondances » ; s'il est absent de la copie du catalogue, copiez le catalogue de nouveau ; si le fichier du serveur a changé, déliez le titre d'abord. Sinon, retirez-le de la playlist.",
+      "conversionBlockedHint": "La copie est bloquée tant qu'un titre pose problème. Si le titre n'est pas lié, lancez « Trouver les correspondances » ou envoyez-le au serveur. S'il manque dans la copie du catalogue, recopiez le catalogue. Si le fichier du serveur a changé, déliez d'abord le titre. Sinon, retirez-le de la playlist.",
+      "conversionBlockedHintLocal": "La copie est bloquée tant qu'un titre pose problème. Si le titre manque dans votre bibliothèque, importez-le. S'il y figure déjà, lancez « Trouver les correspondances ». S'il manque dans la copie du catalogue, recopiez le catalogue. Si le fichier du serveur a changé, déliez d'abord le titre. Sinon, retirez-le de la playlist.",
       "itemStatusConfirmed": "confirmé",
-      "itemStatusLocalChanged": "le fichier local a changé depuis le lien (une note ou un tag, par exemple) : copié quand même",
-      "itemStatusFileUnreadable": "le fichier local est illisible : copié quand même",
+      "itemStatusLocalChanged": "le fichier local a changé depuis la création du lien (une note ou un tag, par exemple) : copié quand même",
+      "itemStatusFileUnreadable": "le fichier local est illisible : copié quand même",
       "itemStatusFileMissing": "fichier local introuvable",
       "itemStatusServerGone": "absent de la copie du catalogue du serveur",
-      "itemStatusStale": "le fichier du serveur a changé depuis le lien",
+      "itemStatusStale": "le fichier du serveur a changé depuis la création du lien",
       "itemStatusUnlinkedOrAmbiguous": "non lié ou ambigu",
       "itemStatusDuplicate": "doublon",
       "candidateHeading": "Des copies identiques nécessitent une confirmation",
@@ -4123,9 +4123,9 @@
       "conversionSourceOption_one": "{{name}} · {{count}} titre",
       "conversionSourceOption_other": "{{name}} · {{count}} titres",
       "conversionSourceOption_many": "{{name}} · {{count}} titres",
-      "conversionPreviewSummary_one": "{{name}} : {{convertible}}/{{total}} titre peut être copié",
-      "conversionPreviewSummary_other": "{{name}} : {{convertible}}/{{total}} titres peuvent être copiés",
-      "conversionPreviewSummary_many": "{{name}} : {{convertible}}/{{total}} titres peuvent être copiés",
+      "conversionPreviewSummary_one": "{{name}} : {{convertible}}/{{total}} titre peut être copié",
+      "conversionPreviewSummary_other": "{{name}} : {{convertible}}/{{total}} titres peuvent être copiés",
+      "conversionPreviewSummary_many": "{{name}} : {{convertible}}/{{total}} titres peuvent être copiés",
       "conversionBlocked_one": " · {{count}} bloque la copie",
       "conversionBlocked_other": " · {{count}} bloquent la copie",
       "conversionBlocked_many": " · {{count}} bloquent la copie",
@@ -4136,7 +4136,7 @@
       "conversionSuccessLocal_other": "{{count}} titres copiés vers la bibliothèque locale.",
       "conversionSuccessLocal_many": "{{count}} titres copiés vers la bibliothèque locale.",
       "bulkTitle": "Actions sur tous les liens",
-      "bulkHint": "Utilise les liens tels que le dernier « Trouver les correspondances » les a laissés : aucun fichier n'est relu. Les copies ignorent un lien dont le fichier du serveur a changé ou a disparu. Chaque action montre ce qu'elle va changer avant de s'appliquer.",
+      "bulkHint": "Utilise les liens tels qu'ils étaient après la dernière exécution de « Trouver les correspondances ». Aucun fichier n'est relu. La copie ignore les liens dont le fichier sur le serveur a changé ou disparu. Chaque action affiche les changements prévus avant de les appliquer.",
       "favoritesLabel": "Coups de cœur",
       "ratingsLabel": "Notes",
       "playbackLabel": "Lecture",
@@ -4290,17 +4290,17 @@
         "unknown_verdict": "Réponse du serveur non reconnue : {{count}}",
         "failed": "Échecs : {{count}}"
       },
-      "statDuplicates": "Copies d'un fichier déjà relié",
-      "sending": "Titres envoyés : {{done}} sur {{total}}",
+      "statDuplicates": "Copies d'un fichier déjà lié",
+      "sending": "Titres envoyés : {{done}} sur {{total}}",
       "asking": "En attente de la réponse du serveur…",
-      "notSent": "Non envoyés : {{count}}",
-      "closed": "La bibliothèque « {{library}} » n'accepte pas les envois.",
-      "closedHelp": "Pour l'ouvrir, sur le site du serveur : Réglages → Administration → « Nom, dossier et suppression » → « Accepter les envois ».",
-      "closedDocker": "Si le serveur tourne avec Docker, son dossier de musique doit aussi être accessible en écriture (sans :ro).",
+      "notSent": "Non envoyés : {{count}}",
+      "closed": "La bibliothèque « {{library}} » n'accepte pas les envois.",
+      "closedHelp": "Pour l'ouvrir, sur le site du serveur : Réglages → Administration → « Nom, dossier et suppression » → « Accepter les envois ».",
+      "closedDocker": "Si le serveur tourne avec Docker, son dossier de musique doit aussi être accessible en écriture (sans :ro).",
       "failedHelp": "La cause des échecs est dans le journal de WaveFlow.",
       "nothingSent": "Rien n'a été envoyé",
       "interrupted": "L'envoi s'est interrompu",
-      "unlisted": "Envoyés, mais pas encore visibles dans la copie du catalogue : {{count}}. Lancez « Recopier » dans « Catalogue du serveur », juste au-dessus."
+      "unlisted": "Envoyés, mais pas encore visibles dans la copie du catalogue : {{count}}. Lancez « Recopier » dans « Catalogue du serveur », juste au-dessus."
     },
     "tags": {
       "action": "Corriger les métadonnées",
@@ -4342,7 +4342,7 @@
       "server_push": "Envoi des modifications au serveur",
       "server_copy": "Copie du titre suivant depuis le serveur"
     },
-    "refused": "Refusés : {{n}}"
+    "refused": "Refusés : {{n}}"
   },
   "smartRuleSummary": {
     "everything": "toute la bibliothèque",
@@ -4512,7 +4512,7 @@
       "alreadyCopied": "Déjà copiés auparavant : {{n}}",
       "inLibrary": "Déjà dans la bibliothèque, ignorés : {{n}}",
       "refused": "Dossiers refusés, car ils contiennent un dossier de la bibliothèque : {{n}}",
-      "tooShort": "Trop courts, laissés où ils étaient : {{n}}",
+      "tooShort": "Trop courts, laissés où ils étaient : {{n}}",
       "errors": "Copies échouées : {{n}}",
       "truncated": "Limite atteinte : déposez le reste en plusieurs fois.",
       "cancelled": "Copie arrêtée ; ce qui était déjà copié a été ajouté."
@@ -4955,22 +4955,22 @@
     "pages": {
       "extraOutputs": {
         "title": "La même musique sur plusieurs sorties",
-        "body": "Ajoutez jusqu'à trois appareils à côté de la sortie principale : un casque et un câble virtuel, ou deux paires d'enceintes. Chacun a son volume et son délai. Ces sorties sont éteintes à chaque lancement, et seul l'interrupteur les allume. Pas encore disponible sous Linux.",
+        "body": "Ajoutez jusqu'à trois périphériques en plus de la sortie principale, par exemple un casque et un câble virtuel, ou deux paires d'enceintes. Chacun a son propre volume et son propre délai. Ces sorties sont désactivées à chaque lancement. Seul l'interrupteur permet de les activer. Fonctionnalité indisponible sous Linux pour le moment.",
         "keywords": "Casque|Enceintes|Câble virtuel|Volume séparé|Délai"
       },
       "advancedEqualizer": {
         "title": "Un égaliseur avancé",
-        "body": "Jusqu'à 32 filtres à placer sur une courbe, à la place des six bandes, qui sont gardées. Importez un fichier Equalizer APO ou AutoEQ, ou enregistrez vos propres réglages sous un nom. Désactivé par défaut.",
+        "body": "Placez jusqu'à 32 filtres sur une courbe à la place des six bandes. Vos réglages des six bandes sont conservés. Importez un fichier Equalizer APO ou AutoEQ, ou donnez un nom à vos propres réglages pour les enregistrer. L'égaliseur avancé est désactivé par défaut.",
         "keywords": "Paramétrique|Fréquence|Gain|Facteur Q|AutoEQ|Equalizer APO"
       },
       "playlistFolders": {
         "title": "Des dossiers pour vos playlists",
-        "body": "Rangez vos playlists dans des dossiers, et des dossiers dans d'autres : glissez-les, ou choisissez « Déplacer vers » dans leur menu. Supprimer un dossier ne supprime jamais une playlist.",
+        "body": "Rangez vos playlists dans des dossiers, et des dossiers dans d'autres : glissez-les, ou choisissez « Déplacer vers » dans leur menu. Supprimer un dossier ne supprime jamais une playlist.",
         "keywords": "Dossiers|Sous-dossiers|Glisser-déposer|Rangement|Playlists"
       },
       "addToPlaylists": {
-        "title": "Un titre dans plusieurs playlists d'un coup",
-        "body": "Une seule fenêtre pour ranger un titre : cherchez une playlist, voyez lesquelles le contiennent déjà, ajoutez-le à plusieurs à la suite. Elle s'ouvre depuis le menu d'un titre, et pour le morceau en cours depuis la barre de lecture.",
+        "title": "Un titre, plusieurs playlists, une seule fenêtre",
+        "body": "Dans une seule fenêtre, recherchez des playlists, repérez celles qui contiennent déjà le titre et ajoutez-le à plusieurs playlists à la suite. Ouvrez cette fenêtre depuis le menu d'un titre ou, pour le titre en cours, depuis la barre de lecture.",
         "keywords": "Recherche|Plusieurs playlists|Déjà ajouté|Barre de lecture"
       },
       "queueColumn": {
@@ -4980,7 +4980,7 @@
       },
       "desktopLyricsStyle": {
         "title": "Des paroles sur le bureau à votre goût",
-        "body": "Réglez la graisse, l'espacement des lettres et l'interligne. Les lignes trop longues peuvent passer à la ligne, et le titre peut s'effacer quand un morceau n'a pas de paroles synchronisées.",
+        "body": "Réglez la graisse du texte, l'espacement des lettres et l'interligne. Vous pouvez activer le retour automatique à la ligne pour les paroles trop longues et masquer le titre en l'absence de paroles synchronisées.",
         "keywords": "Graisse|Espacement|Interligne|Retour à la ligne|Bureau"
       },
       "fluidInterface": {
@@ -5349,7 +5349,7 @@
     "unsupported_video": "Cette vidéo n'est pas au format MP4.",
     "file_too_large": "Ce fichier est trop volumineux (maximum {{max}}).",
     "eq_file_no_filter": "Aucun filtre utilisable dans ce fichier.",
-    "eq_profile_name_taken": "Un autre réglage s'appelle déjà « {{name}} ». Rien n'a été remplacé.",
+    "eq_profile_name_taken": "Un autre réglage s'appelle déjà « {{name}} ». Rien n'a été remplacé.",
     "network_track_not_cached": "Ce titre est sur un partage réseau et n'est pas encore en cache sur cet ordinateur.",
     "generated_playlist_cover": "Cette playlist est générée par WaveFlow et garde sa propre pochette.",
     "wavesync_offline": "Le mode hors ligne est activé : WaveSync est désactivé.",
@@ -5385,9 +5385,9 @@
     "reconciliation_link_profile_changed": "Un autre profil est devenu actif : rien n'a été modifié.",
     "remote_account_changed": "Un autre compte serveur s'est connecté entre-temps : l'opération s'est arrêtée.",
     "upload_running": "Une analyse ou un envoi vers le serveur est déjà en cours.",
-    "playlist_changed": "La playlist a changé entre-temps : rien n'a été écrit. Réessayez.",
-    "playlist_preview_changed": "Ce que l'aperçu montrait a changé : rien n'a été copié. Demandez un nouvel aperçu.",
-    "reconciliation_link_broken": "Rien n'a été copié : le titre du serveur a changé ou n'est plus dans la copie du catalogue, ou le fichier local est introuvable. La phrase sous ce lien, dans la liste, dit quoi faire."
+    "playlist_changed": "La playlist a changé entre-temps : rien n'a été écrit. Réessayez.",
+    "playlist_preview_changed": "Ce que l'aperçu montrait a changé : rien n'a été copié. Demandez un nouvel aperçu.",
+    "reconciliation_link_broken": "Rien n'a été copié. Le titre sur le serveur a changé ou ne figure plus dans la copie du catalogue, ou le fichier local est introuvable. Dans la liste, suivez les instructions sous le lien concerné."
   },
   "wavesync": {
     "menu": {
@@ -5483,36 +5483,36 @@
   },
   "serverPlaylist": {
     "sent": "Playlist créée sur le serveur",
-    "waiting": "La playlist partira vers le serveur dès qu'il répondra",
+    "waiting": "La playlist sera envoyée au serveur dès qu'il répondra",
     "refused": "Le serveur a refusé la playlist",
-    "partial": "Le serveur n'a pris qu'une partie de la playlist",
-    "added": "Titres mis dans la playlist du serveur : {{n}}",
-    "missing": "Titres sans lien avec le serveur : {{n}}",
-    "missingHelp": "Ils manquent donc à sa playlist. Pour les relier ou les envoyer : Paramètres → Connexions.",
-    "refusedHelp": "Elle est bien créée ici. Le refus est affiché dans Paramètres → Connexions.",
+    "partial": "Le serveur n'a accepté qu'une partie de la playlist",
+    "added": "Titres ajoutés à la playlist du serveur : {{n}}",
+    "missing": "Titres sans lien avec le serveur : {{n}}",
+    "missingHelp": "Ces titres sont donc absents de la playlist du serveur. Pour les lier ou les envoyer, accédez à Paramètres → Connexions.",
+    "refusedHelp": "La playlist a bien été créée localement. Le refus est indiqué dans Paramètres → Connexions.",
     "failed": "La playlist n'a pas été créée sur le serveur",
-    "failedHelp": "Elle est bien créée ici. La cause est dans le journal de WaveFlow.",
-    "noAccount": "Elle est bien créée ici, mais aucun compte serveur n'est connecté.",
-    "notFilled": "Les titres n'ont pas pu être ajoutés à la playlist d'ici."
+    "failedHelp": "La playlist a bien été créée localement. Consultez le journal de WaveFlow pour connaître la cause de l'échec.",
+    "noAccount": "La playlist a bien été créée localement, mais aucun compte serveur n'est connecté.",
+    "notFilled": "Les titres n'ont pas pu être ajoutés à la playlist locale."
   },
   "playlistFolders": {
     "new": "Nouveau dossier",
     "newEllipsis": "Nouveau dossier…",
-    "newInside": "Nouveau dossier dedans…",
+    "newInside": "Nouveau sous-dossier…",
     "create": "Créer",
     "rename": "Renommer…",
     "renameTitle": "Renommer le dossier",
     "nameLabel": "Nom du dossier",
     "delete": "Supprimer le dossier",
     "deleteEllipsis": "Supprimer le dossier…",
-    "deleteTitle": "Supprimer le dossier « {{name}} » ?",
-    "deleteKeeps": "Aucune playlist n’est supprimée : tout son contenu remonte au premier niveau.",
-    "deleteKeepsIn": "Aucune playlist n’est supprimée : tout son contenu remonte dans « {{name}} ».",
+    "deleteTitle": "Supprimer le dossier « {{name}} » ?",
+    "deleteKeeps": "Aucune playlist ne sera supprimée. Tout le contenu du dossier sera déplacé au premier niveau.",
+    "deleteKeepsIn": "Aucune playlist ne sera supprimée. Tout le contenu du dossier sera déplacé dans « {{name}} ».",
     "moveTo": "Déplacer vers",
     "topLevel": "Premier niveau",
     "trail": "Dossier ouvert",
     "emptyTitle": "Ce dossier est vide",
-    "emptyHint": "Glissez-y des playlists, ou utilisez « Déplacer vers » dans leur menu."
+    "emptyHint": "Glissez-y des playlists, ou utilisez « Déplacer vers » dans leur menu."
   },
   "playlistPicker": {
     "search": "Chercher une playlist ou un dossier",
@@ -5522,8 +5522,8 @@
     "noMatch": "Aucune playlist trouvée",
     "holds": "Déjà dans une playlist de ce dossier",
     "unavailable": {
-      "radio": "Une radio ne peut pas aller dans une playlist",
-      "podcast": "Un épisode ne peut pas aller dans une playlist",
+      "radio": "Impossible d'ajouter une station de radio à une playlist",
+      "podcast": "Impossible d'ajouter un épisode à une playlist",
       "file": "Importez ce fichier pour l’ajouter à une playlist",
       "server": "Ce titre est sur le serveur, pas dans votre bibliothèque"
     },

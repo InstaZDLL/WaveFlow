@@ -1219,13 +1219,13 @@
       "sameAsMain": "Already the main output"
     },
     "blocked": {
-      "exclusive": "Unavailable with exclusive output: the device is reserved, and nothing else may read what it plays. They resume as soon as shared mode is back.",
-      "dop": "Unavailable during a native DSD (DoP) track: that stream is not sound that can be copied. They resume on the next track."
+      "exclusive": "Additional outputs are unavailable in exclusive mode because the device is reserved and the player can't capture its audio. They resume when you switch back to shared mode.",
+      "dop": "During native DSD (DoP) playback, the player can't copy the audio stream to additional outputs. They resume on the next track."
     },
     "help": {
       "launch": "Always off at launch and after a profile switch. Your choices are kept: the switch turns them back on.",
-      "volume": "Each added output has its own volume, which the main volume does not change. Muting the player mutes them all.",
-      "delay": "The delay holds an added output back. The slowest output, often Bluetooth headphones, should therefore be the main one.",
+      "volume": "Each additional output has its own volume, independent of the main volume. Muting the player mutes all outputs.",
+      "delay": "You can delay the sound of an additional output. Choose the slowest output, often Bluetooth headphones, as the main one.",
       "clips": "The sound of music videos only comes out of the main output."
     },
     "indicator": {
@@ -2474,7 +2474,7 @@
     },
     "shortTracks": {
       "title": "Ignore short files",
-      "subtitle": "From the next scan on, new files shorter than the length you choose (ringtones, sound effects) do not enter the library. Tracks already in it stay.",
+      "subtitle": "Starting with the next scan, new files shorter than the selected duration (such as ringtones and sound effects) won't be added to the library. Existing tracks will stay in the library.",
       "minimum": "Minimum length"
     },
     "sortIgnoreArticles": {
@@ -2744,12 +2744,12 @@
       },
       "advanced": {
         "title": "Advanced equaliser",
-        "subtitle": "Filters you set one by one, in place of the six bands. Your six bands are kept.",
+        "subtitle": "Adjust filters individually instead of using the six bands. Your six-band settings are saved.",
         "cardSubtitle": "Parametric filters. Drag the dots or fill in the fields.",
         "keywords": "parametric, filter, Q, AutoEQ, Equalizer APO, headphones, correction",
         "import": "Import a file",
         "export": "Export",
-        "saveProfile": "Save under a name",
+        "saveProfile": "Save as…",
         "replaceProfile": "Replace",
         "profileName": "Name of the setting",
         "profiles": "Saved settings",
@@ -2765,9 +2765,9 @@
         "preamp": "Preamp",
         "preampAuto": "Automatic",
         "preampManual": "Manual",
-        "preampAutoHint": "Lowers the level just enough for the filters not to clip.",
-        "preampManualHint": "The level applied before the filters is the one you set.",
-        "clipping": "The sound may clip: the filters go over full scale by up to {{over}} dB. Lower the preamp by as much, or switch to automatic.",
+        "preampAutoHint": "Lowers the level just enough to prevent clipping after filtering.",
+        "preampManualHint": "Sets the level you choose before the filters are applied.",
+        "clipping": "The audio may clip. After filtering, the signal may exceed full scale by up to {{over}} dB. Reduce the preamp gain by that amount or switch to automatic mode.",
         "filters": "Filters",
         "filter": "Filter {{n}}",
         "addFilter": "Add a filter",
@@ -2790,7 +2790,7 @@
           "scoped": "for one channel, output or condition only",
           "outOfRange": "value out of range",
           "tooMany": "too many filters",
-          "unreadable": "line not understood",
+          "unreadable": "unrecognised line",
           "unknownUnit": "unknown unit",
           "partialPreamp": "the rest of the preamp cannot be used"
         }
@@ -3125,7 +3125,7 @@
       },
       "queueColumn": {
         "title": "Play queue beside the lyrics",
-        "subtitle": "Gives the play queue a column of its own while the lyrics keep theirs, when the window is wide enough; otherwise it goes back to being a tab. The view's own Queue button sets it too. Only with the lyrics side column."
+        "subtitle": "When the window is wide enough, the play queue and lyrics appear in separate columns. Otherwise, the queue switches back to a tab. You can also change this setting with the Queue button in immersive view. This option is only available when lyrics are displayed in a side column."
       },
       "nativeFullscreen": {
         "title": "Native fullscreen",
@@ -3439,7 +3439,7 @@
       "showNextLine": "Show next line",
       "showProgress": "Show progress bar",
       "hideOnPause": "Hide while paused",
-      "hideTitle": "Hide the title and artist after a few seconds without synced lyrics",
+      "hideTitle": "Hide the title and artist after a few seconds if the track has no synced lyrics",
       "wrapLines": "Wrap lines that are too long instead of shrinking them"
     },
     "testTone": {
@@ -3782,8 +3782,8 @@
     "scanningIn": "Scanning {{dir}}",
     "doneErrors_one": "{{count}} file failed",
     "doneErrors_other": "{{count}} files failed",
-    "tooShort_one": "{{count}} file too short, left out",
-    "tooShort_other": "{{count}} files too short, left out"
+    "tooShort_one": "Skipped {{count}} file because it was too short",
+    "tooShort_other": "Skipped {{count}} files because they were too short"
   },
   "system": {
     "tray": {
@@ -3980,8 +3980,8 @@
       "copyFavoriteServerToLocal": "Favourite server → local",
       "copyRatingLocalToServer": "Rating local → server",
       "copyRatingServerToLocal": "Rating server → local",
-      "linkLocalChanged": "The local file changed since the link (a rating or a tag, for example), or the link has not been checked since you last signed in: “Find matches” does that. Favorites, ratings and playlists copy either way; each side plays its own file.",
-      "linkServerChanged": "The server's file changed since the link: nothing can be copied over it any more. Unlink it, then run “Find matches”.",
+      "linkLocalChanged": "The local file has changed since it was linked (for example, a rating or tag changed), or the link hasn't been checked since you last signed in. Run “Find matches” to check it. Favourites, ratings and playlists are copied in either case. Each side plays its own file.",
+      "linkServerChanged": "The file on the server has changed since it was linked. Nothing can be copied via this link any more. Unlink the track, then run “Find matches”.",
       "linkServerAbsent": "This track is not in the copy of the server's catalogue: it was deleted there, or the copy is out of date. Copy the catalogue again; if it is still missing, unlink it.",
       "linkFileMissing": "The local file is missing: nothing is copied until it is back.",
       "localFirst": "Local first",
@@ -3997,14 +3997,14 @@
       "conversionNoPlaylists": "No playlists",
       "conversionPreview": "Preview",
       "conversionConfirm": "Confirm copy",
-      "conversionBlockedHint": "Nothing is copied while a track blocks. For an unlinked track, run “Find matches” or upload it to the server; if it is not in the copy of the catalogue, copy the catalogue again; if the server's file changed, unlink the track first. Otherwise, take it out of the playlist.",
-      "conversionBlockedHintLocal": "Nothing is copied while a track blocks. Import a track you do not have into the library; if you already have it, run “Find matches”; if it is not in the copy of the catalogue, copy the catalogue again; if the server's file changed, unlink the track first. Otherwise, take it out of the playlist.",
+      "conversionBlockedHint": "If any track blocks the copy, nothing is copied. If the track isn't linked, run “Find matches” or upload it to the server. If it's missing from the catalogue copy, copy the catalogue again. If the file on the server has changed, unlink the track first. Otherwise, remove it from the playlist.",
+      "conversionBlockedHintLocal": "If any track blocks the copy, nothing is copied. If the track isn't in your library, import it. If it's already there, run “Find matches”. If it's missing from the catalogue copy, copy the catalogue again. If the file on the server has changed, unlink the track first. Otherwise, remove it from the playlist.",
       "itemStatusConfirmed": "confirmed",
-      "itemStatusLocalChanged": "the local file changed since the link (a rating or a tag, for example): copied anyway",
+      "itemStatusLocalChanged": "the local file has changed since it was linked (for example, a rating or tag changed): copied anyway",
       "itemStatusFileUnreadable": "the local file cannot be read: copied anyway",
       "itemStatusFileMissing": "local file missing",
       "itemStatusServerGone": "not in the copy of the server's catalogue",
-      "itemStatusStale": "the server's file changed since the link",
+      "itemStatusStale": "the file on the server has changed since it was linked",
       "itemStatusUnlinkedOrAmbiguous": "unlinked or ambiguous",
       "itemStatusDuplicate": "duplicate",
       "candidateHeading": "Identical copies need confirmation",
@@ -4029,14 +4029,14 @@
       "conversionSourceOption_other": "{{name}} · {{count}} tracks",
       "conversionPreviewSummary_one": "{{name}}: {{convertible}}/{{total}} track can be copied",
       "conversionPreviewSummary_other": "{{name}}: {{convertible}}/{{total}} tracks can be copied",
-      "conversionBlocked_one": " · {{count}} blocks the copy",
-      "conversionBlocked_other": " · {{count}} block the copy",
+      "conversionBlocked_one": " · {{count}} track is blocking the copy",
+      "conversionBlocked_other": " · {{count}} tracks are blocking the copy",
       "conversionSuccessServer_one": "{{count}} track copied to the server.",
       "conversionSuccessServer_other": "{{count}} tracks copied to the server.",
       "conversionSuccessLocal_one": "{{count}} track copied to the local library.",
       "conversionSuccessLocal_other": "{{count}} tracks copied to the local library.",
       "bulkTitle": "Actions on every link",
-      "bulkHint": "Uses the links as the last “Find matches” left them: no file is read again. The copies skip a link whose server file changed or is gone. Each action shows what it will change before it applies.",
+      "bulkHint": "Uses the links as they were after you last ran “Find matches”. No files are read again. When copying, the player skips links to files that have changed or disappeared on the server. You can preview the changes before each action.",
       "favoritesLabel": "Favourites",
       "ratingsLabel": "Ratings",
       "playbackLabel": "Playback",
@@ -4176,10 +4176,10 @@
       },
       "statDuplicates": "Copies of a linked file",
       "sending": "Tracks sent: {{done}} of {{total}}",
-      "asking": "Waiting for the server's answer…",
+      "asking": "Waiting for the server to respond…",
       "notSent": "Not sent: {{count}}",
       "closed": "The library “{{library}}” does not accept uploads.",
-      "closedHelp": "To open it, on the server's website: Settings → Admin → “Name, folder and deletion” → “Accept uploads”.",
+      "closedHelp": "To enable uploads, go to Settings → Admin → “Name, folder and deletion” → “Accept uploads” on the server's website.",
       "closedDocker": "If the server runs in Docker, its music folder must be writable too (without :ro).",
       "failedHelp": "The cause of the failures is in WaveFlow's log.",
       "nothingSent": "Nothing was sent",
@@ -4803,12 +4803,12 @@
     "pages": {
       "extraOutputs": {
         "title": "The same music on several outputs",
-        "body": "Add up to three devices beside the main output: headphones and a virtual cable, or two pairs of speakers. Each has its own volume and delay. These outputs are off at every launch, and only the switch turns them on. Not available on Linux yet.",
+        "body": "Use up to three more devices alongside the main output, such as headphones and a virtual cable, or two pairs of speakers. Each has its own volume and delay. These outputs are off at startup and can only be enabled with the switch. Not yet available on Linux.",
         "keywords": "Headphones|Speakers|Virtual cable|Own volume|Delay"
       },
       "advancedEqualizer": {
         "title": "An advanced equaliser",
-        "body": "Up to 32 filters to place on a curve, instead of the six bands, which are kept. Import an Equalizer APO or AutoEQ file, or save settings of your own under a name. Off by default.",
+        "body": "Place up to 32 filters on a curve instead of using the six bands. Your six-band settings are saved. Import an Equalizer APO or AutoEQ file, or save your own settings under a name. Off by default.",
         "keywords": "Parametric|Frequency|Gain|Q factor|AutoEQ|Equalizer APO"
       },
       "playlistFolders": {
@@ -4817,8 +4817,8 @@
         "keywords": "Folders|Subfolders|Drag and drop|Tidy|Playlists"
       },
       "addToPlaylists": {
-        "title": "One track, several playlists at once",
-        "body": "A single window to file a track: search for a playlist, see which ones already hold it, add it to several in a row. It opens from a track's menu, and for the playing track from the player bar.",
+        "title": "Add a track to several playlists from one window",
+        "body": "Search for playlists, see which ones already contain a track and add it to several playlists in succession, all in one window. Open it from the track's menu or, for the current track, from the player bar.",
         "keywords": "Search|Several playlists|Already added|Player bar"
       },
       "queueColumn": {
@@ -5229,10 +5229,10 @@
     "reconciliation_binding_changed": "Another server account signed in: the copy stopped, and what was already copied stays.",
     "reconciliation_link_profile_changed": "Another profile became active: nothing was changed.",
     "remote_account_changed": "Another server account signed in meanwhile: the operation stopped.",
-    "upload_running": "A survey or an upload to the server is already running.",
-    "playlist_changed": "The playlist changed meanwhile: nothing was written. Try again.",
-    "playlist_preview_changed": "What the preview showed has changed: nothing was copied. Ask for a new preview.",
-    "reconciliation_link_broken": "Nothing was copied: the server's track changed or is no longer in the copy of the catalogue, or the local file is missing. The sentence under this link, in the list, says what to do."
+    "upload_running": "A survey or an upload to the server is already in progress.",
+    "playlist_changed": "The playlist has changed in the meantime. Nothing was written. Try again.",
+    "playlist_preview_changed": "The content has changed since the preview was generated. Nothing was copied. Generate a new preview.",
+    "reconciliation_link_broken": "Nothing was copied. The track on the server has changed or is missing from the catalogue copy, or the local file can't be found. Follow the instructions below the affected link in the list."
   },
   "wavesync": {
     "menu": {
@@ -5328,22 +5328,22 @@
   },
   "serverPlaylist": {
     "sent": "Playlist created on the server",
-    "waiting": "The playlist will go to the server as soon as it answers",
+    "waiting": "The playlist will be sent to the server as soon as it responds",
     "refused": "The server refused the playlist",
-    "partial": "The server took only part of the playlist",
-    "added": "Tracks put in the server's playlist: {{n}}",
+    "partial": "The server accepted only part of the playlist",
+    "added": "Tracks added to the playlist on the server: {{n}}",
     "missing": "Tracks not linked to the server: {{n}}",
-    "missingHelp": "So its playlist does not have them. To match or send them: Settings → Connections.",
-    "refusedHelp": "It was created here all the same. The refusal is shown in Settings → Connections.",
+    "missingHelp": "These tracks are missing from the playlist on the server. To link or upload them, go to Settings → Connections.",
+    "refusedHelp": "The playlist was created locally. You can see the refusal in Settings → Connections.",
     "failed": "The playlist was not created on the server",
-    "failedHelp": "It was created here all the same. The cause is in WaveFlow's log.",
-    "noAccount": "It was created here all the same, but no server account is signed in.",
-    "notFilled": "The tracks could not be added to the playlist here."
+    "failedHelp": "The playlist was created locally. Check the WaveFlow log to find out why it couldn't be created on the server.",
+    "noAccount": "The playlist was created locally, but you're not signed in to a server account.",
+    "notFilled": "The tracks couldn't be added to the local playlist."
   },
   "playlistFolders": {
     "new": "New folder",
     "newEllipsis": "New folder…",
-    "newInside": "New folder inside…",
+    "newInside": "New subfolder…",
     "create": "Create",
     "rename": "Rename…",
     "renameTitle": "Rename folder",
@@ -5355,7 +5355,7 @@
     "deleteKeepsIn": "No playlist is deleted: everything inside moves up to “{{name}}”.",
     "moveTo": "Move to",
     "topLevel": "Top level",
-    "trail": "Open folder",
+    "trail": "Current folder",
     "emptyTitle": "This folder is empty",
     "emptyHint": "Drag playlists into it, or use “Move to” in their menu."
   },
@@ -5365,13 +5365,13 @@
     "sortName": "Alphabetical",
     "sortRecent": "Recent",
     "noMatch": "No playlist found",
-    "holds": "Already in a playlist of this folder",
+    "holds": "Already in a playlist in this folder",
     "unavailable": {
       "radio": "A radio station can’t go into a playlist",
       "podcast": "An episode can’t go into a playlist",
       "file": "Import this file to add it to a playlist",
       "server": "This track is on the server, not in your library"
     },
-    "unreadable": "Couldn't read what the playlists hold. Click a playlist to try again."
+    "unreadable": "Couldn't read the contents of the playlists. Click a playlist to try again."
   }
 }

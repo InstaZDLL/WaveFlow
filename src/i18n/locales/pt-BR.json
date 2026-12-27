@@ -1268,7 +1268,7 @@
     },
     "blocked": {
       "exclusive": "Indisponível com a saída exclusiva: o dispositivo está reservado e nada mais pode ler o que ele toca. Elas voltam assim que o modo compartilhado retornar.",
-      "dop": "Indisponível durante uma faixa em DSD nativo (DoP): esse fluxo não é som que possa ser copiado. Elas voltam na faixa seguinte."
+      "dop": "Indisponível durante a reprodução de uma faixa em DSD nativo (DoP): não é possível copiar o fluxo para as saídas adicionais. Elas voltam a funcionar na faixa seguinte."
     },
     "help": {
       "launch": "Sempre desligadas ao iniciar e após trocar de perfil. Suas escolhas são mantidas: o interruptor as liga de novo.",
@@ -4078,7 +4078,7 @@
       "copyRatingLocalToServer": "Avaliação local → servidor",
       "copyRatingServerToLocal": "Avaliação servidor → local",
       "linkLocalChanged": "O arquivo local mudou desde o vínculo (por uma avaliação ou uma tag, por exemplo), ou o vínculo não foi verificado desde que você entrou pela última vez: “Encontrar correspondências” cuida disso. Favoritos, avaliações e playlists são copiados nos dois casos; cada lado toca o próprio arquivo.",
-      "linkServerChanged": "O arquivo do servidor mudou desde o vínculo: nada mais pode ser copiado por ele. Desvincule e depois execute “Encontrar correspondências”.",
+      "linkServerChanged": "O arquivo do servidor mudou desde a criação do vínculo: não é mais possível copiar nada por meio desse vínculo. Desvincule o arquivo e execute “Encontrar correspondências”.",
       "linkServerAbsent": "Esta faixa não está na cópia do catálogo do servidor: foi excluída de lá, ou a cópia está desatualizada. Copie o catálogo de novo; se ela ainda faltar, desvincule-a.",
       "linkFileMissing": "O arquivo local está faltando: nada é copiado até ele voltar.",
       "localFirst": "Priorizar arquivo local",
@@ -4979,8 +4979,8 @@
         "keywords": "Pastas|Subpastas|Arrastar e soltar|Organização|Playlists"
       },
       "addToPlaylists": {
-        "title": "Uma faixa em várias playlists de uma vez",
-        "body": "Uma só janela para guardar uma faixa: busque uma playlist, veja quais já a contêm e adicione-a a várias em sequência. Ela abre pelo menu de uma faixa e, para a que está tocando, pela barra do player.",
+        "title": "Adicione uma faixa a várias playlists em uma só janela",
+        "body": "Em uma só janela, busque playlists, veja quais já contêm a faixa e adicione-a a várias em sequência. Abra a janela pelo menu da faixa ou, para a faixa em reprodução, pela barra do player.",
         "keywords": "Busca|Várias playlists|Já adicionada|Barra do player"
       },
       "queueColumn": {
@@ -5535,8 +5535,8 @@
     "noMatch": "Nenhuma playlist encontrada",
     "holds": "Já está em uma playlist desta pasta",
     "unavailable": {
-      "radio": "Uma rádio não pode ir para uma playlist",
-      "podcast": "Um episódio não pode ir para uma playlist",
+      "radio": "Não é possível adicionar uma estação de rádio a uma playlist",
+      "podcast": "Não é possível adicionar um episódio a uma playlist",
       "file": "Importe este arquivo para adicioná-lo a uma playlist",
       "server": "Esta faixa está no servidor, não na sua biblioteca"
     },

@@ -1220,7 +1220,7 @@
     },
     "blocked": {
       "exclusive": "Bei exklusiver Ausgabe nicht verfügbar: Das Gerät ist reserviert, und nichts anderes darf mitlesen, was es spielt. Sie laufen weiter, sobald wieder der geteilte Modus aktiv ist.",
-      "dop": "Während eines Titels in nativem DSD (DoP) nicht verfügbar: Dieser Datenstrom ist kein Ton, der sich kopieren lässt. Sie laufen beim nächsten Titel weiter."
+      "dop": "Während der Wiedergabe eines Titels in nativem DSD (DoP) lässt sich der Datenstrom nicht auf die zusätzlichen Ausgaben kopieren. Beim nächsten Titel sind sie wieder verfügbar."
     },
     "help": {
       "launch": "Beim Start und nach einem Profilwechsel immer aus. Deine Auswahl bleibt erhalten: Der Schalter schaltet sie wieder ein.",
@@ -3981,8 +3981,8 @@
       "copyRatingLocalToServer": "Lokale Bewertung → Server",
       "copyRatingServerToLocal": "Server-Bewertung → lokal",
       "linkLocalChanged": "Die lokale Datei hat sich seit der Verknüpfung geändert (etwa durch eine Bewertung oder ein Tag), oder die Verknüpfung wurde seit deiner letzten Anmeldung nicht geprüft: Das erledigt „Übereinstimmungen finden“. Favoriten, Bewertungen und Playlists werden so oder so übertragen; jede Seite spielt ihre eigene Datei.",
-      "linkServerChanged": "Die Datei auf dem Server hat sich seit der Verknüpfung geändert: Über sie lässt sich nichts mehr übertragen. Trenne sie und starte dann „Übereinstimmungen finden“.",
-      "linkServerAbsent": "Dieser Titel ist nicht in der Kopie des Serverkatalogs: Er wurde dort gelöscht, oder die Kopie ist veraltet. Kopiere den Katalog erneut; fehlt er dann immer noch, trenne ihn.",
+      "linkServerChanged": "Die Datei auf dem Server hat sich seit der Verknüpfung geändert. Über diese Verknüpfung lässt sich nichts mehr übertragen. Trenne die Verknüpfung und starte dann „Übereinstimmungen finden“.",
+      "linkServerAbsent": "Dieser Titel fehlt in der Kopie des Serverkatalogs. Entweder wurde er auf dem Server gelöscht oder die Kopie ist veraltet. Kopiere den Katalog erneut. Fehlt der Titel weiterhin, trenne seine Verknüpfung.",
       "linkFileMissing": "Die lokale Datei fehlt: Es wird nichts übertragen, bis sie wieder da ist.",
       "localFirst": "Lokal zuerst",
       "serverFirst": "Server zuerst",
@@ -3997,8 +3997,8 @@
       "conversionNoPlaylists": "Keine Playlists",
       "conversionPreview": "Vorschau",
       "conversionConfirm": "Kopieren bestätigen",
-      "conversionBlockedHint": "Solange ein Titel blockiert, wird nichts übertragen. Bei einem nicht verknüpften Titel starte „Übereinstimmungen finden“ oder lade ihn auf den Server hoch; fehlt er in der Kopie des Katalogs, kopiere den Katalog erneut; hat sich die Datei auf dem Server geändert, trenne den Titel zuerst. Sonst nimm ihn aus der Playlist.",
-      "conversionBlockedHintLocal": "Solange ein Titel blockiert, wird nichts übertragen. Importiere einen Titel, den du nicht hast, in die Bibliothek; hast du ihn schon, starte „Übereinstimmungen finden“; fehlt er in der Kopie des Katalogs, kopiere den Katalog erneut; hat sich die Datei auf dem Server geändert, trenne den Titel zuerst. Sonst nimm ihn aus der Playlist.",
+      "conversionBlockedHint": "Solange ein Titel die Übertragung blockiert, wird nichts übertragen. Bei einem nicht verknüpften Titel starte „Übereinstimmungen finden“ oder lade ihn auf den Server hoch; fehlt er in der Kopie des Katalogs, kopiere den Katalog erneut; hat sich die Datei auf dem Server geändert, trenne zuerst die Verknüpfung des Titels. Sonst nimm ihn aus der Playlist.",
+      "conversionBlockedHintLocal": "Solange ein Titel die Übertragung blockiert, wird nichts übertragen. Importiere einen Titel, den du nicht hast, in die Bibliothek; hast du ihn schon, starte „Übereinstimmungen finden“; fehlt er in der Kopie des Katalogs, kopiere den Katalog erneut; hat sich die Datei auf dem Server geändert, trenne zuerst die Verknüpfung des Titels. Sonst nimm ihn aus der Playlist.",
       "itemStatusConfirmed": "bestätigt",
       "itemStatusLocalChanged": "die lokale Datei hat sich seit der Verknüpfung geändert (etwa durch eine Bewertung oder ein Tag): wird trotzdem übertragen",
       "itemStatusFileUnreadable": "die lokale Datei ist nicht lesbar: wird trotzdem übertragen",
@@ -4817,7 +4817,7 @@
         "keywords": "Ordner|Unterordner|Ziehen und Ablegen|Ordnung|Playlists"
       },
       "addToPlaylists": {
-        "title": "Ein Titel, mehrere Playlists auf einmal",
+        "title": "Einen Titel in einem Fenster zu mehreren Playlists hinzufügen",
         "body": "Ein einziges Fenster, um einen Titel einzuordnen: Playlist suchen, sehen, welche ihn schon enthalten, und ihn nacheinander zu mehreren hinzufügen. Es öffnet sich über das Menü eines Titels und für den laufenden Titel über die Wiedergabeleiste.",
         "keywords": "Suche|Mehrere Playlists|Schon enthalten|Wiedergabeleiste"
       },
@@ -5331,7 +5331,7 @@
     "waiting": "Die Playlist wird gesendet, sobald der Server antwortet",
     "refused": "Der Server hat die Playlist abgelehnt",
     "partial": "Der Server hat nur einen Teil der Playlist angenommen",
-    "added": "Titel in der Playlist des Servers: {{n}}",
+    "added": "Zur Playlist auf dem Server hinzugefügte Titel: {{n}}",
     "missing": "Titel ohne Verknüpfung mit dem Server: {{n}}",
     "missingHelp": "Sie fehlen daher in seiner Playlist. Verknüpfen oder hochladen: Einstellungen → Verbindungen.",
     "refusedHelp": "Hier wurde sie trotzdem erstellt. Die Ablehnung wird unter Einstellungen → Verbindungen angezeigt.",
@@ -5363,12 +5363,12 @@
     "search": "Playlist oder Ordner suchen",
     "sortLabel": "Playlists sortieren",
     "sortName": "Alphabetisch",
-    "sortRecent": "Zuletzt verwendet",
+    "sortRecent": "Zuletzt geändert",
     "noMatch": "Keine Playlist gefunden",
     "holds": "Bereits in einer Playlist dieses Ordners",
     "unavailable": {
-      "radio": "Ein Radiosender kann nicht in eine Playlist",
-      "podcast": "Eine Folge kann nicht in eine Playlist",
+      "radio": "Ein Radiosender kann keiner Playlist hinzugefügt werden",
+      "podcast": "Eine Folge kann keiner Playlist hinzugefügt werden",
       "file": "Importiere diese Datei, um sie einer Playlist hinzuzufügen",
       "server": "Dieser Titel liegt auf dem Server, nicht in deiner Bibliothek"
     },
