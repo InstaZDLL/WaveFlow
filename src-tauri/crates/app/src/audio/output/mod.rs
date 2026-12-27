@@ -424,6 +424,7 @@ pub(super) fn render_period<T>(
     let gain = volume * shared.normalize_gain();
     renderer.note_latency(latency);
     let cue = Cue { mode, gain };
+    let copied = copy.is_some();
     let rendered = match copy {
         None => renderer.render(consumer, out, cue, &shared.fade_restart, put),
         Some(writer) => {
@@ -444,10 +445,13 @@ pub(super) fn render_period<T>(
     shared
         .output_in_flight
         .store(rendered.in_flight, Ordering::Relaxed);
-    shared.output_latency_us.store(
-        u32::try_from(renderer.latency().as_micros()).unwrap_or(u32::MAX),
-        Ordering::Relaxed,
-    );
+    let latency_us = u32::try_from(renderer.latency().as_micros()).unwrap_or(u32::MAX);
+    shared
+        .output_latency_us
+        .store(latency_us, Ordering::Relaxed);
+    if copied {
+        shared.extra_outputs.note_main_latency(latency_us);
+    }
     rendered.credited
 }
 

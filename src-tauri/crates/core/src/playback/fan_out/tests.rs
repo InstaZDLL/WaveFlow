@@ -22,6 +22,9 @@ struct Device {
     /// the last time, as a shared-mode stream does: a late callback is a
     /// long one, and two in a row make a short one.
     by_the_clock: bool,
+    /// The most such a callback asks for: its device buffer. What its clock
+    /// played beyond that while it was not called is lost.
+    buffer: usize,
 }
 
 impl Device {
@@ -34,6 +37,7 @@ impl Device {
             jitter_ns: 0,
             first_fill: None,
             by_the_clock: false,
+            buffer: rate as usize,
         }
     }
 
@@ -103,7 +107,8 @@ struct Pair {
     main_held_until: u64,
     /// Nor the follower before this.
     other_held_until: u64,
-    /// Frames the follower has been asked for.
+    /// Where each side's clock stood when it was last called, in frames.
+    main_frames: u64,
     other_frames: u64,
     source_frame: u64,
     cue: FollowCue,
@@ -126,6 +131,7 @@ impl Pair {
             other_at: START_NS + OFFSET_NS,
             main_held_until: 0,
             other_held_until: 0,
+            main_frames: 0,
             other_frames: 0,
             source_frame: 0,
             cue: FollowCue {
@@ -156,10 +162,13 @@ impl Pair {
             if self.main_at <= self.other_at {
                 let frames = if let Some(fill) = self.main.first_fill.take() {
                     fill
-                } else if self.main.by_the_clock {
-                    (self.main.played(self.main_at)
-                        - self.source_frame.min(self.main.played(self.main_at)))
-                        as usize
+                } else if self.main.by_the_clock && self.main_at >= self.main_held_until {
+                    let played = self.main.played(self.main_at);
+                    // A callback can be timed before the last one, which came
+                    // late: it asks for nothing, and takes nothing back.
+                    let due = played.saturating_sub(self.main_frames) as usize;
+                    self.main_frames = self.main_frames.max(played);
+                    due.min(self.main.buffer)
                 } else {
                     self.main.period
                 };
@@ -179,15 +188,15 @@ impl Pair {
             } else {
                 let frames = if let Some(fill) = self.other.first_fill.take() {
                     fill
-                } else if self.other.by_the_clock {
+                } else if self.other.by_the_clock && self.other_at >= self.other_held_until {
                     let played = self.other.played(self.other_at);
-                    ((played - self.other_frames.min(played)) as usize)
-                        .min(self.other.rate as usize)
+                    let due = played.saturating_sub(self.other_frames) as usize;
+                    self.other_frames = self.other_frames.max(played);
+                    due.min(self.other.buffer)
                 } else {
                     self.other.period
                 };
                 if self.other_at >= self.other_held_until && frames > 0 {
-                    self.other_frames += frames as u64;
                     let out = &mut out[..frames * channels];
                     let did = self.follower.render(
                         self.source.as_mut(),
@@ -521,8 +530,9 @@ fn a_main_output_that_stops_leaves_silence_and_comes_back_faded() {
     }
     assert!(steps.largest < own_step(97.0, 8_000), "{}", steps.largest);
     // The 65 periods before its first place, then two holes of a second,
-    // in periods of 10 ms, and nothing played twice to fill them.
-    assert!((260..=280).contains(&silent), "{silent} silent periods");
+    // each followed by 65 periods for the main output to settle again, in
+    // periods of 10 ms, and nothing played twice to fill them.
+    assert!((375..=400).contains(&silent), "{silent} silent periods");
     assert_eq!(last.placements, 3);
     assert!(last.following);
 }
@@ -538,14 +548,14 @@ fn a_follower_left_behind_takes_its_place_again() {
     let after = distances(&mut pair, 4.0);
     let (back_at, back) = after[after.len() - 1];
     assert!((back - nominal).abs() < 0.5, "{back} ms for {nominal}");
-    // Back within a quarter of a second of its return, not after half a
-    // minute of bent pitch.
+    // Back within a second of its return, most of it waiting for its stream
+    // to settle again, not after half a minute of bent pitch.
     let returned = after
         .iter()
         .find(|(at, distance)| *at > 2.3 && (distance - nominal).abs() < 0.5)
         .map(|(at, _)| *at);
     assert!(
-        returned.is_some_and(|at| at < 2.55),
+        returned.is_some_and(|at| at < 3.3),
         "{returned:?} of {back_at}"
     );
 }
@@ -699,8 +709,8 @@ fn a_tap_gives_back_what_was_written_until_it_is_overwritten() {
     assert_eq!(tap.periods(), 500);
     // A read across the place where the history wraps, in whole frames: the
     // second channel stays the second.
-    tap.read(16_384 * 2 - 4, &mut out).expect("still held");
-    let wrap = (16_384 * 2 - 4) as f32;
+    tap.read(16_384 * 2 - 2, &mut out).expect("still held");
+    let wrap = (16_384 * 2 - 2) as f32;
     assert_eq!(
         out,
         [
@@ -1116,8 +1126,44 @@ fn a_stream_that_starts_by_filling_its_buffer_is_not_followed_from_that_far() {
         (filled, quick, "the main output's"),
     ] {
         let mut pair = Pair::mono(main, other);
-        let seen = distances(&mut pair, 3.0);
-        let (_, settled) = seen[seen.len() - 1];
-        assert!(settled < 45.0, "{what} first fill: {settled} ms behind");
+        let mut held = 0.0;
+        pair.run(3.0, |_, _| 0.1, |_, _, heard| held = heard.distance_s);
+        assert!(
+            (0.02..0.045).contains(&held),
+            "{what} first fill: a distance of {held} s"
+        );
+    }
+}
+
+#[test]
+fn a_stream_that_was_not_called_fills_its_buffer_again_and_is_waited_out() {
+    // Callbacks that ask for what the clock played, up to a buffer of
+    // 150 ms: after 300 ms without one, the next asks for the whole buffer,
+    // as the first one did, and the rest is lost.
+    for stopped in ["the follower", "the main output"] {
+        let device = Device {
+            buffer: 1_200,
+            ..Device::at(8_000, 0.0).irregular(10)
+        };
+        let mut pair = Pair::mono(device, device);
+        // The distance it holds and the places it took, by the time the
+        // clock reads `until_s`.
+        let watch = |pair: &mut Pair, until_s: f64| {
+            let mut last = Heard::default();
+            pair.run(until_s, |_, _| 0.1, |_, _, heard| last = heard);
+            (last.distance_s, last.placements)
+        };
+        let (before, _) = watch(&mut pair, 3.0);
+        if stopped == "the follower" {
+            pair.other_held_until = pair.other_at + 300_000_000;
+        } else {
+            pair.main_held_until = pair.main_at + 300_000_000;
+        }
+        let (held, placements) = watch(&mut pair, 6.0);
+        assert_eq!(placements, 2, "{stopped} stopped");
+        assert!(
+            (held - before).abs() < 0.012,
+            "{stopped} stopped: {before} s before, {held} s after"
+        );
     }
 }

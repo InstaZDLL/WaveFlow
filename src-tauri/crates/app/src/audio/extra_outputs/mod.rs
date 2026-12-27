@@ -170,6 +170,10 @@ pub struct ExtraOutputs {
     /// Streams the worker holds open or is opening, for
     /// [`Self::before_exclusive_open`].
     open: AtomicUsize,
+    /// The main output's own latency while it is copied, in microseconds,
+    /// for the log: with an added output's distance and latency, it is the
+    /// third term of what is heard between the two.
+    main_latency_us: AtomicU32,
     link_ids: AtomicU64,
     /// [`SUPPORTED`], but for a test, which runs the rules on every system.
     supported: bool,
@@ -212,6 +216,7 @@ impl ExtraOutputs {
             fade_bits: AtomicU32::new(1.0_f32.to_bits()),
             live: AtomicBool::new(false),
             open: AtomicUsize::new(0),
+            main_latency_us: AtomicU32::new(0),
             link_ids: AtomicU64::new(0),
             supported,
             opens_devices,
@@ -267,6 +272,12 @@ impl ExtraOutputs {
         } else {
             f32::from_bits(self.fade_bits.load(Ordering::Relaxed))
         }
+    }
+
+    /// The latency of the main output that is being copied. Audio-thread
+    /// code: one store.
+    pub fn note_main_latency(&self, latency_us: u32) {
+        self.main_latency_us.store(latency_us, Ordering::Relaxed);
     }
 
     /// The sleep timer's fade, from 1 down to 0, on every added output.
@@ -487,6 +498,10 @@ impl ExtraOutputs {
         loop {
             let missing = self.reconcile(&mut open, &mut copied, &mut not_before);
             if !open.is_empty() && logged.elapsed() >= LOG_EVERY {
+                tracing::info!(
+                    latency_us = self.main_latency_us.load(Ordering::Relaxed),
+                    "simultaneous outputs: the main output"
+                );
                 open.iter().for_each(ExtraStream::log);
                 logged = Instant::now();
             }

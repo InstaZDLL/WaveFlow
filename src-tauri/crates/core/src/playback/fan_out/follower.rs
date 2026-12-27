@@ -29,6 +29,9 @@ const JUMP_PERIODS: u32 = 4;
 /// virtual cable: taken for a period, that one callback put the follower
 /// that much further behind for as long as it played. One more than the
 /// sizes are judged over, so that it has left them by then.
+///
+/// The same wait follows a jump and a main output that stopped: a stream
+/// that was not called for a while fills its buffer again when it is.
 const SETTLING: u32 = RECENT_PERIODS as u32 + 1;
 
 /// A main output that has written nothing for this long is not playing.
@@ -197,6 +200,13 @@ pub struct Follower {
     sizes: RecentSizes,
     /// Periods asked of it so far.
     calls: u32,
+    /// No place is taken before it has been asked this many periods, nor
+    /// before the tap has been written that many ([`SETTLING`]).
+    place_after_calls: u32,
+    place_after_periods: u32,
+    /// The place being left was lost to a jump or a stop: whichever side
+    /// was not called fills its buffer next, and is waited out.
+    settle_again: bool,
     fade: u32,
     fade_frames: u32,
     /// Fade out, then take a new place.
@@ -225,6 +235,9 @@ impl Follower {
             period: 0,
             sizes: RecentSizes::default(),
             calls: 0,
+            place_after_calls: SETTLING,
+            place_after_periods: SETTLING,
+            settle_again: false,
             fade: 0,
             fade_frames: (sample_rate * FADE_MS / 1000).max(1),
             leaving: false,
@@ -253,6 +266,9 @@ impl Follower {
     pub fn source_changed(&mut self) {
         self.phase = Phase::Waiting;
         self.played_until = 0;
+        // Another tap, counted from its own first period.
+        self.place_after_periods = SETTLING;
+        self.settle_again = false;
         self.fade = 0;
         self.leaving = false;
         self.off_place = 0;
@@ -340,7 +356,15 @@ impl Follower {
         if self.phase == Phase::Waiting {
             self.leaving = false;
             self.off_place = 0;
-            if stalled || self.calls < SETTLING || source.tap.periods() < SETTLING {
+            if stalled {
+                // A main output that stopped fills its buffer again when it
+                // comes back: it is waited out from there.
+                self.place_after_periods = source.tap.periods().saturating_add(SETTLING);
+                return 0;
+            }
+            if self.calls < self.place_after_calls
+                || source.tap.periods() < self.place_after_periods
+            {
                 return 0;
             }
             self.delay_ms = delay_ms;
@@ -383,6 +407,7 @@ impl Follower {
             };
             if self.off_place >= JUMP_PERIODS || delay_ms != self.delay_ms {
                 self.leaving = true;
+                self.settle_again |= self.off_place >= JUMP_PERIODS;
             } else {
                 let period = frames as f64 / f64::from(self.sample_rate);
                 // A late callback is not a drift to answer in full.
@@ -395,7 +420,9 @@ impl Follower {
         let reserve = self.fade_frames as usize;
         if !self.leaving && self.available(source, frames + reserve) < frames + reserve {
             self.leaving = true;
-            if !stalled {
+            if stalled {
+                self.settle_again = true;
+            } else {
                 self.slack_ms = (self.slack_ms * 2.0).min(SLACK_MAX_MS);
             }
         }
@@ -477,6 +504,10 @@ impl Follower {
     fn fall_silent(&mut self, source: &FollowerSource) {
         if let Phase::Following { at } = self.phase {
             self.played_until = self.next - source.held as u64 + at as u64;
+        }
+        if std::mem::take(&mut self.settle_again) {
+            self.place_after_calls = self.calls.saturating_add(SETTLING);
+            self.place_after_periods = source.tap.periods().saturating_add(SETTLING);
         }
         self.phase = Phase::Waiting;
     }
