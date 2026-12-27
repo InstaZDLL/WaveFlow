@@ -253,6 +253,7 @@ async fn sign_in(state: &AppState, server_url: &str, account: &str, device: &str
     auth::persist_session(
         state,
         server_url,
+        &[],
         AuthTokensResponse {
             access_token: token.into(),
             refresh_token: format!("wfr_{token}"),

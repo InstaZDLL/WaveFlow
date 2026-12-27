@@ -102,7 +102,6 @@ tauri-plugin-notification = "2"
 tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_urlencoded = "0.7"
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }

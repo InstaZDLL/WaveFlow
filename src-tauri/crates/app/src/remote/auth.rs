@@ -7,13 +7,15 @@
 //! system browser rather than in a window we control.
 //!
 //! ```text
+//! ask the server who it is, and whether it names itself in its responses
+//!         │                       (following it to the address it redirects to)
 //! bind 127.0.0.1:0  ──▶ port
 //!         │
 //! open <server>/authorize?client_id&redirect_uri&code_challenge&state&device_name
 //!         │                       (browser session authenticates + consents)
 //!         ▼
-//! 127.0.0.1:<port>/wf/callback?code=…&state=…
-//!         │
+//! 127.0.0.1:<port>/wf/callback?code=…&state=…&iss=<server's origin>
+//!         │                       (state, then iss, then code or error)
 //! POST /api/v2/oauth/token {client_id, code, code_verifier, redirect_uri}
 //!         ▼
 //! access + refresh + device_id + account
@@ -41,18 +43,25 @@
 //! `/oauth/token` must be byte-identical. Binding first and building the
 //! URI once, from the port we actually got, makes that true by
 //! construction rather than by discipline.
+//!
+//! ## The response names its issuer
+//!
+//! `iss` holds the origin the browser was on (RFC 9207), for a consent as for
+//! a refusal, and it is checked before `code` and `error` are read: see
+//! [`read_reply`]. The origin it must name is the one of the address the
+//! browser was given, so [`settle`] first follows the server to the address it
+//! redirects to. No address is ever taken from the response itself.
 
 use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tiny_http::{Response, Server};
 use waveflow_core::error::describe_http_error;
 
 use crate::{
     commands::loopback::html_response,
-    error::{AppError, AppResult},
+    error::{AppError, AppResult, ShownKind},
     offline,
     remote::{
         binding::{self, RemoteBinding, RemoteIdentity},
@@ -76,12 +85,63 @@ const CALLBACK_TIMEOUT: Duration = Duration::from_secs(180);
 
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// What the browser came back with.
-#[derive(Debug, Deserialize)]
+/// How many times [`settle`] lets the server send it to another address.
+const MAX_MOVES: usize = 3;
+
+/// What the browser came back with: every value of each parameter, since one
+/// that is repeated has no value to go by.
+#[derive(Default)]
 struct CallbackQuery {
-    code: Option<String>,
-    state: Option<String>,
-    error: Option<String>,
+    code: Vec<String>,
+    state: Vec<String>,
+    error: Vec<String>,
+    iss: Vec<String>,
+}
+
+impl CallbackQuery {
+    fn parse(query: &str) -> Self {
+        let mut read = Self::default();
+        for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            let values = match name.as_ref() {
+                "code" => &mut read.code,
+                "state" => &mut read.state,
+                "error" => &mut read.error,
+                "iss" => &mut read.iss,
+                _ => continue,
+            };
+            values.push(value.into_owned());
+        }
+        read
+    }
+}
+
+/// The server the browser is about to be opened on.
+#[derive(Debug)]
+struct Opened {
+    /// Its address, without a trailing slash: the one typed, or the one it
+    /// redirects to. The browser, the exchange and the binding all use it.
+    address: String,
+    /// Whether it announced that its responses carry `iss`.
+    announces_issuer: bool,
+    /// Every address the server answered or redirected from to get there:
+    /// the one typed, then each one a redirect led to.
+    passed: Vec<String>,
+}
+
+/// What the response must match.
+struct Expected {
+    state: String,
+    opened: Opened,
+}
+
+/// What a request to the callback path turned out to be.
+enum Reply {
+    /// Not the response: neither a code nor an error in it.
+    Stray,
+    /// The person consented.
+    Code(String),
+    /// The attempt is over: what the browser's page says, and the error.
+    Failed(&'static str, AppError),
 }
 
 /// The S256 challenge for a verifier: `base64url(sha256(verifier))`.
@@ -106,34 +166,37 @@ fn random_token() -> String {
 /// previous binding untouched: nothing is written until the exchange has
 /// succeeded.
 pub async fn begin_login(state: &AppState, server_url: &str) -> AppResult<RemoteBinding> {
+    let asker = probe::Asker::new()?;
+    sign_in(state, server_url, &asker, crate::external_open::open_url).await
+}
+
+/// [`begin_login`], with the client that asks the server who it is and what
+/// opens the browser.
+async fn sign_in(
+    state: &AppState,
+    server_url: &str,
+    asker: &probe::Asker,
+    open_browser: impl FnOnce(&str) -> AppResult<()>,
+) -> AppResult<RemoteBinding> {
     if offline::is_offline() {
         return Err(AppError::shown(
-            crate::error::ShownKind::OfflineServerSignIn,
+            ShownKind::OfflineServerSignIn,
             "offline mode is on; turn it off to sign in",
         ));
     }
 
-    let server_url = server_url.trim().trim_end_matches('/').to_string();
-    let parsed = url::Url::parse(&server_url)
+    let typed = server_url.trim().trim_end_matches('/');
+    let parsed = url::Url::parse(typed)
         .map_err(|err| AppError::Other(format!("invalid server URL: {err}")))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(AppError::Other("server URL must use http or https".into()));
     }
 
-    // Refuse early rather than after sending the user to a consent
-    // screen that does not exist.
-    match probe::detect(&server_url).await? {
-        ServerFlavour::Waveflow { .. } => {}
-        ServerFlavour::Subsonic { server_type, .. } => {
-            let name = server_type.unwrap_or_else(|| "this server".into());
-            return Err(AppError::Other(format!(
-                "{name} speaks the Subsonic protocol, which signs in with a username \
-                 and password rather than through the browser"
-            )));
-        }
-    }
+    let opened = settle(asker, typed).await?;
+    let server_url = opened.address.clone();
+    let passed = opened.passed.clone();
 
-    // Bind before anything else: the redirect URI has to carry the port
+    // Bind before opening the browser: the redirect URI has to carry the port
     // we actually got, and binding first also removes the race where a
     // fast browser reaches the callback before the listener is up.
     let server = Server::http("127.0.0.1:0").map_err(|err| {
@@ -163,11 +226,13 @@ pub async fn begin_login(state: &AppState, server_url: &str) -> AppResult<Remote
             .finish()
     );
 
-    let expected_state = csrf_state.clone();
-    let callback =
-        tauri::async_runtime::spawn_blocking(move || wait_for_code(server, &expected_state));
+    let expected = Expected {
+        state: csrf_state,
+        opened,
+    };
+    let callback = tauri::async_runtime::spawn_blocking(move || wait_for_code(server, &expected));
 
-    crate::external_open::open_url(&authorize_url)
+    open_browser(&authorize_url)
         .map_err(|err| AppError::Other(format!("could not open the browser: {err}")))?;
 
     let code = callback
@@ -176,7 +241,45 @@ pub async fn begin_login(state: &AppState, server_url: &str) -> AppResult<Remote
 
     let tokens = exchange_code(&server_url, &code, &verifier, &redirect_uri).await?;
 
-    persist_session(state, &server_url, tokens).await
+    persist_session(state, &server_url, &passed, tokens).await
+}
+
+/// Find the address to open the browser on, and what the server there
+/// announces.
+///
+/// Refuses early anything that is not a native server, rather than after
+/// sending the person to a consent screen that does not exist. A redirect to
+/// another address makes it the server's, once the server there has identified
+/// itself too: a proxy may redirect one route and not the other, so both must
+/// be answered by the same address.
+async fn settle(asker: &probe::Asker, typed: &str) -> AppResult<Opened> {
+    let mut address = typed.to_owned();
+    for _ in 0..=MAX_MOVES {
+        let found = probe::identify(asker, &address).await?;
+        if let ServerFlavour::Subsonic { server_type, .. } = found.value {
+            let name = server_type.unwrap_or_else(|| "this server".into());
+            return Err(AppError::Other(format!(
+                "{name} speaks the Subsonic protocol, which signs in with a username \
+                 and password rather than through the browser"
+            )));
+        }
+        let announced = probe::announces_issuer(asker, &found.address).await?;
+        if announced.address == found.address {
+            return Ok(Opened {
+                address: found.address,
+                announces_issuer: announced.value,
+                passed: std::iter::once(typed.to_owned())
+                    .chain(asker.passed())
+                    .collect(),
+            });
+        }
+        address = announced.address;
+    }
+    Err(AppError::shown(
+        ShownKind::ServerSignInUnanswered,
+        "the server keeps redirecting from one address to another",
+    )
+    .with_param("host", probe::host_of(typed)))
 }
 
 /// The server rejects a device name longer than this, and it does so at
@@ -229,7 +332,7 @@ fn hostname() -> Option<String> {
 /// which would abort a sign-in that had not actually failed. All the
 /// waiting shares one deadline, so those stray requests cannot extend the
 /// window indefinitely.
-fn wait_for_code(server: Server, expected_state: &str) -> AppResult<String> {
+fn wait_for_code(server: Server, expected: &Expected) -> AppResult<String> {
     let deadline = Instant::now() + CALLBACK_TIMEOUT;
     loop {
         let remaining = deadline
@@ -246,68 +349,150 @@ fn wait_for_code(server: Server, expected_state: &str) -> AppResult<String> {
             None => (url.as_str(), ""),
         };
 
-        if path != CALLBACK_PATH {
-            let _ = request.respond(Response::empty(404));
-            continue;
-        }
-
-        let parsed = match serde_urlencoded::from_str::<CallbackQuery>(query) {
-            Ok(parsed) => parsed,
-            Err(_) => {
-                // A query we cannot read is not our callback — keep waiting
-                // rather than aborting the sign-in on a stray request.
-                let _ = request.respond(Response::empty(404));
-                continue;
-            }
+        let reply = if path == CALLBACK_PATH {
+            read_reply(query, expected)
+        } else {
+            Reply::Stray
         };
-
-        // Nothing actionable — no authorization code and no error. A bare
-        // hit to the callback path (a prefetch, a manual visit) is not a
-        // completed sign-in, so ignore it and keep waiting; a real callback
-        // still carries one of the two.
-        if parsed.code.is_none() && parsed.error.is_none() {
-            let _ = request.respond(Response::empty(404));
-            continue;
-        }
-
-        return match (parsed.code, parsed.error, parsed.state.as_deref()) {
-            // `error` absent is part of the success condition on purpose:
-            // accepting a code that arrived alongside an error claim would
-            // mask a protocol change instead of failing on it.
-            (Some(code), None, state) if state == Some(expected_state) => {
+        match reply {
+            Reply::Stray => {
+                let _ = request.respond(Response::empty(404));
+            }
+            Reply::Code(code) => {
                 let _ = request.respond(html_response(
                     "<!doctype html><title>WaveFlow</title>\
                      <p>Signed in. You can close this tab and return to WaveFlow.</p>",
                 ));
-                Ok(code)
+                return Ok(code);
             }
-            (_, Some(error), _) => {
-                let _ = request.respond(html_response(
-                    "<!doctype html><title>WaveFlow</title>\
-                     <p>Sign-in was cancelled.</p>",
-                ));
-                // The consent screen's Deny button sends exactly this.
-                if error == "access_denied" {
-                    Err(AppError::Other("sign-in was declined".into()))
-                } else {
-                    Err(AppError::Other(format!("sign-in failed: {error}")))
-                }
+            Reply::Failed(page, error) => {
+                let _ = request.respond(html_response(page));
+                return Err(error);
             }
-            _ => {
-                let _ = request.respond(html_response(
-                    "<!doctype html><title>WaveFlow</title>\
-                     <p>Sign-in failed: the reply did not match this request. \
-                     Start again from WaveFlow.</p>",
-                ));
-                Err(AppError::Other(
-                    "sign-in reply did not match this request (state mismatch)".into(),
-                ))
-            }
-        };
+        }
     }
 }
 
-/// Redeem the code. One attempt, by contract — see the module docs.
+const DECLINED_PAGE: &str = "<!doctype html><title>WaveFlow</title>\
+     <p>Sign-in was cancelled.</p>";
+const MISMATCH_PAGE: &str = "<!doctype html><title>WaveFlow</title>\
+     <p>Sign-in failed: the reply did not match this request. \
+     Start again from WaveFlow.</p>";
+
+/// Judge what came to the callback path: whose response it is (`state`), who
+/// issued it (`iss`), and only then what it says (`code` or `error`).
+///
+/// Whatever is refused ends the attempt, and its code goes nowhere. Neither
+/// the log nor an error quotes what the query holds, but for the word of an
+/// `error` that passed both checks.
+fn read_reply(query: &str, expected: &Expected) -> Reply {
+    let reply = CallbackQuery::parse(query);
+
+    // Nothing actionable — no authorization code and no error. A bare
+    // hit to the callback path (a prefetch, a manual visit) is not a
+    // completed sign-in, so ignore it and keep waiting; a real callback
+    // still carries one of the two.
+    if reply.code.is_empty() && reply.error.is_empty() {
+        return Reply::Stray;
+    }
+
+    if !matches!(reply.state.as_slice(), [state] if *state == expected.state) {
+        return Reply::Failed(
+            MISMATCH_PAGE,
+            AppError::shown(
+                ShownKind::ServerReplyMismatch,
+                "sign-in reply did not match this request (state mismatch)",
+            ),
+        );
+    }
+
+    if !issuer_accepted(&reply.iss, &expected.opened) {
+        return Reply::Failed(MISMATCH_PAGE, issuer_mismatch(&expected.opened.address));
+    }
+
+    match (reply.code.as_slice(), reply.error.as_slice()) {
+        // `error` absent is part of the success condition on purpose:
+        // accepting a code that arrived alongside an error claim would
+        // mask a protocol change instead of failing on it.
+        ([code], []) => Reply::Code(code.clone()),
+        // The consent screen's Deny button sends exactly this.
+        (_, [error]) if error == "access_denied" => Reply::Failed(
+            DECLINED_PAGE,
+            AppError::Other("sign-in was declined".into()),
+        ),
+        (_, [error]) => Reply::Failed(
+            DECLINED_PAGE,
+            AppError::Other(format!("sign-in failed: {error}")),
+        ),
+        _ => Reply::Failed(
+            MISMATCH_PAGE,
+            AppError::shown(
+                ShownKind::ServerReplyMismatch,
+                "sign-in reply repeats a parameter",
+            ),
+        ),
+    }
+}
+
+/// Whether the `iss` values of a response let it through (RFC 9207).
+///
+/// One that is there must name the origin the browser was opened on, whether
+/// or not the server announced it; none at all is what a server older than
+/// the parameter sends, so it passes unless the server announced one. Two are
+/// refused, equal or not.
+fn issuer_accepted(iss: &[String], opened: &Opened) -> bool {
+    match iss {
+        [] => !opened.announces_issuer,
+        [issuer] => issuer_origin(issuer).is_some_and(|issuer| {
+            url::Url::parse(&opened.address).is_ok_and(|opened| opened.origin() == issuer)
+        }),
+        _ => false,
+    }
+}
+
+/// The origin `issuer` names, `None` unless it is an origin and nothing else:
+/// `http` or `https`, a host, and a port at most.
+///
+/// Checked before parsing, because the URL parser is there to make sense of
+/// what people type: it drops blanks and line breaks, and reads `\` as `/`.
+fn issuer_origin(issuer: &str) -> Option<url::Origin> {
+    let (scheme, authority) = issuer.split_once("://")?;
+    let web = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
+    let more_than_an_authority = |c: char| {
+        matches!(c, '/' | '\\' | '?' | '#' | '@' | '%') || c.is_whitespace() || c.is_control()
+    };
+    if !web
+        || authority.is_empty()
+        || authority.ends_with(':')
+        || authority.contains(more_than_an_authority)
+    {
+        return None;
+    }
+    Some(url::Url::parse(issuer).ok()?.origin())
+}
+
+/// The refusal of a response whose issuer is not `address`: it names the
+/// server that was expected, never the one received.
+fn issuer_mismatch(address: &str) -> AppError {
+    let host = probe::host_of(address);
+    // A browser can go to `https` by itself (a setting, or a site it
+    // remembers as `https` only), which no request made here would show.
+    let https = url::Url::parse(address).is_ok_and(|url| url.scheme() == "https");
+    let kind = if https {
+        ShownKind::ServerIssuerMismatch
+    } else {
+        ShownKind::ServerIssuerMismatchHttp
+    };
+    AppError::shown(
+        kind,
+        format!("nothing confirms that the sign-in reply comes from {host}"),
+    )
+    .with_param("host", host)
+}
+
+/// Redeem the code. One attempt, by contract — see the module docs — and at
+/// `server_url` alone: a redirect is not followed, since [`settle`] already
+/// went where the server redirects, and the code goes nowhere else.
 async fn exchange_code(
     server_url: &str,
     code: &str,
@@ -318,13 +503,14 @@ async fn exchange_code(
     // the person can spend minutes there.
     if offline::is_offline() {
         return Err(AppError::shown(
-            crate::error::ShownKind::OfflineServerSignIn,
+            ShownKind::OfflineServerSignIn,
             "offline mode is on; turn it off to sign in",
         ));
     }
 
     let http = reqwest::Client::builder()
         .timeout(EXCHANGE_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|err| AppError::Other(format!("http client init: {err}")))?;
 
@@ -370,10 +556,14 @@ async fn exchange_code(
 ///
 /// Signing back into the **same** account keeps both, which is what
 /// makes a re-authentication after an expired session cheap: the cursor
-/// resumes and offline writes survive.
+/// resumes and offline writes survive. That holds when the server's address
+/// changed with it: `server_url` is the one to keep, `passed` those that led
+/// there, and [`is_same_server`] tells whether the profile was bound to it.
+/// Only what was kept in memory for the address left then goes.
 pub(super) async fn persist_session(
     state: &AppState,
     server_url: &str,
+    passed: &[String],
     tokens: AuthTokensResponse,
 ) -> AppResult<RemoteBinding> {
     let profile_id = state.require_profile_id().await?;
@@ -382,11 +572,10 @@ pub(super) async fn persist_session(
 
     let previous = binding::read(&mut tx).await?;
     // An account is its id on its server: the same id on another server is
-    // another account. Compared as the binding stores the address, without
-    // its trailing slash.
+    // another account.
     let same_server = previous
         .as_ref()
-        .is_some_and(|b| b.server_url.trim_end_matches('/') == server_url.trim_end_matches('/'));
+        .is_some_and(|b| is_same_server(&b.server_url, passed, server_url));
     let same_account = same_server
         && matches!(
             previous.as_ref().map(|b| &b.identity),
@@ -436,10 +625,64 @@ pub(super) async fn persist_session(
     .await?;
 
     tx.commit().await?;
+    let moved = previous.is_some_and(|b| !is_same_address(&b.server_url, server_url));
     if !same_account {
         account_left(state, profile_id).await;
+    } else if moved {
+        // The tickets name the address left, and a server out of reach was
+        // out of reach there. The copies stay: they are the same account's.
+        crate::remote::server_source::account_left(profile_id);
     }
     Ok(binding)
+}
+
+/// Whether the server the profile is bound to, at `bound`, is the one that was
+/// just signed in to at `settled`, by way of the addresses `passed`.
+///
+/// It is when any of them is the bound one: what answers there now is what
+/// redirected. The bound address in `https` instead of `http` ([`is_secured`])
+/// counts as the bound one, since that is what typing `https` by hand gives.
+/// The other way round is another server.
+fn is_same_server(bound: &str, passed: &[String], settled: &str) -> bool {
+    passed
+        .iter()
+        .map(String::as_str)
+        .chain([settled])
+        .any(|address| is_same_address(bound, address) || is_secured(bound, address))
+}
+
+/// Whether `address` is `bound` in `https` instead of `http`: the same host and
+/// path, and the same port or each scheme's own.
+///
+/// Both, because a bound `http://nas:80` parses as `http://nas`: the server may
+/// have kept its port (`https://nas:80`) or taken the usual one
+/// (`https://nas`), and the address does not say which.
+fn is_secured(bound: &str, address: &str) -> bool {
+    let (Ok(bound), Ok(address)) = (url::Url::parse(bound), url::Url::parse(address)) else {
+        return false;
+    };
+    let path = |url: &url::Url| url.path().trim_end_matches('/').to_owned();
+    bound.scheme() == "http"
+        && address.scheme() == "https"
+        && bound.host() == address.host()
+        && path(&bound) == path(&address)
+        && (bound.port_or_known_default() == address.port_or_known_default()
+            || (bound.port().is_none() && address.port().is_none()))
+}
+
+/// Whether two addresses are one, however each was written.
+fn is_same_address(one: &str, other: &str) -> bool {
+    match (address_parts(one), address_parts(other)) {
+        (Some(one), Some(other)) => one == other,
+        _ => one.trim_end_matches('/') == other.trim_end_matches('/'),
+    }
+}
+
+/// What tells one server's address from another's: its origin, and the path
+/// it is under.
+fn address_parts(address: &str) -> Option<(url::Origin, String)> {
+    let url = url::Url::parse(address).ok()?;
+    Some((url.origin(), url.path().trim_end_matches('/').to_owned()))
 }
 
 /// The account the profile was bound to is gone (forgotten, or another
@@ -488,7 +731,7 @@ pub async fn forget_server(state: &AppState, shown: &str) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     if binding::binding_identity(&mut tx).await?.as_deref() != Some(shown) {
         return Err(AppError::shown(
-            crate::error::ShownKind::RemoteAccountChanged,
+            ShownKind::RemoteAccountChanged,
             "another server account signed in: nothing was forgotten",
         ));
     }

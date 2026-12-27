@@ -45,6 +45,40 @@ async fn pool() -> SqlitePool {
     pool
 }
 
+/// Leave a ticket for `profile_id`'s server, and note it as out of reach: for
+/// a test outside this module that looks at what a sign-in forgets.
+pub(crate) fn remember(profile_id: i64) {
+    let mut registry = registry();
+    registry.routes.insert(
+        format!("ticket-of-{profile_id}"),
+        Route {
+            url: URL.into(),
+            minted: Instant::now(),
+            profile_id,
+            file: LibraryFile {
+                path: PathBuf::new(),
+                proved_at: None,
+            },
+            preference: TranscodePreference::OFF,
+            cache: None,
+        },
+    );
+    registry.unreachable.insert(profile_id, Instant::now());
+}
+
+/// Whether what [`remember`] left is still there: the ticket, and the server
+/// out of reach.
+pub(crate) fn remembered(profile_id: i64) -> (bool, bool) {
+    let registry = registry();
+    (
+        registry
+            .routes
+            .values()
+            .any(|route| route.profile_id == profile_id),
+        registry.is_unreachable(profile_id, Instant::now()),
+    )
+}
+
 /// A library track at `path`, linked to `remote_id` with this status and
 /// preference.
 async fn linked(pool: &SqlitePool, path: &str, remote_id: &str, status: &str, preference: &str) {

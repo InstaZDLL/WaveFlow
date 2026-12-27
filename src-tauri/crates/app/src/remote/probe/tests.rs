@@ -56,4 +56,9 @@ fn something_that_is_not_a_music_server_is_an_error() {
     assert!(classify_ping_body("<html>404</html>").is_err());
     assert!(classify_ping_body("{}").is_err());
     assert!(classify_ping_body(r#"{"hello":"world"}"#).is_err());
+    // Serde reads a struct from an array too, but neither of the two here
+    // has a default to give a value that is not there.
+    for body in ["[]", "[null]", "null", r#"{"subsonic-response":[]}"#] {
+        assert!(classify_ping_body(body).is_err(), "{body}");
+    }
 }
