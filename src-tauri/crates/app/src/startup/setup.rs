@@ -237,12 +237,14 @@ pub(crate) fn setup(
     tauri::async_runtime::block_on(async {
         let state = app.state::<AppState>();
         if let Ok((pool, profile_id)) = state.require_profile_snapshot().await {
+            // Read on its own: the restore takes the same lock.
+            let volume_writes = *crate::player_actions::volume_writes();
             commands::player::restore_profile_audio_settings(
                 &state.profile,
                 profile_id,
                 &pool,
                 &engine,
-                commands::player::VolumeRestore::Activate,
+                commands::player::SettingsRestore::Activate { volume_writes },
             )
             .await;
         }

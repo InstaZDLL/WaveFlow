@@ -288,30 +288,20 @@ pub async fn player_set_match_source_rate(
     // than a toggle that visibly refuses — and this one takes effect on
     // the next track, so there is nothing to undo in the engine when the
     // write fails. Into the profile the toggle was flipped in, or
-    // nowhere (#996): see `save_then_apply`, whose rule this follows
-    // with a profile required.
-    let (pool, written_profile) = state
-        .require_profile_pool_with_id(expected_profile_id)
-        .await?;
-    let now = chrono::Utc::now().timestamp_millis();
-    sqlx::query(
-        "INSERT INTO profile_setting (key, value, value_type, updated_at)
-             VALUES ('audio.match_source_rate', ?, 'bool', ?)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    // nowhere (#996), a profile being required.
+    save_to_profile_then_apply(
+        &state.profile,
+        expected_profile_id,
+        &[bool_row("audio.match_source_rate", enabled)],
+        || {
+            engine
+                .shared()
+                .match_source_rate
+                .store(enabled, std::sync::atomic::Ordering::Release);
+            Ok(())
+        },
     )
-    .bind(if enabled { "true" } else { "false" })
-    .bind(now)
-    .execute(&*pool)
-    .await?;
-    drop(pool);
-    crate::state::while_profile_is(&state.profile, Some(written_profile), || {
-        engine
-            .shared()
-            .match_source_rate
-            .store(enabled, std::sync::atomic::Ordering::Release);
-    })
-    .await;
-    Ok(())
+    .await
 }
 
 /// What one output device accepts — formats, rates, channels (#593).
@@ -371,26 +361,16 @@ pub async fn player_set_pause_on_device_loss(
     // the same reason: a setting that only ever lived in memory is a
     // setting the user will find undone. Bound to the profile the same
     // way too.
-    let (pool, written_profile) = state
-        .require_profile_pool_with_id(expected_profile_id)
-        .await?;
-    let now = chrono::Utc::now().timestamp_millis();
-    let stored = if enabled { "1" } else { "0" };
-    sqlx::query(
-        "INSERT INTO profile_setting (key, value, value_type, updated_at)
-             VALUES ('audio.pause_on_device_loss', ?, 'bool', ?)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    save_to_profile_then_apply(
+        &state.profile,
+        expected_profile_id,
+        &[bool_row("audio.pause_on_device_loss", enabled)],
+        || {
+            engine.set_pause_on_device_loss(enabled);
+            Ok(())
+        },
     )
-    .bind(stored)
-    .bind(now)
-    .execute(&*pool)
-    .await?;
-    drop(pool);
-    crate::state::while_profile_is(&state.profile, Some(written_profile), || {
-        engine.set_pause_on_device_loss(enabled)
-    })
-    .await;
-    Ok(())
+    .await
 }
 
 /// Keep the computer awake while music plays, or let it sleep as usual.
@@ -405,39 +385,18 @@ pub async fn player_set_keep_awake(
     enabled: bool,
     expected_profile_id: Option<i64>,
 ) -> AppResult<()> {
-    // One write at a time, end to end: two calls interleaving between the
-    // SQL write and `set_enabled` could leave the inhibitor on the value
-    // that was written first. The settings view already serializes its
-    // writes; this keeps the command right for any caller.
-    static WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _write = WRITE.lock().await;
-    // The profile the toggle was flipped in: checked and leased under the
-    // lock a profile switch takes, so a switch in flight cannot redirect
-    // the write — or the inhibitor — to the next profile.
-    let (pool, written_profile) = state
-        .require_profile_pool_with_id(expected_profile_id)
-        .await?;
-    let now = chrono::Utc::now().timestamp_millis();
-    sqlx::query(
-        "INSERT INTO profile_setting (key, value, value_type, updated_at)
-             VALUES ('playback.keep_awake', ?, 'bool', ?)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    // The inhibitor is process-wide, like the engine's settings: told only
+    // while the profile the toggle was flipped in is still the active one.
+    save_to_profile_then_apply(
+        &state.profile,
+        expected_profile_id,
+        &[bool_row("playback.keep_awake", enabled)],
+        || {
+            crate::power::set_enabled(enabled);
+            Ok(())
+        },
     )
-    .bind(if enabled { "1" } else { "0" })
-    .bind(now)
-    .execute(&*pool)
-    .await?;
-    drop(pool);
-    // The lease covered the write; the inhibitor is process-wide and needs
-    // its own ordering. Under the profile lock a switch takes for writing:
-    // applied while this is still the active profile, or not at all — a
-    // switch that got in first has run, or will run, the next profile's
-    // own restore, which must not be overwritten with this one's value.
-    crate::state::while_profile_is(&state.profile, Some(written_profile), || {
-        crate::power::set_enabled(enabled)
-    })
-    .await;
-    Ok(())
+    .await
 }
 
 /// Keep the display on while the theater view is open and the music

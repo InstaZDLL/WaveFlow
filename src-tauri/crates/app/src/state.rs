@@ -217,7 +217,8 @@ impl ActiveProfile {
         Self::new(profile_id, pool)
     }
 
-    fn lease(&self) -> ProfilePool {
+    /// The pool, leased: for a caller that holds the slot's lock itself.
+    pub(crate) fn lease(&self) -> ProfilePool {
         ProfilePool {
             pool: self.pool.clone(),
             _lease: self.leases.acquire(),

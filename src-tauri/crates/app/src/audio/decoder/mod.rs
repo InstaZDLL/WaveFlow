@@ -998,7 +998,7 @@ fn decoder_loop(
 /// rebase, seek generation and dirty flag; the next track's stream takes
 /// the speed when it opens. An episode's speed lasts as long as it decodes,
 /// so all that is kept of one here is what its load would come back at.
-fn apply_setting(cmd: &AudioCmd, shared: &SharedPlayback) -> bool {
+pub(crate) fn apply_setting(cmd: &AudioCmd, shared: &SharedPlayback) -> bool {
     match *cmd {
         AudioCmd::SetVolume(v) => shared.set_volume(v),
         AudioCmd::SetNormalize(on) => shared.normalize_enabled.store(on, Ordering::Release),
