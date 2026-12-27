@@ -45,6 +45,22 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    /// Those of a stream that is being opened: silent until it is given a
+    /// volume.
+    fn silent(delay_ms: u32) -> Arc<Self> {
+        Arc::new(Self {
+            gain_bits: AtomicU32::new(0.0_f32.to_bits()),
+            delay_ms: AtomicU32::new(delay_ms),
+            failed: AtomicBool::new(false),
+            following: AtomicBool::new(false),
+            correction_ppm: AtomicI32::new(0),
+            error_us: AtomicI32::new(0),
+            distance_us: AtomicU32::new(0),
+            placements: AtomicU32::new(0),
+            latency_us: AtomicU32::new(0),
+        })
+    }
+
     /// Its volume and delay, heard from the next period.
     pub fn set(&self, gain: f32, delay_ms: u32) {
         self.gain_bits.store(gain.to_bits(), Ordering::Relaxed);
@@ -54,6 +70,12 @@ impl Controls {
     /// Silence from the next period, reached as a slope.
     pub fn silence(&self) {
         self.gain_bits.store(0.0_f32.to_bits(), Ordering::Relaxed);
+    }
+
+    /// The gain its callback plays at.
+    #[cfg(test)]
+    pub fn gain(&self) -> f32 {
+        f32::from_bits(self.gain_bits.load(Ordering::Relaxed))
     }
 
     /// Audio-thread code: plain stores.
@@ -93,18 +115,11 @@ impl ExtraStream {
     /// Open the device `id`, and no other. Blocks until its stream plays or
     /// is refused. It plays silence until it is given a volume.
     pub fn open(id: &str, delay_ms: u32) -> Result<Self, String> {
+        // The clock every callback reads is set going here: its first
+        // reading takes a lock once, and that must not be a callback's.
+        let _ = fan_out::now_ns();
         let (source, receiver) = Handoff::new();
-        let controls = Arc::new(Controls {
-            gain_bits: AtomicU32::new(0.0_f32.to_bits()),
-            delay_ms: AtomicU32::new(delay_ms),
-            failed: AtomicBool::new(false),
-            following: AtomicBool::new(false),
-            correction_ppm: AtomicI32::new(0),
-            error_us: AtomicI32::new(0),
-            distance_us: AtomicU32::new(0),
-            placements: AtomicU32::new(0),
-            latency_us: AtomicU32::new(0),
-        });
+        let controls = Controls::silent(delay_ms);
         let (shutdown, stopped) = bounded::<()>(1);
         let (opened_tx, opened) = bounded(1);
         let parts = (receiver, controls.clone());
@@ -129,6 +144,26 @@ impl ExtraStream {
                 Err(err)
             }
             Err(_) => Err("output thread died before its stream opened".into()),
+        }
+    }
+
+    /// An output with no device behind it, for a test of the worker: a
+    /// thread that waits to be stopped, and nothing that plays.
+    #[cfg(test)]
+    pub fn without_a_device(id: &str, delay_ms: u32) -> Self {
+        let (source, _receiver) = Handoff::new();
+        let (shutdown, stopped) = bounded::<()>(1);
+        Self {
+            id: id.to_string(),
+            sample_rate: 44_100,
+            layout: ChannelLayout::from_count(2),
+            source,
+            source_of: None,
+            controls: Controls::silent(delay_ms),
+            shutdown,
+            join: std::thread::spawn(move || {
+                let _ = stopped.recv();
+            }),
         }
     }
 

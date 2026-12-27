@@ -4,7 +4,12 @@ import { Check, RadioTower } from "lucide-react";
 
 import { useKeptSetting } from "../../hooks/useKeptSetting";
 import { usePlayer } from "../../hooks/usePlayer";
-import { EXTRA_OUTPUTS, extraOutputsChange } from "../../lib/settingSources";
+import { useProfile } from "../../hooks/useProfile";
+import {
+  EXTRA_OUTPUTS,
+  extraOutputsChange,
+  extraOutputsOffNow,
+} from "../../lib/settingSources";
 import type { ExtraOutput, ExtraOutputState } from "../../lib/tauri/player";
 import type { Translator } from "../../lib/translator";
 import { ToggleSwitch } from "../common/ToggleSwitch";
@@ -46,6 +51,7 @@ export function ExtraOutputsPanel({
   const { t } = useTranslation();
   const { outputDevices } = usePlayer();
   const { value: snapshot, change } = useKeptSetting(EXTRA_OUTPUTS);
+  const profileId = useProfile().activeProfile?.id ?? null;
 
   const rows = useMemo<Row[]>(() => {
     const outputs = snapshot?.outputs ?? [];
@@ -100,10 +106,12 @@ export function ExtraOutputsPanel({
         <ToggleSwitch
           enabled={snapshot?.enabled ?? null}
           disabled={switchLocked}
-          onToggle={() =>
-            snapshot &&
-            void change(extraOutputsChange.enabled(!snapshot.enabled))
-          }
+          onToggle={() => {
+            if (!snapshot) return;
+            // Off goes to the engine at once, whatever else is being saved.
+            if (snapshot.enabled) extraOutputsOffNow(profileId);
+            void change(extraOutputsChange.enabled(!snapshot.enabled));
+          }}
           label={title}
         />
       </div>

@@ -2,7 +2,12 @@ import { useTranslation } from "react-i18next";
 import { RadioTower, X } from "lucide-react";
 
 import { useKeptSetting } from "../../hooks/useKeptSetting";
-import { EXTRA_OUTPUTS, extraOutputsChange } from "../../lib/settingSources";
+import { useProfile } from "../../hooks/useProfile";
+import {
+  EXTRA_OUTPUTS,
+  extraOutputsChange,
+  extraOutputsOffNow,
+} from "../../lib/settingSources";
 
 /**
  * The player bar's marker for the simultaneous audio outputs: there for
@@ -12,13 +17,19 @@ import { EXTRA_OUTPUTS, extraOutputsChange } from "../../lib/settingSources";
  *
  * Shown while they are on even when none of them plays yet (a device that
  * is away, an exclusive track): they start again by themselves, which is
- * exactly what must not go unseen. It is fainter then. And shown until the
- * engine has answered that they are off: a click turns the switch off on
- * screen at once, while a device still reads as playing until then.
+ * exactly what must not go unseen. It is fainter then. A click turns the
+ * switch off on screen at once, and the marker stays for as long as a
+ * device still reads as playing, which is until the engine has answered.
+ * With none playing yet (devices still starting, or away) it goes with the
+ * click: nothing was reaching them.
+ *
+ * The click reaches the engine at once, whatever else is being saved
+ * (`extraOutputsOffNow`).
  */
 export function ExtraOutputsIndicator() {
   const { t } = useTranslation();
   const { value: snapshot, change } = useKeptSetting(EXTRA_OUTPUTS);
+  const profileId = useProfile().activeProfile?.id ?? null;
   if (!snapshot) return null;
   const playing = snapshot.outputs.filter(
     (output) => output.state === "playing",
@@ -42,7 +53,10 @@ export function ExtraOutputsIndicator() {
   return (
     <button
       type="button"
-      onClick={() => void change(extraOutputsChange.enabled(false))}
+      onClick={() => {
+        extraOutputsOffNow(profileId);
+        void change(extraOutputsChange.enabled(false));
+      }}
       aria-label={label}
       title={label}
       data-extra-outputs={playing.length > 0 ? "playing" : "waiting"}

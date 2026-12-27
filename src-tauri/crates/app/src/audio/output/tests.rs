@@ -155,8 +155,10 @@ fn shared_with_outputs_on() -> SharedPlayback {
 
     let shared = SharedPlayback::new();
     let devices = Choices::parse(r#"[{"id": "cable", "selected": true}]"#);
-    shared.extra_outputs.load_profile(1, devices);
-    shared.extra_outputs.apply(None, Some(true));
+    let asked_at = shared.extra_outputs.offs();
+    shared
+        .extra_outputs
+        .apply_for(1, devices, Some(true), asked_at);
     shared
 }
 

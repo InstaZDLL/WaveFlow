@@ -294,6 +294,19 @@ function withExtraOutput(
   return { ...snapshot, outputs, enabled };
 }
 
+/**
+ * Turn the simultaneous outputs off now, around the store, before the
+ * same change is handed to it. The store sends one write at a time, so an
+ * "off" given to it alone would wait behind a write still on its way (a
+ * volume being saved while a scan keeps the database busy, a turn-on still
+ * reading its devices), and the music would go on reaching the other
+ * device meanwhile. The backend takes this one without waiting for
+ * anything; what it refuses, the store's own write reports.
+ */
+export function extraOutputsOffNow(profileId: number | null): void {
+  void playerSetExtraOutputsEnabled(false, profileId).catch(() => {});
+}
+
 /** The changes of [`EXTRA_OUTPUTS`]. Each command answers with where
  *  things stand, which is what the store then holds. */
 export const extraOutputsChange = {

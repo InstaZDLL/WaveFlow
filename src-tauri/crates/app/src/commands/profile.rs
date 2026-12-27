@@ -233,6 +233,9 @@ pub async fn switch_profile(
     let on_swap = || {
         engine.drop_held_seek();
         volume_writes.store(*crate::player_actions::volume_writes(), Ordering::Release);
+        // Off once more, now that no order can turn them on for the
+        // profile being left.
+        crate::commands::player::extra_outputs_left_in_swap(&engine.shared().extra_outputs);
     };
     if let Err(err) = state.activate_profile_with(profile_id, on_swap).await {
         // Nothing was swapped: the profile being left is still the

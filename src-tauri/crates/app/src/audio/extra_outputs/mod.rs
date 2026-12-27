@@ -26,7 +26,10 @@
 //!
 //! [`ExtraOutputs`] holds what is asked for; the worker thread makes the
 //! devices match it ([`ExtraOutputs::reconcile`]), again each time it is
-//! woken, so a change that lands while it works is simply seen next.
+//! woken, so a change that lands while it works is simply seen next. A pass
+//! opens one device at most, and last: the outputs that are open have their
+//! history and their volume before the worker waits on a driver, and the
+//! next device is opened by a pass that has read the selection again.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -60,6 +63,19 @@ pub const SUPPORTED: bool = cfg!(any(target_os = "windows", target_os = "macos")
 /// worker meanwhile: a device that fails as soon as it plays must not be
 /// opened in a loop.
 const RETRY: Duration = Duration::from_secs(5);
+
+/// How a pass opens the device `id` with a delay in milliseconds: the
+/// worker's is [`ExtraStream::open`], a test's opens no sound card.
+type Opener<'a> = &'a mut dyn FnMut(&str, u32) -> Result<ExtraStream, String>;
+
+/// What one pass of the worker found.
+struct Pass {
+    /// A device is missing, and is tried again later.
+    missing: bool,
+    /// It opened a device, or tried to: the next pass is due at once, for
+    /// that output's history and volume and for the next device.
+    again: bool,
+}
 
 /// How often the worker looks at its open outputs for one that failed. A
 /// stream's error callback only raises a flag: on some backends it runs on
@@ -175,6 +191,14 @@ pub struct ExtraOutputs {
     /// third term of what is heard between the two.
     main_latency_us: AtomicU32,
     link_ids: AtomicU64,
+    /// How many times the outputs were turned off without waiting for a
+    /// turn ([`Self::turn_off`], [`Self::profile_left`]): an order to turn
+    /// them on that was given before the last of them does not turn them on
+    /// after it ([`Self::apply_for`]). An off that takes its turn like the
+    /// other changes (a reset, the last device unticked) is not counted: it
+    /// is already in order with them, and counting it would undo a turn-on
+    /// asked for after it. Moved under the lock of `inner`.
+    offs: AtomicU64,
     /// [`SUPPORTED`], but for a test, which runs the rules on every system.
     supported: bool,
     /// Whether devices are really opened: not where they are not supported,
@@ -200,6 +224,12 @@ impl ExtraOutputs {
         Self::with(SUPPORTED || cfg!(test), SUPPORTED && cfg!(not(test)))
     }
 
+    /// The rules with nothing opened, for a test: supported, and no worker.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> Arc<Self> {
+        Self::with(true, false)
+    }
+
     fn with(supported: bool, opens_devices: bool) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(Inner {
@@ -218,6 +248,7 @@ impl ExtraOutputs {
             open: AtomicUsize::new(0),
             main_latency_us: AtomicU32::new(0),
             link_ids: AtomicU64::new(0),
+            offs: AtomicU64::new(0),
             supported,
             opens_devices,
             app: OnceLock::new(),
@@ -266,6 +297,8 @@ impl ExtraOutputs {
     /// which is how the player is muted; otherwise what the sleep timer's
     /// fade leaves. The volume itself is not in it: each added output has
     /// its own.
+    ///
+    /// Audio-thread code: two atomic loads.
     pub fn copy_level(&self, main_volume: f32) -> f32 {
         if main_volume == 0.0 || !self.live.load(Ordering::Acquire) {
             0.0
@@ -344,40 +377,104 @@ impl ExtraOutputs {
         self.announce();
     }
 
-    /// The active profile is being left: its outputs go silent now and
-    /// close, before the next profile is there to play anything. Whichever
-    /// profile comes next, the one just left included, is loaded with the
-    /// switch off.
-    pub fn profile_left(self: &Arc<Self>) {
+    /// The devices of profile `profile_id` could not be read. If they are
+    /// the ones held already, nothing changes. Otherwise the outputs go off
+    /// with no device, and no profile is taken as loaded, so that the next
+    /// restore reads them again: held as loaded, a row that could not be
+    /// read once would leave the list empty for the whole session.
+    pub fn load_failed(self: &Arc<Self>, profile_id: i64) {
         {
             let mut inner = self.lock();
+            if inner.profile_id == Some(profile_id) {
+                return;
+            }
             inner.profile_id = None;
             inner.enabled = false;
+            inner.choices = Choices::default();
             self.settle(&inner);
         }
         self.wake();
         self.announce();
     }
 
-    /// The devices as they were just saved, and the switch if it moves with
-    /// them.
-    pub fn apply(self: &Arc<Self>, choices: Option<Choices>, enabled: Option<bool>) {
+    /// The active profile is being left: its outputs go silent now and
+    /// close, before the next profile is there to play anything. Whichever
+    /// profile comes next, the one just left included, is loaded with the
+    /// switch off.
+    ///
+    /// A switch calls it twice: as it begins, and again in the swap itself,
+    /// under the profile's write lock. Between the two the profile being
+    /// left is still the active one, and an order to turn its outputs on is
+    /// still taken; after the second, none is.
+    pub fn profile_left(self: &Arc<Self>) {
         {
             let mut inner = self.lock();
-            if let Some(choices) = choices {
-                inner.choices = choices;
-            }
-            if let Some(enabled) = enabled {
-                inner.enabled = enabled && self.supported;
-            }
-            // Nothing selected is nothing to keep on.
-            if inner.choices.selected().next().is_none() {
-                inner.enabled = false;
-            }
+            inner.profile_id = None;
+            inner.enabled = false;
+            self.offs.fetch_add(1, Ordering::AcqRel);
             self.settle(&inner);
         }
         self.wake();
         self.announce();
+    }
+
+    /// The count an order to turn the outputs on reads as it is given, and
+    /// hands to [`Self::apply_for`].
+    pub fn offs(&self) -> u64 {
+        self.offs.load(Ordering::Acquire)
+    }
+
+    /// Turn the outputs off, now: silence from the next period, whatever
+    /// else is on its way. An order to turn them on that was given before
+    /// this one, and is still reading its devices, no longer turns them on.
+    pub fn turn_off(self: &Arc<Self>) {
+        {
+            let mut inner = self.lock();
+            inner.enabled = false;
+            self.offs.fetch_add(1, Ordering::AcqRel);
+            self.settle(&inner);
+        }
+        self.wake();
+        self.announce();
+    }
+
+    /// The devices of profile `profile_id` as they were just read from its
+    /// row or saved into it, and the switch if it moves with them. They are
+    /// the ones held from here on: a restore of that profile has nothing to
+    /// load, and does not turn the switch off.
+    ///
+    /// `offs_seen` is [`Self::offs`] as the order was given: turning the
+    /// outputs on does nothing if they were turned off since, however long
+    /// the order waited for its devices.
+    pub fn apply_for(
+        self: &Arc<Self>,
+        profile_id: i64,
+        choices: Choices,
+        enabled: Option<bool>,
+        offs_seen: u64,
+    ) {
+        {
+            let mut inner = self.lock();
+            inner.profile_id = Some(profile_id);
+            inner.choices = choices;
+            let overtaken = self.offs.load(Ordering::Acquire) != offs_seen;
+            self.switch(&mut inner, enabled.filter(|on| !on || !overtaken));
+        }
+        self.wake();
+        self.announce();
+    }
+
+    /// Move the switch if asked, keep it off without a device, and have it
+    /// heard.
+    fn switch(&self, inner: &mut Inner, enabled: Option<bool>) {
+        if let Some(enabled) = enabled {
+            inner.enabled = enabled && self.supported;
+        }
+        // Nothing selected is nothing to keep on.
+        if inner.choices.selected().next().is_none() {
+            inner.enabled = false;
+        }
+        self.settle(inner);
     }
 
     /// A main output is about to open its stream: its place among the
@@ -495,8 +592,16 @@ impl ExtraOutputs {
         let mut copied: Option<Copied> = None;
         let mut not_before: Vec<(String, Instant)> = Vec::new();
         let mut logged = Instant::now();
+        let mut opener = |id: &str, delay_ms: u32| ExtraStream::open(id, delay_ms);
         loop {
-            let missing = self.reconcile(&mut open, &mut copied, &mut not_before);
+            let pass = self.reconcile(&mut open, &mut copied, &mut not_before, &mut opener);
+            if pass.again {
+                // At most once per device that is asked for and not open:
+                // each such pass leaves one of them open, or not to be tried
+                // again for a while.
+                continue;
+            }
+            let missing = pass.missing;
             if !open.is_empty() && logged.elapsed() >= LOG_EVERY {
                 tracing::info!(
                     latency_us = self.main_latency_us.load(Ordering::Relaxed),
@@ -518,15 +623,24 @@ impl ExtraOutputs {
         self.open.store(0, Ordering::Release);
     }
 
-    /// One pass of the worker. Returns whether a device is missing, which
-    /// is tried again later. `not_before` is when each device that failed
-    /// may be tried again.
+    /// One pass of the worker: close what is no longer asked for, give the
+    /// open outputs their history and their volume, then open one device at
+    /// most. `not_before` is when each device that failed may be tried
+    /// again.
+    ///
+    /// Opening comes last and one device at a time, because an open blocks
+    /// for as long as its driver takes: the outputs that are open are served
+    /// first, and the next device is opened by a pass that has read again
+    /// what is asked for, so one that was unticked meanwhile is not opened.
+    /// What still waits behind an open is a main output replaced during it,
+    /// whose history the open outputs get when it returns.
     fn reconcile(
         &self,
         open: &mut Vec<ExtraStream>,
         copied: &mut Option<Copied>,
         not_before: &mut Vec<(String, Instant)>,
-    ) -> bool {
+        opener: Opener<'_>,
+    ) -> Pass {
         let (wanted, main) = {
             let inner = self.lock();
             let blocked = inner
@@ -545,7 +659,6 @@ impl ExtraOutputs {
                 .iter()
                 .any(|(choice, wanted)| choice.id == id && *wanted == Wanted::Open)
         };
-        let now = Instant::now();
         // A device that is no longer asked for starts afresh the next time.
         not_before.retain(|(id, _)| to_open(id));
 
@@ -558,7 +671,10 @@ impl ExtraOutputs {
             }
             if keep {
                 tracing::warn!(device = %stream.id, "simultaneous outputs: device lost");
-                not_before.push((stream.id.clone(), now + RETRY));
+                // Counted from here, where the failure is seen, and the
+                // only wait on record for it.
+                not_before.retain(|(id, _)| *id != stream.id);
+                not_before.push((stream.id.clone(), Instant::now() + RETRY));
             } else {
                 tracing::info!(device = %stream.id, "simultaneous outputs: device closed");
             }
@@ -566,11 +682,27 @@ impl ExtraOutputs {
         }
         self.open.store(open.len(), Ordering::Release);
 
+        // What each device is doing, and which ones are to be opened.
+        let now = Instant::now();
+        let mut to_try = Vec::new();
         let mut states = Vec::with_capacity(wanted.len());
         for (choice, wanted) in &wanted {
             let state = match wanted {
                 Wanted::SameAsMain => OutputState::SameAsMain,
-                Wanted::Open => self.keep_open(choice, open, not_before, now),
+                Wanted::Open if open.iter().any(|stream| stream.id == choice.id) => {
+                    OutputState::Playing
+                }
+                Wanted::Open
+                    if not_before
+                        .iter()
+                        .any(|(id, until)| *id == choice.id && now < *until) =>
+                {
+                    OutputState::Missing
+                }
+                Wanted::Open => {
+                    to_try.push(choice);
+                    OutputState::Starting
+                }
             };
             states.push((choice.id.clone(), state));
         }
@@ -625,37 +757,39 @@ impl ExtraOutputs {
         if changed {
             self.announce();
         }
-        missing
+        // The one that has waited longest: a device that never failed, else
+        // the one whose last failure is the oldest. In the order they are
+        // listed, two devices that take longer to fail than their wait
+        // lasts would be tried in turn for ever, and a third never.
+        let next = to_try.into_iter().min_by_key(|choice| {
+            not_before
+                .iter()
+                .find(|(id, _)| *id == choice.id)
+                .map(|(_, until)| *until)
+        });
+        let again = next.is_some_and(|choice| self.open_one(choice, open, not_before, opener));
+        Pass { missing, again }
     }
 
-    /// Have the device of `choice` open: adjusted if it is, opened if it
-    /// may be.
-    fn keep_open(
+    /// Open the device of `choice`, unless the outputs are no longer to
+    /// play. Returns whether it tried: the pass that follows shows how it
+    /// went, and gives an output that opened its history and its volume.
+    fn open_one(
         &self,
         choice: &OutputChoice,
         open: &mut Vec<ExtraStream>,
         not_before: &mut Vec<(String, Instant)>,
-        now: Instant,
-    ) -> OutputState {
-        if open.iter().any(|stream| stream.id == choice.id) {
-            return OutputState::Playing;
-        }
-        if not_before
-            .iter()
-            .any(|(id, until)| *id == choice.id && now < *until)
-        {
-            return OutputState::Missing;
-        }
+        opener: Opener<'_>,
+    ) -> bool {
         // Asked again now, since the last open may have taken seconds: the
         // switch went off, or an exclusive open is waiting for these to
         // close. Counted before it opens, for the same wait.
         if !Self::is_live(&self.lock()) {
-            return OutputState::Starting;
+            return false;
         }
         self.open.fetch_add(1, Ordering::AcqRel);
-        // Silent until this pass ends and gives it the volume asked for by
-        // then.
-        match ExtraStream::open(&choice.id, choice.delay_ms) {
+        // Silent until the next pass gives it the volume asked for by then.
+        match opener(&choice.id, choice.delay_ms) {
             Ok(stream) => {
                 tracing::info!(
                     device = %stream.id,
@@ -663,18 +797,22 @@ impl ExtraOutputs {
                     channels = stream.layout.channels(),
                     "simultaneous outputs: device opened"
                 );
+                // What it waited for after an earlier failure is over with:
+                // left on record, it would order its next one.
+                not_before.retain(|(id, _)| *id != choice.id);
                 open.push(stream);
-                OutputState::Playing
             }
             Err(err) => {
                 self.open.fetch_sub(1, Ordering::AcqRel);
                 not_before.retain(|(id, _)| *id != choice.id);
-                not_before.push((choice.id.clone(), now + RETRY));
+                // Counted from the failure, not from the start of an open
+                // that may have taken longer than the wait itself.
+                not_before.push((choice.id.clone(), Instant::now() + RETRY));
                 // Every few seconds while it is away: not a line each time.
                 tracing::debug!(device = %choice.id, %err, "simultaneous outputs: device not opened");
-                OutputState::Missing
             }
         }
+        true
     }
 }
 
