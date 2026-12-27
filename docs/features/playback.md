@@ -667,7 +667,7 @@ What follows from reading **behind** the main output rather than beside it: a pa
 
 **The commands** are in a file of their own, [`commands/player/extra_outputs.rs`](../../src-tauri/crates/app/src/commands/player/extra_outputs.rs): `player_get_extra_outputs`, `player_set_extra_outputs_enabled` (not saved), `player_set_extra_output` (one device: selected, volume, delay, each optional) and `player_reset_extra_outputs`. Each takes the `expected_profile_id` the other engine setters take, waits for a turn of its own (the row is read, changed and written again), saves before the engine gets anything, and answers with a snapshot; every change, the engine's own included (a device lost, an exclusive track), is announced on `player:extra-outputs`. Deselecting the last device turns the outputs off; selecting one never turns them on. Turning them off, deselecting a device and moving a volume or a delay are heard at once, whatever the thread that opens the devices is doing.
 
-**In the log**, at `info`: each device opened or lost, and once a minute how each open one follows the main output (`correction_ppm`, `off_by_us`, `placements`), which is what a report of two devices drifting apart needs.
+**In the log**, at `info`: each device opened or lost, and once a minute how each open one follows the main output (`correction_ppm`, `off_by_us`, `placements`, the `distance_us` it holds and its stream's own `latency_us`), which is what a report of two devices drifting apart, or of one heard late, needs.
 
 ## Output-stream lifecycle & recovery
 

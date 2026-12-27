@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::drift::DriftControl;
 use super::sinc::{dot, SincTable};
-use super::tap::{Tap, MAX_DELAY_MS};
+use super::tap::{RecentSizes, Tap, MAX_DELAY_MS, RECENT_PERIODS};
 use crate::playback::channels::{ChannelLayout, ChannelMixer};
 
 /// Length of the fade into and out of silence, the main output's own.
@@ -23,6 +23,13 @@ const SLACK_MAX_MS: f64 = 80.0;
 /// late, and the next one finds the distance as it was.
 const JUMP_S: f64 = 0.030;
 const JUMP_PERIODS: u32 = 4;
+
+/// Callbacks, on each side, before a follower takes its first place. A
+/// shared-mode stream starts by filling its whole buffer, 150 ms of it on a
+/// virtual cable: taken for a period, that one callback put the follower
+/// that much further behind for as long as it played. One more than the
+/// sizes are judged over, so that it has left them by then.
+const SETTLING: u32 = RECENT_PERIODS as u32 + 1;
 
 /// A main output that has written nothing for this long is not playing.
 const STALLED_NS: u64 = 200_000_000;
@@ -133,6 +140,8 @@ pub struct Heard {
     pub correction_ppm: f64,
     /// How far from its place it was, in seconds.
     pub error_s: f64,
+    /// The distance it holds behind the main output, in seconds.
+    pub distance_s: f64,
     /// Times it took its place again since it was made, the first included.
     pub placements: u32,
 }
@@ -183,8 +192,11 @@ pub struct Follower {
     distance: f64,
     delay_ms: u32,
     slack_ms: f64,
-    /// The longest period asked of this output, in frames.
-    longest_period: usize,
+    /// The size of the recent periods asked of this output, in frames.
+    period: u32,
+    sizes: RecentSizes,
+    /// Periods asked of it so far.
+    calls: u32,
     fade: u32,
     fade_frames: u32,
     /// Fade out, then take a new place.
@@ -210,7 +222,9 @@ impl Follower {
             distance: 0.0,
             delay_ms: 0,
             slack_ms: SLACK_MS,
-            longest_period: 0,
+            period: 0,
+            sizes: RecentSizes::default(),
+            calls: 0,
             fade: 0,
             fade_frames: (sample_rate * FADE_MS / 1000).max(1),
             leaving: false,
@@ -264,7 +278,8 @@ impl Follower {
             .iter_mut()
             .for_each(|slot| put(slot, 0.0));
         let out = &mut out[..frames * self.channels];
-        self.longest_period = self.longest_period.max(frames);
+        self.period = self.sizes.note(frames);
+        self.calls = self.calls.saturating_add(1);
         let start_gain = self.gain.unwrap_or(cue.gain);
         self.gain = Some(cue.gain);
         let slope = (cue.gain - start_gain) / frames.max(1) as f32;
@@ -319,18 +334,18 @@ impl Follower {
         let stalled = age > STALLED_NS;
         // Where the main output is now. It cannot be more than a period past
         // its last stamp, or that would not be its last.
-        let ahead = (age as f64 * 1e-9 * rate).min(f64::from(source.tap.longest_write()) * 1.5);
+        let ahead = (age as f64 * 1e-9 * rate).min(f64::from(source.tap.write_size()) * 1.5);
         let head = stamp.frames as f64 + ahead;
 
         if self.phase == Phase::Waiting {
             self.leaving = false;
             self.off_place = 0;
-            if stalled {
+            if stalled || self.calls < SETTLING || source.tap.periods() < SETTLING {
                 return 0;
             }
             self.delay_ms = delay_ms;
-            self.distance = (f64::from(source.tap.longest_write()) + half) / rate
-                + self.longest_period as f64 / f64::from(self.sample_rate)
+            self.distance = (f64::from(source.tap.write_size()) + half) / rate
+                + f64::from(self.period) / f64::from(self.sample_rate)
                 + f64::from(FADE_MS) * 1e-3
                 + self.slack_ms * 1e-3
                 + f64::from(delay_ms) * 1e-3;
@@ -471,6 +486,7 @@ impl Follower {
             following,
             correction_ppm: self.correction * 1e6,
             error_s: self.drift.error(),
+            distance_s: self.distance,
             placements: self.placements,
         }
     }

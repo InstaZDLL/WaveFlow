@@ -96,9 +96,9 @@ impl SincTable {
 ///
 /// Written as plain indexed loops, here and in [`SincTable::at`], on
 /// purpose: this runs for every sample of every added output, in its audio
-/// callback, and a debug build has to keep up too. Chained iterators cost
-/// that build ten times more, which was heard as an output that kept
-/// falling behind. Eight sums side by side are what an optimised build
+/// callback, and a debug build has to keep up too. With chained iterators
+/// a follower cost that build five times more, which was heard as an output
+/// that kept falling behind. Eight sums side by side are what an optimised build
 /// turns into vector instructions.
 pub fn dot(a: &[f32], b: &[f32]) -> f32 {
     let len = a.len().min(b.len());

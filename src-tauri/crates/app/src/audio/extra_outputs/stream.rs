@@ -31,11 +31,17 @@ pub(super) struct Controls {
     failed: AtomicBool,
     /// What its last period did ([`Heard`]), for the worker's log: whether
     /// it follows, its correction in millionths, how far from its place it
-    /// is in microseconds, and how many times it took its place.
+    /// is and the distance it holds behind the main output, in
+    /// microseconds, and how many times it took its place.
     following: AtomicBool,
     correction_ppm: AtomicI32,
     error_us: AtomicI32,
+    distance_us: AtomicU32,
     placements: AtomicU32,
+    /// How long a sample handed to this stream takes to be heard, as its
+    /// backend last said, in microseconds. With the distance, it is what a
+    /// measured gap between two devices is made of.
+    latency_us: AtomicU32,
 }
 
 impl Controls {
@@ -50,8 +56,16 @@ impl Controls {
         self.gain_bits.store(0.0_f32.to_bits(), Ordering::Relaxed);
     }
 
-    /// Audio-thread code: four plain stores.
-    fn note(&self, heard: Heard) {
+    /// Audio-thread code: plain stores.
+    fn note(&self, heard: Heard, latency: Option<Duration>) {
+        self.distance_us
+            .store((heard.distance_s * 1e6).round() as u32, Ordering::Relaxed);
+        if let Some(latency) = latency {
+            self.latency_us.store(
+                u32::try_from(latency.as_micros()).unwrap_or(u32::MAX),
+                Ordering::Relaxed,
+            );
+        }
         self.following.store(heard.following, Ordering::Relaxed);
         self.correction_ppm
             .store(heard.correction_ppm.round() as i32, Ordering::Relaxed);
@@ -87,7 +101,9 @@ impl ExtraStream {
             following: AtomicBool::new(false),
             correction_ppm: AtomicI32::new(0),
             error_us: AtomicI32::new(0),
+            distance_us: AtomicU32::new(0),
             placements: AtomicU32::new(0),
+            latency_us: AtomicU32::new(0),
         });
         let (shutdown, stopped) = bounded::<()>(1);
         let (opened_tx, opened) = bounded(1);
@@ -134,6 +150,8 @@ impl ExtraStream {
             following = self.controls.following.load(Ordering::Relaxed),
             correction_ppm = self.controls.correction_ppm.load(Ordering::Relaxed),
             off_by_us = self.controls.error_us.load(Ordering::Relaxed),
+            distance_us = self.controls.distance_us.load(Ordering::Relaxed),
+            latency_us = self.controls.latency_us.load(Ordering::Relaxed),
             placements = self.controls.placements.load(Ordering::Relaxed),
             "simultaneous outputs: following the main output"
         );
@@ -251,7 +269,7 @@ where
     device
         .build_output_stream(
             config,
-            move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
+            move |out: &mut [T], info: &cpal::OutputCallbackInfo| {
                 // Another main output's history is taken once this one has
                 // faded out of the last.
                 if source.pending() && follower.leave() {
@@ -268,7 +286,8 @@ where
                     follower.render(source.get(), out, fan_out::now_ns(), cue, |slot, value| {
                         *slot = T::from_sample(value.clamp(-1.0, ceiling));
                     });
-                controls.note(heard);
+                let stamp = info.timestamp();
+                controls.note(heard, stamp.playback.checked_duration_since(stamp.callback));
             },
             on_error,
             None,

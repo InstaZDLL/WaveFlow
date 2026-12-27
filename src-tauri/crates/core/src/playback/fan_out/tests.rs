@@ -15,6 +15,9 @@ struct Device {
     ppm: f64,
     period: usize,
     jitter_ns: u64,
+    /// Frames its very first callback asks for, when that is not a period:
+    /// a shared-mode stream starts by filling its whole buffer.
+    first_fill: Option<usize>,
     /// Asks, each time it is called, for what its clock has played since
     /// the last time, as a shared-mode stream does: a late callback is a
     /// long one, and two in a row make a short one.
@@ -29,6 +32,7 @@ impl Device {
             ppm,
             period: rate as usize / 100,
             jitter_ns: 0,
+            first_fill: None,
             by_the_clock: false,
         }
     }
@@ -150,7 +154,9 @@ impl Pair {
         let mut out = vec![0.0_f32; self.other.rate as usize * channels];
         while self.main_at.min(self.other_at) < until {
             if self.main_at <= self.other_at {
-                let frames = if self.main.by_the_clock {
+                let frames = if let Some(fill) = self.main.first_fill.take() {
+                    fill
+                } else if self.main.by_the_clock {
                     (self.main.played(self.main_at)
                         - self.source_frame.min(self.main.played(self.main_at)))
                         as usize
@@ -171,7 +177,9 @@ impl Pair {
                     + self.main.due(self.main_n) as u64
                     + self.noise.below(self.main.jitter_ns);
             } else {
-                let frames = if self.other.by_the_clock {
+                let frames = if let Some(fill) = self.other.first_fill.take() {
+                    fill
+                } else if self.other.by_the_clock {
                     let played = self.other.played(self.other_at);
                     ((played - self.other_frames.min(played)) as usize)
                         .min(self.other.rate as usize)
@@ -274,9 +282,10 @@ fn a_follower_plays_the_same_sound_at_another_rate() {
     ] {
         for freq in [997.0, 10_007.0] {
             let mut pair = Pair::mono(Device::at(main_rate, 0.0), Device::at(other_rate, 0.0));
-            let from = START_NS + 300_000_000;
+            // Past the first place, which waits for both streams to settle.
+            let from = START_NS + 900_000_000;
             let mut kept = Vec::new();
-            pair.run(0.6, sine(freq, main_rate), |at, out, _| {
+            pair.run(1.2, sine(freq, main_rate), |at, out, _| {
                 if at >= from {
                     kept.extend(out.iter().map(|v| f64::from(*v)));
                 }
@@ -309,7 +318,7 @@ fn channels_are_fitted_to_the_followers_layout() {
         let mut pair = Pair::new(device, device, layout, output);
         let mut last = vec![0.0; to];
         pair.run(
-            0.5,
+            1.2,
             |_, channel| level(channel),
             |_, out, _| {
                 last.copy_from_slice(&out[out.len() - to..]);
@@ -511,9 +520,9 @@ fn a_main_output_that_stops_leaves_silence_and_comes_back_faded() {
         pair.main_held_until = pair.main_at + 1_000_000_000;
     }
     assert!(steps.largest < own_step(97.0, 8_000), "{}", steps.largest);
-    // Two holes of a second, in periods of 10 ms, and nothing played twice
-    // to fill them.
-    assert!((195..=215).contains(&silent), "{silent} silent periods");
+    // The 65 periods before its first place, then two holes of a second,
+    // in periods of 10 ms, and nothing played twice to fill them.
+    assert!((260..=280).contains(&silent), "{silent} silent periods");
     assert_eq!(last.placements, 3);
     assert!(last.following);
 }
@@ -686,7 +695,35 @@ fn a_tap_gives_back_what_was_written_until_it_is_overwritten() {
     tap.read(next - 16_000, &mut out).expect("two seconds back");
     assert_eq!(out[0], (next - 16_000) as f32);
     assert_eq!(tap.read(0, &mut out), Err(Miss::Gone));
-    assert_eq!(tap.longest_write(), 80);
+    assert_eq!(tap.write_size(), 80);
+    assert_eq!(tap.periods(), 500);
+    // A read across the place where the history wraps, in whole frames: the
+    // second channel stays the second.
+    tap.read(16_384 * 2 - 4, &mut out).expect("still held");
+    let wrap = (16_384 * 2 - 4) as f32;
+    assert_eq!(
+        out,
+        [
+            wrap,
+            -wrap,
+            wrap + 1.0,
+            -wrap - 1.0,
+            wrap + 2.0,
+            -wrap - 2.0,
+            wrap + 3.0,
+            -wrap - 3.0
+        ]
+    );
+
+    // A period that stood out is forgotten once it is 64 periods old.
+    write_numbered(&mut writer, next, 4_000, 0);
+    assert_eq!(tap.write_size(), 4_000);
+    for _ in 0..63 {
+        write_numbered(&mut writer, 0, 80, 0);
+    }
+    assert_eq!(tap.write_size(), 4_000);
+    write_numbered(&mut writer, 0, 80, 0);
+    assert_eq!(tap.write_size(), 80);
 }
 
 #[test]
@@ -1062,5 +1099,25 @@ fn irregular_callbacks_are_followed_from_one_place() {
             (last.correction_ppm + ppm).abs() < 300.0,
             "{ppm} ppm: {last:?}"
         );
+    }
+}
+
+#[test]
+fn a_stream_that_starts_by_filling_its_buffer_is_not_followed_from_that_far() {
+    // A shared-mode stream's first callback asks for its whole buffer, 150 ms
+    // of it on a virtual cable, and never again for more than a period.
+    let quick = Device::at(8_000, 0.0);
+    let filled = Device {
+        first_fill: Some(1_200),
+        ..quick
+    };
+    for (main, other, what) in [
+        (quick, filled, "the follower's"),
+        (filled, quick, "the main output's"),
+    ] {
+        let mut pair = Pair::mono(main, other);
+        let seen = distances(&mut pair, 3.0);
+        let (_, settled) = seen[seen.len() - 1];
+        assert!(settled < 45.0, "{what} first fill: {settled} ms behind");
     }
 }

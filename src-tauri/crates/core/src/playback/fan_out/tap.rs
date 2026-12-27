@@ -20,6 +20,45 @@ pub const MAX_DELAY_MS: u32 = 1_000;
 /// follower's own margin and a late callback on top.
 const HISTORY_MS: u64 = MAX_DELAY_MS as u64 + 1_000;
 
+/// Periods a stream's size is judged over, on either side: the largest of
+/// the last this many. Long enough to hold what an irregular driver does,
+/// and short enough that a stream's first callback, which fills its whole
+/// buffer (150 ms of it on a virtual cable), is forgotten within a second.
+pub const RECENT_PERIODS: usize = 64;
+
+/// The largest of the last [`RECENT_PERIODS`] sizes noted.
+#[derive(Debug, Clone)]
+pub struct RecentSizes {
+    sizes: [u32; RECENT_PERIODS],
+    next: usize,
+}
+
+impl Default for RecentSizes {
+    fn default() -> Self {
+        Self {
+            sizes: [0; RECENT_PERIODS],
+            next: 0,
+        }
+    }
+}
+
+impl RecentSizes {
+    /// Note one more size, and return the largest of the recent ones.
+    pub fn note(&mut self, frames: usize) -> u32 {
+        self.sizes[self.next] = u32::try_from(frames).unwrap_or(u32::MAX);
+        self.next = (self.next + 1) % RECENT_PERIODS;
+        let mut largest = 0;
+        let mut at = 0;
+        while at < RECENT_PERIODS {
+            if self.sizes[at] > largest {
+                largest = self.sizes[at];
+            }
+            at += 1;
+        }
+        largest
+    }
+}
+
 /// Why a read gave nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Miss {
@@ -54,9 +93,9 @@ pub struct Tap {
     stamp_seq: AtomicU32,
     stamp_frames: AtomicU64,
     stamp_ns: AtomicU64,
-    /// The longest single write so far, in frames: how far the count can
-    /// jump at once.
-    longest_write: AtomicU32,
+    /// The size of the writer's recent periods, in frames
+    /// ([`RecentSizes`]): how far the count jumps at once.
+    write_size: AtomicU32,
 }
 
 impl Tap {
@@ -84,7 +123,7 @@ impl Tap {
             stamp_seq: AtomicU32::new(0),
             stamp_frames: AtomicU64::new(0),
             stamp_ns: AtomicU64::new(0),
-            longest_write: AtomicU32::new(0),
+            write_size: AtomicU32::new(0),
         })
     }
 
@@ -105,8 +144,14 @@ impl Tap {
         self.written.load(Ordering::Acquire)
     }
 
-    pub fn longest_write(&self) -> u32 {
-        self.longest_write.load(Ordering::Relaxed)
+    /// The size of the writer's recent periods, in frames.
+    pub fn write_size(&self) -> u32 {
+        self.write_size.load(Ordering::Relaxed)
+    }
+
+    /// Periods written since the tap was made (it wraps after months).
+    pub fn periods(&self) -> u32 {
+        self.stamp_seq.load(Ordering::Acquire) / 2
     }
 
     /// The writer's last stamp, or `None` before the first, and when the
@@ -167,11 +212,15 @@ impl Tap {
 /// stream and its callback alone calls it.
 pub struct TapWriter {
     tap: Arc<Tap>,
+    sizes: RecentSizes,
 }
 
 impl TapWriter {
     pub fn new(tap: Arc<Tap>) -> Self {
-        Self { tap }
+        Self {
+            tap,
+            sizes: RecentSizes::default(),
+        }
     }
 
     /// Add one period of `frames` frames, handed over from `now_ns` on.
@@ -181,6 +230,8 @@ impl TapWriter {
     /// Audio-thread code: plain atomic stores, no wait.
     pub fn period(&mut self, frames: usize, now_ns: u64) -> PeriodWrite<'_> {
         let tap = &*self.tap;
+        tap.write_size
+            .store(self.sizes.note(frames), Ordering::Relaxed);
         let start = tap.written.load(Ordering::Relaxed);
         let end = start + frames as u64;
         tap.claimed.store(end, Ordering::Relaxed);
@@ -190,7 +241,6 @@ impl TapWriter {
             next: start * tap.channels as u64,
             limit: end * tap.channels as u64,
             end,
-            frames: frames as u64,
             now_ns,
         }
     }
@@ -204,7 +254,6 @@ pub struct PeriodWrite<'a> {
     next: u64,
     limit: u64,
     end: u64,
-    frames: u64,
     now_ns: u64,
 }
 
@@ -228,10 +277,6 @@ impl Drop for PeriodWrite<'_> {
         }
         let tap = self.tap;
         tap.written.store(self.end, Ordering::Release);
-        tap.longest_write.fetch_max(
-            u32::try_from(self.frames).unwrap_or(u32::MAX),
-            Ordering::Relaxed,
-        );
         // Never back to zero, which says there is no stamp yet.
         let seq = tap.stamp_seq.load(Ordering::Relaxed);
         tap.stamp_seq.store(seq.wrapping_add(1), Ordering::Relaxed);
