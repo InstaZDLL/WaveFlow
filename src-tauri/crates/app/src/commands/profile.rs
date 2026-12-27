@@ -1,7 +1,10 @@
 use chrono::Utc;
 use tauri::Emitter;
 
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
 
 use waveflow_core::repository::{
     profile::{ProfileDeleteOutcome, ProfileDraft, ProfileRepository},
@@ -221,11 +224,14 @@ pub async fn switch_profile(
     // resume point, and not after the old pool has drained. None is held
     // from here to the end of the switch, on success and failure alike.
     let _no_seek_holds = engine.close_seek_holds();
-    let drop_held_seek = || engine.drop_held_seek();
-    if let Err(err) = state
-        .activate_profile_with(profile_id, drop_held_seek)
-        .await
-    {
+    // And the levels the user set up to the swap: one more by the time the
+    // settings are restored is the new profile's, and newer than its row.
+    let volume_writes = AtomicU64::new(0);
+    let on_swap = || {
+        engine.drop_held_seek();
+        volume_writes.store(*crate::player_actions::volume_writes(), Ordering::Release);
+    };
+    if let Err(err) = state.activate_profile_with(profile_id, on_swap).await {
         // Nothing was swapped: the profile being left is still the
         // active one (a pre-migration copy the user would not go without
         // is one way here), and its folders are watched again.
@@ -292,7 +298,9 @@ pub async fn switch_profile(
             profile_id,
             &pool,
             &engine,
-            crate::commands::player::VolumeRestore::Activate,
+            crate::commands::player::SettingsRestore::Activate {
+                volume_writes: volume_writes.load(Ordering::Acquire),
+            },
         )
         .await;
         if let Err(err) = watcher.restore_from_db(&pool).await {
