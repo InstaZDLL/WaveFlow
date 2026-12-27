@@ -95,6 +95,7 @@ struct Pair {
     main: Device,
     other: Device,
     channels: usize,
+    tap: Arc<Tap>,
     writer: TapWriter,
     source: Option<FollowerSource>,
     follower: Follower,
@@ -122,6 +123,7 @@ impl Pair {
             other,
             channels: layout.channels(),
             source: Some(FollowerSource::new(tap.clone(), other.rate, &output)),
+            tap: tap.clone(),
             writer: TapWriter::new(tap),
             follower: Follower::new(other.rate, output.channels()),
             noise: Noise(0x9E37_79B9_7F4A_7C15),
@@ -917,6 +919,39 @@ fn stored_choices_are_read_as_hostile() {
 }
 
 #[test]
+fn a_stored_value_out_of_range_or_a_damaged_entry_loses_no_other_device() {
+    // Numbers no `u8` or `u32` holds, a volume that is not a number, an
+    // entry that is not a device: each is brought back in or left out, and
+    // the devices around it keep their volume and delay.
+    let stored = r#"[
+        {"id": "a", "selected": true, "volume": 35, "delay_ms": 120},
+        {"id": "b", "volume": 256, "delay_ms": -40},
+        {"id": "c", "volume": -3, "delay_ms": 4294967296},
+        {"id": "d", "volume": "loud"},
+        "not a device",
+        {"id": "e", "volume": 99.6, "delay_ms": 250.4},
+        {"id": "f", "volume": 1e30, "delay_ms": 1e30}
+    ]"#;
+    let choices = Choices::parse(stored);
+    let read: Vec<(&str, u8, u32)> = choices
+        .all()
+        .iter()
+        .map(|c| (c.id.as_str(), c.volume, c.delay_ms))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("a", 35, 120),
+            ("b", 100, 0),
+            ("c", 0, MAX_DELAY_MS),
+            ("e", 100, 250),
+            ("f", 100, MAX_DELAY_MS),
+        ]
+    );
+    assert!(choices.get("a").unwrap().selected);
+}
+
+#[test]
 fn a_device_keeps_its_volume_and_delay_while_deselected() {
     let mut choices = Choices::default();
     let select = Change {
@@ -1267,4 +1302,75 @@ fn a_delay_that_changes_moves_it_once() {
     }
     let (_, places_after) = watch(&mut pair, 40.0);
     assert_eq!(places_after, places + 3);
+}
+
+#[test]
+fn a_main_output_that_ended_is_left_for_the_next_one() {
+    // The main output plays, then is never called again: the stream was
+    // replaced. Whatever the two rates and the follower's period, it must
+    // end up holding no place in that history, or the next one is never
+    // taken and the added output stays silent.
+    let mut stuck = Vec::new();
+    for (main_rate, rate, period, ppm) in [
+        (48_000, 48_000, 480, 0.0),
+        (48_000, 44_100, 441, 0.0),
+        (44_100, 48_000, 480, 120.0),
+        (48_000, 48_000, 64, 0.0),
+        (48_000, 48_000, 128, -150.0),
+        (44_100, 48_000, 128, 80.0),
+        (48_000, 96_000, 256, 0.0),
+        (48_000, 44_100, 100, 150.0),
+        (96_000, 48_000, 96, 0.0),
+        (48_000, 8_000, 80, 0.0),
+    ] {
+        for stop_ms in [2_000u64, 2_003, 2_007, 2_011] {
+            let other = Device {
+                period,
+                ..Device::at(rate, ppm)
+            };
+            let mut pair = Pair::mono(Device::at(main_rate, 0.0), other);
+            pair.run(stop_ms as f64 * 1e-3, sine(97.0, main_rate), |_, _, _| {});
+            pair.main_held_until = u64::MAX;
+            let mut left = false;
+            while pair.now_s() < 4.0 && !left {
+                let until = pair.now_s() + 0.005;
+                pair.run(until, sine(97.0, main_rate), |_, _, _| {});
+                left = pair.follower.leave();
+            }
+            if !left {
+                stuck.push((main_rate, rate, period, ppm, stop_ms));
+            }
+        }
+    }
+    assert!(stuck.is_empty(), "never left: {stuck:?}");
+}
+
+#[test]
+fn a_history_that_ran_out_unannounced_is_left_for_the_next_one() {
+    // The main output stops halfway through publishing a stamp, and never
+    // writes again: the follower is not told where the main output is, so
+    // it does not see the end of the history coming and has no time to fade
+    // out of it. Silent all the same, it must hold no place there, or the
+    // next main output's history is never taken.
+    let mut pair = Pair::mono(Device::at(48_000, 0.0), Device::at(44_100, 0.0));
+    let mut following = false;
+    pair.run(2.0, sine(97.0, 48_000), |_, _, heard| {
+        following = heard.following
+    });
+    assert!(following);
+    pair.tap.tear_stamp();
+    pair.main_held_until = u64::MAX;
+    let mut last = Vec::new();
+    pair.run(2.5, sine(97.0, 48_000), |_, out, heard| {
+        following = heard.following;
+        last = out.to_vec();
+    });
+    assert!(!following && last.iter().all(|v| *v == 0.0));
+    // The next main output is there: asked to leave, it has left.
+    pair.follower.leave();
+    pair.run(2.6, sine(97.0, 48_000), |_, _, _| {});
+    assert!(
+        pair.follower.leave(),
+        "still holds a place in a history that ended"
+    );
 }

@@ -178,6 +178,14 @@ impl Tap {
         None
     }
 
+    /// Leave the stamp as a writer that stopped halfway through publishing
+    /// it would: no reader gets one from here on.
+    #[cfg(test)]
+    pub(super) fn tear_stamp(&self) {
+        let seq = self.stamp_seq.load(Ordering::Relaxed);
+        self.stamp_seq.store(seq | 1, Ordering::Release);
+    }
+
     /// Copy the frames numbered from `start` into `out`, which holds a whole
     /// number of them.
     pub fn read(&self, start: u64, out: &mut [f32]) -> Result<(), Miss> {

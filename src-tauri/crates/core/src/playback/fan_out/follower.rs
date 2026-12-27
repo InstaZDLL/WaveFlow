@@ -357,6 +357,15 @@ impl Follower {
             }
         }
         if done < frames {
+            // Silent from here, and holding no place: the history ran out
+            // before a fade could end, which a main output that stopped
+            // while it published its stamp does not announce. A place kept
+            // in a history that never grows again could not be left, and
+            // the next main output's would never be taken.
+            if self.phase != Phase::Waiting {
+                self.ran_short |= !self.leaving;
+                self.fall_silent(source);
+            }
             self.fade = 0;
             out[done * self.channels..]
                 .iter_mut()

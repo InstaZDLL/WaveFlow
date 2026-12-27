@@ -48,6 +48,26 @@ impl OutputChoice {
     }
 }
 
+/// One entry of a stored row, before it is trusted: any number where a
+/// volume or a delay goes, so that one out of range is brought back in
+/// rather than refused with the whole row.
+#[derive(Deserialize)]
+struct StoredChoice {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    selected: bool,
+    #[serde(default = "full_volume_stored")]
+    volume: f64,
+    #[serde(default)]
+    delay_ms: f64,
+}
+
+fn full_volume_stored() -> f64 {
+    f64::from(full_volume())
+}
+
 /// A change to one device, each part optional.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Change {
@@ -70,14 +90,28 @@ pub enum Refused {
 pub struct Choices(Vec<OutputChoice>);
 
 impl Choices {
-    /// Read a stored row. Anything that is not a list of devices reads as
-    /// none; values out of range are brought back in, a device listed twice
-    /// keeps its first entry, and no more than [`MAX_OUTPUTS`] stay selected.
+    /// Read a stored row. Anything that is not a list reads as none. Each
+    /// entry is read on its own, so one that is not a device is left out
+    /// and takes no other with it; values out of range are brought back in,
+    /// a device listed twice keeps its first entry, and no more than
+    /// [`MAX_OUTPUTS`] stay selected.
     pub fn parse(json: &str) -> Self {
-        let stored: Vec<OutputChoice> = serde_json::from_str(json).unwrap_or_default();
+        let stored: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
         let mut choices = Self::default();
         let mut selected = 0;
-        for mut choice in stored {
+        for entry in stored {
+            let Ok(entry) = serde_json::from_value::<StoredChoice>(entry) else {
+                continue;
+            };
+            // Bounded as the numbers they were stored as, before they are
+            // made a volume and a delay: 256 is no `u8`, and -5 no `u32`.
+            let mut choice = OutputChoice {
+                id: entry.id,
+                name: entry.name,
+                selected: entry.selected,
+                volume: entry.volume.clamp(0.0, 100.0).round() as u8,
+                delay_ms: entry.delay_ms.clamp(0.0, f64::from(MAX_DELAY_MS)).round() as u32,
+            };
             if choice.id.is_empty()
                 || choice.id.len() > MAX_TEXT
                 || choices.get(&choice.id).is_some()
@@ -86,8 +120,6 @@ impl Choices {
                 continue;
             }
             truncate(&mut choice.name);
-            choice.volume = choice.volume.min(100);
-            choice.delay_ms = choice.delay_ms.min(MAX_DELAY_MS);
             if choice.selected {
                 selected += 1;
                 choice.selected = selected <= MAX_OUTPUTS;
