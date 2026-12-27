@@ -796,6 +796,26 @@ fn the_copy_s_gain_moves_as_a_slope_of_its_own() {
     assert!(out.iter().all(|s| *s == 1.0));
     assert_eq!(copied[copied.len() - 1], 0.0);
     assert!(largest_step(&copied) < 0.5 / 479.0);
+    // A gain that comes back during a pause is not heard on the pause's
+    // fade: it stays where it was until the ring plays again.
+    let (_, copied) = render_copied(
+        &mut renderer,
+        &mut consumer,
+        480,
+        cue(Mode::Pause),
+        &mut history,
+        1.0,
+    );
+    assert!(copied.iter().all(|s| *s == 0.0), "heard on the fade out");
+    let (_, copied) = render_copied(
+        &mut renderer,
+        &mut consumer,
+        480,
+        play(1.0),
+        &mut history,
+        1.0,
+    );
+    assert_eq!(copied[copied.len() - 1], 1.0);
     // A copy that stopped and starts again starts as a new one.
     render(&mut renderer, &mut consumer, 480, play(1.0));
     let (_, copied) = render_copied(

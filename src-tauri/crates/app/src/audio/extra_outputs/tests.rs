@@ -94,9 +94,42 @@ fn the_switch_needs_a_device_to_stay_on() {
     assert!(outputs.snapshot().enabled);
     outputs.apply(Some(devices(&[])), None);
     assert!(!outputs.snapshot().enabled);
-    // Selecting one again does not turn them on by itself: the command
-    // does, for a device that was not selected.
+    // Selecting one again does not turn them on: only the switch does.
     outputs.apply(Some(devices(&["tv"])), None);
+    assert!(!outputs.snapshot().enabled);
+}
+
+#[test]
+fn off_is_heard_at_once_whatever_the_worker_is_doing() {
+    let outputs = outputs();
+    outputs.load_profile(1, devices(&["cable"]));
+    // Nothing is copied while they are off.
+    assert_eq!(outputs.copy_level(1.0), 0.0);
+    outputs.apply(None, Some(true));
+    assert_eq!(outputs.copy_level(1.0), 1.0);
+    // Each way of stopping them silences the copy in the call itself.
+    outputs.apply(None, Some(false));
+    assert_eq!(outputs.copy_level(1.0), 0.0);
+    outputs.apply(None, Some(true));
+    outputs.before_exclusive_open();
+    assert_eq!(outputs.copy_level(1.0), 0.0);
+    outputs.main_mode(Some((false, false)));
+    assert_eq!(outputs.copy_level(1.0), 1.0);
+    outputs.apply(Some(devices(&[])), None);
+    assert_eq!(outputs.copy_level(1.0), 0.0);
+}
+
+#[test]
+fn a_profile_that_is_left_takes_its_outputs_with_it() {
+    let outputs = outputs();
+    outputs.load_profile(1, devices(&["cable"]));
+    outputs.apply(None, Some(true));
+    // The switch starts: off before the next profile is there.
+    outputs.profile_left();
+    assert!(!outputs.snapshot().enabled);
+    assert_eq!(outputs.copy_level(1.0), 0.0);
+    // A switch that failed and came back to the same profile: off still.
+    outputs.load_profile(1, devices(&["cable"]));
     assert!(!outputs.snapshot().enabled);
 }
 
@@ -179,6 +212,8 @@ fn a_main_output_that_closes_after_the_next_one_opened_changes_nothing() {
 #[test]
 fn the_copy_follows_the_mute_and_the_sleep_fade_only() {
     let outputs = outputs();
+    outputs.load_profile(1, devices(&["cable"]));
+    outputs.apply(None, Some(true));
     assert_eq!(outputs.copy_level(1.0), 1.0);
     // Any volume but zero is the main output's own business.
     assert_eq!(outputs.copy_level(0.02), 1.0);

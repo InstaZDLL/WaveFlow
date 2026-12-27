@@ -13,13 +13,18 @@ use std::thread::JoinHandle;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use crossbeam_channel::{bounded, Receiver, Sender};
+use std::time::Duration;
 use waveflow_core::playback::channels::ChannelLayout;
 use waveflow_core::playback::fan_out::{self, FollowCue, Follower, FollowerSource, Handoff, Heard};
 
 use crate::audio::output::{device_key, silence_alsa_stderr};
 
-/// What the worker sets and the callback reads.
-struct Controls {
+/// How long a stream that is being closed is given to fade out: its gain
+/// reaches silence over one period, and a period is rarely past 20 ms.
+const FADE_OUT: Duration = Duration::from_millis(30);
+
+/// What is set from outside and read by the callback.
+pub(super) struct Controls {
     gain_bits: AtomicU32,
     delay_ms: AtomicU32,
     /// The stream reported an error it does not play through.
@@ -34,6 +39,17 @@ struct Controls {
 }
 
 impl Controls {
+    /// Its volume and delay, heard from the next period.
+    pub fn set(&self, gain: f32, delay_ms: u32) {
+        self.gain_bits.store(gain.to_bits(), Ordering::Relaxed);
+        self.delay_ms.store(delay_ms, Ordering::Relaxed);
+    }
+
+    /// Silence from the next period, reached as a slope.
+    pub fn silence(&self) {
+        self.gain_bits.store(0.0_f32.to_bits(), Ordering::Relaxed);
+    }
+
     /// Audio-thread code: four plain stores.
     fn note(&self, heard: Heard) {
         self.following.store(heard.following, Ordering::Relaxed);
@@ -61,11 +77,11 @@ pub(super) struct ExtraStream {
 
 impl ExtraStream {
     /// Open the device `id`, and no other. Blocks until its stream plays or
-    /// is refused. `wake` is how the stream tells the worker it failed.
-    pub fn open(id: &str, gain: f32, delay_ms: u32, wake: &Sender<()>) -> Result<Self, String> {
+    /// is refused. It plays silence until it is given a volume.
+    pub fn open(id: &str, delay_ms: u32) -> Result<Self, String> {
         let (source, receiver) = Handoff::new();
         let controls = Arc::new(Controls {
-            gain_bits: AtomicU32::new(gain.to_bits()),
+            gain_bits: AtomicU32::new(0.0_f32.to_bits()),
             delay_ms: AtomicU32::new(delay_ms),
             failed: AtomicBool::new(false),
             following: AtomicBool::new(false),
@@ -75,7 +91,7 @@ impl ExtraStream {
         });
         let (shutdown, stopped) = bounded::<()>(1);
         let (opened_tx, opened) = bounded(1);
-        let parts = (receiver, controls.clone(), wake.clone());
+        let parts = (receiver, controls.clone());
         let device = id.to_string();
         let join = std::thread::Builder::new()
             .name("waveflow-extra-output".into())
@@ -104,12 +120,9 @@ impl ExtraStream {
         self.controls.failed.load(Ordering::Acquire)
     }
 
-    /// Its volume and delay, heard from the next period.
-    pub fn set(&self, gain: f32, delay_ms: u32) {
-        self.controls
-            .gain_bits
-            .store(gain.to_bits(), Ordering::Relaxed);
-        self.controls.delay_ms.store(delay_ms, Ordering::Relaxed);
+    /// Where its volume and delay are set.
+    pub fn controls(&self) -> Arc<Controls> {
+        self.controls.clone()
     }
 
     /// How it follows the main output, for the log: two sound cards are
@@ -126,15 +139,20 @@ impl ExtraStream {
         );
     }
 
-    /// Drop the stream and wait for its thread.
+    /// Fade out, drop the stream and wait for its thread. A stream that
+    /// failed plays nothing to fade.
     pub fn stop(self) {
+        if !self.failed() {
+            self.controls.silence();
+            std::thread::sleep(FADE_OUT);
+        }
         let _ = self.shutdown.send(());
         let _ = self.join.join();
     }
 }
 
 /// What a stream's callbacks own.
-type Parts = (fan_out::Receiver<FollowerSource>, Arc<Controls>, Sender<()>);
+type Parts = (fan_out::Receiver<FollowerSource>, Arc<Controls>);
 
 /// Thread body: owns the `!Send` stream from its opening to its drop.
 fn thread_main(
@@ -202,7 +220,7 @@ const I24_CEILING: f32 = 8_388_607.0 / 8_388_608.0;
 fn open<T>(
     device: &cpal::Device,
     config: StreamConfig,
-    (mut source, controls, wake): Parts,
+    (mut source, controls): Parts,
 ) -> Result<Stream, String>
 where
     T: cpal::SizedSample + cpal::FromSample<f32> + Send + 'static,
@@ -215,9 +233,10 @@ where
         1.0
     };
     let errors = controls.clone();
-    // On ALSA and WASAPI this runs on the audio thread: it notes, the
-    // worker logs. An underrun cpal recovered from and a notice that leaves
-    // the stream playing are not failures.
+    // On ALSA and WASAPI this runs on the audio thread: it raises a flag
+    // and nothing else, and the worker, which looks every second, closes
+    // the stream and logs. An underrun cpal recovered from and a notice that
+    // leaves the stream playing are not failures.
     let on_error = move |err: cpal::Error| {
         let plays_on = matches!(
             err.kind(),
@@ -225,8 +244,8 @@ where
                 | cpal::ErrorKind::DeviceChanged
                 | cpal::ErrorKind::RealtimeDenied
         );
-        if !plays_on && !errors.failed.swap(true, Ordering::AcqRel) {
-            let _ = wake.try_send(());
+        if !plays_on {
+            errors.failed.store(true, Ordering::Release);
         }
     };
     device

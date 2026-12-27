@@ -18,8 +18,9 @@ const BETA: f64 = 7.857;
 const CUTOFF: f64 = 0.46875;
 
 /// The widest filter: a source this many times the output's rate gets no
-/// wider one, and 768 kHz to 44.1 kHz stays inside it.
-const MAX_NARROWING: f64 = 24.0;
+/// wider one. 768 kHz down to the 16 kHz of a hands-free headset is 48.
+/// Past it the cutoff still follows the rates; only the slope is gentler.
+const MAX_NARROWING: f64 = 48.0;
 
 pub struct SincTable {
     half: usize,
@@ -32,9 +33,8 @@ impl SincTable {
     /// The filter from `source_rate` to `output_rate`. Allocates, and
     /// computes a few thousand Bessel functions.
     pub fn new(source_rate: u32, output_rate: u32) -> Self {
-        let narrowing =
-            (f64::from(source_rate) / f64::from(output_rate.max(1))).clamp(1.0, MAX_NARROWING);
-        let half = (HALF_WIDTH as f64 * narrowing).ceil() as usize;
+        let narrowing = (f64::from(source_rate) / f64::from(output_rate.max(1))).max(1.0);
+        let half = (HALF_WIDTH as f64 * narrowing.min(MAX_NARROWING)).ceil() as usize;
         let taps = 2 * half;
         let cutoff = CUTOFF / narrowing;
         let mut rows = Vec::with_capacity((PHASES + 1) * taps);

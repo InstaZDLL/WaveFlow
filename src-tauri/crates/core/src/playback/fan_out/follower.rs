@@ -244,6 +244,11 @@ impl Follower {
         mut put: impl FnMut(&mut T, f32),
     ) -> Heard {
         let frames = out.len() / self.channels;
+        // A buffer that is not whole frames: the odd samples are silence.
+        out[frames * self.channels..]
+            .iter_mut()
+            .for_each(|slot| put(slot, 0.0));
+        let out = &mut out[..frames * self.channels];
         self.longest_period = self.longest_period.max(frames);
         let start_gain = self.gain.unwrap_or(cue.gain);
         self.gain = Some(cue.gain);

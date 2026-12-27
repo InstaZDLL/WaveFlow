@@ -313,6 +313,45 @@ fn drifting_clocks_are_followed_without_a_seam() {
     }
 }
 
+/// How much of a tone at `cycles` per source sample the filter lets through,
+/// for a point half way between two samples.
+fn passed(table: &super::sinc::SincTable, cycles: f64) -> f64 {
+    let mut coefficients = vec![0.0_f32; table.taps()];
+    table.at(0.5, &mut coefficients);
+    let (mut re, mut im) = (0.0, 0.0);
+    for (tap, c) in coefficients.iter().enumerate() {
+        let (s, k) = (tap as f64 * cycles * std::f64::consts::TAU).sin_cos();
+        re += f64::from(*c) * k;
+        im += f64::from(*c) * s;
+    }
+    re.hypot(im)
+}
+
+#[test]
+fn the_filter_cuts_at_the_lower_rate_however_far_apart_the_two_are() {
+    for (source, output) in [
+        (48_000, 48_000),
+        (192_000, 44_100),
+        (768_000, 16_000),
+        (768_000, 8_000),
+    ] {
+        let table = super::sinc::SincTable::new(source, output);
+        let of_output = |share: f64| share * f64::from(output) / f64::from(source);
+        // Kept well under half the output's rate.
+        let kept = passed(&table, of_output(0.2));
+        assert!(kept > 0.99, "{source} -> {output}: {kept} kept");
+        // Gone above it, where the source has anything there: what is left
+        // would fold back into what is heard.
+        if source >= 2 * output {
+            let cut = passed(&table, of_output(0.75));
+            assert!(cut < 0.01, "{source} -> {output}: {cut} left");
+        }
+    }
+    // A follower faster than the main output keeps the whole band.
+    let table = super::sinc::SincTable::new(44_100, 192_000);
+    assert!(passed(&table, 0.4) > 0.99);
+}
+
 /// A level that only rises tells where the follower is to a fraction of a
 /// frame: what it plays is the number of the frame it is on.
 fn place(frame: u64) -> f32 {
@@ -561,6 +600,10 @@ fn without_a_source_a_follower_is_silent() {
     assert!(!heard.following);
     assert!(out.iter().all(|sample| *sample == 0.0));
     assert!(follower.leave());
+    // A buffer that is not whole frames is silence to its last sample.
+    let mut odd = [1.0_f32; 7];
+    follower.render(None, &mut odd, 0, cue, |slot, v| *slot = v);
+    assert_eq!(odd, [0.0; 7]);
 }
 
 fn stereo_tap() -> (Arc<Tap>, TapWriter) {

@@ -148,6 +148,18 @@ fn a_full_scale_sample_stays_in_range_as_i24() {
     assert_eq!(cpal::I24::from_sample(-1.0_f32).inner(), -8_388_608);
 }
 
+/// A shared state whose simultaneous outputs are on: nothing is copied
+/// while they are off.
+fn shared_with_outputs_on() -> SharedPlayback {
+    use waveflow_core::playback::fan_out::Choices;
+
+    let shared = SharedPlayback::new();
+    let devices = Choices::parse(r#"[{"id": "cable", "selected": true}]"#);
+    shared.extra_outputs.load_profile(1, devices);
+    shared.extra_outputs.apply(None, Some(true));
+    shared
+}
+
 /// One period of a stereo output on a ring of 1.0, copied: what the device
 /// and the history were handed.
 fn copied_period(
@@ -177,7 +189,7 @@ fn copied_period(
 
 #[test]
 fn the_copy_has_the_normalization_and_not_the_volume() {
-    let shared = SharedPlayback::new();
+    let shared = shared_with_outputs_on();
     shared.set_volume(0.5);
     shared.normalize_enabled.store(true, Ordering::Relaxed);
     let (mut renderer, _producer, mut consumer) = opened(&shared);
@@ -191,7 +203,7 @@ fn the_copy_has_the_normalization_and_not_the_volume() {
 
 #[test]
 fn a_muted_player_and_the_sleep_fade_reach_the_copy() {
-    let shared = SharedPlayback::new();
+    let shared = shared_with_outputs_on();
     let (mut renderer, _producer, mut consumer) = opened(&shared);
     // The sleep timer's fade, half way down.
     shared.extra_outputs.set_fade(0.5);

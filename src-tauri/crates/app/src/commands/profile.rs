@@ -210,6 +210,9 @@ pub async fn switch_profile(
         .shared()
         .current_track_id
         .store(0, std::sync::atomic::Ordering::Release);
+    // The simultaneous outputs are the profile's being left: silent now and
+    // closed, before the next profile is there to play anything on them.
+    engine.shared().extra_outputs.profile_left();
 
     // Stop the previous profile's watchers before swapping pools so
     // their next scan can't race a stale pool reference.

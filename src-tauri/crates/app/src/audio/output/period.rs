@@ -279,9 +279,16 @@ impl PeriodRenderer {
         let frames = out.len().div_ceil(self.channels).max(1) as f32;
         let ramp = |index: usize| start + (cue.gain - start) * ((index + 1) as f32 / frames);
         // The copy's gain moves the same way, from where its last period
-        // left it.
-        let copy_end = copy.as_ref().map_or(0.0, |copy| copy.gain);
-        let copy_start = self.copy_gain.unwrap_or(copy_end);
+        // left it, but only while the ring plays: a gain raised during a
+        // pause or a drain would be heard on the fade out it comes with, so
+        // it waits for what plays next.
+        let copy_asked = copy.as_ref().map_or(0.0, |copy| copy.gain);
+        let copy_start = self.copy_gain.unwrap_or(copy_asked);
+        let copy_end = if cue.mode == Mode::Play {
+            copy_asked
+        } else {
+            copy_start
+        };
         let copy_ramp =
             |index: usize| copy_start + (copy_end - copy_start) * ((index + 1) as f32 / frames);
         let mut copied = |sample: f32| {

@@ -9,10 +9,15 @@
 //!
 //! - **The switch is the session's.** A launch and a profile switch leave it
 //!   off, whatever was selected: music never goes to another device, a voice
-//!   chat's input for one, unless it was asked for since.
+//!   chat's input for one, unless the switch was turned on since. Ticking a
+//!   device does not turn it on.
 //! - **Nothing here can hold the main output or the decoder.** The copy is a
 //!   write that never waits; the devices are opened and closed by a thread of
 //!   their own, which everything else only wakes.
+//! - **Turning them off does not wait for that thread**, which can be in
+//!   the middle of opening a slow device: the caller itself silences the
+//!   copy and the open outputs ([`ExtraOutputs::settle`]), and the devices
+//!   close when the thread gets to them.
 //! - **An added output that goes away is closed and tried again**, on its
 //!   own device only: it never falls back to another one.
 //! - **While the main output owns its device** (exclusive mode, DoP) nothing
@@ -23,7 +28,7 @@
 //! devices match it ([`ExtraOutputs::reconcile`]), again each time it is
 //! woken, so a change that lands while it works is simply seen next.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -39,7 +44,7 @@ use waveflow_core::playback::fan_out::{
 
 mod stream;
 
-use stream::ExtraStream;
+use stream::{Controls, ExtraStream};
 
 /// The event every window follows, carrying a [`Snapshot`].
 pub const EVENT: &str = "player:extra-outputs";
@@ -50,8 +55,16 @@ pub const EVENT: &str = "player:extra-outputs";
 /// the one PCM that reaches it always plays on the default device.
 pub const SUPPORTED: bool = cfg!(any(target_os = "windows", target_os = "macos"));
 
-/// How often a device that could not be opened is tried again.
+/// How long a device that would not open, or whose stream failed, is left
+/// alone before it is tried again. Per device, and whatever wakes the
+/// worker meanwhile: a device that fails as soon as it plays must not be
+/// opened in a loop.
 const RETRY: Duration = Duration::from_secs(5);
+
+/// How often the worker looks at its open outputs for one that failed. A
+/// stream's error callback only raises a flag: on some backends it runs on
+/// the audio thread, where nothing is sent or woken.
+const POLL: Duration = Duration::from_secs(1);
 
 /// How often the worker logs how each open output follows the main one.
 const LOG_EVERY: Duration = Duration::from_secs(60);
@@ -139,6 +152,9 @@ struct Inner {
     main: Option<MainLink>,
     /// What the worker last made of each selected device.
     states: Vec<(String, OutputState)>,
+    /// The volume and delay of each output the worker holds open, so a
+    /// change is heard without waiting for it.
+    controls: Vec<(String, Arc<Controls>)>,
     /// Wakes the worker, once there is one.
     wake: Option<Sender<()>>,
 }
@@ -148,7 +164,11 @@ pub struct ExtraOutputs {
     inner: Mutex<Inner>,
     /// What the sleep timer's fade leaves of the copy, as `f32` bits.
     fade_bits: AtomicU32,
-    /// Streams the worker holds open, for [`Self::before_exclusive_open`].
+    /// The switch is on and nothing blocks the outputs. Off, the copy is
+    /// silence from the next period, whatever the worker is doing.
+    live: AtomicBool,
+    /// Streams the worker holds open or is opening, for
+    /// [`Self::before_exclusive_open`].
     open: AtomicUsize,
     link_ids: AtomicU64,
     /// [`SUPPORTED`], but for a test, which runs the rules on every system.
@@ -173,7 +193,7 @@ struct Copied {
 
 impl ExtraOutputs {
     pub fn new() -> Arc<Self> {
-        Self::with(SUPPORTED, SUPPORTED && cfg!(not(test)))
+        Self::with(SUPPORTED || cfg!(test), SUPPORTED && cfg!(not(test)))
     }
 
     fn with(supported: bool, opens_devices: bool) -> Arc<Self> {
@@ -186,9 +206,11 @@ impl ExtraOutputs {
                 exclusive_pending: false,
                 main: None,
                 states: Vec::new(),
+                controls: Vec::new(),
                 wake: None,
             }),
             fade_bits: AtomicU32::new(1.0_f32.to_bits()),
+            live: AtomicBool::new(false),
             open: AtomicUsize::new(0),
             link_ids: AtomicU64::new(0),
             supported,
@@ -208,12 +230,39 @@ impl ExtraOutputs {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Whether the outputs are to play: the switch is on and nothing blocks
+    /// them.
+    fn is_live(inner: &Inner) -> bool {
+        inner.enabled && inner.blocked.is_none() && !inner.exclusive_pending
+    }
+
+    /// Make what is heard match `inner` at once, called by whoever changed
+    /// it and before the lock is let go: the copy is silenced or not, and
+    /// each open output gets its volume and delay, or silence if it is no
+    /// longer to play. The worker closes and opens devices afterwards, in
+    /// its own time.
+    fn settle(&self, inner: &Inner) {
+        let live = Self::is_live(inner);
+        self.live.store(live, Ordering::Release);
+        for (id, controls) in &inner.controls {
+            match inner
+                .choices
+                .get(id)
+                .filter(|choice| live && choice.selected)
+            {
+                Some(choice) => controls.set(choice.gain(), choice.delay_ms),
+                None => controls.silence(),
+            }
+        }
+    }
+
     /// The gain of the copy before the normalization: nothing while the
-    /// main volume is at zero, which is how the player is muted, and
-    /// otherwise what the sleep timer's fade leaves. The volume itself is
-    /// not in it: each added output has its own.
+    /// outputs are off or blocked, nor while the main volume is at zero,
+    /// which is how the player is muted; otherwise what the sleep timer's
+    /// fade leaves. The volume itself is not in it: each added output has
+    /// its own.
     pub fn copy_level(&self, main_volume: f32) -> f32 {
-        if main_volume == 0.0 {
+        if main_volume == 0.0 || !self.live.load(Ordering::Acquire) {
             0.0
         } else {
             f32::from_bits(self.fade_bits.load(Ordering::Relaxed))
@@ -228,7 +277,7 @@ impl ExtraOutputs {
 
     pub fn snapshot(&self) -> Snapshot {
         let inner = self.lock();
-        let live = inner.enabled && inner.blocked.is_none() && !inner.exclusive_pending;
+        let live = Self::is_live(&inner);
         let outputs = inner
             .choices
             .all()
@@ -278,6 +327,22 @@ impl ExtraOutputs {
             inner.profile_id = Some(profile_id);
             inner.enabled = false;
             inner.choices = choices;
+            self.settle(&inner);
+        }
+        self.wake();
+        self.announce();
+    }
+
+    /// The active profile is being left: its outputs go silent now and
+    /// close, before the next profile is there to play anything. Whichever
+    /// profile comes next, the one just left included, is loaded with the
+    /// switch off.
+    pub fn profile_left(self: &Arc<Self>) {
+        {
+            let mut inner = self.lock();
+            inner.profile_id = None;
+            inner.enabled = false;
+            self.settle(&inner);
         }
         self.wake();
         self.announce();
@@ -298,6 +363,7 @@ impl ExtraOutputs {
             if inner.choices.selected().next().is_none() {
                 inner.enabled = false;
             }
+            self.settle(&inner);
         }
         self.wake();
         self.announce();
@@ -349,7 +415,11 @@ impl ExtraOutputs {
     /// device for itself: the added outputs close first, and this waits for
     /// them, up to [`CLOSE_WAIT`].
     pub fn before_exclusive_open(self: &Arc<Self>) {
-        self.lock().exclusive_pending = true;
+        {
+            let mut inner = self.lock();
+            inner.exclusive_pending = true;
+            self.settle(&inner);
+        }
         self.wake();
         let deadline = Instant::now() + CLOSE_WAIT;
         while self.open.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
@@ -373,6 +443,7 @@ impl ExtraOutputs {
                     None
                 };
             }
+            self.settle(&inner);
             was != (inner.blocked, false)
         };
         if changed {
@@ -394,10 +465,10 @@ impl ExtraOutputs {
             return;
         }
         let (wake, woken) = bounded(1);
-        let (hub, again) = (self.clone(), wake.clone());
+        let hub = self.clone();
         let spawned = std::thread::Builder::new()
             .name("waveflow-extra-outputs".into())
-            .spawn(move || hub.work(&woken, &again));
+            .spawn(move || hub.work(&woken));
         match spawned {
             Ok(_) => inner.wake = Some(wake),
             Err(err) => tracing::warn!(%err, "simultaneous outputs: no worker thread"),
@@ -405,25 +476,24 @@ impl ExtraOutputs {
     }
 
     /// The worker: make the devices match what is asked, then sleep until
-    /// woken, or until it is time to try a missing device again.
-    fn work(&self, woken: &Receiver<()>, wake: &Sender<()>) {
+    /// woken. While an output is open or a device is missing it also gets
+    /// up every [`POLL`], to see a stream that failed and to try a device
+    /// again once its [`RETRY`] is over.
+    fn work(&self, woken: &Receiver<()>) {
         let mut open: Vec<ExtraStream> = Vec::new();
         let mut copied: Option<Copied> = None;
+        let mut not_before: Vec<(String, Instant)> = Vec::new();
         let mut logged = Instant::now();
         loop {
-            let retry = self.reconcile(&mut open, &mut copied, wake);
+            let missing = self.reconcile(&mut open, &mut copied, &mut not_before);
             if !open.is_empty() && logged.elapsed() >= LOG_EVERY {
                 open.iter().for_each(ExtraStream::log);
                 logged = Instant::now();
             }
-            // Asleep until woken while nothing is open; else up now and
-            // then, to try a missing device again or to log.
-            let next = if retry {
-                woken.recv_timeout(RETRY)
-            } else if open.is_empty() {
+            let next = if open.is_empty() && !missing {
                 woken.recv().map_err(|_| RecvTimeoutError::Disconnected)
             } else {
-                woken.recv_timeout(LOG_EVERY)
+                woken.recv_timeout(POLL)
             };
             if next == Err(RecvTimeoutError::Disconnected) {
                 break;
@@ -434,12 +504,13 @@ impl ExtraOutputs {
     }
 
     /// One pass of the worker. Returns whether a device is missing, which
-    /// is tried again later.
+    /// is tried again later. `not_before` is when each device that failed
+    /// may be tried again.
     fn reconcile(
         &self,
         open: &mut Vec<ExtraStream>,
         copied: &mut Option<Copied>,
-        wake: &Sender<()>,
+        not_before: &mut Vec<(String, Instant)>,
     ) -> bool {
         let (wanted, main) = {
             let inner = self.lock();
@@ -454,18 +525,25 @@ impl ExtraOutputs {
                     .collect();
             (wanted, inner.main.clone())
         };
+        let to_open = |id: &str| {
+            wanted
+                .iter()
+                .any(|(choice, wanted)| choice.id == id && *wanted == Wanted::Open)
+        };
+        let now = Instant::now();
+        // A device that is no longer asked for starts afresh the next time.
+        not_before.retain(|(id, _)| to_open(id));
 
         // Close first: what is no longer wanted, and what stopped by itself.
         for stream in std::mem::take(open) {
-            let keep = wanted
-                .iter()
-                .any(|(choice, wanted)| choice.id == stream.id && *wanted == Wanted::Open);
+            let keep = to_open(&stream.id);
             if keep && !stream.failed() {
                 open.push(stream);
                 continue;
             }
             if keep {
                 tracing::warn!(device = %stream.id, "simultaneous outputs: device lost");
+                not_before.push((stream.id.clone(), now + RETRY));
             } else {
                 tracing::info!(device = %stream.id, "simultaneous outputs: device closed");
             }
@@ -477,35 +555,10 @@ impl ExtraOutputs {
         for (choice, wanted) in &wanted {
             let state = match wanted {
                 Wanted::SameAsMain => OutputState::SameAsMain,
-                Wanted::Open => {
-                    if let Some(stream) = open.iter().find(|stream| stream.id == choice.id) {
-                        stream.set(choice.gain(), choice.delay_ms);
-                        OutputState::Playing
-                    } else {
-                        match ExtraStream::open(&choice.id, choice.gain(), choice.delay_ms, wake) {
-                            Ok(stream) => {
-                                tracing::info!(
-                                    device = %stream.id,
-                                    sample_rate = stream.sample_rate,
-                                    channels = stream.layout.channels(),
-                                    "simultaneous outputs: device opened"
-                                );
-                                open.push(stream);
-                                OutputState::Playing
-                            }
-                            Err(err) => {
-                                // Every few seconds while it is away: not a
-                                // line each time.
-                                tracing::debug!(device = %choice.id, %err, "simultaneous outputs: device not opened");
-                                OutputState::Missing
-                            }
-                        }
-                    }
-                }
+                Wanted::Open => self.keep_open(choice, open, not_before, now),
             };
             states.push((choice.id.clone(), state));
         }
-        self.open.store(open.len(), Ordering::Release);
 
         // The history: one per main output, and only while someone reads it.
         let wanted_from = main.as_ref().filter(|_| !open.is_empty());
@@ -545,12 +598,68 @@ impl ExtraOutputs {
             let mut inner = self.lock();
             let changed = inner.states != states;
             inner.states = states;
+            inner.controls = open
+                .iter()
+                .map(|stream| (stream.id.clone(), stream.controls()))
+                .collect();
+            // What this pass read may be older than what is asked by now:
+            // the outputs it opened or adjusted get the current word.
+            self.settle(&inner);
             changed
         };
         if changed {
             self.announce();
         }
         missing
+    }
+
+    /// Have the device of `choice` open: adjusted if it is, opened if it
+    /// may be.
+    fn keep_open(
+        &self,
+        choice: &OutputChoice,
+        open: &mut Vec<ExtraStream>,
+        not_before: &mut Vec<(String, Instant)>,
+        now: Instant,
+    ) -> OutputState {
+        if open.iter().any(|stream| stream.id == choice.id) {
+            return OutputState::Playing;
+        }
+        if not_before
+            .iter()
+            .any(|(id, until)| *id == choice.id && now < *until)
+        {
+            return OutputState::Missing;
+        }
+        // Asked again now, since the last open may have taken seconds: the
+        // switch went off, or an exclusive open is waiting for these to
+        // close. Counted before it opens, for the same wait.
+        if !Self::is_live(&self.lock()) {
+            return OutputState::Starting;
+        }
+        self.open.fetch_add(1, Ordering::AcqRel);
+        // Silent until this pass ends and gives it the volume asked for by
+        // then.
+        match ExtraStream::open(&choice.id, choice.delay_ms) {
+            Ok(stream) => {
+                tracing::info!(
+                    device = %stream.id,
+                    sample_rate = stream.sample_rate,
+                    channels = stream.layout.channels(),
+                    "simultaneous outputs: device opened"
+                );
+                open.push(stream);
+                OutputState::Playing
+            }
+            Err(err) => {
+                self.open.fetch_sub(1, Ordering::AcqRel);
+                not_before.retain(|(id, _)| *id != choice.id);
+                not_before.push((choice.id.clone(), now + RETRY));
+                // Every few seconds while it is away: not a line each time.
+                tracing::debug!(device = %choice.id, %err, "simultaneous outputs: device not opened");
+                OutputState::Missing
+            }
+        }
     }
 }
 

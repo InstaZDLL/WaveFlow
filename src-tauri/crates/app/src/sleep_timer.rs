@@ -272,12 +272,12 @@ fn fade_volume(start: f32, step: u32) -> f32 {
 
 /// Give the simultaneous outputs their level back once the fade is over.
 ///
-/// After a pause, only once the pause is heard: they play what the main
-/// output played a moment ago, so a level put back at once would let the
-/// last of the music through at full level before the pause reaches them.
-/// The output raises `paused_output` when it takes the pause, and its fade
-/// of 5 ms is over a period later. A pause that never comes (a music video
-/// or a WaveSync host took it over) is not waited for past a second.
+/// After a pause, only once the decoder has taken it (`paused_output`): put
+/// back while the output still plays, the level would let the last of the
+/// music through at full level. From there the output's next period is the
+/// pause's, and a level that comes back during a pause is not heard on its
+/// fade (`output::period`). A pause that never comes (a music video or a
+/// WaveSync host took it over) is not waited for past a second.
 async fn restore_extra_outputs(engine: Arc<AudioEngine>, paused: bool) {
     if paused {
         let waited = Instant::now();
@@ -286,7 +286,6 @@ async fn restore_extra_outputs(engine: Arc<AudioEngine>, paused: bool) {
         {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     // Under the timer's lock, like every step: a fade that began meanwhile
     // has set its own level, which stays.

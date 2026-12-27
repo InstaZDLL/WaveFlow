@@ -121,8 +121,9 @@ pub async fn player_set_extra_outputs_enabled(
 /// delay in milliseconds. Each part is optional, and a device keeps what it
 /// is not told to change, deselected and disconnected ones included.
 ///
-/// Selecting a device that was not turns the outputs on: ticking it is
-/// asking to hear it. Deselecting the last one turns them off.
+/// Selecting a device does not turn the outputs on, which only their switch
+/// does: a device ticked last week must not start playing because another
+/// one is ticked today. Deselecting the last one turns them off.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn player_set_extra_output(
@@ -136,14 +137,9 @@ pub async fn player_set_extra_output(
     expected_profile_id: Option<i64>,
 ) -> AppResult<Snapshot> {
     let (_turn, profile_id) = turn_for(&state.profile, expected_profile_id).await?;
-    let newly_selected;
     let choices = {
         let (pool, _) = lease_profile(&state.profile, Some(profile_id)).await?;
         let mut choices = stored(&pool).await?;
-        newly_selected = selected == Some(true)
-            && !choices
-                .get(&device_id)
-                .is_some_and(|choice| choice.selected);
         let change = Change {
             selected,
             volume,
@@ -169,7 +165,7 @@ pub async fn player_set_extra_output(
         profile_id,
         &engine.shared().extra_outputs,
         choices,
-        newly_selected.then_some(true),
+        None,
     )
     .await
 }
