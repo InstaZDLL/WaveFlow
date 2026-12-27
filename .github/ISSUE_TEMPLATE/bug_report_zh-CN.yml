@@ -2,6 +2,7 @@ name: Bug 报告（简体中文）
 description: WaveFlow 出现异常：崩溃、行为异常、数据缺失。
 title: "bug: <一句话概括问题>"
 labels: ["bug"]
+type: Bug
 body:
   - type: markdown
     attributes:

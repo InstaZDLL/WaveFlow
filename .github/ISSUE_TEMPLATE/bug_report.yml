@@ -2,6 +2,7 @@ name: Bug report
 description: Something works incorrectly in WaveFlow — crash, wrong behaviour, missing data.
 title: "bug: <one-line summary>"
 labels: ["bug"]
+type: Bug
 body:
   - type: markdown
     attributes:

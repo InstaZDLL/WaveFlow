@@ -2,6 +2,7 @@ name: Accessibility barrier
 description: Something in WaveFlow is hard or impossible to use with your way of working — keyboard, screen reader, zoom, contrast, motion…
 title: "a11y: <one-line summary>"
 labels: ["scope: a11y"]
+type: Bug
 body:
   - type: markdown
     attributes:

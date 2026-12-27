@@ -2,6 +2,7 @@ name: Feature request
 description: Suggest a new capability, an existing-feature improvement, or a UX polish for WaveFlow.
 title: "feat: <one-line summary>"
 labels: ["enhancement"]
+type: Feature
 body:
   - type: markdown
     attributes:

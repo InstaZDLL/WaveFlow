@@ -2,6 +2,7 @@ name: 功能建议（简体中文）
 description: 为 WaveFlow 建议新功能、改进现有功能，或优化使用体验。
 title: "feat: <一句话概括建议>"
 labels: ["enhancement"]
+type: Feature
 body:
   - type: markdown
     attributes:
