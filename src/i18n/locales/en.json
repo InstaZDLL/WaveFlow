@@ -4801,6 +4801,36 @@
       "podcastsWarning": "The button opens a warning first: nothing turns on without your agreement."
     },
     "pages": {
+      "extraOutputs": {
+        "title": "The same music on several outputs",
+        "body": "Add up to three devices beside the main output: headphones and a virtual cable, or two pairs of speakers. Each has its own volume and delay. These outputs are off at every launch, and only the switch turns them on. Not available on Linux yet.",
+        "keywords": "Headphones|Speakers|Virtual cable|Own volume|Delay"
+      },
+      "advancedEqualizer": {
+        "title": "An advanced equaliser",
+        "body": "Up to 32 filters to place on a curve, instead of the six bands, which are kept. Import an Equalizer APO or AutoEQ file, or save settings of your own under a name. Off by default.",
+        "keywords": "Parametric|Frequency|Gain|Q factor|AutoEQ|Equalizer APO"
+      },
+      "playlistFolders": {
+        "title": "Folders for your playlists",
+        "body": "File your playlists in folders, and folders in other folders: drag them, or choose “Move to” in their menu. Deleting a folder never deletes a playlist.",
+        "keywords": "Folders|Subfolders|Drag and drop|Tidy|Playlists"
+      },
+      "addToPlaylists": {
+        "title": "One track, several playlists at once",
+        "body": "A single window to file a track: search for a playlist, see which ones already hold it, add it to several in a row. It opens from a track's menu, and for the playing track from the player bar.",
+        "keywords": "Search|Several playlists|Already added|Player bar"
+      },
+      "queueColumn": {
+        "title": "The play queue beside the lyrics",
+        "body": "In the immersive view, the play queue can have a column of its own while the lyrics keep theirs, when the window is wide enough. Off by default.",
+        "keywords": "Immersive view|Play queue|Lyrics|Two columns"
+      },
+      "desktopLyricsStyle": {
+        "title": "Desktop lyrics, your way",
+        "body": "Set the text weight, the letter spacing and the line spacing. Lines that are too long can wrap, and the title can fade away when a track has no synced lyrics.",
+        "keywords": "Weight|Letter spacing|Line spacing|Wrapping|Desktop"
+      },
       "fluidInterface": {
         "title": "A new interface in five materials",
         "body": "Navigation on a rail, a rethought Home, the light of the cover behind the music. Fluid, Liquid, Pulse, Editorial and Lounge are its five materials, and Studio keeps the layout you know.",

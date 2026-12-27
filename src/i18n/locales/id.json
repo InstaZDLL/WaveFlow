@@ -4798,6 +4798,36 @@
       "podcastsWarning": "Tombolnya membuka peringatan dulu: tidak ada yang aktif tanpa persetujuanmu."
     },
     "pages": {
+      "extraOutputs": {
+        "title": "Musik yang sama di beberapa keluaran",
+        "body": "Tambahkan hingga tiga perangkat di samping keluaran utama: headphone dan kabel virtual, atau dua pasang speaker. Masing-masing punya volume dan jeda sendiri. Keluaran ini mati setiap kali aplikasi dibuka, dan hanya sakelar yang menyalakannya. Belum tersedia di Linux.",
+        "keywords": "Headphone|Speaker|Kabel virtual|Volume sendiri|Jeda"
+      },
+      "advancedEqualizer": {
+        "title": "Ekualiser lanjutan",
+        "body": "Hingga 32 filter yang kamu letakkan pada kurva, menggantikan enam pita, yang tetap tersimpan. Impor berkas Equalizer APO atau AutoEQ, atau simpan pengaturanmu sendiri dengan sebuah nama. Nonaktif secara bawaan.",
+        "keywords": "Parametrik|Frekuensi|Penguatan|Faktor Q|AutoEQ|Equalizer APO"
+      },
+      "playlistFolders": {
+        "title": "Folder untuk daftar putarmu",
+        "body": "Simpan daftar putar dalam folder, dan folder di dalam folder lain: seret, atau pilih “Pindahkan ke” di menunya. Menghapus folder tidak pernah menghapus daftar putar.",
+        "keywords": "Folder|Subfolder|Seret dan lepas|Rapi|Daftar putar"
+      },
+      "addToPlaylists": {
+        "title": "Satu lagu ke beberapa daftar putar",
+        "body": "Satu jendela untuk menyimpan lagu: cari daftar putar, lihat mana yang sudah memuatnya, lalu tambahkan ke beberapa sekaligus. Jendela ini terbuka dari menu lagu, dan untuk lagu yang diputar dari bilah pemutar.",
+        "keywords": "Pencarian|Beberapa daftar putar|Sudah ada|Bilah pemutar"
+      },
+      "queueColumn": {
+        "title": "Antrean putar di samping lirik",
+        "body": "Di tampilan imersif, antrean putar bisa punya kolom sendiri sementara lirik tetap di kolomnya, jika jendela cukup lebar. Nonaktif secara bawaan.",
+        "keywords": "Tampilan imersif|Antrean putar|Lirik|Dua kolom"
+      },
+      "desktopLyricsStyle": {
+        "title": "Lirik desktop sesuai seleramu",
+        "body": "Atur ketebalan teks, jarak antarhuruf, dan jarak antarbaris. Baris yang terlalu panjang bisa dilanjutkan ke baris baru, dan judul bisa menghilang jika lagu tidak punya lirik tersinkron.",
+        "keywords": "Ketebalan|Jarak huruf|Jarak baris|Baris baru|Desktop"
+      },
       "fluidInterface": {
         "title": "Antarmuka baru dalam lima material",
         "body": "Navigasi di bilah samping, Beranda yang dirancang ulang, dan cahaya sampul di balik musik. Fluid, Liquid, Pulse, Editorial, dan Lounge adalah lima materialnya, sedangkan Studio mempertahankan tata letak yang kamu kenal.",

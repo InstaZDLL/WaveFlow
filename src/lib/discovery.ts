@@ -3,9 +3,10 @@ import {
   getProfileSetting,
   setProfileSetting,
 } from "./tauri/profile";
-import type { ViewId } from "../types";
+import type { LibraryTab, ViewId } from "../types";
 import type {
   SettingsCategory,
+  SettingsCardId,
   SettingsGroupId,
 } from "../components/views/settings/settingsCatalog";
 
@@ -117,6 +118,10 @@ export interface OpenViewRequest {
   settingsCategory?: SettingsCategory;
   /** With a category: the group of it to scroll to. */
   settingsGroup?: SettingsGroupId;
+  /** With a group: the card of it to scroll to, instead of its top. */
+  settingsCard?: SettingsCardId;
+  /** With `view: "library"`: the tab to open on, the last one used without. */
+  libraryTab?: LibraryTab;
   /** With `view: "about"`: scroll to the changelog. */
   aboutChangelog?: boolean;
 }

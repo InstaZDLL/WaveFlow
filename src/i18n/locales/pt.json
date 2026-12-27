@@ -4954,6 +4954,36 @@
       "podcastsWarning": "O botão abre primeiro um aviso: nada se ativa sem a tua autorização."
     },
     "pages": {
+      "extraOutputs": {
+        "title": "A mesma música em várias saídas",
+        "body": "Adiciona até três dispositivos ao lado da saída principal: auscultadores e um cabo virtual, ou dois pares de colunas. Cada um tem o seu volume e o seu atraso. Estas saídas estão desligadas em cada arranque, e só o interruptor as liga. Ainda não disponível no Linux.",
+        "keywords": "Auscultadores|Colunas|Cabo virtual|Volume próprio|Atraso"
+      },
+      "advancedEqualizer": {
+        "title": "Um equalizador avançado",
+        "body": "Até 32 filtros para colocar numa curva, em vez das seis bandas, que são mantidas. Importa um ficheiro do Equalizer APO ou do AutoEQ, ou guarda as tuas próprias definições com um nome. Desativado por predefinição.",
+        "keywords": "Paramétrico|Frequência|Ganho|Fator Q|AutoEQ|Equalizer APO"
+      },
+      "playlistFolders": {
+        "title": "Pastas para as tuas listas",
+        "body": "Arruma as tuas listas de reprodução em pastas, e pastas dentro de outras: arrasta-as ou escolhe «Mover para» no menu. Eliminar uma pasta nunca elimina uma lista de reprodução.",
+        "keywords": "Pastas|Subpastas|Arrastar e largar|Arrumação|Listas"
+      },
+      "addToPlaylists": {
+        "title": "Uma faixa em várias listas de uma vez",
+        "body": "Uma só janela para arrumar uma faixa: procura uma lista, vê quais já a contêm e adiciona-a a várias de seguida. Abre-se a partir do menu de uma faixa e, para a que está a tocar, a partir da barra do leitor.",
+        "keywords": "Procura|Várias listas|Já adicionada|Barra do leitor"
+      },
+      "queueColumn": {
+        "title": "A fila ao lado da letra",
+        "body": "Na vista imersiva, a fila de reprodução pode ter uma coluna própria enquanto a letra mantém a sua, quando a janela é suficientemente larga. Desativado por predefinição.",
+        "keywords": "Vista imersiva|Fila de reprodução|Letra|Duas colunas"
+      },
+      "desktopLyricsStyle": {
+        "title": "Letra no ambiente de trabalho ao teu gosto",
+        "body": "Ajusta a espessura do texto, o espaçamento entre letras e entre linhas. As linhas demasiado longas podem ser quebradas, e o título pode desaparecer quando uma faixa não tem letra sincronizada.",
+        "keywords": "Espessura|Entre letras|Entre linhas|Quebra de linha|Ambiente de trabalho"
+      },
       "fluidInterface": {
         "title": "Uma nova interface em cinco materiais",
         "body": "Navegação numa barra lateral, um Início repensado e a luz da capa por trás da música. Fluid, Liquid, Pulse, Editorial e Lounge são os seus cinco materiais, e o Studio mantém a disposição que já conheces.",

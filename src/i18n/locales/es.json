@@ -4953,6 +4953,36 @@
       "podcastsWarning": "El botón abre antes un aviso: nada se activa sin tu permiso."
     },
     "pages": {
+      "extraOutputs": {
+        "title": "La misma música en varias salidas",
+        "body": "Añade hasta tres dispositivos junto a la salida principal: unos auriculares y un cable virtual, o dos pares de altavoces. Cada uno tiene su volumen y su retardo. Estas salidas están apagadas en cada inicio y solo el interruptor las enciende. Aún no disponible en Linux.",
+        "keywords": "Auriculares|Altavoces|Cable virtual|Volumen propio|Retardo"
+      },
+      "advancedEqualizer": {
+        "title": "Un ecualizador avanzado",
+        "body": "Hasta 32 filtros que colocas sobre una curva, en lugar de las seis bandas, que se conservan. Importa un archivo de Equalizer APO o AutoEQ, o guarda tus propios ajustes con un nombre. Desactivado por defecto.",
+        "keywords": "Paramétrico|Frecuencia|Ganancia|Factor Q|AutoEQ|Equalizer APO"
+      },
+      "playlistFolders": {
+        "title": "Carpetas para tus listas",
+        "body": "Guarda tus listas en carpetas, y unas carpetas dentro de otras: arrástralas o elige «Mover a» en su menú. Eliminar una carpeta nunca elimina una lista.",
+        "keywords": "Carpetas|Subcarpetas|Arrastrar y soltar|Orden|Listas"
+      },
+      "addToPlaylists": {
+        "title": "Una pista en varias listas a la vez",
+        "body": "Una sola ventana para guardar una pista: busca una lista, mira cuáles ya la contienen y añádela a varias seguidas. Se abre desde el menú de una pista y, para la que está sonando, desde la barra de reproducción.",
+        "keywords": "Búsqueda|Varias listas|Ya añadida|Barra de reproducción"
+      },
+      "queueColumn": {
+        "title": "La cola junto a las letras",
+        "body": "En la vista inmersiva, la cola de reproducción puede tener su propia columna mientras las letras conservan la suya, si la ventana es lo bastante ancha. Desactivado por defecto.",
+        "keywords": "Vista inmersiva|Cola de reproducción|Letras|Dos columnas"
+      },
+      "desktopLyricsStyle": {
+        "title": "Letras en el escritorio a tu gusto",
+        "body": "Ajusta el grosor del texto, el espaciado entre letras y el interlineado. Las líneas demasiado largas pueden partirse, y el título puede desaparecer cuando una pista no tiene letra sincronizada.",
+        "keywords": "Grosor|Espaciado|Interlineado|Salto de línea|Escritorio"
+      },
       "fluidInterface": {
         "title": "Una interfaz nueva en cinco materiales",
         "body": "Navegación en una barra lateral, un Inicio repensado y la luz de la portada detrás de la música. Fluid, Liquid, Pulse, Editorial y Lounge son sus cinco materiales, y Studio conserva la disposición que ya conoces.",

@@ -56,6 +56,90 @@ export interface WhatsNewRelease {
 /** Newest first. */
 export const WHATS_NEW_RELEASES: WhatsNewRelease[] = [
   {
+    version: "2.6.0",
+    label: "2.6",
+    pages: [
+      {
+        id: "extraOutputs",
+        art: "extraOutputs",
+        color: "#10b981",
+        action: {
+          kind: "view",
+          request: {
+            view: "settings",
+            settingsCategory: "playback",
+            settingsGroup: "output",
+            settingsCard: "extraOutputs",
+          },
+        },
+      },
+      {
+        id: "advancedEqualizer",
+        art: "advancedEqualizer",
+        color: "#6366f1",
+        action: {
+          kind: "view",
+          request: {
+            view: "settings",
+            settingsCategory: "playback",
+            settingsGroup: "equalizer",
+          },
+        },
+      },
+      {
+        id: "playlistFolders",
+        art: "playlistFolders",
+        color: "#f59e0b",
+        action: {
+          kind: "view",
+          request: {
+            view: "library",
+            libraryTab: "playlists",
+          },
+        },
+      },
+      {
+        id: "addToPlaylists",
+        art: "addToPlaylists",
+        color: "#ec4899",
+        action: {
+          kind: "view",
+          request: {
+            view: "library",
+            libraryTab: "tracks",
+          },
+        },
+        requires: "library",
+      },
+      {
+        id: "queueColumn",
+        art: "queueColumn",
+        color: "#0ea5e9",
+        action: {
+          kind: "view",
+          request: {
+            view: "settings",
+            settingsCategory: "appearance",
+            settingsGroup: "immersive",
+          },
+        },
+      },
+      {
+        id: "desktopLyricsStyle",
+        art: "desktopLyrics",
+        color: "#8b5cf6",
+        action: {
+          kind: "view",
+          request: {
+            view: "settings",
+            settingsCategory: "media",
+            settingsGroup: "desktopLyrics",
+          },
+        },
+      },
+    ],
+  },
+  {
     version: "2.0.0",
     label: "2.0",
     pages: [

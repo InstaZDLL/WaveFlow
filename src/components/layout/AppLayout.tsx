@@ -91,7 +91,10 @@ const LibraryView = retryableLazy(() => {
 // bundle: the entry below carries a category and has to spell it the
 // same way Settings does.
 import type { SettingsCategory } from "../views/SettingsView";
-import type { SettingsGroupId } from "../views/settings/settingsCatalog";
+import type {
+  SettingsCardId,
+  SettingsGroupId,
+} from "../views/settings/settingsCatalog";
 import {
   forgetMainWindow,
   rememberMainWindow,
@@ -190,6 +193,7 @@ type HistoryEntry =
       settingsCategory?: SettingsCategory;
       // The group to scroll to, and what tells two requests for it apart.
       settingsGroup?: SettingsGroupId;
+      settingsCard?: SettingsCardId;
       opened?: number;
     }
   | { id: "web-radio" }
@@ -737,33 +741,6 @@ export function AppLayout() {
     return () => window.removeEventListener(OPEN_TAG_WORKSHOP_EVENT, onOpen);
   }, [pushEntry, activeProfile]);
 
-  // A view asked for from a place with no navigation callback: a tip in a
-  // panel, a first-steps item, the onboarding's last screen.
-  useEffect(() => {
-    const onOpen = (event: Event) => {
-      const request = (event as CustomEvent<OpenViewRequest>).detail;
-      if (!request?.view) return;
-      pushEntry(
-        request.view === "settings"
-          ? {
-              id: "settings",
-              settingsCategory: request.settingsCategory,
-              settingsGroup: request.settingsGroup,
-              opened: Date.now(),
-            }
-          : request.view === "about"
-            ? {
-                id: "about",
-                changelog: request.aboutChangelog,
-                opened: Date.now(),
-              }
-            : ({ id: request.view } as HistoryEntry),
-      );
-    };
-    window.addEventListener(OPEN_VIEW_EVENT, onOpen);
-    return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpen);
-  }, [pushEntry]);
-
   // Wrapper used by views that only need a plain id (Home, Settings, …).
   // The cast is safe because every `ViewId` matches a HistoryEntry whose
   // payload fields are optional.
@@ -784,6 +761,38 @@ export function AppLayout() {
     },
     [pushEntry],
   );
+
+  // A view asked for from a place with no navigation callback: a tip in a
+  // panel, a first-steps item, the onboarding's last screen.
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const request = (event as CustomEvent<OpenViewRequest>).detail;
+      if (!request?.view) return;
+      if (request.view === "library" && request.libraryTab) {
+        navigateToLibraryTab(request.libraryTab);
+        return;
+      }
+      pushEntry(
+        request.view === "settings"
+          ? {
+              id: "settings",
+              settingsCategory: request.settingsCategory,
+              settingsGroup: request.settingsGroup,
+              settingsCard: request.settingsCard,
+              opened: Date.now(),
+            }
+          : request.view === "about"
+            ? {
+                id: "about",
+                changelog: request.aboutChangelog,
+                opened: Date.now(),
+              }
+            : ({ id: request.view } as HistoryEntry),
+      );
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpen);
+  }, [pushEntry, navigateToLibraryTab]);
 
   /** The tab bar inside the library. It REPLACES the current entry
    *  rather than pushing one: a tab is a filter on the page you are
@@ -993,6 +1002,11 @@ export function AppLayout() {
             initialGroup={
               currentEntry.id === "settings"
                 ? currentEntry.settingsGroup
+                : undefined
+            }
+            initialCard={
+              currentEntry.id === "settings"
+                ? currentEntry.settingsCard
                 : undefined
             }
             revealToken={

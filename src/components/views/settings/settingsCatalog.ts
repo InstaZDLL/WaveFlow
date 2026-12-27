@@ -882,6 +882,11 @@ export const SETTINGS_CATEGORIES = [
 
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number]["id"];
 
+/** A card inside a group that a request can scroll to by itself, for one too
+ *  far down its group to be seen from the group's top. The card carries
+ *  `settings-card-<id>` as its element id. */
+export type SettingsCardId = "extraOutputs";
+
 export type SettingsGroupId =
   (typeof SETTINGS_CATEGORIES)[number]["groups"][number]["id"];
 

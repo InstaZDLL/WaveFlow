@@ -4801,6 +4801,36 @@
       "podcastsWarning": "Düğme önce bir uyarı açar: senin onayın olmadan hiçbir şey açılmaz."
     },
     "pages": {
+      "extraOutputs": {
+        "title": "Aynı müzik birden fazla çıkışta",
+        "body": "Ana çıkışın yanına en fazla üç cihaz ekle: kulaklık ve sanal kablo ya da iki çift hoparlör. Her birinin kendi ses düzeyi ve gecikmesi vardır. Bu çıkışlar her açılışta kapalıdır ve onları yalnızca anahtar açar. Linux'ta henüz kullanılamıyor.",
+        "keywords": "Kulaklık|Hoparlör|Sanal kablo|Ayrı ses düzeyi|Gecikme"
+      },
+      "advancedEqualizer": {
+        "title": "Gelişmiş bir ekolayzer",
+        "body": "Altı bandın yerine bir eğri üzerine yerleştirilen 32'ye kadar filtre; altı bandın saklanır. Bir Equalizer APO veya AutoEQ dosyası içe aktar ya da kendi ayarlarını bir adla kaydet. Varsayılan olarak kapalıdır.",
+        "keywords": "Parametrik|Frekans|Kazanç|Q değeri|AutoEQ|Equalizer APO"
+      },
+      "playlistFolders": {
+        "title": "Çalma listelerin için klasörler",
+        "body": "Çalma listelerini klasörlere, klasörleri de başka klasörlere yerleştir: sürükle ya da menülerinden “Şuraya taşı” seçeneğini kullan. Bir klasörü silmek hiçbir çalma listesini silmez.",
+        "keywords": "Klasörler|Alt klasörler|Sürükle bırak|Düzen|Çalma listeleri"
+      },
+      "addToPlaylists": {
+        "title": "Bir parça, aynı anda birkaç liste",
+        "body": "Bir parçayı yerleştirmek için tek pencere: çalma listesi ara, parçanın hangilerinde zaten olduğunu gör, art arda birkaçına ekle. Bir parçanın menüsünden, çalan parça için de çalar çubuğundan açılır.",
+        "keywords": "Arama|Birden çok liste|Zaten ekli|Çalar çubuğu"
+      },
+      "queueColumn": {
+        "title": "Sözlerin yanında çalma sırası",
+        "body": "Sürükleyici görünümde, pencere yeterince genişse çalma sırası kendi sütununu alabilir, sözler de kendi sütununda kalır. Varsayılan olarak kapalıdır.",
+        "keywords": "Sürükleyici görünüm|Çalma sırası|Sözler|İki sütun"
+      },
+      "desktopLyricsStyle": {
+        "title": "Masaüstü sözleri istediğin gibi",
+        "body": "Metin kalınlığını, harf aralığını ve satır aralığını ayarla. Çok uzun satırlar alt satıra geçebilir, senkronize sözü olmayan parçalarda başlık gizlenebilir.",
+        "keywords": "Kalınlık|Harf aralığı|Satır aralığı|Alt satıra geçme|Masaüstü"
+      },
       "fluidInterface": {
         "title": "Beş malzemede yeni bir arayüz",
         "body": "Yan çubukta gezinme, yeniden düşünülmüş bir Ana sayfa ve müziğin arkasında kapağın ışığı. Fluid, Liquid, Pulse, Editorial ve Lounge beş malzemesidir; Studio ise bildiğin düzeni korur.",
