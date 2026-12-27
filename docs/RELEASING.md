@@ -323,7 +323,8 @@ such, not as vulnerable. On `main`, bump the crate. On a tag, the published buil
 affected: bump on `main`, then release, from `main` or from a
 [maintenance branch](#patch-releases-from-a-maintenance-branch).
 
-An advisory that does not reach the build goes into
+An advisory that does not reach the build, or whose effect here is minor
+while no release our dependencies accept has the fix, goes into
 [`src-tauri/.cargo/audit.toml`](../src-tauri/.cargo/audit.toml), with the
 reason and the condition for removing it. The file on `main` applies to
 the tags too. The job is not ported to GitLab; `cargo audit` runs the

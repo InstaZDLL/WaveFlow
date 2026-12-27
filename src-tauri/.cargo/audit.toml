@@ -28,10 +28,25 @@
 #   garbage collector, and the `gc` feature is off.
 #
 # Remove these three once no update channel serves a version before 2.5.1.
+#
+# RUSTSEC-2026-0724 (zbus before 6.9, a message with an unknown header field
+# cuts a program off from D-Bus), Linux only:
+# - the zbus 6 that `notify-rust` brings is at 6.9.0, which has the fix;
+# - zbus 5.19.0 stays: the Tauri plugins (notification, opener, single
+#   instance) require zbus 5, like our own code, and no 5.x release has the
+#   fix yet (z-galaxy/zbus#2264 asks for it);
+# - our own code opens connections to the session bus only, so the message
+#   has to come from a program already running in the user's session. The
+#   media controls, the global shortcuts and the like then stop answering
+#   until WaveFlow restarts; nothing is read or written.
+#
+# Remove this one once zbus 5 has the fix, or once nothing depends on zbus 5,
+# and no update channel serves a version before that.
 [advisories]
 ignore = [
     "RUSTSEC-2026-0620",
     "RUSTSEC-2026-0691",
     "RUSTSEC-2026-0692",
     "RUSTSEC-2026-0693",
+    "RUSTSEC-2026-0724",
 ]
