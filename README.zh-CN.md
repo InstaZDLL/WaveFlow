@@ -91,7 +91,7 @@
   </tr>
 </table>
 
-<p align="center"><sub>还有：播客 · 智能歌单与 Daily Mix · WebDAV 与 SMB 共享 · DLNA 与 MPD 服务器 · 统计与 Wrapped · 17 种语言 · 每个用户配置独立的曲库</sub></p>
+<p align="center"><sub>还有：用 WaveSync 一起听 · 播客 · 智能歌单与 Daily Mix · WebDAV 与 SMB 共享 · DLNA 与 MPD 服务器 · 统计与 Wrapped · 17 种语言 · 每个用户配置独立的曲库</sub></p>
 
 ## 看得见的音乐
 
@@ -104,6 +104,15 @@
 ## 安装
 
 从[最新版本](https://github.com/InstaZDLL/WaveFlow/releases/latest)下载适合你系统的安装包。每个版本页面都列出了各包管理器（AUR、COPR、apt、winget）的一行安装命令，以及 Windows、macOS 和 Linux 的独立安装程序。已安装的版本会自动更新，也可以在设置中开启测试版通道。
+
+在 Debian 和 Ubuntu 上，只需添加一次已签名的 APT 软件源。之后，运行 `sudo apt install wave-flow` 即可安装或更新 WaveFlow：
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL https://download.waveflow.app/apt/waveflow.gpg -o /etc/apt/keyrings/waveflow.gpg
+echo "deb [signed-by=/etc/apt/keyrings/waveflow.gpg] https://download.waveflow.app/apt stable main" | sudo tee /etc/apt/sources.list.d/waveflow.list
+sudo apt update && sudo apt install wave-flow
+```
 
 在 macOS 上，一条命令即可下载最新版本、完成校验并安装到 `/Applications`：
 
@@ -122,13 +131,15 @@ curl -fsSL https://waveflow.app/install.sh | bash
 - MP3、FLAC、WAV、AIFF、Ogg Vorbis、Opus、AAC（含 HE-AAC）、ALAC、WavPack、Monkey's Audio 和 DSD
 - 无缝播放，交叉淡入淡出可选固定时长、按专辑判断、按速度调整，或踩准节拍的 **AutoMix**
 - **独占输出**与 **DSD over PCM**，**5.1 / 7.1** 声道按正确的扬声器播放，或缩混为你现有的声道
-- ReplayGain、6 段均衡器、可选择是否保持音调的变速、移调、A-B 循环、睡眠定时器
+- **同时输出音频**：在多台设备上同时播放同一曲目，可分别调节每台设备的音量和延迟（Windows、macOS）
+- ReplayGain、6 段均衡器与可选的参数均衡器（可导入 Equalizer APO / AutoEQ 文件）、可选择是否保持音调的变速、移调、A-B 循环、睡眠定时器
 
 ### 🎤 [歌词](docs/features/integrations.md)
 
 - 同步歌词来自 LRCLIB 和其他歌词源，也可来自[插件](#扩展-waveflow)，或曲目旁的 `.lrc` / `.ttml` 文件
 - 逐字时间轴；歌词源只有逐行时间时自动估算
 - 日语、韩语和中文的罗马音标注，原文旁并排显示翻译
+- 悬浮在桌面上的歌词，文字粗细、字间距和行间距均可调节
 
 ### 📚 [曲库](docs/features/library.md)
 
@@ -144,6 +155,7 @@ curl -fsSL https://waveflow.app/install.sh | bash
 ### 🎶 [歌单](docs/features/playlists.md)
 
 - 基于规则构建的[智能歌单](docs/features/smart-playlists.md)，实时显示数量
+- 可将**文件夹**逐层嵌套，也可在同一窗口中将同一曲目添加到多个歌单
 - 根据你的收听生成的 **Daily Mix** 与 **On Repeat**，以及追踪你的艺人新发行的 **Release Radar**
 - 可从 M3U、CSV、JSON 或公开的 Deezer 链接导入——你还没有的曲目会保留位置
 
@@ -162,6 +174,7 @@ curl -fsSL https://waveflow.app/install.sh | bash
 
 - Last.fm scrobble、Discord 动态状态，封面和艺人简介只获取一次并缓存
 - 可选的 [DLNA / UPnP](docs/features/dlna.md) 与 [MPD](docs/features/mpd.md) 服务器，供你已在使用的客户端连接
+- **[WaveSync](docs/features/wavesync.md)**：无需服务器，同一局域网内的多台电脑即可同步播放相同的音乐。其中一台电脑作为主机，其他电脑输入代码即可加入
 - 你自己的 [WaveFlow Server](#waveflow-家族) 可作为第二音乐来源，并在设备间同步
 - 一个开关即可切断全部网络访问
 
@@ -249,6 +262,14 @@ curl -fsSL https://waveflow.app/install.sh | bash
   <tr>
     <td align="center"><sub><b>标签工坊</b> · 每处修改都可预览、都可撤销</sub></td>
     <td align="center"><sub><b>沉浸视图</b> · 封面与实时频谱</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/screenshots/simultaneous-outputs.png" alt="“同时输出音频”卡片列出了跟随主输出播放的设备，以及每台设备的音量和延迟设置。" /></td>
+    <td width="50%" align="center"><img src="docs/screenshots/advanced-equaliser.png" height="380" alt="高级均衡器的响应曲线上显示了各个滤波器，曲线下方是滤波器列表。" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>同时输出音频</b> · 同一曲目，多台设备</sub></td>
+    <td align="center"><sub><b>高级均衡器</b> · 曲线上最多 32 个滤波器</sub></td>
   </tr>
 </table>
 
@@ -341,7 +362,7 @@ cargo test  --manifest-path src-tauri/Cargo.toml --workspace
 
 各功能的详细说明、架构与存储结构都在 [`docs/`](docs/README.md) 下（英文）：
 
-- **功能**——[播放](docs/features/playback.md) · [曲库](docs/features/library.md) · [信息补全](docs/features/enrichment.md) · [标签工坊](docs/features/tag-workshop.md) · [歌单](docs/features/playlists.md) · [智能歌单](docs/features/smart-playlists.md) · [播客](docs/features/podcasts.md) · [集成](docs/features/integrations.md) · [插件](docs/features/plugins.md) · [DLNA / UPnP](docs/features/dlna.md) · [MPD](docs/features/mpd.md) · [界面与体验](docs/features/ui.md)
+- **功能**——[播放](docs/features/playback.md) · [曲库](docs/features/library.md) · [信息补全](docs/features/enrichment.md) · [标签工坊](docs/features/tag-workshop.md) · [歌单](docs/features/playlists.md) · [智能歌单](docs/features/smart-playlists.md) · [播客](docs/features/podcasts.md) · [集成](docs/features/integrations.md) · [WaveSync](docs/features/wavesync.md) · [插件](docs/features/plugins.md) · [DLNA / UPnP](docs/features/dlna.md) · [MPD](docs/features/mpd.md) · [界面与体验](docs/features/ui.md)
 - **设计**——[Fluid Editorial](docs/design/fluid-editorial.md) · [Liquid](docs/design/liquid-aurora-glass.md) · [Pulse](docs/design/pulse-neon-deck.md) · [Editorial](docs/design/editorial-broadsheet.md) · [Lounge](docs/design/lounge-listening-room.md) · [Studio](docs/design/studio-refined.md)
 - **架构**——[跨模块约定](docs/architecture/invariants.md) · [crate 结构](docs/architecture/crates.md) · [音频引擎](docs/architecture/audio.md) · [数据库与路径](docs/architecture/storage.md)
 - **参与贡献**——[CONTRIBUTING.md](CONTRIBUTING.md) · [开发者指南](docs/CONTRIBUTING.md) · [RELEASING.md](docs/RELEASING.md)
