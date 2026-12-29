@@ -64,6 +64,11 @@ variables:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"
 
 .release-rules:
+  # The app crate's build.rs compiles the last 300 commits into the About
+  # view, so a build needs more history than GitLab's shallow default.
+  # release.yml asks for the same depth.
+  variables:
+    GIT_DEPTH: "1000"
   rules:
     - if: $CI_COMMIT_TAG
 
