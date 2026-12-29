@@ -1053,7 +1053,7 @@ The nine categories, what each one houses, the settings search and the card layo
 
 ### Embedded changelog
 
-The About view renders the release history without a network call: [`build.rs`](../../src-tauri/crates/app/build.rs) parses `git log` at **compile time** and embeds the result, so the shipped binary carries its own changelog and offline installs still show it.
+The About view renders the release history without a network call: [`build.rs`](../../src-tauri/crates/app/build.rs) parses `git log` at **compile time** and embeds the result, so the shipped binary carries its own changelog and offline installs still show it. The list is only as long as the history of the checkout it is built from: both release pipelines ask for 1000 commits (`fetch-depth` in `release.yml`, `GIT_DEPTH` in `.gitlab-ci.yml`), and a build from sources without a `.git` shows no entry.
 
 ### Library versions
 

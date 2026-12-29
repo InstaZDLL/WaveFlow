@@ -126,6 +126,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
           ref: ${{ env.TAG_NAME }}
+          # The app crate's build.rs compiles the last 300 commits into the
+          # About view. The default depth of 1 leaves it the release merge
+          # alone, which it filters out, and the list ships empty.
+          fetch-depth: 1000
 
       - name: Checkout the release scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
