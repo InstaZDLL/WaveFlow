@@ -29,19 +29,25 @@
 #
 # Remove these three once no update channel serves a version before 2.5.1.
 #
-# RUSTSEC-2026-0724 (zbus before 6.9, a message with an unknown header field
-# cuts a program off from D-Bus), Linux only:
-# - the zbus 6 that `notify-rust` brings is at 6.9.0, which has the fix;
-# - zbus 5.19.0 stays: the Tauri plugins (notification, opener, single
-#   instance) require zbus 5, like our own code, and no 5.x release has the
-#   fix yet (z-galaxy/zbus#2264 asks for it);
-# - our own code opens connections to the session bus only, so the message
-#   has to come from a program already running in the user's session. The
-#   media controls, the global shortcuts and the like then stop answering
-#   until WaveFlow restarts; nothing is read or written.
+# RUSTSEC-2026-0724, -0740 and -0741 (zbus before 5.19.2 and 6.10, zvariant
+# before 5.15.2: a message cuts a program off from D-Bus, makes it panic or
+# uses up its memory) and RUSTSEC-2026-0729 and -0730 (tiny_http before
+# 0.12.2): `main` has the fixes, the exceptions are for v2.6.0 and before,
+# which the update channels still serve:
+# - zbus, Linux only: our own code opens connections to the session bus and
+#   to nothing else, so the message has to come from a program already
+#   running in the user's session. WaveFlow, or its media controls and
+#   global shortcuts, then stop until it restarts; nothing is read or
+#   written;
+# - 0729 (CR and LF accepted in a header value) needs an application that
+#   copies a part of a request into a header: the only headers we set are
+#   content types written in the code;
+# - 0730 (the value of `Transfer-Encoding` is ignored) needs a proxy in
+#   front that reads the request otherwise. Our two servers, the one that
+#   gives Windows the cover and the one the browser sign-in comes back to,
+#   listen on 127.0.0.1 and never read a body.
 #
-# Remove this one once zbus 5 has the fix, or once nothing depends on zbus 5,
-# and no update channel serves a version before that.
+# Remove these five once no update channel serves a version before 2.6.1.
 [advisories]
 ignore = [
     "RUSTSEC-2026-0620",
@@ -49,4 +55,8 @@ ignore = [
     "RUSTSEC-2026-0692",
     "RUSTSEC-2026-0693",
     "RUSTSEC-2026-0724",
+    "RUSTSEC-2026-0729",
+    "RUSTSEC-2026-0730",
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
 ]
