@@ -248,8 +248,11 @@ semver = "1"
 # Tiny synchronous HTTP server bound to 127.0.0.1:0 — used solely to
 # serve cover-art bytes to Windows SMTC, which only accepts http(s)
 # URIs in `RandomAccessStreamReference::CreateFromUri` (file:// is
-# rejected). The server is gated to localhost.
-tiny_http = "0.12"
+# rejected). The server is gated to localhost. The browser sign-in uses
+# it too, for the address it comes back to.
+# 0.12.2 at least: RUSTSEC-2026-0729 and -0730, which `audit.toml` still
+# ignores for the released versions, so the audit would not see them back.
+tiny_http = "0.12.2"
 
 # DLNA / UPnP MediaServer.
 #
@@ -332,7 +335,7 @@ tokio = { version = "1", features = ["test-util"] }
 # The MPRIS object's tests speak D-Bus to it over a socket pair, with no
 # bus in between. `p2p` only turns on uuid's `v4`, already on in the tree.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { version = "5", features = ["p2p"] }
+zbus = { version = "5.19.2", features = ["p2p"] }
 
 # OS-level media controls on Windows (SMTC) and macOS
 # (MediaRemoteCommandCenter), behind souvlaki; the integration lives in
@@ -356,7 +359,9 @@ libc = "0.2"
 # (see `audio::device_reservation`). No new tree: the same zbus is
 # already pulled in on Linux by notify-rust and two Tauri plugins. Also
 # the MPRIS object of the OS media controls (`media_controls/mpris.rs`).
-zbus = "5"
+# 5.19.2 at least, for the same reason as tiny_http above:
+# RUSTSEC-2026-0724, -0740 and -0741 (it asks for the fixed zvariant).
+zbus = "5.19.2"
 # Which backend GTK really opened the window on (#894): the X11 handle
 # kinds or the Wayland one. Already in the tree through Tauri.
 raw-window-handle = "0.6"
