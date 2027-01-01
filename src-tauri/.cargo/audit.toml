@@ -3,18 +3,17 @@
 # released tags alike.
 #
 # RUSTSEC-2026-0620 (curve25519-dalek 4.1.3, wrong scalar multiplication in
-# the AVX-512 backend):
+# the AVX-512 backend): `main` and v2.6.0 have the fix (4.1.4), the exception
+# is for v2.5.0-beta.1, which the beta channel of the mirror still serves:
 # - the crate comes from `spake2` 0.4, the code exchange of WaveSync and of
 #   the phone link;
 # - 4.1.3 compiles that backend under a nightly compiler only:
 #   `#[cfg(all(curve25519_dalek_backend = "simd", nightly))]` in
 #   `src/backend/mod.rs`, `nightly` being set by its `build.rs`;
 # - WaveFlow is built with the stable release pinned in `rust-toolchain.toml`,
-#   so the faulty code is never in the binary (a nightly build would have it);
-# - the fix is `curve25519-dalek` >= 5.1, which no stable `spake2` release
-#   depends on yet.
+#   so the faulty code is not in the binary.
 #
-# Remove this exception once `spake2` moves to dalek 5.
+# Remove this one once no update channel serves a version before 2.6.0.
 #
 # RUSTSEC-2026-0691, -0692 and -0693 (wasmtime before 51.0.2): `main` has the
 # fix, the exceptions are for v2.5.0 and v2.5.0-beta.1, which carry 51.0.1
@@ -47,7 +46,14 @@
 #   gives Windows the cover and the one the browser sign-in comes back to,
 #   listen on 127.0.0.1 and never read a body.
 #
-# Remove these five once no update channel serves a version before 2.6.1.
+# RUSTSEC-2026-0752 (zbus before 5.19.3 and 6.12: a service that registers,
+# unregisters or looks up an object while it answers a call can block itself
+# for good): `main` has the fix, the exception is for v2.6.0 and before. The
+# objects WaveFlow serves, its MPRIS player and the one of the
+# single-instance plugin, are registered once, as their connection is built,
+# and no method of theirs registers, removes or looks up another.
+#
+# Remove these six once no update channel serves a version before 2.6.1.
 [advisories]
 ignore = [
     "RUSTSEC-2026-0620",
@@ -59,4 +65,5 @@ ignore = [
     "RUSTSEC-2026-0730",
     "RUSTSEC-2026-0740",
     "RUSTSEC-2026-0741",
+    "RUSTSEC-2026-0752",
 ]
