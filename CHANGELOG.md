@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.6.1](https://github.com/InstaZDLL/WaveFlow/compare/v2.6.0...v2.6.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **deps:** bump zbus, zvariant and tiny_http past four advisories ([#1307](https://github.com/InstaZDLL/WaveFlow/issues/1307)) ([6e11748](https://github.com/InstaZDLL/WaveFlow/commit/6e11748b18aebe4a7fb5197876c38ff731fb7430))
+* **deps:** update the dependencies and move zbus past a deadlock advisory ([#1309](https://github.com/InstaZDLL/WaveFlow/issues/1309)) ([e49bc21](https://github.com/InstaZDLL/WaveFlow/commit/e49bc21ae494db04fe0d8698cce07d1728bfb883))
+* **release:** ship the commit history in the about view ([#1306](https://github.com/InstaZDLL/WaveFlow/issues/1306)) ([9220e72](https://github.com/InstaZDLL/WaveFlow/commit/9220e7243044fef18be5366d0c445d07a19bb4ff))
+* **remote:** check the issuer of the authorization response (RFC 9207) ([903691e](https://github.com/InstaZDLL/WaveFlow/commit/903691e52fb03bd3c128d28f7f866965c5ffeaf6))
+* **remote:** check the issuer of the authorization response (RFC 9207) ([98bc943](https://github.com/InstaZDLL/WaveFlow/commit/98bc94323e1a3a6e0af4f3c1323fa0346d7d601d))
+* **remote:** forget the stream tickets of an address the server left ([0041074](https://github.com/InstaZDLL/WaveFlow/commit/0041074a227cf06e54f029fb71ad131c3e3fdb9e))
+* **remote:** keep the queue whatever redirect the sign-in went through ([e9746d7](https://github.com/InstaZDLL/WaveFlow/commit/e9746d7988e538f975108920bfd238b916ce024a))
+* **remote:** keep the queue when https is typed for a server that moved ([3a4f088](https://github.com/InstaZDLL/WaveFlow/commit/3a4f0886ee1c7794313fb351cea9c3fb58a61bcd))
+* **remote:** read the sign-in announcement from a json object only ([7b8e11d](https://github.com/InstaZDLL/WaveFlow/commit/7b8e11d940f076bf58af9185ee4ec53de724232b))
+* **tags:** keep a file's names when it gets its first id3v2 tag ([#1308](https://github.com/InstaZDLL/WaveFlow/issues/1308)) ([40dd75d](https://github.com/InstaZDLL/WaveFlow/commit/40dd75d6e872524ccfb1e03958e905108dd6d809))
+
 ## [2.6.0](https://github.com/InstaZDLL/WaveFlow/compare/v2.5.0...v2.6.0) (2026-12-27)
 
 
