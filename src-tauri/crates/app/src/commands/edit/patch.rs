@@ -446,6 +446,13 @@ pub(super) fn apply_rating_ilst(tag: &mut lofty::mp4::Ilst, rating: Option<u8>) 
 /// remainder back covers both cases the same way, so the guarantee no
 /// longer depends on which container the user happens to own.
 ///
+/// A file's first ID3v2 tag begins with what its other tag says, as do a first
+/// Vorbis comment and a first APEv2 tag. A reader takes the ID3v2 tag of an MP3,
+/// an AAC, a WAV or an AIFF before any other: made from nothing in a WAV that
+/// only has its `INFO` list, it held the new cover alone and hid the title,
+/// the artist and the album from the next scan, though they were still in
+/// the file.
+///
 /// Only the containers the scanner indexes are handled; anything else is
 /// refused rather than written through a path we haven't checked.
 pub(crate) fn patch_file(
@@ -495,9 +502,15 @@ pub(crate) fn patch_file(
     // rating is written as the POPM frame it is, because lofty's
     // generic tag cannot carry the byte. Everything else is the round
     // trip above.
+    //
+    // `$other` are the tags a reader falls back on without it, in its order:
+    // the first the file has is the one the library shows.
     macro_rules! patch_id3v2_slot {
-        ($file:expr) => {{
-            let mut tag = $file.remove_id3v2().unwrap_or_default();
+        ($file:expr, [$($other:ident),+]) => {{
+            let mut tag = match $file.remove_id3v2() {
+                Some(tag) => tag,
+                None => first_id3v2_from([$($file.$other().cloned().map(Into::into)),+]),
+            };
             match patch {
                 TagPatch::Rating(rating) => apply_rating_id3v2(&mut tag, *rating),
                 _ => {
@@ -608,8 +621,16 @@ pub(crate) fn patch_file(
 
     // The APEv2 slot, which takes one payload off the generic path as the
     // ID3v2 slot does, for its own reason: see `apply_rating_ape`.
+    //
+    // A file without one begins it with what its ID3v1 tag says, which the
+    // scan reads only in its absence. (A Monkey's Audio file with an ID3v2 tag
+    // got its first one before it comes here.)
     macro_rules! patch_ape_slot {
         ($file:expr) => {{
+            if let (None, Some(id3v1)) = ($file.ape(), $file.id3v1()) {
+                let first = first_ape_from(id3v1.clone());
+                $file.set_ape(first);
+            }
             match patch {
                 TagPatch::Rating(rating) => {
                     let mut tag = $file.remove_ape().unwrap_or_default();
@@ -668,12 +689,12 @@ pub(crate) fn patch_file(
     // Windows is the exception the guard already handles: there
     // read-only is a single attribute we lift and put back.
     macro_rules! try_in_place_id3v2 {
-        ($ty:ty) => {{
+        ($ty:ty, $others:tt) => {{
             waveflow_core::tagio::with_writable_file(
                 path,
                 |handle| -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
                     let mut f = <$ty>::read_from(handle, ParseOptions::new())?;
-                    patch_id3v2_slot!(f);
+                    patch_id3v2_slot!(f, $others);
                     match f.id3v2() {
                         Some(tag) => waveflow_core::tagio::try_id3v2_in_place(handle, tag),
                         None => Ok(false),
@@ -684,8 +705,8 @@ pub(crate) fn patch_file(
     }
 
     let written_in_place = match file_type {
-        FileType::Mpeg => try_in_place_id3v2!(lofty::mpeg::MpegFile),
-        FileType::Aac => try_in_place_id3v2!(lofty::aac::AacFile),
+        FileType::Mpeg => try_in_place_id3v2!(lofty::mpeg::MpegFile, [id3v1, ape]),
+        FileType::Aac => try_in_place_id3v2!(lofty::aac::AacFile, [id3v1]),
         // Anything but a cover. A cover edit regenerates picture
         // blocks, which the FLAC fast path deliberately copies through
         // rather than rebuilds, so it has nothing to offer there — a
@@ -712,10 +733,10 @@ pub(crate) fn patch_file(
 
     match file_type {
         FileType::Mpeg => with_file!(lofty::mpeg::MpegFile, |f, handle| {
-            patch_id3v2_slot!(f);
+            patch_id3v2_slot!(f, [id3v1, ape]);
         }),
         FileType::Aac => with_file!(lofty::aac::AacFile, |f, handle| {
-            patch_id3v2_slot!(f);
+            patch_id3v2_slot!(f, [id3v1]);
         }),
         FileType::Mp4 => with_file!(lofty::mp4::Mp4File, |f, handle| {
             patch_ilst!(f);
@@ -729,13 +750,13 @@ pub(crate) fn patch_file(
             if f.riff_info().is_some() {
                 patch_slot!(f, remove_riff_info, set_riff_info);
             }
-            patch_id3v2_slot!(f);
+            patch_id3v2_slot!(f, [riff_info]);
         }),
         FileType::Aiff => with_file!(lofty::iff::aiff::AiffFile, |f, handle| {
             if f.text_chunks().is_some() {
                 patch_slot!(f, remove_text_chunks, set_text_chunks);
             }
-            patch_id3v2_slot!(f);
+            patch_id3v2_slot!(f, [text_chunks]);
         }),
         FileType::Vorbis => with_file!(lofty::ogg::VorbisFile, |f, handle| {
             patch_required_slot!(f, remove_vorbis_comments, set_vorbis_comments);
@@ -792,10 +813,20 @@ pub(crate) fn patch_file(
             // lofty reads an ID3v2 tag ahead of the stream and refuses to save
             // a file holding one, which would make the file uneditable. Taken
             // off what it saves, it stays in the file; its fields seed the
-            // APEv2 tag when there is none, or the edit would hide them.
+            // APEv2 tag when there is none, or the edit would hide them, and
+            // an ID3v1 tag gives the ones it lacks.
             if let Some(id3) = f.remove_id3v2() {
                 if f.ape().is_none() {
-                    let (_, generic) = id3.split_tag();
+                    let (_, mut generic) = id3.split_tag();
+                    if let Some(id3v1) = f.id3v1() {
+                        let mut names = lofty::tag::Tag::from(id3v1.clone());
+                        repair_id3v1(&mut names);
+                        for item in names.items() {
+                            if generic.get(item.key()).is_none() {
+                                generic.push(item.clone());
+                            }
+                        }
+                    }
                     f.set_ape(lofty::ape::ApeTag::from(generic));
                 }
             }
@@ -810,6 +841,92 @@ pub(crate) fn patch_file(
     }
 
     Ok(())
+}
+
+/// A new ID3v2 tag saying what the first of `others` says, as the scan reads
+/// it: what it finds there and ID3v2 files elsewhere is moved, not lost.
+fn first_id3v2_from<const N: usize>(
+    others: [Option<lofty::tag::Tag>; N],
+) -> lofty::id3::v2::Id3v2Tag {
+    use lofty::{
+        config::ParsingMode,
+        prelude::*,
+        tag::{items::Timestamp, ItemKey, TagType},
+    };
+
+    let Some(mut tag) = others.into_iter().flatten().next() else {
+        return Default::default();
+    };
+    if tag.tag_type() == TagType::Id3v1 {
+        repair_id3v1(&mut tag);
+    }
+    // A date of ID3v2 is a date: lofty copies any other text as it is, then
+    // refuses the whole file at the next read, and refuses to write a month
+    // over 12. `1997-1998`, which APEv2 and RIFF take, is the year alone.
+    let recorded = tag.date();
+    tag.remove_date();
+    if let Some(date) = recorded {
+        tag.set_date(date_in_bounds(date));
+    }
+    for key in [ItemKey::OriginalReleaseDate, ItemKey::ReleaseDate] {
+        if let Some(text) = tag.get_string(key).map(str::to_string) {
+            tag.remove_key(key);
+            let date = Timestamp::parse(&mut text.as_bytes(), ParsingMode::Relaxed);
+            if let Ok(Some(date)) = date {
+                tag.insert_text(key, date_in_bounds(date).to_string());
+            }
+        }
+    }
+    // ID3v2 has the one key for lyrics.
+    if tag.get_string(ItemKey::UnsyncLyrics).is_none() {
+        if let Some(lyrics) = tag.get_string(ItemKey::Lyrics).map(str::to_string) {
+            tag.insert_text(ItemKey::UnsyncLyrics, lyrics);
+        }
+    }
+    // A plain number, which the conversion drops: see `apply_rating_id3v2`.
+    let rating = waveflow_core::scanner::extract::extract_rating(&tag);
+    tag.remove_key(ItemKey::Popularimeter);
+
+    tag.re_map(TagType::Id3v2);
+    let mut tag = lofty::id3::v2::Id3v2Tag::from(tag);
+    if rating.is_some() {
+        apply_rating_id3v2(&mut tag, rating);
+    }
+    tag
+}
+
+/// A new APEv2 tag saying what the file's ID3v1 tag says, for the reason
+/// [`first_id3v2_from`] has.
+fn first_ape_from(id3v1: lofty::id3::v1::Id3v1Tag) -> lofty::ape::ApeTag {
+    let mut tag = lofty::tag::Tag::from(id3v1);
+    repair_id3v1(&mut tag);
+    tag.re_map(lofty::tag::TagType::Ape);
+    tag.into()
+}
+
+/// An ID3v1 tag names no code page: its text is repaired while it still can
+/// be. Its year goes on the key of the date, the one other tags have.
+fn repair_id3v1(tag: &mut lofty::tag::Tag) {
+    use lofty::prelude::*;
+
+    waveflow_core::scanner::legacy_text::repair_tag(tag);
+    if let Some(date) = tag.date() {
+        tag.set_date(date);
+    }
+}
+
+/// `date` up to its first field that is out of bounds.
+fn date_in_bounds(mut date: lofty::tag::items::Timestamp) -> lofty::tag::items::Timestamp {
+    date.month = date.month.filter(|month| *month <= 12);
+    date.day = date.day.filter(|day| date.month.is_some() && *day <= 31);
+    date.hour = date.hour.filter(|hour| date.day.is_some() && *hour <= 23);
+    date.minute = date
+        .minute
+        .filter(|minute| date.hour.is_some() && *minute <= 59);
+    date.second = date
+        .second
+        .filter(|second| date.minute.is_some() && *second <= 59);
+    date
 }
 
 /// Write a rating into an APEv2 tag, as text on the 0-100 scale, under the key

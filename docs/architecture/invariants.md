@@ -221,10 +221,11 @@ cargo test --manifest-path src-tauri/Cargo.toml -p waveflow-core --features play
 
 The reason is that `TaggedFile` holds _generic_ `Tag`s, built by splitting each concrete tag into what has an `ItemKey` mapping plus a remainder — and what happens to that remainder is not uniform. `Id3v2Tag` stashes it in the `Tag`'s companion slot and restores it on write; `VorbisComments` does not (`From<VorbisComments> for Tag` is `split_tag().1`), so **every non-standard comment on a FLAC / Ogg / Opus / Speex file is dropped by the round trip** — our own `SYNCEDLYRICS`, `REPLAYGAIN_*` values another tagger left, anything a different player stores. Nothing warns, and no rescan brings it back.
 
-Two rules ride along in the same function:
+More rules ride along in the same function:
 
 - **The year goes on the date item**, not `ItemKey::Year`. `Year` has no ID3v2 mapping at all, so writing it there dropped the value silently while the database happily recorded the new year.
 - **A cover replaces the front cover, not the artwork.** Clearing `tag.pictures()` to make room for one image also threw away the booklet, the back cover and the artist shot. Only `CoverFront` and the untyped `Other` are removed.
+- **A first ID3v2 tag begins with what the file's other tag says.** A reader takes the ID3v2 tag of an MP3, an AAC, a WAV or an AIFF before any other, so one made from nothing, holding a new cover or a rating alone, hides the title, the artist and the album that an ID3v1 tag, an APEv2 tag, a RIFF `INFO` list or AIFF text chunks still give. A first Vorbis comment is seeded the same way from an ID3v2 tag ahead of the stream, and a first APEv2 tag from an ID3v2 or an ID3v1 tag.
 - **A rating stays out of the generic half.** lofty's generic tag holds one as a whole star and its merge skips any other shape silently, so the rating is written on the concrete tag, read back to check it landed, and carried past the round trip of every other edit. Deep dive: [library § ratings](../features/library.md#tag-editing).
 - **A FLAC is saved through `tagio::save_flac_comments` or `save_flac_pictures`, never `FlacFile::save_to`.** That writer alone does not rewind before it probes the format, so on a handle it was just read through it fails with "failed to write to file", and it refuses a file with an ID3v2 tag ahead of the stream. `rewrite_via_temp` compares the frames and the other blocks against the original before its rename, whichever way the copy was written.
 

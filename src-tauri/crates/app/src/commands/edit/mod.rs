@@ -64,6 +64,11 @@ mod ape_tag_files;
 #[cfg(test)]
 pub(crate) mod flac_rewrite_files;
 
+/// The first ID3v2 tag of a file another tag names: the scan reads it instead
+/// of the other from then on.
+#[cfg(test)]
+mod first_id3v2_tag_files;
+
 #[cfg(test)]
 mod sync_db_tests;
 
