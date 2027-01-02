@@ -10,7 +10,7 @@ import { ProgressBar } from "./ProgressBar";
 
 /**
  * A music video enlarged (#1073): over the whole immersive view, theater
- * mode included, with WaveFlow's own progress and transport under it —
+ * mode included, with WaveFlow's progress and transport over the video —
  * the same controls as the player bar, which are the clip's while it is
  * shown. Shrinking it goes back to the hero's frame when the view shows
  * the clip beside the track's lyrics (`onShrink`); otherwise it closes the
@@ -42,9 +42,9 @@ export function ClipStage({
     <div
       aria-label={t("clip.label", { title: clip.title })}
       role="region"
-      className="absolute inset-0 z-20 flex flex-col bg-black text-white"
+      className="absolute inset-0 z-20 bg-black text-white"
     >
-      <ClipVideo className="min-h-0 w-full flex-1" />
+      <ClipVideo className="h-full w-full" />
 
       <div
         data-theater-chrome
@@ -81,7 +81,8 @@ export function ClipStage({
 
       <div
         data-theater-chrome
-        className="flex flex-col gap-2 bg-linear-to-t from-black/80 to-transparent px-8 pt-6 pb-6"
+        // Keep the timestamps and transport legible even over a white frame.
+        className="absolute bottom-0 inset-x-0 flex flex-col gap-2 bg-linear-to-t from-black/80 from-65% to-transparent px-8 pt-12 pb-6"
       >
         {exclusive && (
           <div
